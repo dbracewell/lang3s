@@ -1,0 +1,59 @@
+[project]
+name = "lang3s-workspace"
+version = "0.1.0"
+description = "Lang3s"
+authors = [{ name = "David Bracewell" }]
+license = { text = "GPL-3.0-or-later" }
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.14.3", "tach>=0.35.0"]
+
+[tool.uv]
+override-dependencies = [
+  "cryptography>=50.0.0",
+  "gitpython>=3.1.59",
+  "msgpack>=1.2.1",
+  "pillow>=12.3.0",
+  "setuptools>=83.0.0",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu121"
+url = "https://download.pytorch.org/whl/cu121"
+explicit = true
+
+[tool.uv.sources]
+torch-dev = { index = "pytorch-cu121" }
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.ruff]
+target-version = "py312"
+src = ["packages/nlp/src"]
+line-length = 120
+
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+fixable = ["ALL"]
+
+
+[tool.basedpyright]
+include = ["packages/*/src"]
+typeCheckingMode = "standard"
+reportPrivateImportUsage = "none"
+enableTypeIgnoreComments = true
+reportReturnType = "warning"
+reportArgumentType = "none"
+reportOperatorIssue = "warning"
+reportImportCycles = "warning"
+reportDuplicateImport = "warning"
+reportUnusedCallResult = "none"
+reportMissingParameterType = "none"
+reportOptionalMemberAccess = "none"
+reportExplicitAny = "none"
+reportOptionalSubscript = "none"
