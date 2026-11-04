@@ -8,15 +8,16 @@ from typing import Any, Optional
 
 import numpy as np
 import shortuuid
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+
 from lang3s.core import config
 from lang3s.core.collections_extras import binary_search
 from lang3s.core.itertools_extras import filter_none
-from lang3s.data.language import get_language
-from lang3s.data.schemas.validators import NumpyArray
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from lang3s.core.language import get_language
 
 from .annotation_types import AnnotationTypes
 from .metadata import Metadata
+from .validator import NumpyArray
 
 
 def _token_offset_match(target: int, low: int, high: int) -> int:
@@ -64,6 +65,10 @@ class Document(BaseModel):
         for annotation in self.text.annotations:
             annotation.document_ref = weakref.ref(self)
         return self
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        super().__setstate__(state)
+        self.wire_up_children()
 
     @property
     def language(self) -> str:
@@ -118,7 +123,7 @@ class Document(BaseModel):
             document_id=document_id,
             content=text_content,
             metadata_json=text_metadata or {},
-            embedding=np.zeros(config.SEMANTIC_EMBEDDING_DIMENSION),
+            embedding=np.zeros(config.semantic_embedding_dimension),
         )
         document = Document(
             id=document_id,
@@ -174,6 +179,13 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
     metadata_json: dict[str, Any] = Field(default_factory=dict)
 
     document_ref: Optional[weakref.ReferenceType[Document]] = Field(default=None, exclude=True)
+
+    def __getstate__(self) -> dict[str, Any]:
+        state = super().__getstate__().copy()
+        d_dict = state["__dict__"].copy()
+        d_dict["document_ref"] = None
+        state["__dict__"] = d_dict
+        return state
 
     @property
     def owner(self) -> Text:
@@ -339,7 +351,7 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
 
 class Text(TextObject):
     model_config = ConfigDict(arbitrary_types_allowed=True, from_attributes=True)
-    embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.SEMANTIC_EMBEDDING_DIMENSION))
+    embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.semantic_embedding_dimension))
     annotations: list[TextAnnotation] = Field(default_factory=list)
     _tokens: list[TextAnnotation] = PrivateAttr(default_factory=list)
     _sentences: list[TextAnnotation] = PrivateAttr(default_factory=list)
@@ -398,7 +410,7 @@ class Text(TextObject):
             value=value,
             source=source,
             metadata_json=metadata_json or {},
-            embedding=embedding if embedding is not None else np.zeros(config.SEMANTIC_EMBEDDING_DIMENSION),
+            embedding=embedding if embedding is not None else np.zeros(config.semantic_embedding_dimension),
             document_ref=weakref.ref(self.document),
             document_id=self.document_id,
         )
@@ -566,7 +578,7 @@ class TextAnnotation(TextObject):
     _tokens: list[TextAnnotation] = PrivateAttr(default_factory=list)
     _annotations: dict[str, list[TextAnnotation]] = PrivateAttr(default_factory=dict)
 
-    embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.SEMANTIC_EMBEDDING_DIMENSION))
+    embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.semantic_embedding_dimension))
 
     def __ensure_tokens(self):
         if not self._tokens:

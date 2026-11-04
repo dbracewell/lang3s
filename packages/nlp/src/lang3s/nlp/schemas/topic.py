@@ -13,9 +13,7 @@ class Topic(BaseModel):
     id: Optional[int] = None
     name: str
     is_fixed: bool = False
-    embedding: NumpyArray = Field(
-        default_factory=lambda: np.zeros(config.SEMANTIC_EMBEDDING_DIMENSION)
-    )
+    embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.semantic_embedding_dimension))
     sentence_count: int = 0
     document_count: int = 0
 

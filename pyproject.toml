@@ -12,6 +12,7 @@ requires-python = ">=3.12,<3.13"
 dev = ["pytest>=8.0", "ruff>=0.14.3", "tach>=0.35.0"]
 
 [tool.uv]
+package = false
 override-dependencies = [
   "cryptography>=50.0.0",
   "gitpython>=3.1.59",
@@ -33,7 +34,7 @@ members = ["packages/*"]
 
 [tool.ruff]
 target-version = "py312"
-src = ["packages/nlp/src"]
+src = ["packages/nlp/src", "packages/core/src"]
 line-length = 120
 
 
@@ -44,6 +45,7 @@ fixable = ["ALL"]
 
 [tool.basedpyright]
 include = ["packages/*/src"]
+extraPaths = ["packages/core/src", "packages/nlp/src"]
 typeCheckingMode = "standard"
 reportPrivateImportUsage = "none"
 enableTypeIgnoreComments = true

@@ -4,16 +4,17 @@ import re
 
 import numpy as np
 import spacy.tokens
-from lang3s.core import config
-from lang3s.core.normalizers import normalize_url
-from lang3s.core.typing_extras import SingletonMeta
-from lang3s.data.schemas import AnnotationTypes, Document, Metadata, TextAnnotation
 from spacy.language import Language
 from spacy.tokens import Doc, Span
 from spacy.util import filter_spans
 from spacy_download import load_spacy
 
-from .language import is_person_pronoun
+from lang3s.core import config
+from lang3s.core.normalizers import normalize_url
+from lang3s.core.typing_extras import SingletonMeta
+
+from ..language import is_person_pronoun
+from ..schemas import AnnotationTypes, Document, Metadata, TextAnnotation
 
 SPACY_MODELS = {
     "en": "en_core_web_sm",
@@ -88,7 +89,7 @@ class CoreLanguageProcessor(metaclass=SingletonMeta):
         model_name = SPACY_MODELS.get(language, SPACY_MODELS["en"])
         nlp = load_spacy(model_name, disable=SPACY_DISABLED.get(language, []))
 
-        custom_model_dir = os.path.join(config.MODELS_DIR, "spacy", language)
+        custom_model_dir = os.path.join(config.models_dir, "spacy", language)
         custom_model_config = os.path.join(custom_model_dir, "config.json")
         if os.path.exists(custom_model_config):
             with open(custom_model_config) as fp:
