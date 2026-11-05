@@ -1,46 +1,28 @@
 """test module."""
 
-from lang3s.core.tasks.mprocess import MultiprocessTaskRunner
+from pathlib import Path
 
-from .pipeline import build_pipeline
-from .schemas import Document, Text
+from lang3s.core.io.format import FileFormat
+from lang3s.core.retries import retry
+from lang3s.nlp.pipeline import build_pipeline, coref_pipeline_step, ner_pipeline_step
+
+
+@retry()
+def do_stuff():
+    reader = FileFormat.FILE_LINES.reader()
+    corpus = reader(file_path=Path("/Users/david/prj/data/news.jsonl"))
+    pipeline = build_pipeline(
+        steps=[
+            ner_pipeline_step,
+            coref_pipeline_step,
+        ],
+        task_runner="process",
+    )
+    for batch in pipeline(corpus, batch_size=100, max_workers=10):
+        for doc in batch:
+            for ent in doc.text.entities:
+                print(f"{ent.content} ({ent.type_})")
+
 
 if __name__ == "__main__":
-    texts = [
-        "Hello world! This is a test document.",
-        "Another example text for testing.",
-        "Yet another text to be processed.",
-        "And one more text for the sake of it.",
-    ]
-
-    docs: list[Document] = []
-    for text in texts:
-        docs.append(
-            Document(
-                title="Example",
-                id="1",
-                text=Text(
-                    content=text,
-                    document_id="1",
-                    start=0,
-                    end=1,
-                ),
-                metadata_json={"language": "en"},
-            )
-        )
-
-    def step(doc: Document) -> None:
-        doc["processed"] = True
-
-    pipeline = build_pipeline(
-        steps=[step],
-        task_runner=MultiprocessTaskRunner(
-            max_workers=4,
-            mp_context="fork",
-        ),
-    )
-
-    pipeline(docs)
-    for doc in docs:
-        for a in doc.text.annotations:
-            print(a.type_, a.start, a.end, a.content)
+    do_stuff()

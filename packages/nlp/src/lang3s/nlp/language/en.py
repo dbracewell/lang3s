@@ -1,5 +1,9 @@
+from collections.abc import Set
+
+from .core import Language
+
 # fmt: off
-PERSON_PRONOUNS = {
+PERSON_PRONOUNS = frozenset({
     # personal
     "i",  "me",  "we",  "us",  "you",  "he",
     "him",  "she",  "her",  "they",  "them",
@@ -17,7 +21,7 @@ PERSON_PRONOUNS = {
     "each",  "either",  "neither",
     # relative / interrogative
     "who",  "whom",  "whose",
-}
+})
 
 ACRONYM_EXPANSIONS = {
     # --- Geography / Places ---
@@ -222,7 +226,7 @@ ACRONYM_EXPANSIONS = {
     "ecg": "electrocardiogram",
 }
 
-TITLES = {
+TITLES = frozenset({
     "president", "vice president", "prime minister", "chancellor", "premier",
     "governor", "lieutenant governor", "mayor", "senator", "representative",
     "congressman", "congresswoman", "ambassador", "secretary", "minister",
@@ -296,4 +300,29 @@ TITLES = {
     "philanthropist", "humanitarian", "explorer", "mountaineer",
     "astronaut", "cosmonaut", "mission specialist", "flight director",
     "trainer", "handler", "brewer", "distiller"
-}
+})
+
+class English(Language):
+    @property
+    def name(self) -> str:
+        return "English"
+
+    @property
+    def code(self) -> str:
+        return "en"
+
+    @property
+    def uses_whitespace(self) -> bool:
+        return True
+
+    @property
+    def common_person_titles(self) -> Set[str]:
+        return TITLES
+
+    @property
+    def acronym_expansions(self) -> dict[str, str]:
+        return ACRONYM_EXPANSIONS.copy()
+
+    @property
+    def personal_pronouns(self) -> Set[str]:
+        return PERSON_PRONOUNS

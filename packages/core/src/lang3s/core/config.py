@@ -1,9 +1,8 @@
 """Runtime configuration for Lang3s."""
 
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from pydantic import computed_field, model_validator
+from pydantic import Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Docker-managed secrets directory (populated in containers; absent locally).
@@ -34,36 +33,15 @@ def _file_secret(name: str) -> str:
         return ""
 
 
-def _valid_origin(value: str, production: bool) -> bool:
-    """Check whether *value* is a well-formed browser-facing origin.
-
-    Must be an absolute http(s) URL with no credentials, path, query, fragment,
-    or trailing slash. In production, non-loopback hosts must use https.
-
-    Args:
-        value: Candidate origin string (e.g., ``https://app.example.com``).
-        production: Whether the strict https requirement applies.
-
-    Returns:
-        True when the origin is acceptable for the given environment.
-    """
-    parsed = urlsplit(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return False
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        return False
-    if parsed.path not in {"", "/"} or value.endswith("/"):
-        return False
-    loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-    return not (production and parsed.scheme != "https" and not loopback)
-
-
 class ConfigValidationError(RuntimeError):
     """Raised when the active configuration is invalid for its profile."""
 
 
 class Config(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore", populate_by_name=True)
+    model_config = SettingsConfigDict(
+        extra="ignore",
+        populate_by_name=True,
+    )
 
     @model_validator(mode="after")
     def finalize(self):
@@ -90,7 +68,10 @@ class Config(BaseSettings):
                 f"SEMANTIC_EMBEDDING_DIMENSION={self.semantic_embedding_dimension} is out of range"
             )
 
+    system_key: str = Field(default_factory=lambda: _file_secret("SYSTEM_KEY"))
+
     semantic_embedding_dimension: int = 300
+    """Dimension of the semantic embedding vectors used for document similarity and retrieval."""
 
     root_dir: Path = Path(__file__).parent.parent.parent.parent
 

@@ -1,6 +1,9 @@
+from collections.abc import Generator
 from typing import Protocol
 
-from lang3s.nlp.schemas import Document
+from lang3s.core.schema import File
+
+from ..schema import Document
 
 
 class PipelineStep(Protocol):
@@ -8,4 +11,9 @@ class PipelineStep(Protocol):
 
 
 class Pipeline(Protocol):
-    def __call__(self, docs: list[Document]) -> None: ...
+    def __call__(
+        self,
+        files: list[File],
+        batch_size: int = 1,
+        max_workers: int = 1,
+    ) -> Generator[list[Document], None, None]: ...

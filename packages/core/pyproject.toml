@@ -6,7 +6,15 @@ authors = [{ name = "David Bracewell" }]
 license = { text = "GPL-3.0-or-later" }
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
-dependencies = ["pydantic-settings>=2.16.2", "url-normalize>=3.1.0"]
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "filetype>=1.2.0",
+    "jsonlines>=4.0.0",
+    "markdown>=3.11.2",
+    "pydantic>=2.14.2",
+    "pydantic-settings>=2.16.2",
+    "url-normalize>=3.1.0",
+]
 
 [build-system]
 requires = ["hatchling"]

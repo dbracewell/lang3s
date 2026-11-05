@@ -1,6 +1,7 @@
 import json
 import os.path
 import re
+import threading
 
 import numpy as np
 import spacy.tokens
@@ -13,8 +14,8 @@ from lang3s.core import config
 from lang3s.core.normalizers import normalize_url
 from lang3s.core.typing_extras import SingletonMeta
 
-from ..language import is_person_pronoun
-from ..schemas import AnnotationTypes, Document, Metadata, TextAnnotation
+from ..language import get_language
+from ..schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 SPACY_MODELS = {
     "en": "en_core_web_sm",
@@ -80,33 +81,44 @@ class SocialMatcher:
 
 class CoreLanguageProcessor(metaclass=SingletonMeta):
     def __init__(self):
-        self.pipelines = {}
+        self._local = threading.local()
+        self._load_lock = threading.Lock()
+
+    @property
+    def pipelines(self) -> dict[str, Language]:
+        if not hasattr(self._local, "pipelines"):
+            self._local.pipelines = {}
+        return self._local.pipelines
 
     def get_pipeline(self, language: str) -> Language:
         if language in self.pipelines:
             return self.pipelines[language]
 
-        model_name = SPACY_MODELS.get(language, SPACY_MODELS["en"])
-        nlp = load_spacy(model_name, disable=SPACY_DISABLED.get(language, []))
+        with self._load_lock:
+            if language in self.pipelines:
+                return self.pipelines[language]
 
-        custom_model_dir = os.path.join(config.models_dir, "spacy", language)
-        custom_model_config = os.path.join(custom_model_dir, "config.json")
-        if os.path.exists(custom_model_config):
-            with open(custom_model_config) as fp:
-                lang_config = json.load(fp)
-            custom_model = spacy.load(custom_model_dir)
+            model_name = SPACY_MODELS.get(language, SPACY_MODELS["en"])
+            nlp = load_spacy(model_name, disable=SPACY_DISABLED.get(language, []))
 
-            for pipe in lang_config.keys():
-                if pipe in nlp.pipe_names:
-                    nlp.remove_pipe(pipe)
+            custom_model_dir = os.path.join(config.models_dir, "spacy", language)
+            custom_model_config = os.path.join(custom_model_dir, "config.json")
+            if os.path.exists(custom_model_config):
+                with open(custom_model_config) as fp:
+                    lang_config = json.load(fp)
+                custom_model = spacy.load(custom_model_dir)
 
-            for component, options in lang_config.items():
-                nlp.add_pipe(component, source=custom_model, **options)
+                for pipe in lang_config.keys():
+                    if pipe in nlp.pipe_names:
+                        nlp.remove_pipe(pipe)
 
-        self.pipelines[language] = nlp
-        nlp.add_pipe("social_media_matcher", last=True)
+                for component, options in lang_config.items():
+                    nlp.add_pipe(component, source=custom_model, **options)
 
-        return self.pipelines[language]
+            nlp.add_pipe("social_media_matcher", last=True)
+            self.pipelines[language] = nlp
+
+            return self.pipelines[language]
 
 
 def core_nlp(language: str, texts: list[Document]):
@@ -183,7 +195,8 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
     if lang3s_doc.language != "en":
         for entity in spacy_doc.ents:
             label = entity.label_
-            if is_person_pronoun(entity) and entity.text != "US":
+
+            if get_language(lang3s_doc.language).is_person_pronoun(entity) and entity.text != "US":
                 label = "PERSON"
 
             metadata = {Metadata.LEMMA.value: entity.lemma_}
@@ -235,9 +248,11 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
         lang3s_doc["urls"] = all_urls
 
 
-def _core_nlp(nlp: Language, docs: list[Document]):
-    batch_size = 50
-    spacy_docs = nlp.pipe((doc.text.content for doc in docs), batch_size=batch_size)
+def _core_nlp(
+    nlp: Language,
+    docs: list[Document],
+):
+    spacy_docs = nlp.pipe((doc.text.content for doc in docs))
 
     for lang3s_doc, spacy_doc in zip(docs, spacy_docs):
         convert_to_lang3s(spacy_doc, lang3s_doc)

@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from lang3s.core import config
 from lang3s.core.collections_extras import binary_search
 from lang3s.core.itertools_extras import filter_none
-from lang3s.core.language import get_language
+from lang3s.nlp.language import get_language
 
 from .annotation_types import AnnotationTypes
 from .metadata import Metadata
@@ -68,7 +68,7 @@ class Document(BaseModel):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         super().__setstate__(state)
-        self.wire_up_children()
+        self.wire_up_children()  # type:ignore
 
     @property
     def language(self) -> str:
@@ -620,9 +620,10 @@ class TextAnnotation(TextObject):
         self._annotations = defaultdict(list)
 
     def text_with_coref(self):
+
         parts = ""
         last_start = self.tokens[0]["start_char"]
-        need_whitespace = get_language(self.document.language).uses_whitespace()
+        need_whitespace = get_language(self.document.language).uses_whitespace
         for token in self.tokens:
             coref = token.coref
             if need_whitespace:
