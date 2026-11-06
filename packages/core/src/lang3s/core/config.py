@@ -73,6 +73,9 @@ class Config(BaseSettings):
     semantic_embedding_dimension: int = 300
     """Dimension of the semantic embedding vectors used for document similarity and retrieval."""
 
+    redis_host: str = "localhost"
+    """Hostname of the Redis server used for queueing and caching."""
+
     root_dir: Path = Path(__file__).parent.parent.parent.parent
 
     @computed_field

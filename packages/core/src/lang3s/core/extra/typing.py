@@ -1,4 +1,11 @@
 from threading import RLock
+from typing import Protocol
+
+
+class ShutdownEvent(Protocol):
+    def is_set(self) -> bool: ...
+
+    def set(self) -> None: ...
 
 
 class SingletonMeta(type):

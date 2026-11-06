@@ -11,8 +11,8 @@ import shortuuid
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from lang3s.core import config
-from lang3s.core.collections_extras import binary_search
-from lang3s.core.itertools_extras import filter_none
+from lang3s.core.extra.collections import binary_search
+from lang3s.core.extra.itertools import filter_none
 from lang3s.nlp.language import get_language
 
 from .annotation_types import AnnotationTypes

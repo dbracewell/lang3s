@@ -11,8 +11,8 @@ from spacy.util import filter_spans
 from spacy_download import load_spacy
 
 from lang3s.core import config
+from lang3s.core.extra.typing import SingletonMeta
 from lang3s.core.normalizers import normalize_url
-from lang3s.core.typing_extras import SingletonMeta
 
 from ..language import get_language
 from ..schema import AnnotationTypes, Document, Metadata, TextAnnotation
@@ -187,7 +187,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
                 },
             )
         )
-
+    
     compute_sentence_weight(sentence_annotations)
 
     entity_map: dict[int, TextAnnotation] = {}

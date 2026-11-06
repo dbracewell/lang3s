@@ -1,9 +1,11 @@
 from collections.abc import Generator
 from typing import Iterable, Literal
 
-from lang3s.core.itertools_extras import batch_iterable
+from shortuuid import uuid
+
+from lang3s.core.extra.itertools import batch_iterable
+from lang3s.core.parallel import multiprocessing_task_runner, threaded_task_runner
 from lang3s.core.schema import File
-from lang3s.core.task_runner import multiprocessing_task_runner, threaded_task_runner
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema.text import Text
 
@@ -38,7 +40,7 @@ def build_pipeline(
 
         for file in files:
             doc = Document(
-                id="1",
+                id=uuid(),
                 title=file.metadata.get("title", ""),
                 text=Text(content=file.content, document_id="1", start=0, end=len(file.content)),
                 metadata_json=file.metadata,

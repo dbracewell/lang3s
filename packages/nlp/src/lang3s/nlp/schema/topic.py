@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lang3s.core import config
 
-from .validators import NumpyArray
+from .validator import NumpyArray
 
 
 class Topic(BaseModel):
