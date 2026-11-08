@@ -1,6 +1,7 @@
 """Runtime configuration for Lang3s."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -70,19 +71,49 @@ class Config(BaseSettings):
 
     system_key: str = Field(default_factory=lambda: _file_secret("SYSTEM_KEY"))
 
-    semantic_embedding_dimension: int = 300
+    semantic_embedding_dimension: int = 384
     """Dimension of the semantic embedding vectors used for document similarity and retrieval."""
+
+    token_embedding_dimension: int = 768
+    """Dimension of the token embedding vectors used for NER and other token-level tasks."""
 
     redis_host: str = "localhost"
     """Hostname of the Redis server used for queueing and caching."""
 
-    root_dir: Path = Path(__file__).parent.parent.parent.parent
+    ner_confidence_threshold: float = 0.3
+    """Confidence threshold for named entity recognition (NER) predictions."""
+
+    ner_inference_device: Literal["cpu", "cuda", "mps"] = "cpu"
+    """Device to use for NER inference, e.g., 'cpu', 'cuda', or 'mps'."""
+
+    tagger_inference_device: Literal["cpu", "cuda", "mps"] = "cpu"
+    """Device to use for Heavy inference, e.g., 'cpu', 'cuda', or 'mps'."""
+
+    tagger_inference_batch_size: int = 8
+    """Maximum number of sentences to process in a single inference batch for the heavy tagger."""
+
+    embedder_inference_device: Literal["cpu", "cuda", "mps"] = "cpu"
+    """Device to use for Embedding e.g., 'cpu', 'cuda', or 'mps'."""
+
+    embedder_inference_batch_size: int = 8
+    """Maximum number of chunks to process in a single inference batch for the embedder."""
+
+    ner_model: str = "knowledgator/gliner-bi-base-v2.0"
+    """Pretrained model name for NER inference."""
+
+    root_dir: Path = Path("/Users/david/prj/Lang3s/filestore")
 
     @computed_field
     @property
     def models_dir(self) -> Path:
         """Directory where trained models are stored."""
         return self.root_dir / "models"
+
+    @computed_field
+    @property
+    def adapters_dir(self) -> Path:
+        """Directory where tagger adaptermodels are stored."""
+        return self.models_dir / "adapters"
 
 
 # Single process-wide instance; constructed and validated at import time so bad

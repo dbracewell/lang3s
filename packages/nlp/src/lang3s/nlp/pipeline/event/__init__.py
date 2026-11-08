@@ -1,0 +1,80 @@
+from typing import Iterable
+
+from lang3s.nlp.pipeline.ner import TextAnnotation
+from lang3s.nlp.schema import Metadata
+
+from ..typedefs import PiplelineDocument
+from .extractor import EventExtractor
+
+_event_extractor: EventExtractor | None = None
+
+
+def warmpu_event_extractor():
+    global _event_extractor
+    if _event_extractor is None:
+        _event_extractor = EventExtractor()
+
+
+def event_extraction_step(docs: list[PiplelineDocument], tasks: Iterable[str] | None = None) -> None:
+    if _event_extractor is None:
+        raise RuntimeError("EventExtractor is not initialized. Please call warmpu_event_extractor() first.")
+    for doc in docs:
+        text = doc.document.text
+        events = _event_extractor.extract_events(doc.document)
+        for e in events:
+            if not e.agent and not e.patient and not e.complement:
+                continue
+
+            parts: list[TextAnnotation] = [e.trigger]
+            if e.agent:
+                parts.append(e.agent)
+            if e.patient:
+                parts.append(e.patient)
+            if e.complement:
+                parts.append(e.complement)
+
+            if len(parts) > 1:
+                overlap = False
+                for i in range(len(parts)):
+                    pi = parts[i]
+                    for j in range(i + 1, len(parts)):
+                        pj = parts[j]
+                        if pi.overlaps(pj, ignore_document_id=True):
+                            overlap = True
+                            continue
+
+                if overlap:
+                    continue  # Skip this event if any of the parts overlap
+
+            if e.agent:
+                e.agent = text.attach_annotation(e.agent, True)
+            if e.patient:
+                e.patient = text.attach_annotation(e.patient, True)
+            if e.complement:
+                e.complement = text.attach_annotation(e.complement, True)
+
+            new_frame = text.add_annotation(
+                source="event",
+                type_="event",
+                start=e.trigger.start,
+                end=e.trigger.end,
+                value=e.type_,
+                content=e.trigger.content,
+                sentence_index=e.trigger.sentence_index,
+                mark_dirty=True,
+            )
+            if e.agent:
+                new_frame[Metadata.AGENT] = e.agent.id
+                new_frame[Metadata.AGENT_TEXT] = e.agent.content
+                new_frame[Metadata.AGENT_COREF_TEXT] = e.agent.coref.content
+            if e.patient:
+                new_frame[Metadata.PATIENT] = e.patient.id
+                new_frame[Metadata.PATIENT_TEXT] = e.patient.content
+                new_frame[Metadata.PATIENT_COREF_TEXT] = e.patient.coref.content
+            if e.complement:
+                new_frame[Metadata.COMPLEMENT] = e.complement.id
+                new_frame[Metadata.COMPLEMENT_TEXT] = e.complement.content
+                new_frame[Metadata.COMPLEMENT_COREF_TEXT] = e.complement.coref.content
+
+
+event_extraction_step.warmup = warmpu_event_extractor  # type: ignore

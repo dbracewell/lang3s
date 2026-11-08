@@ -34,7 +34,12 @@ members = ["packages/*"]
 
 [tool.ruff]
 target-version = "py312"
-src = ["packages/nlp/src", "packages/core/src"]
+src = [
+  "packages/nlp/src",
+  "packages/core/src",
+  "packages/ml/src",
+  "packages/training/src",
+]
 line-length = 120
 
 
@@ -59,3 +64,4 @@ reportMissingParameterType = "none"
 reportOptionalMemberAccess = "none"
 reportExplicitAny = "none"
 reportOptionalSubscript = "none"
+reportPrivateUsage = "error"

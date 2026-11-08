@@ -4,6 +4,7 @@ import abc
 import itertools
 import weakref
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import Any, Optional
 
 import numpy as np
@@ -12,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from lang3s.core import config
 from lang3s.core.extra.collections import binary_search
-from lang3s.core.extra.itertools import filter_none
 from lang3s.nlp.language import get_language
 
 from .annotation_types import AnnotationTypes
@@ -300,8 +300,8 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
 
         return out
 
-    def overlaps(self, other: TextObject) -> bool:
-        if self.document_id != other.document_id:
+    def overlaps(self, other: TextObject, ignore_document_id=False) -> bool:
+        if not ignore_document_id and self.document_id != other.document_id:
             return False
         return self.start < other.end and self.end > other.start
 
@@ -326,26 +326,37 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
 
     @property
     def frames(self) -> list[Event]:
-        events = []
-        if getattr(self, "is_eventive", False):
-            triggers = [self]
-        else:
-            triggers = [a for a in self.annotations if a.is_eventive]  # type: ignore
 
-        for trigger in triggers:
-            a0 = trigger[Metadata.A0] or []
-            a1 = trigger[Metadata.A1] or []
-            loc = self.owner.get_annotation(trigger[Metadata.LOC])
-            time = self.owner.get_annotation(trigger[Metadata.TIME])
-            events.append(
-                Event(
-                    trigger=trigger,  # type:ignore
-                    a0=filter_none(self.owner.get_annotation(aid) for aid in a0),
-                    a1=filter_none(self.owner.get_annotation(aid) for aid in a1),
-                    time=time,
-                    loc=loc,
+        if getattr(self, "is_eventive", False):
+            return []
+
+        events = []
+        for trigger in self.annotations_of_type("event"):
+            if not trigger[Metadata.AGENT]:
+                continue
+
+            agent = self.owner.get_annotation(str(trigger[Metadata.AGENT]))
+            if agent is None:
+                continue
+
+            patient = None
+            if trigger[Metadata.PATIENT]:
+                patient = self.owner.get_annotation(str(trigger[Metadata.PATIENT]))
+
+            complement = None
+            if trigger[Metadata.COMPLEMENT]:
+                complement = self.owner.get_annotation(str(trigger[Metadata.COMPLEMENT]))
+
+            if agent:
+                events.append(
+                    Event(
+                        trigger=trigger,
+                        type_=trigger.value,
+                        agent=agent,
+                        patient=patient,
+                        complement=complement,
+                    )
                 )
-            )
         return events
 
 
@@ -369,6 +380,36 @@ class Text(TextObject):
         Create a new span annotation covering tokens[start:end].
         Span is NOT automatically added to self.annotations.
         """
+        span_tokens = self.tokens[start:end]
+        return TextAnnotation(
+            id=shortuuid.uuid(),
+            start=start,
+            end=end,
+            content=self.content[span_tokens[0]["start_char"] : span_tokens[-1]["end_char"]],
+            sentence_index=min((t.sentence_index for t in span_tokens)),
+            type_=type_,
+            value=value,
+            source=source,
+            metadata_json=metadata_json or {},
+            embedding=np.mean([t.embedding for t in span_tokens], axis=0),
+            document_ref=weakref.ref(self.document),
+            document_id=self.document_id,
+        )
+
+    def create_span_from_annotations(
+        self,
+        annotations: Iterable[TextAnnotation],
+        source: str,
+        type_: str = "span",
+        value: str = "",
+        metadata_json: dict[str, Any] | None = None,
+    ) -> TextAnnotation:
+        """
+        Create a new span annotation covering tokens[start:end].
+        Span is NOT automatically added to self.annotations.
+        """
+        start = min(annotations, key=lambda x: (x.start, -x.end)).start
+        end = max(annotations, key=lambda x: x.end).end
         span_tokens = self.tokens[start:end]
         return TextAnnotation(
             id=shortuuid.uuid(),
@@ -483,8 +524,8 @@ class Text(TextObject):
         self._tokens.clear()
         self._sentences.clear()
         for ann in self.annotations:
-            ann._annotations = defaultdict(list)
-            ann._tokens = []
+            ann._annotations = defaultdict(list)  # pyright: ignore[reportPrivateUsage]
+            ann._tokens = []  # pyright: ignore[reportPrivateUsage]
 
     def detach(self):
         for annotation in self.annotations:
@@ -519,8 +560,9 @@ class Text(TextObject):
         return self.tokens[index]
 
     def clear_cache(self):
-        for token in self._tokens:
-            token.clear_cache()
+        for ann in self.annotations:
+            ann._tokens = []  # pyright: ignore[reportPrivateUsage]
+            ann._annotations = defaultdict(list)  # pyright: ignore[reportPrivateUsage]
 
     def attach_annotation(
         self,
@@ -530,6 +572,12 @@ class Text(TextObject):
         """
         Attach an existing TextAnnotation if not already present.
         """
+        if annotation is None:
+            return annotation
+
+        if any((a.id == annotation.id for a in self.annotations)):
+            return annotation
+
         self.annotations.append(annotation)
         if annotation.type_ == AnnotationTypes.TOKEN:
             self._tokens.append(annotation)
@@ -580,6 +628,9 @@ class TextAnnotation(TextObject):
 
     embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.semantic_embedding_dimension))
 
+    def __hash__(self):
+        return hash(self.id)
+
     def __ensure_tokens(self):
         if not self._tokens:
             self._tokens = []
@@ -589,7 +640,7 @@ class TextAnnotation(TextObject):
         if not self._annotations:
             self._annotations = defaultdict(list)
             owner = self.owner
-            for annotation in owner.annotations:
+            for annotation in sorted(owner.annotations, key=start_end_key):
                 if self.overlaps(annotation):
                     self._annotations[annotation.type_].append(annotation)
 
@@ -614,8 +665,11 @@ class TextAnnotation(TextObject):
     def clear_cache(self):
         if self.type_ == AnnotationTypes.TOKEN:
             if self._annotations:
-                for other in itertools.chain.from_iterable(self._annotations.values()):
-                    other.clear_cache()
+                prev_annotations = self._annotations
+                self._annotations = defaultdict(list)
+                for other in itertools.chain.from_iterable(prev_annotations.values()):
+                    if other is not self:
+                        other.clear_cache()
         self._tokens = []
         self._annotations = defaultdict(list)
 
@@ -635,7 +689,7 @@ class TextAnnotation(TextObject):
 
     @property
     def is_eventive(self):
-        return len(self.get(Metadata.A1, [])) > 0 or len(self.get(Metadata.A0, [])) > 0
+        return self.get(Metadata.AGENT) is not None or self.get(Metadata.PATIENT) is not None
 
     @property
     def dep(self):
@@ -770,24 +824,13 @@ class TextAnnotation(TextObject):
 
 class Event(BaseModel):
     trigger: TextAnnotation
-    a0: list[TextAnnotation] = Field(default_factory=list)
-    a1: list[TextAnnotation] = Field(default_factory=list)
-    time: TextAnnotation | None = None
-    loc: TextAnnotation | None = None
+    type_: str
+    agent: TextAnnotation | None = Field(default=None)
+    patient: TextAnnotation | None = Field(default=None)
+    complement: TextAnnotation | None = Field(default=None)
 
     def __str__(self) -> str:
-        out_a0 = [f"{a0.content}" if a0.coref == a0 else f"{a0.content} ({a0.coref.content})" for a0 in self.a0]
-        out_a1 = [f"{a1.content}" if a1.coref == a1 else f"{a1.content} ({a1.coref.content})" for a1 in self.a1]
-        out_time = self.time
-        if self.time is not None and self.time.coref != self.time:
-            out_time = f"{self.time.content} ({self.time.coref.content})"
-        out_loc = self.loc
-        if self.loc is not None and self.loc.coref != self.loc:
-            out_loc = f"{self.loc.content} ({self.loc.coref.content})"
         return (
-            f"Event(value='{self.trigger.value}', trigger='{self.trigger}', "
-            f"A0={out_a0}, A1={out_a1}, TIME={out_time},LOC={out_loc})"
+            f"Event(trigger={self.trigger}, type_={self.type_}, "
+            f"agent={self.agent}, patient={self.patient}, complement={self.complement})"
         )
-
-    def __repr__(self) -> str:
-        return str(self)

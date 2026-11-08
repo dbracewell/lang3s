@@ -1,6 +1,6 @@
 import pickle
 
-from lang3s.nlp.schemas import Document, Text
+from lang3s.nlp.schema import Document, Text
 
 
 def test_document_pickling():

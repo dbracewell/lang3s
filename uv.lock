@@ -5,7 +5,9 @@ requires-python = "==3.12.*"
 [manifest]
 members = [
     "lang3s-core",
+    "lang3s-ml",
     "lang3s-nlp",
+    "lang3s-training",
     "lang3s-workspace",
 ]
 overrides = [
@@ -275,6 +277,15 @@ wheels = [
 ]
 
 [[package]]
+name = "defusedxml"
+version = "0.7.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0f/d5/c66da9b79e5bdb124974bfe172b4daf3c984ebd9c2a06e2b8a4dc7331c72/defusedxml-0.7.1.tar.gz", hash = "sha256:1bb3032db185915b62d7c6209c5a8792be6a32ab2fedacc84e01b52c51aa3e69", size = 75520, upload-time = "2021-03-08T10:59:26.269Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl", hash = "sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61", size = 25604, upload-time = "2021-03-08T10:59:24.45Z" },
+]
+
+[[package]]
 name = "filelock"
 version = "4.2.7"
 source = { registry = "https://pypi.org/simple" }
@@ -528,9 +539,11 @@ dependencies = [
     { name = "filetype" },
     { name = "jsonlines" },
     { name = "markdown" },
+    { name = "numpy" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "redis" },
+    { name = "scikit-learn" },
     { name = "url-normalize" },
 ]
 
@@ -540,10 +553,39 @@ requires-dist = [
     { name = "filetype", specifier = ">=1.2.0" },
     { name = "jsonlines", specifier = ">=4.0.0" },
     { name = "markdown", specifier = ">=3.11.2" },
+    { name = "numpy", specifier = ">=2.5.4" },
     { name = "pydantic", specifier = ">=2.14.2" },
     { name = "pydantic-settings", specifier = ">=2.16.2" },
     { name = "redis", specifier = ">=8.1.0" },
+    { name = "scikit-learn", specifier = ">=1.9.1" },
     { name = "url-normalize", specifier = ">=3.1.0" },
+]
+
+[[package]]
+name = "lang3s-ml"
+version = "0.1.0"
+source = { editable = "packages/ml" }
+dependencies = [
+    { name = "hnswlib" },
+    { name = "joblib" },
+    { name = "numpy" },
+    { name = "pydantic" },
+    { name = "scikit-learn" },
+    { name = "seqeval" },
+    { name = "torch" },
+    { name = "transformers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "hnswlib", specifier = ">=0.8.0" },
+    { name = "joblib", specifier = ">=1.5.3" },
+    { name = "numpy", specifier = ">=2.4.6" },
+    { name = "pydantic", specifier = ">=2.13.4" },
+    { name = "scikit-learn", specifier = ">=1.9.0" },
+    { name = "seqeval", specifier = ">=1.2.2" },
+    { name = "torch", specifier = ">=2.8.0" },
+    { name = "transformers", specifier = ">=4.51.3" },
 ]
 
 [[package]]
@@ -556,6 +598,8 @@ dependencies = [
     { name = "hnswlib" },
     { name = "joblib" },
     { name = "jsonlines" },
+    { name = "lang3s-core" },
+    { name = "lang3s-ml" },
     { name = "lingua-language-detector" },
     { name = "more-itertools" },
     { name = "msgpack" },
@@ -581,6 +625,8 @@ requires-dist = [
     { name = "hnswlib", specifier = ">=0.8.0" },
     { name = "joblib", specifier = ">=1.5.3" },
     { name = "jsonlines", specifier = ">=4.0.0" },
+    { name = "lang3s-core", editable = "packages/core" },
+    { name = "lang3s-ml", editable = "packages/ml" },
     { name = "lingua-language-detector", specifier = ">=2.1.1" },
     { name = "more-itertools", specifier = ">=11.1.0" },
     { name = "msgpack", specifier = ">=1.2.4" },
@@ -598,6 +644,17 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.2" },
     { name = "transformers", specifier = ">=4.51.3" },
 ]
+
+[[package]]
+name = "lang3s-training"
+version = "0.1.0"
+source = { editable = "packages/training" }
+dependencies = [
+    { name = "nltk" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "nltk", specifier = ">=3.10.4" }]
 
 [[package]]
 name = "lang3s-workspace"
@@ -757,6 +814,22 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/dc/76/3af777226b63a5e64a6b36b1ec5855c14e2b94a37096d4760e595fc43511/networkx-3.7.tar.gz", hash = "sha256:fd77a511bd90f39f3d016351345b52cf5319b813bdca01de3f755d3cca62e96a", size = 1866482, upload-time = "2026-09-21T16:45:16.974Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7e/cd/fe58041e9011f307c490e3e17dd48cc516448f7c698a3f2d9d9d65d7e6a8/networkx-3.7-py3-none-any.whl", hash = "sha256:e3fd2c13a7814cee3746340d8d7f8598a67f16a58bf47fb7f8793fab6efca1b0", size = 2142205, upload-time = "2026-09-21T16:45:14.609Z" },
+]
+
+[[package]]
+name = "nltk"
+version = "3.10.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "defusedxml" },
+    { name = "joblib" },
+    { name = "regex" },
+    { name = "tqdm" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3a/cb/bbaa9be58e95d21729c6b9194376610230e0755f6de0bf38b6acc0dce079/nltk-3.10.4.tar.gz", hash = "sha256:44679f4e9220abfd496d2c8cdb22f8425ccbe557604f9aa5cacb1c44003dabc1", size = 4300570, upload-time = "2026-10-21T11:34:35.851Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a2/04/e7816813e409ca874ba2fcc35455db0e4130b79eb277e1f9edd270ca3c69/nltk-3.10.4-py3-none-any.whl", hash = "sha256:769ba5413f265b7d3e87cd163cc28efa01e29eeef8bb6080bc907949d9fcfb51", size = 1722994, upload-time = "2026-10-21T11:34:27.975Z" },
 ]
 
 [[package]]

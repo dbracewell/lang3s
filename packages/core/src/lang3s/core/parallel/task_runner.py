@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Generator
 from typing import Callable, Protocol
 
@@ -51,7 +52,7 @@ def multiprocessing_task_runner[T](
         import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
 
-        mp_context = multiprocessing.get_context("fork")
+        mp_context = multiprocessing.get_context("spawn" if sys.platform == "darwin" else "fork")
         with ProcessPoolExecutor(
             max_workers=max_workers,
             mp_context=mp_context,

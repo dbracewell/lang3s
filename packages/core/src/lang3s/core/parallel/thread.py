@@ -30,6 +30,12 @@ class BasicQueueSource[T](QueueSource[T]):
     def empty(self) -> bool:
         return self._queue.empty()
 
+    async def put_async(self, item: Event[T]) -> None:
+        self.put(item)
+
+    async def get_async(self, timeout: float | None = None) -> Event[T]:
+        return self.get(timeout)
+
 
 class ThreadingManager(BaseSyncManager):
     def __init__(

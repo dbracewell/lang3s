@@ -7,6 +7,8 @@ license = { text = "GPL-3.0-or-later" }
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
+  "lang3s-core",
+  "lang3s-ml",
   "spacy>=3.8.14",
   "spacy-download>=1.1.0",
   "click>=8.4.1",
@@ -29,6 +31,10 @@ dependencies = [
   "python-dateutil>=2.9.0.post0",
   "msgpack>=1.2.4",
 ]
+
+[tool.uv.sources]
+lang3s-core = { workspace = true }
+lang3s-ml = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -48,12 +48,16 @@ class QueueSource[T](abc.ABC):
         self._workers = workers
 
     @abc.abstractmethod
-    def put(self, item: Event[T]) -> None:
-        pass
+    def put(self, item: Event[T]) -> None: ...
 
     @abc.abstractmethod
-    def get(self, timeout: float | None = None) -> Event[T]:
-        pass
+    def get(self, timeout: float | None = None) -> Event[T]: ...
+
+    @abc.abstractmethod
+    async def put_async(self, item: Event[T]) -> None: ...
+
+    @abc.abstractmethod
+    async def get_async(self, timeout: float | None = None) -> Event[T]: ...
 
     def broadcast(self, item: Event[T]) -> None:
         for _ in range(self._workers):
@@ -65,9 +69,18 @@ class QueueSource[T](abc.ABC):
     def job_complete(self, job_id: int) -> None:
         self.broadcast(JobCompleteEvent(job_id=job_id))
 
+    async def broadcast_async(self, item: Event[T]) -> None:
+        for _ in range(self._workers):
+            await self.put_async(item)
+
+    async def stop_async(self) -> None:
+        await self.broadcast_async(StopEvent())
+
+    async def job_complete_async(self, job_id: int) -> None:
+        await self.broadcast_async(JobCompleteEvent(job_id=job_id))
+
     @abc.abstractmethod
-    def empty(self) -> bool:
-        pass
+    def empty(self) -> bool: ...
 
 
 class BaseManager(abc.ABC):
@@ -173,6 +186,3 @@ class RedisQueueSource[T](QueueSource[T]):
             item = Event.model_validate(item)
 
         return item
-
-    def empty(self) -> bool:
-        return self._queue.queue_length(self.queue_name) == 0

@@ -4,6 +4,7 @@ import queue
 import signal
 import sys
 import threading
+import time
 from collections.abc import AsyncGenerator, Callable
 from typing import (
     Any,
@@ -26,7 +27,18 @@ class AsyncQueueSource[T](QueueSource[T]):
         self._queue.put_nowait(item)
 
     def get(self, timeout: float | None = None) -> Event[T]:
-        return self._queue.get_nowait()
+        while True:
+            try:
+                return self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                if timeout is not None:
+                    time.sleep(timeout)
+
+    async def put_async(self, item: Event[T]) -> None:
+        await self._queue.put(item)
+
+    async def get_async(self, timeout: float | None = None) -> Event[T]:
+        return await self._queue.get()
 
     def empty(self) -> bool:
         return self._queue.empty()

@@ -4,7 +4,9 @@ import re
 import threading
 
 import numpy as np
+import spacy
 import spacy.tokens
+import spacy.util
 from spacy.language import Language
 from spacy.tokens import Doc, Span
 from spacy.util import filter_spans
@@ -99,7 +101,16 @@ class CoreLanguageProcessor(metaclass=SingletonMeta):
                 return self.pipelines[language]
 
             model_name = SPACY_MODELS.get(language, SPACY_MODELS["en"])
-            nlp = load_spacy(model_name, disable=SPACY_DISABLED.get(language, []))
+            if spacy.util.is_package(model_name):
+                nlp = spacy.load(model_name, disable=SPACY_DISABLED.get(language, []))
+            else:
+                try:
+                    nlp = load_spacy(model_name, disable=SPACY_DISABLED.get(language, []))
+                except Exception as e:
+                    raise RuntimeError(
+                        f"SpaCy model '{model_name}' for language '{language}' is not installed. "
+                        f"Run 'python -m lang3s.nlp download -l {language}' to install it."
+                    ) from e
 
             custom_model_dir = os.path.join(config.models_dir, "spacy", language)
             custom_model_config = os.path.join(custom_model_dir, "config.json")
@@ -144,10 +155,14 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
             Metadata.HEAD: token.head.i,
             Metadata.RELATION: token.dep_,
             Metadata.LEMMA: token.lemma_,
+            Metadata.TAG: token.tag_,
             Metadata.START_CHAR: token.idx,
             Metadata.END_CHAR: token.idx + len(token.text),
             Metadata.IS_STOPWORD: is_token_stopword(token),
         }
+
+        if token.ent_type_:
+            metadata[Metadata.ENT_TYPE] = token.ent_type_
 
         gender_feats = token.morph.get("Gender", None)
         if gender_feats:
@@ -156,6 +171,26 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
         number_feats = token.morph.get("Number", None)
         if number_feats:
             metadata[Metadata.NUMBER] = number_feats[0]
+
+        person_feats = token.morph.get("Person", None)
+        if person_feats:
+            metadata[Metadata.PERSON] = person_feats[0]
+
+        pron_type_feats = token.morph.get("PronType", None)
+        if pron_type_feats:
+            metadata[Metadata.PRON_TYPE] = pron_type_feats[0]
+
+        reflex_feats = token.morph.get("Reflex", None)
+        if reflex_feats:
+            metadata[Metadata.REFLEX] = reflex_feats[0]
+
+        case_feats = token.morph.get("Case", None)
+        if case_feats:
+            metadata[Metadata.CASE] = case_feats[0]
+
+        poss_feats = token.morph.get("Poss", None)
+        if poss_feats:
+            metadata[Metadata.POSS] = poss_feats[0]
 
         text.add_annotation(
             start=token.i,
@@ -187,7 +222,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
                 },
             )
         )
-    
+
     compute_sentence_weight(sentence_annotations)
 
     entity_map: dict[int, TextAnnotation] = {}
@@ -285,39 +320,7 @@ def compute_sentence_weight(
     if num_sentences == 0:
         raise ValueError("No sentences provided")
 
-    # normalized_sentences = [s.to_string(True, True, True).strip() for s in sentences]
     normalized_sentences = ["" for s in sentences]
-    # total_len = sum(len(text) for text in normalized_sentences)
-    # if total_len >= 256:
-    #     try:
-    #         tfidf_vectorizer = TfidfVectorizer()
-    #         tfidf_vectorizer.fit(normalized_sentences)
-    #
-    #         # Step 2: Compute TF-IDF weight for each sentence (sum of word IDFs)
-    #         sent_weights = []
-    #         for norm_sent, sent in zip(normalized_sentences, sentences):
-    #             if sent.is_stopword:
-    #                 sent_weights.append(0)
-    #             else:
-    #                 weight = 0.0
-    #                 for word in norm_sent.split():
-    #                     if word in tfidf_vectorizer.vocabulary_:
-    #                         idx = tfidf_vectorizer.vocabulary_[word]
-    #                         weight += tfidf_vectorizer.idf_[idx]
-    #                 sent_weights.append(weight)
-    #
-    #         sent_weights = np.array(sent_weights)
-    #
-    #         pos_weights = np.linspace(1.0, positional_decay, num_sentences)
-    #         combined_weights = sent_weights * pos_weights
-    #
-    #         if combined_weights.sum() == 0:
-    #             combined_weights = np.ones_like(combined_weights)
-    #         else:
-    #             combined_weights /= combined_weights.sum()
-    #     except ValueError:
-    #         combined_weights = np.ones(len(normalized_sentences))
-    # else:
     combined_weights = np.ones(len(normalized_sentences))
 
     for weight, sentence in zip(combined_weights, sentences):

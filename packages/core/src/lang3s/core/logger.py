@@ -4,7 +4,9 @@ Configures a single stdout stream handler with Uvicorn-style formatting and
 installs a credential-redaction filter on Uvicorn's transport loggers.
 """
 
+import importlib.util
 import logging
+import logging.config
 import os
 import re
 import warnings
@@ -45,9 +47,6 @@ warnings.filterwarnings("ignore")
 
 _root_logger: Logger | None = None
 
-import importlib.util
-import logging
-import logging.config
 
 try:
     import transformers
@@ -110,6 +109,8 @@ def __initialize_logging():
     logging.getLogger("transformers").setLevel(logging.ERROR)
     logging.getLogger("gliner").setLevel(logging.ERROR)
     logging.getLogger("numexpr.utils").setLevel(logging.ERROR)
+    logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLevel(logging.ERROR)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 
 __existing_loggers: dict[str, Logger] = {}

@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import multiprocessing as mp
+import sys
 from collections.abc import Callable, Generator
 from multiprocessing.context import BaseContext
 from queue import Empty
@@ -38,11 +39,20 @@ class MultiprocessingQueueSource[T](QueueSource[T]):
     def empty(self) -> bool:
         return self._queue.empty()
 
+    async def put_async(self, item: Event[T]) -> None:
+        self.put(item)
+
+    async def get_async(self, timeout: float | None = None) -> Event[T]:
+        return self.get(timeout)
+
+
+default_ctx = "spawn" if sys.platform == "darwin" else "fork"
+
 
 class MultiprocessingManager(BaseSyncManager):
     def __init__(
         self,
-        context_type: str = "fork",
+        context_type: str = default_ctx,
         workers: int = 1,
     ):
         super().__init__(workers)
