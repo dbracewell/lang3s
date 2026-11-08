@@ -17,27 +17,34 @@ from .core import (
 
 
 class BasicQueueSource[T](QueueSource[T]):
+    """Thread-safe queue of worker events."""
     def __init__(self, workers: int, maxsize: int) -> None:
         super().__init__(workers)
         self._queue: queue.Queue[Event[T]] = queue.Queue(maxsize=maxsize)
 
     def put(self, item: Event[T]) -> None:
+        """Put an event into the queue, waiting for space if needed."""
         self._queue.put(item)
 
     def get(self, timeout: float | None = None) -> Event[T]:
+        """Get an event from the queue, optionally waiting up to timeout."""
         return self._queue.get(timeout=timeout)
 
     def empty(self) -> bool:
+        """Return whether the queue appears empty."""
         return self._queue.empty()
 
     async def put_async(self, item: Event[T]) -> None:
+        """Put an event using the synchronous queue operation."""
         self.put(item)
 
     async def get_async(self, timeout: float | None = None) -> Event[T]:
+        """Get an event using the synchronous queue operation."""
         return self.get(timeout)
 
 
 class ThreadingManager(BaseSyncManager):
+    """Run worker functions in threads and collect mapped results."""
     def __init__(
         self,
         workers: int,
@@ -47,9 +54,11 @@ class ThreadingManager(BaseSyncManager):
         self._stop_event = threading.Event()
 
     def create_queue[PayloadType](self, maxsize: int = 0) -> QueueSource[PayloadType]:
+        """Create a thread-safe queue for this manager."""
         return BasicQueueSource(workers=self._workers, maxsize=maxsize)
 
     def submit(self, target: SubmittableTask, *args, **kwargs) -> None:
+        """Start a worker thread, passing it the shutdown event."""
         def async_wrapper(func, *args, **kwargs):
             return run_sync(func(*args, **kwargs))
 
@@ -77,6 +86,7 @@ class ThreadingManager(BaseSyncManager):
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
     ) -> Generator[Event[ReturnType] | None, None, None]:
+        """Map queued events across workers and yield their results."""
         if init_worker is not None:
             init_worker(*init_worker_args)
         result_queue = self.create_queue()
@@ -106,6 +116,7 @@ class ThreadingManager(BaseSyncManager):
                 return
 
     def shutdown(self) -> None:
+        """Signal workers to stop and join them with a timeout."""
         self._stop_event.set()
         for thread in self._threads:
             thread.join(timeout=2.0)

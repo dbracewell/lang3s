@@ -1,17 +1,19 @@
+import os
 from collections.abc import Generator, Iterable
 from typing import Literal
 
 import numpy as np
-from shortuuid import uuid
+import shortuuid
 
 from lang3s.core.extra.itertools import batch_iterable
+from lang3s.core.normalizers import normalize_text
 from lang3s.core.parallel import multiprocessing_task_runner, threaded_task_runner
 from lang3s.core.schema import File
 from lang3s.ml.extra.math import normalize
 from lang3s.nlp.pipeline.spacy import CoreLanguageProcessor, core_nlp
 
 from ..embedding import Embedder, EmbeddingResult, embedding_dtype
-from ..schema import Document, Metadata, Text
+from ..schema import Document, Metadata
 from .typedefs import Pipeline, PipelineStep, PiplelineDocument, Warmupable
 
 __all__ = ["build_pipeline"]
@@ -63,6 +65,44 @@ def _processor(
     return docs
 
 
+def _get_or_create_doc_id(file: File) -> str:
+    """
+    Gets the document id from the file object or generates a new one.
+    """
+    return file.doc_id if file.doc_id is not None else shortuuid.uuid()
+
+
+def _build_base_metadata(file: File, doc_id: str) -> tuple[dict[str, str], str]:
+    """
+    Builds base metadata for a document from the given file.
+    """
+    metadata = {
+        Metadata.KIND.value: file.kind.value,
+    }
+
+    if file.path is not None:
+        metadata["path"] = file.path
+
+    title = file.metadata.pop("title", None)
+    if title is None:
+        title = os.path.basename(file.path) if file.path is not None else doc_id
+
+    metadata.update(file.metadata)
+
+    return metadata, title
+
+
+def _doc_builder(file: File) -> Document:
+    doc_id = _get_or_create_doc_id(file)
+    base_metadata, title = _build_base_metadata(file, doc_id)
+    return Document.create_text_document(
+        document_id=doc_id,
+        document_title=file.metadata.pop("title", title),
+        document_metadata=base_metadata,
+        text_content=normalize_text(file.content),
+    )
+
+
 def build_pipeline(
     steps: list[PipelineStep] | None = None,
     task_runner: Literal["thread", "process"] | None = None,
@@ -70,6 +110,7 @@ def build_pipeline(
     default_language: str = "en",
 ) -> Pipeline:
 
+    """Build a batched document-processing pipeline with optional parallel workers."""
     if steps is None:
         steps = []
     if task_runner is None:
@@ -94,16 +135,11 @@ def build_pipeline(
         batch_size: int = 1,
         max_workers: int = 1,
     ) -> Generator[list[Document], None, None]:
+        """Convert files to documents and yield processed document batches."""
         docs: list[Document] = []
 
         for file in files:
-            doc = Document(
-                id=uuid(),
-                title=file.metadata.get("title", ""),
-                text=Text(content=file.content, document_id="1", start=0, end=len(file.content)),
-                metadata_json=file.metadata,
-            )
-            docs.append(doc)
+            docs.append(_doc_builder(file))
 
         batch_generator = batch_iterable(docs, batch_size)
 

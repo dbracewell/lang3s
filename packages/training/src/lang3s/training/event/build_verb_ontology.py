@@ -12,6 +12,7 @@ into a rich, multi-tier ontological hierarchy under the top-level roots:
 The resulting ontology is exported to 'framenet_ontology.json'.
 """
 
+import copy
 import json
 
 # ==============================================================================
@@ -21,7 +22,10 @@ import json
 ONTOLOGY_HIERARCHY = {
     "Process": {
         "name": "Process",
-        "description": "Processes are dynamic, unfolding happenings that involve change, activity, or transformation over time.",
+        "description": (
+            "Processes are dynamic, unfolding happenings that involve change, "
+            "activity, or transformation over time."
+        ),
         "children": [
             {
                 "name": "Change",
@@ -98,7 +102,10 @@ ONTOLOGY_HIERARCHY = {
                     },
                     {
                         "name": "Creation",
-                        "description": "Processes that bring new entities, structures, or configurations into existence.",
+                        "description": (
+                            "Processes that bring new entities, structures, or configurations "
+                            "into existence."
+                        ),
                         "children": [],
                         "mappings": [
                             "BUILDING",
@@ -125,7 +132,10 @@ ONTOLOGY_HIERARCHY = {
                     },
                     {
                         "name": "Destruction",
-                        "description": "Processes that degrade, dismantle, or eliminate an entity or its functionality.",
+                        "description": (
+                            "Processes that degrade, dismantle, or eliminate an entity or its "
+                            "functionality."
+                        ),
                         "children": [],
                         "mappings": [
                             "ABANDONMENT",
@@ -628,27 +638,24 @@ ONTOLOGY_HIERARCHY = {
 }
 
 
+def build_verb_ontology() -> dict:
+    """Copy the hierarchy and prefix mappings with event: without mutating it."""
+    ontology = copy.deepcopy(ONTOLOGY_HIERARCHY)
+    stack = list(ontology.values())
+    while stack:
+        node = stack.pop()
+        node["mappings"] = [m if m.lower().startswith("event:") else f"event:{m}" for m in node["mappings"]]
+        stack.extend(node["children"])
+    return ontology
+
+
 def main():
+    """Write the predefined verb ontology hierarchy to a JSON file."""
     output_filename = "verb_ontology.json"
-    RE_MAPPED = []
-    to_explore = [
-        (RE_MAPPED, list(ONTOLOGY_HIERARCHY.values())),
-    ]
-
-    while len(to_explore) > 0:
-        parent, children = to_explore.pop()
-        for v in children:
-            v["mappings"] = [f"event:{m}" for m in v["mappings"]]
-            parent.append(v)
-            if v["children"]:
-                to_explore.append((v["children"], list(v["children"])))
-
-    R = {}
-    for o in RE_MAPPED:
-        R[o["name"]] = o
+    ontology = build_verb_ontology()
 
     with open(output_filename, "w", encoding="utf-8") as f:
-        json.dump(R, f, indent=2)
+        json.dump(ontology, f, indent=2)
 
     print("Successfully mapped and organized all FrameNet frames into rich ontological categories.")
     print(f"Saved ontology hierarchy to '{output_filename}'.")

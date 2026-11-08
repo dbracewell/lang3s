@@ -11,6 +11,7 @@ def coref_pipeline_step(
     docs: list[PiplelineDocument] | list[Document],
     tasks: Iterable[str] | None = None,
 ) -> None:
+    """Run in-document coreference resolution on each supplied document."""
     model = get_in_document_coref_model()
     for doc in docs:
         actual_doc = doc.document if isinstance(doc, PiplelineDocument) else doc

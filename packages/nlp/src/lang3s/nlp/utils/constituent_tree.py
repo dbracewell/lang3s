@@ -35,12 +35,14 @@ class ConstituentNode:
     features: Any = None
 
     def add_child(self, child: ConstituentNode) -> ConstituentNode:
+        """Attach a child constituent."""
         child.parent = self
         self.children.append(child)
         return child
 
     @property
     def text(self) -> str:
+        """Return the text represented by this constituent."""
         if self.annotation is not None and self.annotation.start == self.start and self.annotation.end == self.end:
             return self.annotation.content
         if self.head_token is not None:
@@ -75,6 +77,7 @@ class ConstituentNode:
         return False
 
     def pretty_print(self, indent: int = 0) -> str:
+        """Return a formatted representation of the constituent tree."""
         pad = "  " * indent
         role = f" role={self.grammatical_role}" if self.label == "NP" else ""
         coord = " coord=True" if self.is_coordinated else ""
@@ -96,6 +99,7 @@ class _BaseNP:
 
 
 def get_grammatical_role(dep: str) -> str:
+    """Return the grammatical role associated with a constituent."""
     if dep in SUBJECT_DEPS:
         return "subject"
     if dep in OBJECT_DEPS:

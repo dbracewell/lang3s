@@ -5,6 +5,7 @@ from pydantic import BeforeValidator, PlainSerializer
 
 
 def coerce_to_numpy(v: Any) -> np.ndarray:
+    """Convert an array-like value or to_numpy provider to a NumPy array."""
     if isinstance(v, np.ndarray):
         return v
     elif hasattr(v, "to_numpy"):

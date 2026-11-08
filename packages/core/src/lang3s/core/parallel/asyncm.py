@@ -19,14 +19,17 @@ R = TypeVar("R")
 
 
 class AsyncQueueSource[T](QueueSource[T]):
+    """Queue source backed by an asyncio queue."""
     def __init__(self, workers: int, maxsize: int) -> None:
         super().__init__(workers)
         self._queue: asyncio.Queue[Event[T]] = asyncio.Queue(maxsize=maxsize)
 
     def put(self, item: Event[T]) -> None:
+        """Put an event into the queue without waiting."""
         self._queue.put_nowait(item)
 
     def get(self, timeout: float | None = None) -> Event[T]:
+        """Poll until an event is available; timeout controls the sleep between polls."""
         while True:
             try:
                 return self._queue.get_nowait()
@@ -35,16 +38,20 @@ class AsyncQueueSource[T](QueueSource[T]):
                     time.sleep(timeout)
 
     async def put_async(self, item: Event[T]) -> None:
+        """Wait for space and put an event into the queue."""
         await self._queue.put(item)
 
     async def get_async(self, timeout: float | None = None) -> Event[T]:
+        """Wait for and return an event from the queue; timeout is ignored."""
         return await self._queue.get()
 
     def empty(self) -> bool:
+        """Return whether the queue is empty."""
         return self._queue.empty()
 
 
 class AsyncManager(BaseManager):
+    """Manage asynchronous mapping tasks and submitted worker threads."""
     def __init__(self, workers: int) -> None:
         super().__init__(workers)
         self._tasks: list[asyncio.Task] = []
@@ -66,6 +73,7 @@ class AsyncManager(BaseManager):
         self.shutdown_event.set()
 
     async def shutdown(self) -> None:
+        """Signal shutdown, cancel mapping tasks, and join worker threads."""
         self.shutdown_event.set()
 
         for task in self._tasks:
@@ -86,6 +94,7 @@ class AsyncManager(BaseManager):
         await self.shutdown()
 
     def create_queue[PayloadType](self, maxsize: int = 0) -> AsyncQueueSource[PayloadType]:
+        """Create an asyncio-backed queue for this manager."""
         return AsyncQueueSource(workers=self._workers, maxsize=maxsize)
 
     def submit(
@@ -94,6 +103,7 @@ class AsyncManager(BaseManager):
         *args,
         **kwargs,
     ) -> None:
+        """Start a worker thread with the manager shutdown event."""
         t = threading.Thread(
             target=target,
             args=(self.shutdown_event, *args),
@@ -111,6 +121,7 @@ class AsyncManager(BaseManager):
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
     ) -> AsyncGenerator[Event[ReturnType] | None, None]:
+        """Map an async function over queued events until workers stop."""
         if not inspect.iscoroutinefunction(func):
             raise TypeError(f"Expected an async function (async def), but got a synchronous function: {func.__name__}")
         if on_job_complete is not None and not inspect.iscoroutinefunction(func):

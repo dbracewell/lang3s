@@ -20,9 +20,8 @@ _zero_width_pattern = re.compile(r"[\u200b\u200c\u200d]+")
 
 def normalize_text(text: str) -> str:
     """
-    Normalizes a given text string by first performing NFKC normalization
-    and then converting it to lowercase and stripping
-    leading and trailing whitespace.
+    Decode HTML entities, remove zero-width characters, normalize Unicode
+    to NFC, standardize quotation marks, and collapse whitespace.
 
     Args:
         text: The text string to normalize.
@@ -40,8 +39,6 @@ def normalize_text(text: str) -> str:
 
 
 def normalize_url(url_string: str) -> str:
-    from url_normalize import url_normalize  # pyright: ignore[reportUnknownVariableType]
-
     """
     Normalizes a given URL string using the url-normalize library.
 
@@ -49,8 +46,10 @@ def normalize_url(url_string: str) -> str:
         url_string: The URL string to normalize.
 
     Returns:
-        The normalized URL string, or None if the input is not a valid URL.
+        The normalized URL, or the original input if normalization fails.
     """
+    from url_normalize import url_normalize  # pyright: ignore[reportUnknownVariableType]
+
     try:
         normalized = url_normalize(url_string)
         return normalized or url_string

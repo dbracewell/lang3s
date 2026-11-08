@@ -28,6 +28,7 @@ class FileParameters(BaseModel):
 
     @staticmethod
     def from_file(file: Path | str) -> FileParameters:
+        """Load and validate reader parameters from a UTF-8 JSON file."""
         if isinstance(file, str):
             file = Path(file)
         with file.open("r", encoding="utf-8") as f:
@@ -35,6 +36,7 @@ class FileParameters(BaseModel):
 
     @staticmethod
     def from_dict(parameters: dict[str, Any]) -> FileParameters:
+        """Validate reader parameters from a dictionary."""
         return FileParameters.model_validate(parameters)
 
 

@@ -9,6 +9,7 @@ from .validator import NumpyArray
 
 
 class Topic(BaseModel):
+    """Topic metadata, embedding, and aggregate counts."""
     model_config = ConfigDict(from_attributes=True, arbitrary_types_allowed=True)
     id: Optional[int] = None
     name: str
@@ -22,6 +23,7 @@ class Topic(BaseModel):
 
 
 class TopicSimilarSentence(BaseModel):
+    """A sentence and its similarity to a topic."""
     sentence_id: str
     document_id: str
     similarity: float
@@ -29,12 +31,14 @@ class TopicSimilarSentence(BaseModel):
 
 
 class TopicEntity(BaseModel):
+    """An entity occurrence count associated with a topic."""
     entity: str
     type: str
     count: float
 
 
 class TopicFrontendResult(BaseModel):
+    """Topic details and related sentences, entities, and keywords."""
     model_config = ConfigDict(from_attributes=True)
     id: int
     name: str

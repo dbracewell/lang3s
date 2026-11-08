@@ -2,8 +2,9 @@ from enum import StrEnum
 
 
 class Metadata(StrEnum):
+    """Keys used for document and annotation metadata."""
     LANGUAGE = "language"
-    MIME_TYPE = "mime-type"
+    KIND = "kind"
     PATH = "path"
     LEMMA = "lemma"
     GENDER = "gender"
@@ -32,4 +33,8 @@ class Metadata(StrEnum):
     COMPLEMENT = "complement"
     COMPLEMENT_TEXT = "complement_text"
     COMPLEMENT_COREF_TEXT = "complement_coref_text"
+    TIME = "time"
+    TIME_TEXT = "time_text"
+    LOCATION = "location"
+    LOCATION_TEXT = "location_text"
     SOURCE = "source"

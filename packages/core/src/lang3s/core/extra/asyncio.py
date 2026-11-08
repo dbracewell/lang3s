@@ -7,6 +7,7 @@ from typing import Any
 
 
 class BackgroundAsyncRunner:
+    """Run coroutines on a dedicated background event loop."""
     def __init__(self):
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._start_background_loop, daemon=True)
@@ -34,6 +35,7 @@ class BackgroundAsyncRunner:
         return asyncio.run_coroutine_threadsafe(coro, self._loop)
 
     def run(self, coro, force_sync=False):
+        """Return the coroutine in async contexts, or wait for its result on the background loop."""
         try:
             asyncio.get_running_loop()
             is_async = True
@@ -59,4 +61,5 @@ runner = BackgroundAsyncRunner()
 def run_sync[_ReturnType](
     coro: Coroutine[Any, Any, _ReturnType],
 ) -> _ReturnType:
+    """Run a coroutine on the background loop and block for its result."""
     return runner.run(coro, force_sync=True)  # type: ignore

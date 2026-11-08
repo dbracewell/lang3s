@@ -202,6 +202,7 @@ def _extract_entity_clusters(resolved_mentions):
 
 
 class InDocumentCoref:
+    """Resolve coreference mentions within a document."""
     def __init__(self, device: str = "cpu", max_antecedents=50):
         self._model = FastCorefRanker()
         self._model.eval()
@@ -228,6 +229,7 @@ class InDocumentCoref:
         return coref_ranker
 
     def process_document_batched(self, language, mentions, features):
+        """Score and resolve candidate antecedents for document mentions."""
         m_embs, m_pos, m_ner, m_gen = [], [], [], []
         c_embs, c_pos, c_ner, c_gen = [], [], [], []
         dists = []
@@ -319,6 +321,7 @@ class InDocumentCoref:
         # ---------------------------------------------------------
         # 1. Resolve Nominal & Proper Noun Entities
         # ---------------------------------------------------------
+        """Resolve mentions and attach coreference information to the document."""
         language = get_language(document.language)
 
         mentions = []
@@ -400,6 +403,7 @@ _lock = threading.Lock()
 
 
 def get_in_document_coref_model():
+    """Return the shared in-document coreference model."""
     global _coref
     _lock.acquire()
     try:

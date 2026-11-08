@@ -14,6 +14,7 @@ from .typedefs import TaskType, TransformerResult
 
 
 class CommonParams(BaseModel):
+    """Shared configuration for task heads."""
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
         extra="ignore",
@@ -45,6 +46,7 @@ class CommonParams(BaseModel):
 
     @model_validator(mode="after")
     def fix_attention(self) -> CommonParams:
+        """Keep the attention flag and head count consistent."""
         if self.num_attention_heads == 0:
             self.use_attention = False
         elif not self.use_attention:
@@ -53,6 +55,7 @@ class CommonParams(BaseModel):
 
 
 class SentenceClassificationParams(CommonParams):
+    """Configuration for sentence classification tasks."""
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
         extra="ignore",
@@ -92,6 +95,7 @@ class SentenceClassificationParams(CommonParams):
 
 
 class TokenClassificationParams(CommonParams):
+    """Configuration for token classification tasks."""
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
         extra="ignore",
@@ -119,6 +123,7 @@ class TokenClassificationParams(CommonParams):
 
 
 class Task(BaseModel):
+    """Definition and loaded model head for a prediction task."""
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str
@@ -132,6 +137,7 @@ class Task(BaseModel):
 
     @property
     def id2label(self) -> Dict[int, str]:
+        """Return the inverse label-to-ID mapping."""
         return {v: k for k, v in self.label2id.items()}
 
     @model_validator(mode="before")
@@ -172,6 +178,7 @@ class Task(BaseModel):
         return data
 
     def load_model_head(self, path: str):
+        """Construct a task head, load weights when a path is supplied, and set evaluation mode."""
         label_list = [""] * len(self.label2id)
         for idx, label in self.id2label.items():
             label_list[idx] = label
@@ -208,6 +215,7 @@ class Task(BaseModel):
         embedding: EmbeddingResult,
     ) -> TransformerResult:
 
+        """Decode task head outputs into sentence labels or token spans."""
         if self.type.is_sentence_level():
             sentence_params = cast(SentenceClassificationParams, self.params)
             min_confidence = sentence_params.min_confidence
@@ -299,6 +307,7 @@ def bio_to_spans(labels: List[str]) -> List[Tuple[str, int, int]]:
 
 
 def repair_bio_seq(labels: list[str]) -> list[str]:
+    """Repair invalid BIO label transitions."""
     fixed = []
     prev = "O"
     for tag in labels:
@@ -312,6 +321,7 @@ def repair_bio_seq(labels: list[str]) -> list[str]:
 
 
 def decode_token_labels(logits, mask, word_ids_list, idx2label):
+    """Decode token logits into word-level labeled spans."""
     outputs = []
     mask = mask.bool()
     predictions = logits.argmax(dim=-1).tolist()

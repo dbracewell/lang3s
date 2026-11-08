@@ -9,6 +9,7 @@ def heavy_tagger_step(
     docs: list[PiplelineDocument],
     tasks: Iterable[str] | None = None,
 ) -> None:
+    """Apply the heavy tagger to each document and its embeddings."""
     for pdoc in docs:
         heavy_tagger.tag(
             doc=pdoc.document,

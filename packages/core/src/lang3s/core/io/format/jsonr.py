@@ -18,7 +18,7 @@ class JsonReader(StructuredFileReader):
         self,
         is_perline: bool = False,
     ) -> None:
-        super().__init__(extensions=["json", "jsonl"])
+        super().__init__(extensions=[".json", ".jsonl"])
         self.is_perline = is_perline
 
     @override
@@ -31,14 +31,13 @@ class JsonReader(StructuredFileReader):
             with file_path.open("r", encoding=parameters.encoding) as f:
                 doc = json.load(f)
 
-                return [
-                    self._create_file(
-                        doc=doc,
-                        path=str(file_path),
-                        doc_id=str(file_path.absolute()),
-                        parameters=parameters,
-                    )
-                ]
+                yield self._create_file(
+                    doc=doc,
+                    path=str(file_path),
+                    doc_id=str(file_path.absolute()),
+                    parameters=parameters,
+                )
+            return
 
         for index, doc in enumerate(jsonlines_reader(file_path)):
             yield self._create_file(

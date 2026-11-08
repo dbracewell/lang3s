@@ -2,6 +2,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lang3s.nlp.ontology import Ontology, get_ontology
 from lang3s.nlp.schema import Event
 from lang3s.nlp.schema.annotation_types import AnnotationTypes
 from lang3s.nlp.schema.text import Document, TextAnnotation
@@ -18,6 +19,7 @@ class EventFrame:
     complement_preps: set[str] = field(default_factory=set)
 
     def to_dict(self) -> dict:
+        """Convert the frame to a dictionary."""
         return {
             "event_type": self.event_type,
             "patient_preps": sorted(self.patient_preps),
@@ -28,7 +30,7 @@ class EventFrame:
 # Universal Dependency & ClearNLP Role Sets
 AGENT_DEPS = {"nsubj", "poss", "nmod:poss", "csubj"}
 PATIENT_DEPS = {"dobj", "obj", "nsubjpass", "nsubj:pass", "dative"}
-CLAUSAL_COMP_DEPS = {"xcomp", "advcl", "acl", "relcl", "oprd"}
+CLAUSAL_COMP_DEPS = {"xcomp", "advcl", "acl", "relcl", "oprd", "ccomp"}
 PREDICATE_ATTR_DEPS = {"attr", "acomp", "oprd"}
 
 # Boundaries where a clean argument NP span should stop expanding
@@ -36,6 +38,7 @@ CLAUSE_BOUNDARY_DEPS = {"prep", "acl", "relcl", "advcl", "xcomp", "ccomp", "rcmo
 
 
 class EventExtractor:
+    """Extract events and their arguments from annotated documents."""
     def __init__(self):
         with open(_EVENT_LEXICON, "r", encoding="utf-8") as f:
             temp = json.load(f)
@@ -52,6 +55,7 @@ class EventExtractor:
                 self.trigger_lexicon[k] = frame
 
     def extract_events(self, doc: Document) -> list[Event]:
+        """Extract event frames from a document."""
         extracted_events = []
 
         for tok in doc.text.tokens:
@@ -145,7 +149,8 @@ class EventExtractor:
                                 break
 
             # Keep events that have at least one extracted core argument
-            if any([event["agent"], event["patient"], event["complement"]]):
+            if event["agent"] or event["patient"] or event["complement"]:
+                time, location = self.get_context_arguments(tok, doc.text.entities)
                 extracted_events.append(
                     Event(
                         trigger=event["trigger"],
@@ -153,10 +158,56 @@ class EventExtractor:
                         agent=event["agent"],
                         patient=event["patient"],
                         complement=event["complement"],
+                        time=time,
+                        location=location,
                     )
                 )
 
         return extracted_events
+
+    def get_context_arguments(
+        self, trigger: TextAnnotation, entities: list[TextAnnotation]
+    ) -> tuple[TextAnnotation | None, TextAnnotation | None]:
+        """Select directly attached temporal and geographic NER modifiers."""
+        ontology = get_ontology()
+        candidates: dict[str, list[tuple[int, int, TextAnnotation]]] = {"time": [], "location": []}
+        for entity in entities:
+            if entity.sentence_index != trigger.sentence_index or not entity.tokens:
+                continue
+            concept = ontology.get_ontology_concept_for_mapping(entity.mapping)
+            if not concept:
+                continue
+            if Ontology.is_ontology_type(concept, "Temporal_And_Occurrence"):
+                role = "time"
+            elif Ontology.is_ontology_type(concept, "Spatial_Geographic"):
+                role = "location"
+            else:
+                continue
+            head = entity.head
+            parent = head.parent
+            if (
+                parent is not None
+                and parent.id == trigger.id
+                and head.dep in {"obl", "nmod", "npadvmod", "advmod", "tmod"}
+            ):
+                priority = 0
+            elif (
+                parent and parent.parent and parent.parent.id == trigger.id
+                and parent.dep in {"prep", "agent"} and head.dep == "pobj"
+            ):
+                allowed = {"in", "at", "on", "near", "inside", "outside", "around", "within", "from", "to"}
+                if role == "time":
+                    allowed |= {"during", "before", "after", "since", "until", "by", "through", "over"}
+                if parent.lemma.lower() not in allowed:
+                    continue
+                priority = 1
+            else:
+                continue
+            candidates[role].append((priority, entity.start, entity))
+        def select(role: str) -> TextAnnotation | None:
+            return min(candidates[role], key=lambda candidate: candidate[:2])[2] if candidates[role] else None
+
+        return select("time"), select("location")
 
     def get_clean_np_span(self, head_tok: TextAnnotation) -> TextAnnotation:
         """

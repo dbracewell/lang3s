@@ -18,7 +18,7 @@ class Lang3sFileReader(FileReader):
         self,
         is_perline: bool = False,
     ) -> None:
-        super().__init__(extensions=["json", "jsonl"])
+        super().__init__(extensions=[".json", ".jsonl"])
         self.is_perline = is_perline
 
     @override
@@ -30,7 +30,8 @@ class Lang3sFileReader(FileReader):
         if not self.is_perline:
             with file_path.open("r", encoding=parameters.encoding) as f:
                 doc = json.load(f)
-                return [File.model_validate(doc)]
+                yield File.model_validate(doc)
+            return
 
         for index, doc in enumerate(jsonlines_reader(file_path)):
             yield File.model_validate(doc)

@@ -7,4 +7,5 @@ _language_instances = {
 
 
 def get_language(code: str) -> Language:
+    """Return the registered language implementation or a default for the code."""
     return _language_instances.get(code, DefaultLanugage(code))

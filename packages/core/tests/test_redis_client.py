@@ -1,0 +1,47 @@
+import json
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from pydantic import BaseModel
+
+from lang3s.core.redis import RedisAsyncClient, RedisClient
+
+
+class Payload(BaseModel):
+    value: int
+
+
+def test_sync_client_serializes_and_validates_without_server():
+    client = RedisClient.__new__(RedisClient)
+    client._client = MagicMock()
+    client._client.rpush.return_value = 1
+    assert client.enqueue('jobs', Payload(value=3)) == 1
+    queue, encoded = client._client.rpush.call_args.args
+    assert queue == 'jobs' and json.loads(encoded) == {'value': 3}
+    client._client.lpop.return_value = b'{"value":3}'
+    assert client.dequeue('jobs', model=Payload) == Payload(value=3)
+    client._client.blpop.return_value = (b'jobs', b'[{"value":4}]')
+    assert client.dequeue('jobs', timeout=2, model=Payload) == [Payload(value=4)]
+    client._client.blpop.assert_called_once_with(['jobs'], 2)
+    client._client.lpop.return_value = None
+    assert client.dequeue('jobs') is None
+    client.publish_message('events', {'ok': True})
+    assert json.loads(client._client.publish.call_args.args[1]) == {'ok': True}
+    client.close()
+    client._client.close.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_async_client_serializes_and_validates_without_server():
+    client = RedisAsyncClient.__new__(RedisAsyncClient)
+    client._client = MagicMock()
+    client._client.rpush = AsyncMock(return_value=1)
+    client._client.lpop = AsyncMock(return_value=b'{"value":5}')
+    client._client.blpop = AsyncMock(return_value=None)
+    client._client.close = AsyncMock()
+    assert await client.enqueue('jobs', Payload(value=5)) == 1
+    assert json.loads(client._client.rpush.call_args.args[1]) == {'value': 5}
+    assert await client.dequeue('jobs', model=Payload) == Payload(value=5)
+    assert await client.dequeue('jobs', timeout=1) is None
+    await client.close()
+    client._client.close.assert_awaited_once()

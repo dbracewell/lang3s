@@ -13,6 +13,7 @@ _clean_malformed_html_for_markdown = re.compile(r"</(?=\d)")
 
 
 def markdown_parser(text: str | bytes, encoding: str | None = None) -> ParseResult[str]:
+    """Extract normalized text and URLs from Markdown."""
     if not text:
         return ParseResult(content="")
 

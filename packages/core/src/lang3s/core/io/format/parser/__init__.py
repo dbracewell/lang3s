@@ -7,6 +7,7 @@ def parse[T](
     text: str | bytes,
     encoding: str | None = None,
 ) -> ParseResult[T]:
+    """Parse text using the parser registered for its MIME type."""
     mime_type = mime_type.lower()
     if mime_type in ("text/plain", "text"):
         from .text.plain_text_parser import plain_text_parser

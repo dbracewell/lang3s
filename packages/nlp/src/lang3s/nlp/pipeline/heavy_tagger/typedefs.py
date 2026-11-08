@@ -8,12 +8,15 @@ TransformerResult: TypeAlias = MultiClassResult | MultiLabelResult | TokenLabelR
 
 
 class TaskType(str, enum.Enum):
+    """Supported sentence-level and token-level prediction tasks."""
     SENTENCE = "sentence"
     SENTENCE_MULTILABEL = "sentence_multilabel"
     TOKEN = "token"
 
     def is_sentence_level(self) -> bool:
+        """Return whether this task predicts at sentence level."""
         return self.value == TaskType.SENTENCE_MULTILABEL or self.value == TaskType.SENTENCE
 
     def is_token(self) -> bool:
+        """Return whether this task predicts token labels."""
         return self.value == TaskType.TOKEN

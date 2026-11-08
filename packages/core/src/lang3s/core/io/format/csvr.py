@@ -17,7 +17,7 @@ class CSVReader(StructuredFileReader):
         self,
         delimiter: str = ",",
     ) -> None:
-        super().__init__(extensions=["csv", "tsv"])
+        super().__init__(extensions=[".csv", ".tsv"])
         self.delimiter = delimiter
 
     @override

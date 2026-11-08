@@ -5,6 +5,7 @@ from ..typedefs import ParseResult
 
 
 def html_parser(text: str | bytes, encoding: str | None = None) -> ParseResult[str]:
+    """Extract normalized text, links, title, and metadata from HTML."""
     from bs4 import BeautifulSoup
 
     if not text:

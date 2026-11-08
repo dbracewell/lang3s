@@ -39,6 +39,7 @@ class ConfigValidationError(RuntimeError):
 
 
 class Config(BaseSettings):
+    """Environment-backed settings for the Lang3s runtime."""
     model_config = SettingsConfigDict(
         extra="ignore",
         populate_by_name=True,
@@ -46,24 +47,11 @@ class Config(BaseSettings):
 
     @model_validator(mode="after")
     def finalize(self):
-        """Derive dependent defaults after fields are loaded.
-
-        Resolves ``storage_root`` to an absolute path, falls back to a SQLite
-        database inside it when ``db_url`` is unset, and defaults the CORS
-        allowlist to the public URL.
-        """
+        """Return the loaded settings after model validation."""
         return self
 
     def validate_runtime(self) -> None:
-        """Validate the configuration against the active profile's rules.
-
-        Applies profile-aware checks (PUBLIC_URL origin shape, SYSTEM_KEY
-        presence/strength for full runtimes) plus range and cross-field bounds
-        on every tunable limit.
-
-        Raises:
-            ConfigValidationError: If any value is unknown, out of range, or unsafe for the profile.
-        """
+        """Check that the semantic embedding dimension is within its allowed range."""
         if self.semantic_embedding_dimension < 0 or self.semantic_embedding_dimension >= 2000:
             raise ConfigValidationError(
                 f"SEMANTIC_EMBEDDING_DIMENSION={self.semantic_embedding_dimension} is out of range"

@@ -30,6 +30,6 @@ def base64_decoder(
         try:
             return content.decode(effective_encoding)
         except UnicodeDecodeError:
-            return content.decode(effective_encoding, "latin1")
+            return content.decode("latin1")
 
     return content

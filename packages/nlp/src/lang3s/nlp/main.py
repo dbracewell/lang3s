@@ -68,10 +68,7 @@ def manager():
             if event and event.payload:
                 for doc in event.payload:
                     for sentence in doc.text.sentences:
-                        print(sentence)
-                        # for ent in sentence.entities:
-                        # if ent.source == "coref":
-                        # print(ent, ent.coref)
+                        print(f'"{sentence}"')
                         for frame in sentence.frames:
                             print(frame)
                         print("\n")

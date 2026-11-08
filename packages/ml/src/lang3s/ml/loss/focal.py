@@ -41,6 +41,7 @@ class FocalLoss(nn.Module):
             self.alpha = None
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Compute focal loss from logits and targets using the configured reduction."""
         if self.loss_type == "multiclass":
             ce_loss = F.cross_entropy(logits, targets, reduction="none")
             pt = torch.exp(-ce_loss)

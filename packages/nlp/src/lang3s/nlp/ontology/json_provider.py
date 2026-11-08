@@ -55,6 +55,7 @@ def json_ontology_provider(
     entity_path: str | Path | None = None,
     verb_path: str | Path | None = None,
 ) -> Ontology:
+    """Load entity and verb ontology trees from JSON files under a common root."""
     if entity_path is None:
         entity_path = _DEFAULT_DIR / "entity_ontology.json"
     else:

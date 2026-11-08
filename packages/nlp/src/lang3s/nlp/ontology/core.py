@@ -16,17 +16,20 @@ from lang3s.core.extra.collections import hashed_select
 
 
 class OntologyMapping(BaseModel):
+    """A text mapping associated with an ontology entry."""
     model_config = ConfigDict(from_attributes=True)
     id: Annotated[int | None, WithJsonSchema({"type": "integer", "nullable": True})] = None
     mapping: str
 
     @model_validator(mode="after")
     def lower_mapping(self):
+        """Normalize the mapping to lowercase."""
         self.mapping = self.mapping.lower()
         return self
 
 
 class OntologyProperty(BaseModel):
+    """Typed ontology property with inheritance and display flags."""
     model_config = ConfigDict(from_attributes=True)
     value: str | bool | int | float | list[str]
     dataType: Literal["string", "boolean", "number", "metadata"]
@@ -36,6 +39,7 @@ class OntologyProperty(BaseModel):
 
 
 class IsolatedOntologyEntry(BaseModel):
+    """Ontology entry data without parent or child links."""
     model_config = ConfigDict(from_attributes=True)
     id: Annotated[int | None, WithJsonSchema({"type": "integer", "nullable": True})] = None
     name: str
@@ -59,6 +63,7 @@ class IsolatedOntologyEntry(BaseModel):
     @field_validator("color", mode="before")
     @classmethod
     def set_color(cls, v: Any, info) -> str:
+        """Use the supplied color or select one deterministically from the name."""
         if v:
             return str(v)
         name = info.data.get("name", "") if info.data else ""
@@ -67,6 +72,7 @@ class IsolatedOntologyEntry(BaseModel):
     @field_validator("mappings", mode="before")
     @classmethod
     def convert_mappings(cls, v: Any) -> list[OntologyMapping]:
+        """Convert supported input forms to ontology mappings."""
         if not v:
             return []
         mappings: list[OntologyMapping] = []
@@ -98,8 +104,9 @@ class IsolatedOntologyEntry(BaseModel):
 
 
 class OntologyEntry(IsolatedOntologyEntry):
+    """Ontology entry with parent and child links."""
     model_config = ConfigDict(from_attributes=True)
-    parent_node: OntologyEntry | None = Field(default=None, exclude=True)
+    parent_node: OntologyEntry | None = Field(default=None, exclude=True, repr=False)
     children: list[OntologyEntry] = Field(default_factory=list)
 
     def __str__(self):
@@ -107,11 +114,13 @@ class OntologyEntry(IsolatedOntologyEntry):
 
     @model_validator(mode="after")
     def wire_up_children(self) -> OntologyEntry:
+        """Set the parent link on each direct child."""
         for child in self.children:
             child.parent_node = self
         return self
 
     def add_mapping(self, mapping: str) -> None:
+        """Add a mapping unless it is already present."""
         for m in self.mappings:
             if m.mapping == mapping:
                 return
@@ -119,6 +128,7 @@ class OntologyEntry(IsolatedOntologyEntry):
 
     @staticmethod
     def root(name: str = "ALL") -> OntologyEntry:
+        """Create a root entry with the given name."""
         return OntologyEntry(
             name=name,
             path=name,
@@ -128,14 +138,17 @@ class OntologyEntry(IsolatedOntologyEntry):
 
     @property
     def depth(self):
+        """Return the number of components in the entry path."""
         return len(self.path.split("."))
 
     @property
     def is_leaf(self) -> bool:
+        """Return whether the entry has no children."""
         return len(self.children) == 0
 
     @property
     def ancestors(self) -> list[OntologyEntry]:
+        """Return all descendants reached through child links."""
         ancestors = []
         to_process: list[OntologyEntry] = self.children.copy()
         while len(to_process) > 0:
@@ -146,6 +159,7 @@ class OntologyEntry(IsolatedOntologyEntry):
 
 
 class Ontology(BaseModel):
+    """Tree of ontology entries with indexes for names, paths, and mappings."""
     model_config = ConfigDict(from_attributes=True)
     root: OntologyEntry = Field(default_factory=lambda: OntologyEntry.root())
     mappings: dict[str, str] = Field(default_factory=dict)
@@ -154,6 +168,7 @@ class Ontology(BaseModel):
 
     @model_validator(mode="after")
     def wire_node_mappings(self) -> Ontology:
+        """Index the tree and propagate inheritable properties to descendants."""
         stack = [
             (
                 self.root,
@@ -203,6 +218,7 @@ class Ontology(BaseModel):
         description: str,
         parent: OntologyEntry | str,
     ) -> OntologyEntry:
+        """Add and index a child under an existing parent."""
         if name in self.name_to_node:
             raise KeyError(name)
 
@@ -230,6 +246,7 @@ class Ontology(BaseModel):
         property_name: str,
         property_value: OntologyProperty,
     ):
+        """Set a property and propagate inheritable values to descendants lacking it."""
         if isinstance(entry, str):
             entry_node = self._get_node(entry)
             if entry_node is None:
@@ -240,7 +257,7 @@ class Ontology(BaseModel):
         if property_value.inherit:
             new_property = property_value.model_copy()
             new_property.definedBy = entry_node.path
-            stack = entry_node.children
+            stack = list(entry_node.children)
             while stack:
                 current = stack.pop()
                 stack.extend(current.children)
@@ -249,9 +266,11 @@ class Ontology(BaseModel):
 
     @property
     def nodes(self) -> list[OntologyEntry]:
+        """Return the entries currently indexed by path."""
         return list(self.path_to_node.values())
 
     def get_ontology_concept_for_mapping(self, mapping: str) -> str | None:
+        """Look up a mapping case-insensitively and return its ontology path."""
         return self.mappings.get(mapping.lower(), None)
 
     def get_common_ancestor(self, type_a: str, type_b: str) -> str:
@@ -269,6 +288,7 @@ class Ontology(BaseModel):
         return last_common
 
     def is_compatible(self, type_a: str, type_b: str) -> bool:
+        """Check whether two entries are equal, siblings, or in the same lineage."""
         if type_a == type_b:
             return True
         node_a = self._get_node(type_a)
@@ -315,6 +335,9 @@ class Ontology(BaseModel):
 
     @staticmethod
     def is_ontology_type(ont_type: str, target: str) -> bool:
+        """Check whether target appears as a component of a dotted ontology path.
+
+        An exact match without a dot returns False."""
         ont_type = ont_type.lower()
         target = target.lower()
         if ont_type.endswith(f".{target}"):

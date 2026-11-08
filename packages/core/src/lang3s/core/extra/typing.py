@@ -3,6 +3,7 @@ from typing import Protocol
 
 
 class ShutdownEvent(Protocol):
+    """Protocol for a signal that can be set and queried."""
     def is_set(self) -> bool: ...
 
     def set(self) -> None: ...

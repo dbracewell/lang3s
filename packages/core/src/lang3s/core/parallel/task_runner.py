@@ -4,6 +4,7 @@ from typing import Callable, Protocol
 
 
 class TaskRunner(Protocol):
+    """Protocol for runners yielding results of callable, args, and kwargs triples."""
     def __call__[T](
         self,
         tasks: list[tuple[Callable[..., T], tuple, dict]],
@@ -17,6 +18,7 @@ def threaded_task_runner[T](
     *,
     max_workers: int = 1,
 ) -> Generator[T, None, None]:
+    """Run task triples sequentially or in a thread pool, yielding results in input order."""
     if max_workers <= 0:
         raise ValueError("max_workers must be greater than 0")
 
@@ -42,6 +44,7 @@ def multiprocessing_task_runner[T](
     *,
     max_workers: int = 1,
 ) -> Generator[T, None, None]:
+    """Run task triples sequentially or in a process pool, yielding results in input order."""
     if max_workers <= 0:
         raise ValueError("max_workers must be greater than 0")
 

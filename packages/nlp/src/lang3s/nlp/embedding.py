@@ -32,6 +32,7 @@ TASK_MODELS = {
 
 
 class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
+    """Transformer with a shared encoder and task-specific semantic heads."""
     def __init__(
         self,
         base_model_name,
@@ -95,6 +96,7 @@ class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
         return hidden_states, extended_mask
 
     def forward(self, input_ids, attention_mask, task="nli"):
+        """Run the shared encoder and the selected task head."""
         lower_states, mask = self.forward_trunk(input_ids, attention_mask)
 
         layers = self.tasks[task]["layers"]  # type:ignore
@@ -112,6 +114,7 @@ class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
 
 
 class Chunk(NamedTuple):
+    """Tokenized slice of a sentence and its original offsets."""
     input_ids: list[torch.Tensor]
     attention_mask: list[torch.Tensor]
     word_ids: list[int]
@@ -122,23 +125,27 @@ class Chunk(NamedTuple):
 
 @dataclass
 class SentenceTokenMapping:
+    """Map a sentence’s token positions to original word indices."""
     token_count: int
     word_ids: list[int | None]
 
 
 class ChunkResult(NamedTuple):
+    """Tokenized chunks and their sentence mappings."""
     chunks: list[Chunk]
     mapping: list[SentenceTokenMapping]
 
 
 @dataclass
 class EmbeddingResult:
+    """Word, sentence, and token embeddings with token-to-word mappings."""
     word_embeddings: list[NDArray[np.floating]]
     sentence_embeddings: list[NDArray[np.floating]]
     token_embeddings: list[NDArray[np.floating]]
     mapping: list[SentenceTokenMapping]
 
     def batch(self, start, end):
+        """Return a slice of all embedding and mapping lists."""
         return EmbeddingResult(
             word_embeddings=self.word_embeddings[start:end],
             sentence_embeddings=self.sentence_embeddings[start:end],
@@ -149,6 +156,7 @@ class EmbeddingResult:
     def padded_token_embeddings_with_mask(
         self,
     ) -> tuple[NDArray[np.floating], NDArray[np.bool_]]:
+        """Pad token embeddings to the longest sequence and return a validity mask."""
         token_embeddings = self.token_embeddings
 
         B = len(token_embeddings)
@@ -227,6 +235,7 @@ def _token_to_word(
 
 
 class Embedder(metaclass=SingletonMeta):
+    """Tokenize, chunk, and embed sentences using the configured model."""
     def __init__(
         self,
     ) -> None:

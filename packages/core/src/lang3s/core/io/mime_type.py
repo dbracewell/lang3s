@@ -111,6 +111,7 @@ def detect_mime_type(
     content: str | bytes,
     default: str,
 ) -> str:
+    """Determine a MIME type from the extension, then content, then the supplied default."""
     kind = common_mime_types.get(extension.lower().lstrip("."), None)
 
     if kind is None:

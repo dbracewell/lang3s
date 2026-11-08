@@ -12,11 +12,13 @@ type SubmittableTask = Callable[Concatenate[ShutdownEvent, ...], Any]
 
 
 class Event[T](BaseModel):
+    """A queue event containing an optional payload and termination flag."""
     payload: T | None = Field(default=None, description="The payload of the event")
     is_terminated: bool = Field(default=False)
 
 
 class JobCompleteEvent(Event):
+    """A terminating marker identifying a completed job."""
     model_config = ConfigDict(frozen=True)
     job_id: int
     payload: None = None
@@ -25,12 +27,14 @@ class JobCompleteEvent(Event):
     @field_validator("is_terminated")
     @classmethod
     def ensure_terminated_is_true(cls, v: bool) -> bool:
+        """Reject a false termination flag."""
         if v is not True:
             raise ValueError("is_terminated must always be True for StopEvents")
         return v
 
 
 class StopEvent(Event[str]):
+    """A terminating marker requesting a worker stop."""
     model_config = ConfigDict(frozen=True)
     payload: str | None = Field(default="STOP")
     is_terminated: bool = Field(default=True)
@@ -38,72 +42,99 @@ class StopEvent(Event[str]):
     @field_validator("is_terminated")
     @classmethod
     def ensure_terminated_is_true(cls, v: bool) -> bool:
+        """Reject a false termination flag."""
         if v is not True:
             raise ValueError("is_terminated must always be True for StopEvents")
         return v
 
 
 class QueueSource[T](abc.ABC):
+    """Queue interface for distributing events to workers."""
     def __init__(self, workers: int) -> None:
         self._workers = workers
 
     @abc.abstractmethod
-    def put(self, item: Event[T]) -> None: ...
+    def put(self, item: Event[T]) -> None:
+        """Put an event into the queue."""
+        ...
 
     @abc.abstractmethod
-    def get(self, timeout: float | None = None) -> Event[T]: ...
+    def get(self, timeout: float | None = None) -> Event[T]:
+        """Get an event from the queue, optionally using a timeout."""
+        ...
 
     @abc.abstractmethod
-    async def put_async(self, item: Event[T]) -> None: ...
+    async def put_async(self, item: Event[T]) -> None:
+        """Put an event into the queue asynchronously."""
+        ...
 
     @abc.abstractmethod
-    async def get_async(self, timeout: float | None = None) -> Event[T]: ...
+    async def get_async(self, timeout: float | None = None) -> Event[T]:
+        """Get an event from the queue asynchronously."""
+        ...
 
     def broadcast(self, item: Event[T]) -> None:
+        """Enqueue the event once per worker."""
         for _ in range(self._workers):
             self.put(item)
 
     def stop(self) -> None:
+        """Broadcast a stop marker to the workers."""
         self.broadcast(StopEvent())
 
     def job_complete(self, job_id: int) -> None:
+        """Broadcast a completion marker for a job."""
         self.broadcast(JobCompleteEvent(job_id=job_id))
 
     async def broadcast_async(self, item: Event[T]) -> None:
+        """Asynchronously enqueue the event once per worker."""
         for _ in range(self._workers):
             await self.put_async(item)
 
     async def stop_async(self) -> None:
+        """Asynchronously broadcast a stop marker."""
         await self.broadcast_async(StopEvent())
 
     async def job_complete_async(self, job_id: int) -> None:
+        """Asynchronously broadcast a job completion marker."""
         await self.broadcast_async(JobCompleteEvent(job_id=job_id))
 
     @abc.abstractmethod
-    def empty(self) -> bool: ...
+    def empty(self) -> bool:
+        """Return whether the queue appears empty."""
+        ...
 
 
 class BaseManager(abc.ABC):
+    """Common interface for worker managers."""
     def __init__(self, workers: int) -> None:
         self._workers = workers
 
     @property
     def num_workers(self) -> int:
+        """Return the configured worker count."""
         return self._workers
 
     @abc.abstractmethod
-    def create_queue[PayloadType](self, maxsize: int = 0) -> QueueSource[PayloadType]: ...
+    def create_queue[PayloadType](self, maxsize: int = 0) -> QueueSource[PayloadType]:
+        """Create a queue for worker events."""
+        ...
 
     @abc.abstractmethod
-    def submit(self, target: SubmittableTask, *args, **kwargs) -> None: ...
+    def submit(self, target: SubmittableTask, *args, **kwargs) -> None:
+        """Submit a worker function with its arguments."""
+        ...
 
 
 class BaseSyncManager(BaseManager, abc.ABC):
+    """Synchronous worker manager supporting context-managed shutdown."""
     def __init__(self, workers: int) -> None:
         super().__init__(workers)
 
     @abc.abstractmethod
-    def shutdown(self) -> None: ...
+    def shutdown(self) -> None:
+        """Stop managed workers."""
+        ...
 
     def __enter__(self):
         return self
@@ -119,10 +150,13 @@ class BaseSyncManager(BaseManager, abc.ABC):
         init_worker: Callable[..., Any] | None = None,
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
-    ) -> Generator[Event[ReturnType] | None, None, None]: ...
+    ) -> Generator[Event[ReturnType] | None, None, None]:
+        """Map a function over queued events and yield results."""
+        ...
 
 
 class RedisQueueSource[T](QueueSource[T]):
+    """Queue source backed by Redis with optional payload validation."""
     def __init__(
         self,
         queue_name: str,
@@ -135,6 +169,7 @@ class RedisQueueSource[T](QueueSource[T]):
         self._payload_model = payload_model
 
     def put(self, item: Event[T]) -> None:
+        """Put an event into the queue."""
         self._queue.enqueue(
             queue_name=self.queue_name,
             item=item,
@@ -161,6 +196,7 @@ class RedisQueueSource[T](QueueSource[T]):
             return False
 
     def get(self, timeout: float | None = None) -> Event[T]:
+        """Get an event from the queue, optionally using a timeout."""
         item = self._queue.dequeue(
             queue_name=self.queue_name,
             timeout=timeout,

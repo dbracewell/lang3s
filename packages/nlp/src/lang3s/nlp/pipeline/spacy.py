@@ -32,6 +32,7 @@ SPACY_DISABLED = {
 
 @Language.factory("social_media_matcher")
 class SocialMatcher:
+    """spaCy component that recognizes social-media patterns."""
     def __init__(self, nlp, name):
         self.nlp = nlp
         self.tag_pattern = re.compile(r"(?u)(?<!\w)([#@])\w+")
@@ -82,17 +83,20 @@ class SocialMatcher:
 
 
 class CoreLanguageProcessor(metaclass=SingletonMeta):
+    """Cache and provide language-specific spaCy pipelines."""
     def __init__(self):
         self._local = threading.local()
         self._load_lock = threading.Lock()
 
     @property
     def pipelines(self) -> dict[str, Language]:
+        """Return the cached language pipelines."""
         if not hasattr(self._local, "pipelines"):
             self._local.pipelines = {}
         return self._local.pipelines
 
     def get_pipeline(self, language: str) -> Language:
+        """Return or construct the spaCy pipeline for a language."""
         if language in self.pipelines:
             return self.pipelines[language]
 
@@ -133,6 +137,7 @@ class CoreLanguageProcessor(metaclass=SingletonMeta):
 
 
 def core_nlp(language: str, texts: list[Document]):
+    """Process documents with the spaCy pipeline for the specified language."""
     core = CoreLanguageProcessor()
     nlp = core.get_pipeline(language)
 
@@ -141,6 +146,7 @@ def core_nlp(language: str, texts: list[Document]):
 
 
 def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
+    """Transfer spaCy tokens, sentences, and annotations into a Lang3s document."""
     all_mentions = []
     all_hashtags = []
     all_urls = []
@@ -296,10 +302,12 @@ def _core_nlp(
 
 
 def is_token_stopword(token: spacy.tokens.Token) -> bool:
+    """Identify stopwords, punctuation, numbers, brackets, and currency tokens."""
     return token.is_stop or token.is_bracket or token.is_digit or token.is_currency or token.is_punct or token.like_num
 
 
 def is_sentence_junk(sentence: spacy.tokens.span.Span) -> bool:
+    """Identify sentences without verbs or with too little substantive content."""
     has_verb = any(t.pos_ == "VERB" or t.pos_ == "AUX" for t in sentence)
 
     if not has_verb:
@@ -316,6 +324,7 @@ def compute_sentence_weight(
     sentences: list[TextAnnotation],
     positional_decay: float = 0.5,
 ):
+    """Assign a weight of one to each supplied sentence."""
     num_sentences = len(sentences)
     if num_sentences == 0:
         raise ValueError("No sentences provided")

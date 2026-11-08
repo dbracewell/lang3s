@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 
 class HeavyTagger(metaclass=SingletonMeta):
+    """Apply multitask predictions as document annotations."""
     def __init__(self):
         self.transformer = MultiTaskTransformer()
 
@@ -23,6 +24,7 @@ class HeavyTagger(metaclass=SingletonMeta):
         embeddings: EmbeddingResult,
         tasks: Iterable[str] | None,
     ):
+        """Add sentence metadata and token-span annotations for selected tasks."""
         tagger = MultiTaskTransformer()
         outputs = tagger.forward(
             embeddings,

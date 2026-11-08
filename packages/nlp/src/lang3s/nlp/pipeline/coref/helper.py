@@ -16,6 +16,7 @@ NO_COREF_ONTOLOGY_TYPES = {
 
 
 def should_perform_coref(mention: TextAnnotation):
+    """Return whether an entity mention has an eligible ontology type for coreference."""
     if mention.type_ != "entity":
         return False
     ontology_type = get_ontology().get_ontology_concept_for_mapping(mention.mapping)

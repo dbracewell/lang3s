@@ -55,10 +55,14 @@ def test_ontology_mappings():
         ontology.get_ontology_concept_for_mapping("entity:GPE")
         == "ALL.Entity.Physical.Inanimate.Spatial_Geographic.Geo_Political_Entity"
     )
-    assert ontology.get_ontology_concept_for_mapping("process:killing") == "ALL.Process.Change.Killing"
-    assert ontology.get_ontology_concept_for_mapping("event:communication") == "ALL.Event.Communication"
-    assert ontology.get_ontology_concept_for_mapping("relation:possession") == "ALL.Relation.Possession"
-    assert ontology.get_ontology_concept_for_mapping("state:condition") == "ALL.State.Condition"
+    assert ontology.get_ontology_concept_for_mapping("event:process:change") == "ALL.Process.Change"
+    assert ontology.get_ontology_concept_for_mapping("event:killing") == "ALL.Process.Change.Killing"
+    assert (
+        ontology.get_ontology_concept_for_mapping("event:communication")
+        == "ALL.Event.Communication.Communication_conversational"
+    )
+    assert ontology.get_ontology_concept_for_mapping("event:possession") == "ALL.Relation.Possession"
+    assert ontology.get_ontology_concept_for_mapping("event:state_of_entity") == "ALL.State.Condition"
 
     # Empty mappings should not be registered
     assert ontology.get_ontology_concept_for_mapping("") is None
@@ -124,3 +128,39 @@ def test_ontology_ancestors_and_labels():
     assert "Handle" not in valid_labels
     assert "Tag" not in valid_labels
     assert "Locator" not in valid_labels
+
+
+def test_ontology_repr_finishes_with_parent_links():
+    # Isolate repr so a regression in circular-reference handling cannot hang pytest.
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from lang3s.nlp.ontology.json_provider import json_ontology_provider; "
+            "ontology = json_ontology_provider(); "
+            "print(repr(ontology)); print(repr(ontology['Person']))",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Ontology(" in result.stdout
+    assert "parent_node=" not in result.stdout
+
+
+def test_set_inheritable_property_preserves_tree():
+    from lang3s.nlp.ontology.core import OntologyProperty
+
+    ontology = Ontology()
+    parent = ontology.add_node('Parent', 'parent', ontology.root)
+    child = ontology.add_node('Child', 'child', parent)
+    grandchild = ontology.add_node('Grandchild', 'grandchild', child)
+    ontology.set_property(parent, 'visible', OntologyProperty(value=True, dataType='boolean', inherit=True))
+    assert parent.children == [child]
+    assert child.children == [grandchild]
+    assert child.properties['visible'].value is True
+    assert grandchild.properties['visible'].definedBy == parent.path

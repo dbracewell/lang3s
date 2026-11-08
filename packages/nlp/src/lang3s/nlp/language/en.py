@@ -303,26 +303,33 @@ TITLES = frozenset({
 })
 
 class English(Language):
+    """English language conventions and lexical resources."""
     @property
     def name(self) -> str:
+        """Return the language name."""
         return "English"
 
     @property
     def code(self) -> str:
+        """Return the language code."""
         return "en"
 
     @property
     def uses_whitespace(self) -> bool:
+        """Return whether the language uses whitespace between words."""
         return True
 
     @property
     def common_person_titles(self) -> Set[str]:
+        """Return known English titles for people."""
         return TITLES
 
     @property
     def acronym_expansions(self) -> dict[str, str]:
+        """Return a copy of the English acronym expansions."""
         return ACRONYM_EXPANSIONS.copy()
 
     @property
     def personal_pronouns(self) -> Set[str]:
+        """Return known English personal pronouns."""
         return PERSON_PRONOUNS

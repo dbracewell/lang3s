@@ -15,11 +15,13 @@ def cosine(
     n1: np.ndarray,
     n2: np.ndarray,
 ):
+    """Return cosine similarity between flattened arrays, clipped to [-1, 1]."""
     sim = 1.0 - scipy_cosine(n1.ravel(), n2.ravel())
     return float(np.clip(sim, -1.0, 1.0))
 
 
 def normalize(v: np.ndarray, eps: float = 1e-12) -> np.ndarray:
+    """Normalize vectors along the last axis using an epsilon for stability."""
     norm = np.linalg.norm(v, axis=-1, keepdims=True)
     return v / (norm + eps)
 
@@ -27,6 +29,7 @@ def normalize(v: np.ndarray, eps: float = 1e-12) -> np.ndarray:
 def weighted_average(
     *args: tuple[np.ndarray, float],
 ) -> np.ndarray:
+    """Compute an elementwise weighted average, or a weighted sum when weights total zero."""
     if not args:
         raise ValueError("Must pass in at least one argument")
 

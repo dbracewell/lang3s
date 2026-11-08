@@ -7,10 +7,12 @@ from .task import Task
 
 
 class TaskRegistry(metaclass=SingletonMeta):
+    """Registry of tagger tasks and their lazily loaded model heads."""
     def __init__(self):
         self.registry: Dict[str, Task] = {}
 
     def register_task(self, task: Task) -> Task:
+        """Register or replace a task by name."""
         self.registry[task.name] = task
         return task
 
@@ -19,6 +21,7 @@ class TaskRegistry(metaclass=SingletonMeta):
         language: Optional[str] = None,
         task_filter: Optional[Iterable[str]] = None,
     ):
+        """List task names matching the optional language and task filters."""
         if language is None and task_filter is None:
             return list(self.registry.keys())
 
@@ -44,6 +47,7 @@ class TaskRegistry(metaclass=SingletonMeta):
         return tasks
 
     def load_task(self, task_name):
+        """Load a registered task head from its adapter directory if needed."""
         task = self.registry[task_name]
 
         if task.head is not None:
@@ -57,5 +61,6 @@ class TaskRegistry(metaclass=SingletonMeta):
         return task
 
     def unload_task(self, task_name):
+        """Discard the loaded head for a registered task."""
         task = self.registry[task_name]
         task.head = None

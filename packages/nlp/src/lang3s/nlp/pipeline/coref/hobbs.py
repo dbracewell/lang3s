@@ -1759,6 +1759,7 @@ _hobbs_lock = threading.Lock()
 
 
 def get_hobbs_coref_model() -> HobbsCoref:
+    """Return the shared Hobbs coreference model."""
     global _hobbs_coref
     with _hobbs_lock:
         if _hobbs_coref is None:

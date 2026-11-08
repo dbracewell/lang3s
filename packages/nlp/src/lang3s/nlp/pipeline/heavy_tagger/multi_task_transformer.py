@@ -16,12 +16,14 @@ from .typedefs import TaskType, TransformerResult
 
 
 class TransformerOutput(NamedTuple):
+    """Task annotation type, task kind, and decoded predictions."""
     annotation_type: str
     task_type: TaskType
     labels: TransformerResult
 
 
 class MultiTaskTransformer(nn.Module, metaclass=SingletonMeta):
+    """Run registered task heads on sentence or token embeddings."""
     def __init__(self):
         super().__init__()
         self.registry = TaskRegistry()
@@ -45,6 +47,7 @@ class MultiTaskTransformer(nn.Module, metaclass=SingletonMeta):
         tasks: Optional[Iterable[str]] = None,
         language: Optional[str] = None,
     ) -> Dict[str, TransformerOutput]:
+        """Run matching task heads in batches and return decoded outputs by task name."""
         outputs = defaultdict(list)
 
         if tasks is not None and len(set(tasks)) == 0:

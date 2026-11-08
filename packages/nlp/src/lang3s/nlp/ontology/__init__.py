@@ -12,12 +12,14 @@ _ontology_provider: OntologyProvider = json_ontology_provider
 
 
 def register_ontology_provider(provider: OntologyProvider):
+    """Set the provider used when the ontology is next loaded or refreshed."""
     with _lock:
         global _ontology_provider
         _ontology_provider = provider
 
 
 def get_ontology(refresh: bool = False) -> Ontology:
+    """Return the cached ontology, loading or refreshing it under a lock."""
     global _ontology
     with _lock:
         if refresh or _ontology is None:

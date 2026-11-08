@@ -7,6 +7,7 @@ import torch.nn.functional as F
 
 
 class LoRAActivationAdapter(nn.Module):
+    """Apply a residual low-rank adaptation to activations."""
     def __init__(self,
                  hidden_size: int,
                  rank: int = 8,
@@ -32,6 +33,7 @@ class LoRAActivationAdapter(nn.Module):
         nn.init.zeros_(linear_up.weight)
 
     def forward(self, x):
+        """Apply the adapter to the input tensor."""
         return x + self.scaling * self.adapter(x)
 
 
@@ -78,6 +80,7 @@ class DoRAActivationAdapter(nn.Module):
 
     def forward(self, x):
         # Compute ΔH
+        """Apply the adapter to the input tensor."""
         delta = self.up(self.dropout(self.down(x)))
         delta = self.scaling * delta
 
@@ -339,6 +342,7 @@ class LoRA(nn.Module):
         nn.init.zeros_(self.lora_B)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply the adapter to the input tensor."""
         original_output = F.linear(x, self.original_weight, self.original_bias)  # type:ignore
 
         lora_A_output = F.linear(x, self.lora_A)
@@ -348,6 +352,7 @@ class LoRA(nn.Module):
 
 
 class DoRA(nn.Module):
+    """Adapt a linear layer using a low-rank direction update and learned magnitudes."""
     def __init__(self, original_layer: nn.Linear, rank: int = 8, alpha: int = 8):
         super(DoRA, self).__init__()
         self.register_buffer(
@@ -371,6 +376,7 @@ class DoRA(nn.Module):
         nn.init.zeros_(self.lora_B)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply the adapter to the input tensor."""
         delta_W = self.lora_B @ self.lora_A
         delta_W = delta_W * self.scaling
 

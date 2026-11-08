@@ -48,6 +48,7 @@ GENDER_ANIMACY_MAP = {
 
 
 def create_coref_mention(annotation: TextAnnotation):
+    """Build the feature representation of a coreference mention."""
     embedding = annotation.embedding
     if embedding is None:
         embedding = np.mean([t.embedding for t in annotation.tokens])
@@ -102,6 +103,7 @@ def create_coref_mention(annotation: TextAnnotation):
 
 
 class FastCorefRanker(nn.Module):
+    """Neural model for ranking candidate antecedents."""
     def __init__(
         self,
         embedding_dim=config.semantic_embedding_dimension,

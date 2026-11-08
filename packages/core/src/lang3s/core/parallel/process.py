@@ -21,6 +21,7 @@ from .core import (
 
 
 class MultiprocessingQueueSource[T](QueueSource[T]):
+    """Queue of events shared between worker processes."""
     def __init__(
         self,
         context: BaseContext,
@@ -31,18 +32,23 @@ class MultiprocessingQueueSource[T](QueueSource[T]):
         self._queue = context.Queue(maxsize)
 
     def put(self, item: Event[T]) -> None:
+        """Put an event into the process queue."""
         self._queue.put(item)
 
     def get(self, timeout: float | None = None) -> Event[T]:
+        """Get an event from the queue, optionally waiting up to timeout."""
         return self._queue.get(timeout=timeout)
 
     def empty(self) -> bool:
+        """Return whether the queue appears empty."""
         return self._queue.empty()
 
     async def put_async(self, item: Event[T]) -> None:
+        """Put an event using the synchronous queue operation."""
         self.put(item)
 
     async def get_async(self, timeout: float | None = None) -> Event[T]:
+        """Get an event using the synchronous queue operation."""
         return self.get(timeout)
 
 
@@ -50,6 +56,7 @@ default_ctx = "spawn" if sys.platform == "darwin" else "fork"
 
 
 class MultiprocessingManager(BaseSyncManager):
+    """Run workers in separate processes using a multiprocessing context."""
     def __init__(
         self,
         context_type: str = default_ctx,
@@ -69,6 +76,7 @@ class MultiprocessingManager(BaseSyncManager):
         )
 
     def submit(self, target: SubmittableTask, *args, **kwargs) -> None:
+        """Start and track a process, passing it the shutdown event."""
         def async_wrapper(func, *args, **kwargs):
             return asyncio.run(func(*args, **kwargs))
 
@@ -149,6 +157,7 @@ class MultiprocessingManager(BaseSyncManager):
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
     ) -> Generator[Event[ReturnType] | None, None, None]:
+        """Map queued events across processes and yield their results."""
         try:
             result_queue = self.create_queue()
             barrier = self.ctx.Barrier(self._workers)
@@ -181,6 +190,7 @@ class MultiprocessingManager(BaseSyncManager):
             self._stop_event.set()
 
     def shutdown(self) -> None:
+        """Signal shutdown and terminate tracked processes."""
         self._stop_event.set()
         for process in self.processes:
             process.terminate()

@@ -10,12 +10,14 @@ _event_extractor: EventExtractor | None = None
 
 
 def warmpu_event_extractor():
+    """Initialize the shared event extractor if needed."""
     global _event_extractor
     if _event_extractor is None:
         _event_extractor = EventExtractor()
 
 
 def event_extraction_step(docs: list[PiplelineDocument], tasks: Iterable[str] | None = None) -> None:
+    """Extract event frames and attach their arguments to pipeline documents."""
     if _event_extractor is None:
         raise RuntimeError("EventExtractor is not initialized. Please call warmpu_event_extractor() first.")
     for doc in docs:
@@ -53,6 +55,13 @@ def event_extraction_step(docs: list[PiplelineDocument], tasks: Iterable[str] | 
             if e.complement:
                 e.complement = text.attach_annotation(e.complement, True)
 
+            # Context spans may coincide with a core argument; retain the event
+            # and the original NER annotation in that case.
+            if e.time:
+                e.time = text.attach_annotation(e.time, True)
+            if e.location:
+                e.location = text.attach_annotation(e.location, True)
+
             new_frame = text.add_annotation(
                 source="event",
                 type_="event",
@@ -75,6 +84,12 @@ def event_extraction_step(docs: list[PiplelineDocument], tasks: Iterable[str] | 
                 new_frame[Metadata.COMPLEMENT] = e.complement.id
                 new_frame[Metadata.COMPLEMENT_TEXT] = e.complement.content
                 new_frame[Metadata.COMPLEMENT_COREF_TEXT] = e.complement.coref.content
+            if e.time:
+                new_frame[Metadata.TIME] = e.time.id
+                new_frame[Metadata.TIME_TEXT] = e.time.content
+            if e.location:
+                new_frame[Metadata.LOCATION] = e.location.id
+                new_frame[Metadata.LOCATION_TEXT] = e.location.content
 
 
 event_extraction_step.warmup = warmpu_event_extractor  # type: ignore

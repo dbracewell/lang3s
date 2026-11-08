@@ -18,6 +18,7 @@ from .typedefs import TaskType
 
 
 class SentenceClassificationHead(nn.Module):
+    """Predict sentence labels, optionally using attention, adapters, or mixup."""
     def __init__(
         self,
         task_type: TaskType,
@@ -76,6 +77,7 @@ class SentenceClassificationHead(nn.Module):
         )
 
     def forward(self, hidden, mask=None, labels=None, return_logits=False):
+        """Compute predictions or logits and, when labels are supplied, a loss."""
         x = hidden
 
         if self.dora_adapter is not None:
@@ -125,6 +127,7 @@ class SentenceClassificationHead(nn.Module):
 
 
 class TokenClassificationHead(nn.Module):
+    """Predict token labels with optional local attention and adapters."""
     def __init__(
         self,
         hidden_size: int,
@@ -164,6 +167,7 @@ class TokenClassificationHead(nn.Module):
 
     def forward(self, hidden, mask, labels=None, return_logits=False):
 
+        """Compute predictions or logits and, when labels are supplied, a loss."""
         if mask is None:
             raise ValueError("Mask is required for token classification")
 

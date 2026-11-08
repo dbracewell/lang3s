@@ -24,6 +24,7 @@ _lock = threading.Lock()
 
 
 def get_async_connection_pool() -> ConnectionPool:
+    """Return the lazily initialized shared asynchronous Redis connection pool."""
     global _global_async_connection_pool
     _lock.acquire()
     try:
@@ -40,6 +41,7 @@ def get_async_connection_pool() -> ConnectionPool:
 
 
 def get_sync_connection_pool() -> redis.ConnectionPool:
+    """Return the lazily initialized shared synchronous Redis connection pool."""
     global _global_sync_connection_pool
     _lock.acquire()
     try:
@@ -71,6 +73,7 @@ def _create_json_payload(item: Any) -> Any:
 
 
 class RedisAsyncClient:
+    """Asynchronous JSON queue and pub/sub operations backed by Redis."""
     def __init__(self):
         self._client = async_redis.Redis(connection_pool=get_async_connection_pool())
 
@@ -81,12 +84,15 @@ class RedisAsyncClient:
         await self.close()
 
     async def flush_all(self):
+        """Delete all keys in every Redis database on the connected server."""
         await self._client.flushall()
 
     async def enqueue(self, queue_name: str, item: Any) -> int:
+        """Append a JSON-encoded item to a queue and return its length."""
         return await self._client.rpush(queue_name, _create_json_payload(item))
 
     async def queue_length(self, queue_name: str) -> int:
+        """Return the number of items in the named queue."""
         return await self._client.llen(queue_name)
 
     async def dequeue(
@@ -95,6 +101,7 @@ class RedisAsyncClient:
         timeout: float | None = None,
         model: type[BaseModel] | None = None,
     ) -> Any:
+        """Remove and decode a queue item, optionally waiting and validating it with a model."""
         item = None
         if timeout:
             r = await self._client.blpop([queue_name], timeout)
@@ -113,18 +120,22 @@ class RedisAsyncClient:
         return None
 
     async def publish_message(self, channel: str, message: Any) -> int:
+        """Publish a JSON-encoded message and return the subscriber count."""
         return await self._client.publish(channel, _create_json_payload(message))
 
     async def subscribe(self, channel: str) -> PubSub:
+        """Subscribe to a channel and return its pub/sub object."""
         p = self._client.pubsub()
         await p.subscribe(channel)
         return p
 
     async def close(self) -> None:
+        """Close this client."""
         await self._client.close()
 
 
 class RedisClient(object):
+    """Synchronous JSON queue and pub/sub operations backed by Redis."""
     def __init__(self):
         self._client = redis.Redis(connection_pool=get_sync_connection_pool())
 
@@ -135,12 +146,15 @@ class RedisClient(object):
         self.close()
 
     def flush_all(self):
+        """Delete all keys in every Redis database on the connected server."""
         self._client.flushall()
 
     def enqueue(self, queue_name: str, item: Any) -> int:
+        """Append a JSON-encoded item to a queue and return its length."""
         return self._client.rpush(queue_name, _create_json_payload(item))
 
     def queue_length(self, queue_name: str) -> int:
+        """Return the number of items in the named queue."""
         return self._client.llen(queue_name)
 
     def dequeue(
@@ -149,6 +163,7 @@ class RedisClient(object):
         timeout: float | None = None,
         model: type[BaseModel] | None = None,
     ) -> Any:
+        """Remove and decode a queue item, optionally waiting and validating it with a model."""
         item = None
         if timeout:
             r = self._client.blpop([queue_name], timeout)
@@ -167,12 +182,15 @@ class RedisClient(object):
         return None
 
     def publish_message(self, channel: str, message: Any) -> int:
+        """Publish a JSON-encoded message and return the subscriber count."""
         return self._client.publish(channel, _create_json_payload(message))
 
     def subscribe(self, channel: str) -> PubSub:
+        """Subscribe to a channel and return its pub/sub object."""
         p = self._client.pubsub()
         p.subscribe(channel)
         return p
 
     def close(self) -> None:
+        """Close this client."""
         self._client.close()

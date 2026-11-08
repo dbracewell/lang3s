@@ -11,6 +11,7 @@ from .text import TextReader
 
 
 class FileFormat(enum.StrEnum):
+    """Supported input formats and their reader factories."""
     TEXT = enum.auto()
     MARKDOWN = enum.auto()
     HTML = enum.auto()
@@ -22,6 +23,7 @@ class FileFormat(enum.StrEnum):
     FILE_LINES = enum.auto()
 
     def reader(self, **kwargs: Any) -> FileReader:
+        """Create a reader for this format using the supplied options."""
         try:
             factory = _READER_FACTORIES[self]
         except KeyError:

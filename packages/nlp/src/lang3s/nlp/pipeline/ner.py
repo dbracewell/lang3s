@@ -31,6 +31,7 @@ def _is_valid_label(entry: OntologyEntry) -> bool:
 
 
 class NamedEntityRecognition(metaclass=SingletonMeta):
+    """Predict entity spans using GLiNER and ontology-derived labels."""
     def __init__(self):
         try:
             self._ner_model = GLiNER.from_pretrained(
@@ -67,6 +68,7 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
         )
 
     def refresh(self):
+        """Rebuild label embeddings from the current ontology."""
         self._prepare_labels()
 
     def _chunk_documents(
@@ -233,6 +235,7 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
         return enriched
 
     def process(self, documents: list[Document]) -> None:
+        """Add predicted entity annotations to the supplied documents."""
         for i in range(0, len(documents), 2):
             batch = [d for d in documents[i : i + 2] if d.text is not None]
             results = self._process_batch([d.text.content for d in batch])
@@ -274,6 +277,7 @@ _lock = threading.Lock()
 
 
 def get_ner_model() -> NamedEntityRecognition:
+    """Return the shared NER model, loading it on first use."""
     global _ner
     global _lock
     _lock.acquire()
@@ -289,6 +293,7 @@ def ner_pipeline_step(
     docs: list[PiplelineDocument],
     tasks: Iterable[str] | None = None,
 ) -> None:
+    """Run entity recognition on English documents in the batch."""
     unwrapped = [doc.document if isinstance(doc, PiplelineDocument) else doc for doc in docs]
     filtered_docs = [doc for doc in unwrapped if doc.language == "en" and doc.text is not None]
     if not filtered_docs:

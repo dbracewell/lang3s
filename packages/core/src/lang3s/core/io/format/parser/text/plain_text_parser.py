@@ -8,6 +8,7 @@ def plain_text_parser(
     text: str | bytes,
     encoding: str | None = None,
 ) -> ParseResult[str]:
+    """Decode and normalize plain text."""
     if not text:
         return ParseResult(content="")
     text = base64_decoder(text, encoding=encoding, mime_type="text/plain")

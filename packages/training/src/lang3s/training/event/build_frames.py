@@ -614,6 +614,7 @@ def extract_events_from_doc(doc, trigger_lexicon: Dict[str, EventFrame]) -> List
 
 
 def main() -> None:
+    """Build the FrameNet and WordNet event lexicon."""
     ensure_dependencies_and_models()
     print("[Lexicon] Generating FRAME_SPECS for all eventive FrameNet frames & WordNet...")
     frames, trigger_lexicon = build_framenet_wordnet_lexicon(
