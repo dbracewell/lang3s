@@ -1,3 +1,9 @@
+"""HTML document parser using BeautifulSoup.
+
+Extracts plain text content, hyperlinks, document title, and `<meta>` tag attributes
+(such as description, keywords, Open Graph metadata) from HTML markup.
+"""
+
 from lang3s.core.io.decoders import base64_decoder
 from lang3s.core.normalizers import normalize_text
 
@@ -5,19 +11,43 @@ from ..typedefs import ParseResult
 
 
 def html_parser(text: str | bytes, encoding: str | None = None) -> ParseResult[str]:
-    """Extract normalized text, links, title, and metadata from HTML."""
+    """Parse HTML markup, extracting plain text, anchor links, title, and metadata tags.
+
+    Processing pipeline:
+    1. Returns empty ParseResult if text is empty or None.
+    2. Base64-decodes text if encoded.
+    3. Parses markup into a BeautifulSoup DOM tree.
+    4. Extracts and normalizes visible inner text.
+    5. Discovers all anchor tags (`<a>`) and records non-empty `href` URLs in `metadata["urls"]`.
+    6. Extracts document `<title>` into `metadata["title"]`.
+    7. Traverses `<meta>` tags, recording their `name` or `property` and `content` attributes.
+
+    Args:
+        text: Raw HTML string or Base64-encoded bytes.
+        encoding: Optional encoding descriptor (e.g., "base64", "utf-8").
+
+    Returns:
+        `ParseResult[str]` containing normalized plain text and extracted metadata.
+    """
     from bs4 import BeautifulSoup
 
     if not text:
         return ParseResult(content="")
 
+    # Decode base64 if needed
     html = base64_decoder(text, encoding=encoding, mime_type="text/html")
     soup = BeautifulSoup(
         html,
         "html.parser",
     )
+
+    # Extract clean text and normalize whitespace/unicode
     text = normalize_text(soup.get_text())
+
+    # Extract all hyperlink destinations
     urls = [a.get("href") for a in soup.find_all("a") if a.get("href") is not None]
+
+    # Extract page title
     title = soup.title.string if soup.title is not None else None
 
     metadata = dict()
@@ -26,6 +56,7 @@ def html_parser(text: str | bytes, encoding: str | None = None) -> ParseResult[s
     if title:
         metadata["title"] = title
 
+    # Extract meta tags (name/property -> content)
     for meta in soup.find_all("meta"):
         name = meta.get("name", meta.get("property", ""))
         content = meta.get("content", "")

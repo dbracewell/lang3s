@@ -1,52 +1,80 @@
+"""Text and URL normalization utilities.
+
+Provides functions to standardize text content (stripping HTML entities,
+zero-width spaces, converting curved quotes to standard ASCII quotes,
+Unicode NFC decomposition/composition, whitespace collapsing) and canonicalize URLs.
+"""
+
 import html
 import re
 import unicodedata
 
-_quote_mapping = {
+# Mapping of various unicode quotation marks (curly, low-9, angle guillemets)
+# to standard ASCII single and double quotes.
+_quote_mapping: dict[str, str] = {
     "“": '"',  # Left double quotation mark
     "”": '"',  # Right double quotation mark
     "‘": "'",  # Left single quotation mark
     "’": "'",  # Right single quotation mark
-    "„": '"',  # Double low-9 quotation mark (used in some languages)
+    "„": '"',  # Double low-9 quotation mark (common in German, Polish, etc.)
     "‚": "'",  # Single low-9 quotation mark
-    "«": '"',  # Left-pointing double angle quotation mark
-    "»": '"',  # Right-pointing double angle quotation mark
+    "«": '"',  # Left-pointing double angle quotation mark (guillemet)
+    "»": '"',  # Right-pointing double angle quotation mark (guillemet)
     "‹": "'",  # Single left-pointing angle quotation mark
     "›": "'",  # Single right-pointing angle quotation mark
 }
 
-_zero_width_pattern = re.compile(r"[\u200b\u200c\u200d]+")
+# Regex pattern matching zero-width space (\u200b), zero-width non-joiner (\u200c),
+# and zero-width joiner (\u200d) characters that frequently pollute scraped text.
+_zero_width_pattern: re.Pattern[str] = re.compile(r"[\u200b\u200c\u200d]+")
 
 
 def normalize_text(text: str) -> str:
-    """
-    Decode HTML entities, remove zero-width characters, normalize Unicode
-    to NFC, standardize quotation marks, and collapse whitespace.
+    """Normalize text by decoding HTML entities, stripping invisible chars, and standardizing quotes.
+
+    Performs the following cleaning pipeline:
+    1. Unescapes HTML entities (e.g. `&amp;` -> `&`, `&quot;` -> `"`).
+    2. Strips zero-width unicode characters (ZWSP, ZWNJ, ZWJ).
+    3. Normalizes Unicode representations to NFC (Canonical Decomposition followed by Canonical Composition).
+    4. Replaces curly/typographic single and double quotation marks with standard ASCII equivalents.
+    5. Collapses all consecutive whitespace sequences (spaces, tabs, newlines) into single spaces and strips margins.
 
     Args:
-        text: The text string to normalize.
+        text: The raw input text string to normalize.
 
     Returns:
-        The normalized text string.
+        The normalized, sanitized single-line text string.
     """
+    # 1. Unescape HTML entities
     text = html.unescape(text)
+
+    # 2. Strip invisible zero-width unicode characters
     text = _zero_width_pattern.sub("", text)
+
+    # 3. Canonical Unicode normalization (NFC)
     text = unicodedata.normalize("NFC", text)
+
+    # 4. Standardize quotes to ASCII equivalents
     normalized_text = ""
     for char in text:
         normalized_text += _quote_mapping.get(char, char)
+
+    # 5. Collapse multiple whitespace characters into single spaces and trim
     return " ".join(normalized_text.split())
 
 
 def normalize_url(url_string: str) -> str:
-    """
-    Normalizes a given URL string using the url-normalize library.
+    """Normalize and canonicalize a given URL string.
+
+    Converts URLs to canonical form (lowercasing schemes and hosts, resolving
+    relative path segments, standardizing port omissions, sorting query params
+    where appropriate) using the `url-normalize` library.
 
     Args:
         url_string: The URL string to normalize.
 
     Returns:
-        The normalized URL, or the original input if normalization fails.
+        The normalized canonical URL, or the original string if normalization fails.
     """
     from url_normalize import url_normalize  # pyright: ignore[reportUnknownVariableType]
 
@@ -54,5 +82,6 @@ def normalize_url(url_string: str) -> str:
         normalized = url_normalize(url_string)
         return normalized or url_string
     except Exception as e:
+        # Fallback to the original URL string if parsing/normalization raises an error
         print(f"Error normalizing URL: {e}")
     return url_string

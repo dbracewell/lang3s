@@ -1,3 +1,5 @@
+"""Heavy tagger application service converting multitask outputs into Document annotations."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Iterable
@@ -14,8 +16,15 @@ if TYPE_CHECKING:
 
 
 class HeavyTagger(metaclass=SingletonMeta):
-    """Apply multitask predictions as document annotations."""
-    def __init__(self):
+    """Apply multitask predictions as document annotations.
+
+    Runs MultiTaskTransformer inference using precomputed sentence/token
+    embeddings, adding sentence-level metadata (value, source, confidence)
+    or span TextAnnotations to the Document.
+    """
+
+    def __init__(self) -> None:
+        """Initialize the underlying MultiTaskTransformer."""
         self.transformer = MultiTaskTransformer()
 
     def tag(
@@ -23,8 +32,14 @@ class HeavyTagger(metaclass=SingletonMeta):
         doc: Document,
         embeddings: EmbeddingResult,
         tasks: Iterable[str] | None,
-    ):
-        """Add sentence metadata and token-span annotations for selected tasks."""
+    ) -> None:
+        """Add sentence metadata and token-span annotations for selected tasks.
+
+        Args:
+            doc: Target Document to annotate.
+            embeddings: Precomputed EmbeddingResult corresponding to the document text.
+            tasks: Optional collection of task names to run.
+        """
         tagger = MultiTaskTransformer()
         outputs = tagger.forward(
             embeddings,
@@ -66,7 +81,8 @@ class HeavyTagger(metaclass=SingletonMeta):
         annotation_type: str,
         source_name: str,
         label: str | None,
-    ):
+    ) -> None:
+        """Helper to create and attach a span TextAnnotation to document text."""
         if start is not None and label:
             doc.text.add_annotation(
                 content=" ".join([t.content for t in sentence.tokens[start:end]]),

@@ -1,3 +1,11 @@
+"""Multi-objective neural text embedding model and chunked sequence encoder.
+
+Provides tokenization, chunking with sliding window stride, subword aggregation,
+word-level pooling, and task-specific projection heads (NLI and Search semantic
+spaces). Produces aligned token, word, and sentence embeddings for downstream
+NER, coreference, and multitask tagging.
+"""
+
 import copy
 import math
 import os
@@ -35,9 +43,15 @@ class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
     """Transformer with a shared encoder and task-specific semantic heads."""
     def __init__(
         self,
-        base_model_name,
-        unfreeze_last_n=2,
-    ):
+        base_model_name: str | os.PathLike,
+        unfreeze_last_n: int = 2,
+    ) -> None:
+        """Initialize the shared trunk encoder and task-specific upper layers.
+
+        Args:
+            base_model_name: HuggingFace model repo ID or directory containing weights.
+            unfreeze_last_n: Number of upper encoder layers allocated to task-specific heads.
+        """
         super().__init__()
         config = AutoConfig.from_pretrained(base_model_name)
         total_layers = config.num_hidden_layers
@@ -196,6 +210,17 @@ def _token_to_word(
     hidden_size: int,
     mode: Literal["first", "mean"],
 ) -> np.ndarray:
+    """Pool subword token embeddings into word-level representations.
+
+    Args:
+        token_emb: 2D array of subword embeddings `[num_tokens, hidden]`.
+        word_ids: Word index per subword (None for special tokens).
+        hidden_size: Feature dimension.
+        mode: Pooling method ('first' subword or 'mean' across subwords).
+
+    Returns:
+        2D array of pooled word representations `[num_words, hidden_size]`.
+    """
     num_tokens = token_emb.shape[0]
     if num_tokens == 0:
         return np.zeros((0, hidden_size))

@@ -1,4 +1,12 @@
-COLOR_NAMES = [
+"""Predefined color palettes and system-wide constants.
+
+Defines standardized color naming schemes used for categorical visualization,
+such as Named Entity Recognition (NER) tag highlighting, category labeling,
+and UI accent mapping.
+"""
+
+# Standard named color palette used for entity highlighting and UI categorization.
+COLOR_NAMES: list[str] = [
     "BLUE",
     "RED",
     "GREEN",
@@ -20,7 +28,9 @@ COLOR_NAMES = [
     "STONE",
 ]
 
-SAFE_COLOR_NAMES = [
+# Web-safe/Tailwind-compatible color names ensuring high contrast and legibility across themes.
+# Notice "SKY" is used in place of "SKYBLUE" to match standard Tailwind CSS color palettes.
+SAFE_COLOR_NAMES: list[str] = [
     "BLUE",
     "RED",
     "GREEN",

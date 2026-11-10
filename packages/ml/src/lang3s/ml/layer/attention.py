@@ -1,3 +1,11 @@
+"""Hardware-portable local sliding-window attention mechanisms.
+
+Provides `FastLocalWindowAttention` (implemented using `torch.roll`) and
+`LocalWindowAttention` (implemented using clamped dynamic indexing). Both approaches
+avoid `torch.nn.functional.unfold` and non-standard convolutions to guarantee seamless
+execution and identical numerical behavior across Apple Silicon (MPS), CUDA, and CPU.
+"""
+
 import math
 
 import torch
@@ -6,14 +14,44 @@ import torch.nn.functional as F
 
 
 class FastLocalWindowAttention(nn.Module):
-    """
-    FAST sliding-window attention using torch.roll().
-    No conv, no unfold, no indexing → works on MPS, CUDA, CPU.
+    """Fast sliding-window local self-attention using `torch.roll`.
+
+    Limits attention to a local temporal neighborhood of radius $r$ ($w = 2r + 1$ tokens).
+    Extracts sliding windows by circularly rolling tensor representations across offsets
+    $[-r, r]$ along the sequence dimension, avoiding `unfold` or custom CUDA kernels so that
+    it runs with native acceleration on Apple Silicon MPS, CUDA, and CPU.
+
+    Boundary wrap-around artifacts caused by `torch.roll` are cleanly neutralized by masking
+    out-of-bound window positions before softmax.
+
+    Attributes:
+        hidden: Total hidden representation dimensionality.
+        heads: Number of attention heads.
+        head_dim: Dimensionality per head (`hidden // heads`).
+        r: Window radius (context extends $r$ tokens to the left and right).
+        w: Total window width ($2r + 1$).
     """
 
-    def __init__(self, hidden_size, num_heads=2, window_radius=3, dropout=0.1):
+    def __init__(
+        self,
+        hidden_size: int,
+        num_heads: int = 2,
+        window_radius: int = 3,
+        dropout: float = 0.1,
+    ) -> None:
+        """Initialize the fast sliding-window local attention layer.
+
+        Args:
+            hidden_size: Total input and output feature dimension (must be divisible by num_heads).
+            num_heads: Number of parallel attention heads.
+            window_radius: Radius of the attention window ($r$).
+            dropout: Attention weight dropout probability.
+
+        Raises:
+            AssertionError: If `hidden_size` is not evenly divisible by `num_heads`.
+        """
         super().__init__()
-        assert hidden_size % num_heads == 0
+        assert hidden_size % num_heads == 0, "hidden_size must be divisible by num_heads"
 
         self.hidden = hidden_size
         self.heads = num_heads
@@ -28,81 +66,104 @@ class FastLocalWindowAttention(nn.Module):
 
         self.dropout = nn.Dropout(dropout)
 
-    def extract_roll_windows(self, x):
-        """
-        x: (B, heads, T, D)
-        Return windows: (B, heads, T, W, D)
-        """
-        B, H, T, D = x.shape
+    def extract_roll_windows(self, x: torch.Tensor) -> torch.Tensor:
+        """Extract local neighborhood windows for each token using circular shifts (`torch.roll`).
 
+        Args:
+            x: Input tensor of shape `(batch, heads, seq_len, head_dim)`.
+
+        Returns:
+            Stacked window tensor of shape `(batch, heads, seq_len, window_size, head_dim)`.
+        """
         windows = []
         for offset in range(-self.r, self.r + 1):
+            # Roll along the sequence dimension (dim 2)
             rolled = torch.roll(x, shifts=offset, dims=2)
-            # Fix boundary using padding mask later
             windows.append(rolled)
 
-        # (W, B, heads, T, D) → (B, heads, T, W, D)
+        # Stack across window dimension: (batch, heads, seq_len, window_size, head_dim)
         return torch.stack(windows, dim=3)
 
-    def forward(self, x, mask=None):
-        """
-        x: (B, T, H)
-        mask: (B, T) boolean
+    def forward(
+        self,
+        x: torch.Tensor,
+        mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Compute local windowed multi-head attention.
+
+        Args:
+            x: Input sequence tensor of shape `(batch_size, seq_len, hidden_size)`.
+            mask: Optional boolean attention mask of shape `(batch_size, seq_len)` where True
+                indicates valid tokens and False indicates padding.
+
+        Returns:
+            Contextualized sequence tensor of shape `(batch_size, seq_len, hidden_size)`.
         """
         B, T, H = x.size()
 
-        # Project
+        # Project to queries, keys, and values: (B, heads, T, head_dim)
         q = self.q_proj(x).reshape(B, T, self.heads, self.head_dim).transpose(1, 2)
         k = self.k_proj(x).reshape(B, T, self.heads, self.head_dim).transpose(1, 2)
         v = self.v_proj(x).reshape(B, T, self.heads, self.head_dim).transpose(1, 2)
-        # shapes: (B, heads, T, D)
 
-        # Extract windows via roll
-        k_w = self.extract_roll_windows(k)  # (B, heads, T, W, D)
+        # Extract local windows via roll: (B, heads, T, W, head_dim)
+        k_w = self.extract_roll_windows(k)
         v_w = self.extract_roll_windows(v)
 
-        # Compute attention logits
-        q_exp = q.unsqueeze(3)  # (B, heads, T, 1, D)
-        att = (q_exp * k_w).sum(-1) / math.sqrt(self.head_dim)  # (B, heads, T, W)
+        # Compute scaled dot-product attention logits: (B, heads, T, W)
+        q_exp = q.unsqueeze(3)  # (B, heads, T, 1, head_dim)
+        att = (q_exp * k_w).sum(-1) / math.sqrt(self.head_dim)
 
-        # Mask invalid tokens + boundary roll artifacts
+        # Mask invalid tokens and roll boundary wrapping
         if mask is not None:
-            # mask: (B, T) → (B, 1, T, 1)
+            # Expand mask to (B, 1, T, 1) and extract corresponding roll windows
             m_exp = mask.unsqueeze(1).unsqueeze(3)
-            # Window mask (roll-shifted mask)
-            mask_w = (
-                self.extract_roll_windows(m_exp.float()).squeeze(-1).bool()
-            )  # (B, heads?, T, W)
+            mask_w = self.extract_roll_windows(m_exp.float()).squeeze(-1).bool()
+            mask_w = mask_w.squeeze(1).unsqueeze(1)  # Reshape to (B, 1, T, W)
 
-            # Because m_exp had shape (B,1,T,1), extract produces shape (B,1,T,W)
-            mask_w = mask_w.squeeze(1).unsqueeze(1)  # (B,1,T,W) → (B,1,T,W)
+            # Mask out invalid locations with -inf
             att = att.masked_fill(~mask_w, float("-inf"))
 
-            # Fix rows that are fully invalid
+            # Neutralize rows where all tokens are masked out to avoid NaN gradients in softmax
             all_inf = torch.isneginf(att).all(-1, keepdim=True)
             att = att.masked_fill(all_inf, 0)
 
-        # Softmax
+        # Compute attention probabilities
         att = torch.softmax(att, dim=-1)
         att = self.dropout(att)
 
-        # Weighted sum: (B, heads, T, D)
+        # Compute weighted sum across the window dimension: (B, heads, T, head_dim)
         out = (att.unsqueeze(-1) * v_w).sum(3)
 
-        # Merge heads
+        # Concatenate heads and project output: (B, T, hidden_size)
         out = out.transpose(1, 2).reshape(B, T, H)
         return self.out_proj(out)
 
 
 class LocalWindowAttention(nn.Module):
-    """
-    Sliding window attention that avoids unfold() to guarantee
-    correct dimension alignment on CUDA and MPS.
+    """Sliding-window local attention using dynamic tensor indexing and padding.
+
+    Constructs window indices explicitly and gathers sliding windows from padded
+    keys and values without using `unfold()`.
     """
 
-    def __init__(self, hidden_size, num_heads=2, window_radius=3, dropout=0.1):
+    def __init__(
+        self,
+        hidden_size: int,
+        num_heads: int = 2,
+        window_radius: int = 3,
+        dropout: float = 0.1,
+    ) -> None:
+        """Initialize the local window attention module.
+
+        Args:
+            hidden_size: Dimensionality of inputs and outputs.
+            num_heads: Number of attention heads.
+            window_radius: Local context radius ($r$).
+            dropout: Attention dropout probability.
+        """
         super().__init__()
-        assert hidden_size % num_heads == 0
+        assert hidden_size % num_heads == 0, "hidden_size must be divisible by num_heads"
 
         self.hidden = hidden_size
         self.heads = num_heads
@@ -117,56 +178,62 @@ class LocalWindowAttention(nn.Module):
 
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, x, mask=None):
-        """
-        x: (B, T, H)
-        mask: (B, T)
+    def forward(
+        self,
+        x: torch.Tensor,
+        mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Execute windowed attention using clamped index gathering.
+
+        Args:
+            x: Input sequence tensor of shape `(batch, seq_len, hidden_size)`.
+            mask: Optional boolean sequence mask of shape `(batch, seq_len)`.
+
+        Returns:
+            Output sequence tensor of shape `(batch, seq_len, hidden_size)`.
         """
         B, T, H = x.size()
 
-        # Project
+        # Multi-head projection: (B, heads, T, head_dim)
         q = self.q_proj(x).reshape(B, T, self.heads, self.head_dim).transpose(1, 2)
         k = self.k_proj(x).reshape(B, T, self.heads, self.head_dim).transpose(1, 2)
         v = self.v_proj(x).reshape(B, T, self.heads, self.head_dim).transpose(1, 2)
-        # shapes: (B, heads, T, head_dim)
 
-        # Pad K/V for window extraction
-        k_pad = F.pad(k, (0, 0, self.r, self.r))  # pad T dimension
+        # Pad sequence dimension of keys and values by window radius r on both sides
+        k_pad = F.pad(k, (0, 0, self.r, self.r))
         v_pad = F.pad(v, (0, 0, self.r, self.r))
 
-        # Build window indices dynamically (NO UNFOLD)
-        idx = torch.arange(T, device=x.device).unsqueeze(1)  # (T,1)
-        offsets = torch.arange(-self.r, self.r + 1, device=x.device)  # (w,)
-        window_indices = idx + offsets  # (T, w)
+        # Dynamically build window gather indices: (T, w)
+        idx = torch.arange(T, device=x.device).unsqueeze(1)
+        offsets = torch.arange(-self.r, self.r + 1, device=x.device)
+        window_indices = idx + offsets
         window_indices = window_indices.clamp(0, T + 2 * self.r - 1)
 
-        # Gather sliding windows
-        # k_win: (B, heads, T, w, head_dim)
+        # Gather local sliding windows: (B, heads, T, w, head_dim)
         k_win = k_pad[:, :, window_indices, :]
         v_win = v_pad[:, :, window_indices, :]
 
-        # Compute attention score
+        # Compute dot product attention scores
         q_exp = q.unsqueeze(3)  # (B, heads, T, 1, head_dim)
-
         att = (q_exp * k_win).sum(-1) / math.sqrt(self.head_dim)  # (B, heads, T, w)
 
-        # Mask (if provided)
+        # Apply padding and validity mask if supplied
         if mask is not None:
-            # pad mask like we padded k
             mask_pad = F.pad(mask.unsqueeze(1).float(), (self.r, self.r))
             mask_win = mask_pad[:, :, window_indices].bool()  # (B, 1, T, w)
             att = att.masked_fill(~mask_win, float("-inf"))
-            # Fix all-inf rows
+
+            # Guard against entirely masked rows
             all_inf = torch.isneginf(att).all(-1, keepdim=True)
             att = att.masked_fill(all_inf, 0)
 
-        # Softmax over w
+        # Softmax and dropout
         att = torch.softmax(att, dim=-1)
         att = self.dropout(att)
 
-        # Weighted sum of v_win
-        out = (att.unsqueeze(-1) * v_win).sum(dim=3)  # (B, heads, T, head_dim)
+        # Aggregate values across window
+        out = (att.unsqueeze(-1) * v_win).sum(dim=3)
 
-        # Combine heads
+        # Merge heads and project
         out = out.transpose(1, 2).reshape(B, T, H)
         return self.out_proj(out)

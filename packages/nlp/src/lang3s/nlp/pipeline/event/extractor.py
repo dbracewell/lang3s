@@ -1,3 +1,14 @@
+"""Lexicon- and dependency-driven event and semantic argument extractor.
+
+Identifies event triggers from verbal, nominal, and proper nominal predicates
+indexed in a curated event frame lexicon. Traverses dependency trees to bind
+syntactic arguments to semantic roles:
+- Agents: Active subjects (nsubj/csubj), nominal possessors, passive 'by' phrases.
+- Patients: Direct objects (obj/dobj), passive subjects (nsubjpass), frame prepositions.
+- Complements: Clausal and predicative complements (xcomp, acl, advcl, oprd).
+- Context: Temporal (time) and spatial (location) entities linked via prepositional phrases.
+"""
+
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,7 +50,8 @@ CLAUSE_BOUNDARY_DEPS = {"prep", "acl", "relcl", "advcl", "xcomp", "ccomp", "rcmo
 
 class EventExtractor:
     """Extract events and their arguments from annotated documents."""
-    def __init__(self):
+    def __init__(self) -> None:
+        """Load the event frame definitions and trigger lexicon from disk."""
         with open(_EVENT_LEXICON, "r", encoding="utf-8") as f:
             temp = json.load(f)
             self.frames: dict[str, EventFrame] = {}

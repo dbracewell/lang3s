@@ -1,3 +1,11 @@
+"""Synchronous and asynchronous Redis client interfaces and connection pooling.
+
+Provides managed connection pools with automatic health checking and exponential backoff,
+along with higher-level client abstractions (`RedisClient` and `RedisAsyncClient`) for
+JSON message queuing, dequeuing with optional Pydantic model deserialization/validation,
+and publish/subscribe communication.
+"""
+
 from __future__ import annotations
 
 import json
@@ -7,8 +15,8 @@ from typing import TYPE_CHECKING, Any
 import redis
 import redis.asyncio as async_redis
 from pydantic import BaseModel
-from redis.asyncio import ConnectionPool
-from redis.asyncio.client import PubSub
+from redis.asyncio import ConnectionPool as AsyncConnectionPool
+from redis.asyncio.client import PubSub as AsyncPubSub
 from redis.asyncio.retry import Retry as AsyncRetry
 from redis.backoff import ExponentialBackoff
 from redis.retry import Retry
@@ -18,13 +26,21 @@ if TYPE_CHECKING:
 
 from lang3s.core import config
 
-_global_async_connection_pool = None
-_global_sync_connection_pool = None
+# Thread-safe global singletons for connection pools
+_global_async_connection_pool: AsyncConnectionPool | None = None
+_global_sync_connection_pool: redis.ConnectionPool | None = None
 _lock = threading.Lock()
 
 
-def get_async_connection_pool() -> ConnectionPool:
-    """Return the lazily initialized shared asynchronous Redis connection pool."""
+def get_async_connection_pool() -> AsyncConnectionPool:
+    """Return the lazily initialized shared asynchronous Redis connection pool.
+
+    Configured with a 30-second health check interval and an exponential backoff
+    retry policy (up to 3 retries capped at 10 seconds).
+
+    Returns:
+        The process-wide asynchronous Redis ConnectionPool.
+    """
     global _global_async_connection_pool
     _lock.acquire()
     try:
@@ -41,7 +57,14 @@ def get_async_connection_pool() -> ConnectionPool:
 
 
 def get_sync_connection_pool() -> redis.ConnectionPool:
-    """Return the lazily initialized shared synchronous Redis connection pool."""
+    """Return the lazily initialized shared synchronous Redis connection pool.
+
+    Configured with a 30-second health check interval and an exponential backoff
+    retry policy (up to 3 retries capped at 10 seconds).
+
+    Returns:
+        The process-wide synchronous Redis ConnectionPool.
+    """
     global _global_sync_connection_pool
     _lock.acquire()
     try:
@@ -57,42 +80,83 @@ def get_sync_connection_pool() -> redis.ConnectionPool:
     return _global_sync_connection_pool
 
 
-def _objectify(item: Any) -> str:
-    if hasattr(item, "model_dump_json"):
+def _objectify(item: Any) -> Any:
+    """Convert an object or Pydantic model into a dictionary or primitive for JSON serialization.
+
+    Args:
+        item: Object to prepare for serialization.
+
+    Returns:
+        Dictionary representation if the item is a Pydantic model, or the item itself.
+    """
+    if hasattr(item, "model_dump"):
         return item.model_dump()
     return item
 
 
-def _create_json_payload(item: Any) -> Any:
-    if isinstance(item, list) or isinstance(item, set):
+def _create_json_payload(item: Any) -> str:
+    """Serialize an item, sequence, or Pydantic model into a JSON string payload.
+
+    Args:
+        item: The data to serialize.
+
+    Returns:
+        A UTF-8 JSON-encoded string.
+    """
+    if isinstance(item, (list, set)):
+        # Recursively objectify items within collections
         return json.dumps([_objectify(i) for i in item])
     elif hasattr(item, "model_dump_json"):
+        # Leverage native Pydantic V2 high-performance JSON serialization
         return item.model_dump_json()
     else:
         return json.dumps(item)
 
 
 class RedisAsyncClient:
-    """Asynchronous JSON queue and pub/sub operations backed by Redis."""
-    def __init__(self):
+    """Asynchronous JSON-backed queue and pub/sub client for Redis.
+
+    Wraps `redis.asyncio` with transparent JSON serialization, Pydantic validation,
+    and async context manager support.
+    """
+
+    def __init__(self) -> None:
+        """Initialize the client using the shared asynchronous connection pool."""
         self._client = async_redis.Redis(connection_pool=get_async_connection_pool())
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> "RedisAsyncClient":
+        """Enter the async context manager."""
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Exit the async context manager and close the client connection."""
         await self.close()
 
-    async def flush_all(self):
-        """Delete all keys in every Redis database on the connected server."""
+    async def flush_all(self) -> None:
+        """Delete all keys across all Redis databases on the connected server."""
         await self._client.flushall()
 
     async def enqueue(self, queue_name: str, item: Any) -> int:
-        """Append a JSON-encoded item to a queue and return its length."""
+        """Push a JSON-encoded item onto the tail of a named queue (RPUSH).
+
+        Args:
+            queue_name: Target Redis list key name.
+            item: Data item or Pydantic model to enqueue.
+
+        Returns:
+            The integer length of the queue after the push operation.
+        """
         return await self._client.rpush(queue_name, _create_json_payload(item))
 
     async def queue_length(self, queue_name: str) -> int:
-        """Return the number of items in the named queue."""
+        """Return the current number of elements in the specified queue (LLEN).
+
+        Args:
+            queue_name: Redis list key name.
+
+        Returns:
+            The number of items currently in the queue.
+        """
         return await self._client.llen(queue_name)
 
     async def dequeue(
@@ -101,7 +165,20 @@ class RedisAsyncClient:
         timeout: float | None = None,
         model: type[BaseModel] | None = None,
     ) -> Any:
-        """Remove and decode a queue item, optionally waiting and validating it with a model."""
+        """Pop and decode an item from the head of the queue (LPOP / BLPOP).
+
+        Supports optional blocking timeout and automatic deserialization into a Pydantic model.
+
+        Args:
+            queue_name: Redis list key name.
+            timeout: Optional blocking timeout in seconds. If provided and > 0,
+                uses `blpop`; otherwise performs a non-blocking `lpop`.
+            model: Optional Pydantic model class to validate and instantiate from the JSON data.
+
+        Returns:
+            The deserialized Python object, instantiated Pydantic model (or list of models),
+            or None if the queue is empty or the timeout expired.
+        """
         item = None
         if timeout:
             r = await self._client.blpop([queue_name], timeout)
@@ -120,41 +197,79 @@ class RedisAsyncClient:
         return None
 
     async def publish_message(self, channel: str, message: Any) -> int:
-        """Publish a JSON-encoded message and return the subscriber count."""
+        """Publish a JSON-encoded message to a pub/sub channel.
+
+        Args:
+            channel: Destination channel name.
+            message: Data or model to serialize and broadcast.
+
+        Returns:
+            The number of active subscribers that received the message.
+        """
         return await self._client.publish(channel, _create_json_payload(message))
 
-    async def subscribe(self, channel: str) -> PubSub:
-        """Subscribe to a channel and return its pub/sub object."""
+    async def subscribe(self, channel: str) -> AsyncPubSub:
+        """Subscribe to a pub/sub channel and return the PubSub listener handle.
+
+        Args:
+            channel: Channel name to subscribe to.
+
+        Returns:
+            The active `redis.asyncio.client.PubSub` instance.
+        """
         p = self._client.pubsub()
         await p.subscribe(channel)
         return p
 
     async def close(self) -> None:
-        """Close this client."""
+        """Close the underlying client connection."""
         await self._client.close()
 
 
-class RedisClient(object):
-    """Synchronous JSON queue and pub/sub operations backed by Redis."""
-    def __init__(self):
+class RedisClient:
+    """Synchronous JSON-backed queue and pub/sub client for Redis.
+
+    Wraps `redis.Redis` with transparent JSON serialization, Pydantic validation,
+    and synchronous context manager support.
+    """
+
+    def __init__(self) -> None:
+        """Initialize the client using the shared synchronous connection pool."""
         self._client = redis.Redis(connection_pool=get_sync_connection_pool())
 
-    def __enter__(self):
+    def __enter__(self) -> "RedisClient":
+        """Enter the synchronous context manager."""
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Exit the synchronous context manager and close the client connection."""
         self.close()
 
-    def flush_all(self):
-        """Delete all keys in every Redis database on the connected server."""
+    def flush_all(self) -> None:
+        """Delete all keys across all Redis databases on the connected server."""
         self._client.flushall()
 
     def enqueue(self, queue_name: str, item: Any) -> int:
-        """Append a JSON-encoded item to a queue and return its length."""
+        """Push a JSON-encoded item onto the tail of a named queue (RPUSH).
+
+        Args:
+            queue_name: Target Redis list key name.
+            item: Data item or Pydantic model to enqueue.
+
+        Returns:
+            The integer length of the queue after the push operation.
+        """
         return self._client.rpush(queue_name, _create_json_payload(item))
 
     def queue_length(self, queue_name: str) -> int:
-        """Return the number of items in the named queue."""
+        """Return the current number of elements in the specified queue (LLEN).
+
+        Args:
+            queue_name: Redis list key name.
+
+        Returns:
+            The number of items currently in the queue.
+        """
         return self._client.llen(queue_name)
 
     def dequeue(
@@ -163,7 +278,20 @@ class RedisClient(object):
         timeout: float | None = None,
         model: type[BaseModel] | None = None,
     ) -> Any:
-        """Remove and decode a queue item, optionally waiting and validating it with a model."""
+        """Pop and decode an item from the head of the queue (LPOP / BLPOP).
+
+        Supports optional blocking timeout and automatic deserialization into a Pydantic model.
+
+        Args:
+            queue_name: Redis list key name.
+            timeout: Optional blocking timeout in seconds. If provided and > 0,
+                uses `blpop`; otherwise performs a non-blocking `lpop`.
+            model: Optional Pydantic model class to validate and instantiate from the JSON data.
+
+        Returns:
+            The deserialized Python object, instantiated Pydantic model (or list of models),
+            or None if the queue is empty or the timeout expired.
+        """
         item = None
         if timeout:
             r = self._client.blpop([queue_name], timeout)
@@ -182,15 +310,30 @@ class RedisClient(object):
         return None
 
     def publish_message(self, channel: str, message: Any) -> int:
-        """Publish a JSON-encoded message and return the subscriber count."""
+        """Publish a JSON-encoded message to a pub/sub channel.
+
+        Args:
+            channel: Destination channel name.
+            message: Data or model to serialize and broadcast.
+
+        Returns:
+            The number of active subscribers that received the message.
+        """
         return self._client.publish(channel, _create_json_payload(message))
 
     def subscribe(self, channel: str) -> PubSub:
-        """Subscribe to a channel and return its pub/sub object."""
+        """Subscribe to a channel and return its pub/sub object.
+
+        Args:
+            channel: Channel name to subscribe to.
+
+        Returns:
+            The active `redis.client.PubSub` object.
+        """
         p = self._client.pubsub()
         p.subscribe(channel)
         return p
 
     def close(self) -> None:
-        """Close this client."""
+        """Close the underlying client connection."""
         self._client.close()

@@ -1,6 +1,13 @@
+"""MIME type resolution and file extension mapping.
+
+Maintains a dictionary of common file extensions mapped to their standard MIME types,
+and provides fallback detection using content magic bytes via the `filetype` library.
+"""
+
 import filetype
 
-common_mime_types = {
+# Comprehensive mapping of standard file extensions to standardized MIME media types.
+common_mime_types: dict[str, str] = {
     "3g2": "video/3gpp2",
     "3gp": "video/3gpp",
     "7z": "application/x-7z-compressed",
@@ -111,12 +118,29 @@ def detect_mime_type(
     content: str | bytes,
     default: str,
 ) -> str:
-    """Determine a MIME type from the extension, then content, then the supplied default."""
+    """Determine the MIME media type of a file or buffer using extension and content sniffing.
+
+    Detection precedence:
+    1. Looks up the file extension in `common_mime_types`.
+    2. If not matched, inspects the binary content header (magic bytes) via `filetype.guess_mime`.
+    3. If neither matches, returns the provided `default` MIME type.
+
+    Args:
+        extension: File extension (with or without leading dot, e.g., ".html", "png").
+        content: The text or binary content of the file used for signature sniffing.
+        default: Fallback MIME type to return if detection fails (e.g., "text/plain").
+
+    Returns:
+        The detected MIME type string or the default.
+    """
+    # 1. Check known extension mapping (case-insensitive, strip leading dot)
     kind = common_mime_types.get(extension.lower().lstrip("."), None)
 
+    # 2. Sniff content magic bytes using `filetype`
     if kind is None:
         if isinstance(content, str):
             content = content.encode("utf-8")
         kind = filetype.guess_mime(content)
 
+    # 3. Fallback to provided default
     return kind or default

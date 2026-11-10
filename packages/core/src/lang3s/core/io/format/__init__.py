@@ -1,3 +1,10 @@
+"""Unified file format enumerations and reader factories.
+
+Defines the `FileFormat` enumeration which maps supported file types (CSV, TSV,
+JSON, JSON Lines, native File records, Markdown, HTML, Plain text) to their
+corresponding reader implementations.
+"""
+
 import enum
 from collections.abc import Callable
 from functools import partial
@@ -11,7 +18,12 @@ from .text import TextReader
 
 
 class FileFormat(enum.StrEnum):
-    """Supported input formats and their reader factories."""
+    """Enumeration of supported input file formats and reader factories.
+
+    Provides a convenience method `.reader(**kwargs)` to instantiate the configured
+    reader for that format.
+    """
+
     TEXT = enum.auto()
     MARKDOWN = enum.auto()
     HTML = enum.auto()
@@ -23,7 +35,18 @@ class FileFormat(enum.StrEnum):
     FILE_LINES = enum.auto()
 
     def reader(self, **kwargs: Any) -> FileReader:
-        """Create a reader for this format using the supplied options."""
+        """Instantiate and return a `FileReader` tailored for this file format.
+
+        Args:
+            **kwargs: Format-specific options forwarded to the reader constructor
+                (e.g., custom delimiter for CSVReader, is_perline flags, etc.).
+
+        Returns:
+            An instantiated `FileReader` subclass.
+
+        Raises:
+            ValueError: If no reader factory is registered for this format.
+        """
         try:
             factory = _READER_FACTORIES[self]
         except KeyError:
@@ -31,6 +54,7 @@ class FileFormat(enum.StrEnum):
         return factory(**kwargs)
 
 
+# Registry mapping each FileFormat to its reader constructor (or partial constructor)
 _READER_FACTORIES: dict[FileFormat, Callable[..., FileReader]] = {
     FileFormat.CSV: partial(CSVReader, delimiter=","),
     FileFormat.TSV: partial(CSVReader, delimiter="\t"),

@@ -1,3 +1,9 @@
+"""JSON-backed ontology provider loading entity and verb taxonomies from disk.
+
+Reads hierarchical JSON ontology definitions (such as `entity_ontology.json`
+and `verb_ontology.json`) and instantiates a unified, indexed `Ontology` object.
+"""
+
 from __future__ import annotations
 
 import json
@@ -18,6 +24,17 @@ def _parse_node(
     parent_id: int | None,
     counter: list[int],
 ) -> OntologyEntry:
+    """Recursively parse a raw dictionary node into an `OntologyEntry` and its children.
+
+    Args:
+        data: Raw JSON dictionary for this ontology node.
+        parent_path: Dotted path string of the parent node.
+        parent_id: Integer identifier of the parent node.
+        counter: Single-element list used as a mutable auto-incrementing ID counter.
+
+    Returns:
+        Instantiated and linked `OntologyEntry`.
+    """
     node_id = counter[0]
     counter[0] += 1
 
@@ -55,7 +72,17 @@ def json_ontology_provider(
     entity_path: str | Path | None = None,
     verb_path: str | Path | None = None,
 ) -> Ontology:
-    """Load entity and verb ontology trees from JSON files under a common root."""
+    """Load default or specified entity and verb ontology JSON files into a unified `Ontology`.
+
+    Merges both taxonomy hierarchies beneath a single common root node named "ALL".
+
+    Args:
+        entity_path: Optional path to the entity ontology JSON file. Defaults to `entity_ontology.json`.
+        verb_path: Optional path to the verb ontology JSON file. Defaults to `verb_ontology.json`.
+
+    Returns:
+        A fully constructed and indexed `Ontology` instance.
+    """
     if entity_path is None:
         entity_path = _DEFAULT_DIR / "entity_ontology.json"
     else:

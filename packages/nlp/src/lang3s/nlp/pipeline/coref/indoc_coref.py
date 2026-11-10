@@ -1,6 +1,16 @@
+"""In-document coreference resolution engine combining neural scoring and sieve rules.
+
+Resolves nominal and proper noun mentions using a neural pairwise antecedent
+ranker followed by deterministic rule sieves (string matching, head matching,
+acronym resolution). Resolved clusters identify canonical mentions and propagate
+canonical entity types throughout the Document before handing off to Hobbs'
+algorithm for pronoun resolution.
+"""
+
 import re
 import threading
 from collections import Counter, defaultdict
+from typing import Any
 
 import torch
 
@@ -17,12 +27,31 @@ from .helper import should_perform_coref
 from .hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
 
 
-def _apply_nominal_sieve(language, mention, candidates, all_scores, threshold=-1.5):
+def _apply_nominal_sieve(
+    language: str,
+    mention: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    all_scores: torch.Tensor,
+    threshold: float = -1.5,
+) -> int:
+    """Apply deterministic sieve passes when neural confidence is low or unlinked.
+
+    Intercepts neural network scores. If the neural prediction is unlinked (0)
+    or blocked by sanity rules (e.g., 'it' referencing a Person), applies multi-pass
+    deterministic matching: exact string match, proper noun sub-string/acronym,
+    and head noun overlap.
+
+    Args:
+        language: Language code for language-specific rules.
+        mention: Feature dictionary of the current anaphor mention.
+        candidates: List of candidate antecedent feature dictionaries.
+        all_scores: 1D tensor of neural scores including dummy score at index 0.
+        threshold: Minimum score threshold for accepting neural links.
+
+    Returns:
+        Index into candidates (+1, where 0 represents unlinked/no antecedent).
     """
-    Intercepts the neural network's scores. If the network chooses to leave
-    the mention unlinked, the sieve applies deterministic rules to catch nominals.
-    """
-    language = get_language(language)
+    language_obj = get_language(language)
     # 1. Get the neural network's top choice
     predicted_idx: int = torch.argmax(all_scores).item()  # type: ignore
 
@@ -47,8 +76,8 @@ def _apply_nominal_sieve(language, mention, candidates, all_scores, threshold=-1
         and m_ner == 1
         and m_pos != "PRON"
         and predicted_pos != "PRON"
-        and predicted_text.lower() not in language.common_person_titles
-        and m_text_clean.lower() not in language.common_person_titles
+        and predicted_text.lower() not in language_obj.common_person_titles
+        and m_text_clean.lower() not in language_obj.common_person_titles
     ):
         # Both are person and neither are pronouns or titles,
         # so they have to have some overlap

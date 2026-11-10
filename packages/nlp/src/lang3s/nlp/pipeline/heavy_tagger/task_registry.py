@@ -1,3 +1,5 @@
+"""Task registry for managing, loading, and caching multitask tagger heads."""
+
 from typing import Dict, Iterable, Optional
 
 from lang3s.core import config
@@ -7,12 +9,25 @@ from .task import Task
 
 
 class TaskRegistry(metaclass=SingletonMeta):
-    """Registry of tagger tasks and their lazily loaded model heads."""
-    def __init__(self):
+    """Singleton registry of tagger tasks and their lazily loaded model heads.
+
+    Allows dynamic registration, filtering by language and task subset, and
+    lazy loading of PyTorch head weights from configured adapter directories.
+    """
+
+    def __init__(self) -> None:
+        """Initialize empty task storage."""
         self.registry: Dict[str, Task] = {}
 
     def register_task(self, task: Task) -> Task:
-        """Register or replace a task by name."""
+        """Register or replace a task by name.
+
+        Args:
+            task: Task definition instance.
+
+        Returns:
+            The registered Task instance.
+        """
         self.registry[task.name] = task
         return task
 
@@ -20,8 +35,16 @@ class TaskRegistry(metaclass=SingletonMeta):
         self,
         language: Optional[str] = None,
         task_filter: Optional[Iterable[str]] = None,
-    ):
-        """List task names matching the optional language and task filters."""
+    ) -> list[str]:
+        """List task names matching the optional language and task filters.
+
+        Args:
+            language: Optional language code to filter tasks by language compatibility.
+            task_filter: Optional subset of task names to select.
+
+        Returns:
+            List of matching registered task names.
+        """
         if language is None and task_filter is None:
             return list(self.registry.keys())
 
@@ -46,8 +69,18 @@ class TaskRegistry(metaclass=SingletonMeta):
 
         return tasks
 
-    def load_task(self, task_name):
-        """Load a registered task head from its adapter directory if needed."""
+    def load_task(self, task_name: str) -> Task:
+        """Load a registered task head from its adapter directory if needed.
+
+        Args:
+            task_name: Name of the registered task to load.
+
+        Returns:
+            The Task instance with its PyTorch `head` instantiated and weights loaded.
+
+        Raises:
+            ValueError: If the adapter directory for the task does not exist.
+        """
         task = self.registry[task_name]
 
         if task.head is not None:
@@ -60,7 +93,11 @@ class TaskRegistry(metaclass=SingletonMeta):
         task.load_model_head(path=path)  # type:ignore
         return task
 
-    def unload_task(self, task_name):
-        """Discard the loaded head for a registered task."""
+    def unload_task(self, task_name: str) -> None:
+        """Discard the loaded head for a registered task to free GPU/CPU memory.
+
+        Args:
+            task_name: Name of the task to unload.
+        """
         task = self.registry[task_name]
         task.head = None

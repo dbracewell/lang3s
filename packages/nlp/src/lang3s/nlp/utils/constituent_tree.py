@@ -1,3 +1,10 @@
+"""Dependency-to-constituent parse tree conversion algorithms.
+
+Reconstructs hierarchical Penn Treebank-style constituent trees (S, VP, NP, N_BAR,
+PP, ADJP, ADVP, SBAR, PRT, XP) from dependency parses, noun chunks, and entity spans.
+Supports Hobbs pronoun resolution and structural syntactic analysis.
+"""
+
 from __future__ import annotations
 
 from collections import defaultdict, deque

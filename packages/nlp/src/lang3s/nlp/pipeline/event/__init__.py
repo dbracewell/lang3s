@@ -1,3 +1,10 @@
+"""Event extraction pipeline step for Lang3s.
+
+Executes frame-based event extraction using dependency subcategorization rules,
+associating triggers with agents, patients, clausal complements, temporal
+modifiers, and locations, attaching event annotations to processed documents.
+"""
+
 from typing import Iterable
 
 from lang3s.nlp.pipeline.ner import TextAnnotation
@@ -9,15 +16,30 @@ from .extractor import EventExtractor
 _event_extractor: EventExtractor | None = None
 
 
-def warmpu_event_extractor():
-    """Initialize the shared event extractor if needed."""
+def warmpu_event_extractor() -> None:
+    """Initialize the shared event extractor singleton if needed."""
     global _event_extractor
     if _event_extractor is None:
         _event_extractor = EventExtractor()
 
 
-def event_extraction_step(docs: list[PiplelineDocument], tasks: Iterable[str] | None = None) -> None:
-    """Extract event frames and attach their arguments to pipeline documents."""
+def event_extraction_step(
+    docs: list[PiplelineDocument],
+    tasks: Iterable[str] | None = None,
+) -> None:
+    """Extract event frames and attach their arguments to pipeline documents.
+
+    Pipeline step adhering to the `PipelineStep` protocol. Invokes `EventExtractor`
+    over each document, filters overlapping or empty frames, attaches argument
+    spans, and registers event TextAnnotations with coreference pointers.
+
+    Args:
+        docs: List of pipeline documents in the current batch.
+        tasks: Optional filter for specific downstream tasks.
+
+    Raises:
+        RuntimeError: If `warmpu_event_extractor()` has not been called prior to execution.
+    """
     if _event_extractor is None:
         raise RuntimeError("EventExtractor is not initialized. Please call warmpu_event_extractor() first.")
     for doc in docs:

@@ -1,3 +1,10 @@
+"""Neural pairwise ranking model for in-document coreference resolution.
+
+Extracts feature dictionaries from mention annotations (embeddings, POS tags,
+NER entity types, gender/animacy, and bucketed distances) and scores
+mention-candidate pairs with hard agreement constraints.
+"""
+
 from typing import Any
 
 import numpy as np
@@ -8,6 +15,7 @@ from lang3s.core import config
 from lang3s.nlp.ontology import Ontology, get_ontology
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
+# Mapping of coarse Universal POS tags to dense feature indices.
 POS_MAP = {
     "ADJ": 1,
     "ADP": 2,
@@ -30,6 +38,7 @@ POS_MAP = {
 
 REVERSE_POS_MAP = {v: k for k, v in POS_MAP.items()}
 
+# Mapping of high-level NER category labels to dense feature indices.
 NER_MAP = {
     "person": 1,
     "organization": 2,
@@ -39,6 +48,7 @@ NER_MAP = {
     "product": 6,
 }
 
+# Gender and animacy category indices used for agreement masking.
 GENDER_ANIMACY_MAP = {
     "Masc": 1,  # Male (Animate)
     "Fem": 2,  # Female (Animate)
@@ -47,8 +57,18 @@ GENDER_ANIMACY_MAP = {
 }
 
 
-def create_coref_mention(annotation: TextAnnotation):
-    """Build the feature representation of a coreference mention."""
+def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
+    """Build the feature dictionary representation of a candidate coreference mention.
+
+    Extracts token/mention embeddings, cleaned surface text, POS index,
+    ontology entity classification, and inferred gender/animacy.
+
+    Args:
+        annotation: The TextAnnotation representing the mention.
+
+    Returns:
+        Dictionary of feature tensors and indices ready for FastCorefRanker.
+    """
     embedding = annotation.embedding
     if embedding is None:
         embedding = np.mean([t.embedding for t in annotation.tokens])
@@ -103,15 +123,30 @@ def create_coref_mention(annotation: TextAnnotation):
 
 
 class FastCorefRanker(nn.Module):
-    """Neural model for ranking candidate antecedents."""
+    """Neural model for ranking candidate antecedents with hard agreement constraints.
+
+    Embeds POS, NER, and gender/animacy tags alongside semantic embeddings and
+    one-hot distance features. Employs hard masking to rule out gender clashes
+    and animacy mismatches.
+    """
+
     def __init__(
         self,
-        embedding_dim=config.semantic_embedding_dimension,
-        hidden_dim=1024,
-        meta_dim=16,
-        max_distance_bins=10,
-        device="cpu",
-    ):
+        embedding_dim: int = config.semantic_embedding_dimension,
+        hidden_dim: int = 1024,
+        meta_dim: int = 16,
+        max_distance_bins: int = 10,
+        device: str = "cpu",
+    ) -> None:
+        """Initialize embeddings and the MLP scoring network.
+
+        Args:
+            embedding_dim: Dimensionality of semantic text embeddings.
+            hidden_dim: Hidden dimension of the MLP scorer.
+            meta_dim: Dimension for metadata categorical embeddings (POS, NER, gender).
+            max_distance_bins: Number of discrete sentence-distance buckets.
+            device: Computation device ('cpu', 'cuda', etc.).
+        """
         super().__init__()
         num_pos_tags = len(POS_MAP) + 1
         num_ner_tags = len(NER_MAP) + 1
@@ -144,10 +179,21 @@ class FastCorefRanker(nn.Module):
 
         self.to(device)
 
-    def forward(self, mention, candidates, distances):
-        """
-        mention: dict containing 'emb', 'pos_idx', 'ner_idx', 'gender_idx'
-        candidates: list of dicts with the same keys
+    def forward(
+        self,
+        mention: dict[str, Any],
+        candidates: list[dict[str, Any]],
+        distances: torch.Tensor,
+    ) -> torch.Tensor:
+        """Score all candidate antecedents for a single mention.
+
+        Args:
+            mention: Feature dictionary for the anaphor mention.
+            candidates: List of candidate antecedent feature dictionaries.
+            distances: Bucket indices representing sentence distance.
+
+        Returns:
+            Tensor of scores prepended with the dummy (unlinked) score at index 0.
         """
         num_cands = len(candidates)
 
@@ -216,10 +262,22 @@ class FastCorefRanker(nn.Module):
 
         return all_scores
 
-    def batch_predict(self, m_dict, c_dict, distances):
-        """
-        Accepts flattened tensors of shape [Total_Pairs] and processes
-        the entire document in a single O(1) GPU pass.
+    def batch_predict(
+        self,
+        m_dict: dict[str, torch.Tensor],
+        c_dict: dict[str, torch.Tensor],
+        distances: torch.Tensor,
+    ) -> torch.Tensor:
+        """Process flattened tensors of shape [Total_Pairs] across an entire document.
+
+        Args:
+            m_dict: Dictionary containing batched mention tensors ('emb', 'pos_idx',
+                'ner_idx', 'gender_idx').
+            c_dict: Dictionary containing batched candidate tensors with the same keys.
+            distances: 1D tensor of distance bucket indices between pairs.
+
+        Returns:
+            Tensor of pairwise scores with hard constraint masks applied.
         """
         # 1. Semantic Similarity
         similarity = m_dict["emb"] * c_dict["emb"]

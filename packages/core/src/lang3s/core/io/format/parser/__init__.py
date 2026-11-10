@@ -1,3 +1,9 @@
+"""Document parser dispatcher and unified parsing entry point.
+
+Directs incoming documents to appropriate parsers based on their MIME type
+(e.g., plain text, markdown, HTML).
+"""
+
 from .typedefs import ParseResult
 
 
@@ -7,7 +13,24 @@ def parse[T](
     text: str | bytes,
     encoding: str | None = None,
 ) -> ParseResult[T]:
-    """Parse text using the parser registered for its MIME type."""
+    """Parse text or binary document content using the parser mapped to its MIME type.
+
+    Dispatches to:
+    - `text/plain`, `text`: `plain_text_parser`
+    - `text/markdown`, `text/x-markdown`: `markdown_parser`
+    - `text/html`, `text/x-html`: `html_parser`
+
+    Args:
+        mime_type: MIME media type string identifying the document format.
+        text: Raw document text or byte content.
+        encoding: Optional encoding descriptor (e.g., "base64", "utf-8").
+
+    Returns:
+        A `ParseResult[T]` containing parsed content and extracted metadata.
+
+    Raises:
+        NotImplementedError: If no parser is registered for the specified MIME type.
+    """
     mime_type = mime_type.lower()
     if mime_type in ("text/plain", "text"):
         from .text.plain_text_parser import plain_text_parser

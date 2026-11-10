@@ -1,4 +1,9 @@
-"""test module."""
+"""Example script and execution testbed demonstrating end-to-end pipeline execution.
+
+Configures an end-to-end NLP pipeline with heavy sequence tagging, GLiNER NER,
+neural and Hobbs coreference resolution, and event extraction, consuming documents
+via parallel queue workers.
+"""
 
 from pathlib import Path
 
@@ -30,7 +35,13 @@ pipeline: Pipeline = build_pipeline(
 )
 
 
-def do_stuff(shutdown: ShutdownEvent, queue: QueueSource):
+def do_stuff(shutdown: ShutdownEvent, queue: QueueSource) -> None:
+    """Read documents from disk and push batches into the processing queue.
+
+    Args:
+        shutdown: Shutdown notification flag.
+        queue: Target inter-process queue source.
+    """
     reader = FileFormat.FILE_LINES.reader()
     corpus = reader(file_path=Path("/Users/david/prj/data/news.jsonl"))
     batch = []
@@ -49,6 +60,14 @@ def do_stuff(shutdown: ShutdownEvent, queue: QueueSource):
 
 
 def nlp(batch: Event[list[File]]) -> Event[list[Document]] | None:
+    """Process a batch of input files through the NLP pipeline.
+
+    Args:
+        batch: Input parallel Event containing a list of File objects.
+
+    Returns:
+        Parallel Event containing processed Document objects, or None if terminated.
+    """
     if batch.is_terminated or not batch.payload:
         return None
     docs = []
@@ -57,7 +76,8 @@ def nlp(batch: Event[list[File]]) -> Event[list[Document]] | None:
     return Event(payload=docs)
 
 
-def manager():
+def manager() -> None:
+    """Orchestrate multiprocessing pipeline workers and print processed output."""
     with MultiprocessingManager(workers=3) as manager:
         queue = manager.create_queue()
         manager.submit(do_stuff, queue)
@@ -71,6 +91,8 @@ def manager():
                         print(f'"{sentence}"')
                         for frame in sentence.frames:
                             print(frame)
+                        for entity in sentence.entities:
+                            print(entity)
                         print("\n")
 
 

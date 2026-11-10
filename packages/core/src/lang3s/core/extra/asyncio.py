@@ -1,3 +1,9 @@
+"""Asynchronous execution utilities and dedicated background event loop runner.
+
+Enables synchronous code (or worker threads) to safely execute asynchronous coroutines
+and await their results without conflicting with or blocking existing event loops.
+"""
+
 import asyncio
 import atexit
 import threading
@@ -7,59 +13,111 @@ from typing import Any
 
 
 class BackgroundAsyncRunner:
-    """Run coroutines on a dedicated background event loop."""
-    def __init__(self):
+    """Manages a dedicated background thread running an asyncio event loop.
+
+    Allows synchronous functions or background worker threads to schedule coroutines
+    thread-safely and synchronously wait for their completion via concurrent.futures.
+    """
+
+    def __init__(self) -> None:
+        """Initialize and start the background event loop thread.
+
+        Creates an isolated new event loop, launches a daemon thread to run it,
+        and registers an `atexit` cleanup hook to guarantee graceful shutdown.
+        """
         self._loop = asyncio.new_event_loop()
-        self._thread = threading.Thread(target=self._start_background_loop, daemon=True)
+        self._thread = threading.Thread(
+            target=self._start_background_loop,
+            daemon=True,
+            name="BackgroundAsyncRunnerLoop",
+        )
         self._thread.start()
-        # Ensure the loop shuts down gracefully when the program exits
+        # Ensure the loop shuts down gracefully when the Python process exits
         atexit.register(self.shutdown)
 
-    def _start_background_loop(self):
+    def _start_background_loop(self) -> None:
+        """Target method executing inside the background daemon thread.
+
+        Sets the thread's event loop, runs it indefinitely, and upon stopping,
+        cancels and drains any remaining pending tasks before closing the loop.
+        """
         asyncio.set_event_loop(self._loop)
         self._loop.run_forever()
 
-        # Clean up pending tasks when run_forever() stops
+        # Clean up any pending tasks when run_forever() stops
         pending = asyncio.all_tasks(self._loop)
         for task in pending:
             task.cancel()
 
-        # Run the loop briefly to allow cancellations to process
+        # Run the loop briefly to allow cancellations to process cleanly
         self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
         self._loop.close()
 
-    def submit[_ReturnType](self, coro: Coroutine[Any, Any, _ReturnType]) -> Future:
-        """Thread-safe way to schedule a coroutine."""
+    def submit[_ReturnType](
+        self,
+        coro: Coroutine[Any, Any, _ReturnType],
+    ) -> Future[_ReturnType]:
+        """Thread-safely schedule a coroutine onto the background event loop.
+
+        Args:
+            coro: The async coroutine to execute.
+
+        Returns:
+            A `concurrent.futures.Future` representing the scheduled coroutine.
+
+        Raises:
+            RuntimeError: If the background event loop is not running.
+        """
         if not self._loop.is_running():
             raise RuntimeError("Background event loop is not running.")
         return asyncio.run_coroutine_threadsafe(coro, self._loop)
 
-    def run(self, coro, force_sync=False):
-        """Return the coroutine in async contexts, or wait for its result on the background loop."""
-        try:
-            asyncio.get_running_loop()
-            is_async = True
-        except RuntimeError:
-            is_async = False
+    def run[_ReturnType](
+        self,
+        coro: Coroutine[Any, Any, _ReturnType],
+    ) -> _ReturnType:
+        """Execute a coroutine on the background event loop and block until it completes.
 
-        if is_async and not force_sync:
-            return coro
+        Args:
+            coro: The async coroutine to execute.
+
+        Returns:
+            The return value of the resolved coroutine.
+
+        Raises:
+            Exception: Re-raises any exception raised by the executed coroutine.
+        """
+        try:
+            # Check if there is already an active running loop in the caller's thread
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
 
         future = self.submit(coro)
         return future.result()
 
-    def shutdown(self):
-        """Stops the loop and joins the thread cleanly."""
+    def shutdown(self) -> None:
+        """Stop the background event loop and cleanly join the worker thread."""
         if self._loop.is_running():
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join(timeout=5.0)
 
 
+# Process-wide singleton instance of the background async runner
 runner = BackgroundAsyncRunner()
 
 
 def run_sync[_ReturnType](
     coro: Coroutine[Any, Any, _ReturnType],
 ) -> _ReturnType:
-    """Run a coroutine on the background loop and block for its result."""
-    return runner.run(coro, force_sync=True)  # type: ignore
+    """Execute a coroutine synchronously on the global background event loop.
+
+    Blocks the calling thread until the coroutine returns a result or raises an exception.
+
+    Args:
+        coro: The async coroutine to run.
+
+    Returns:
+        The result produced by the coroutine.
+    """
+    return runner.run(coro)

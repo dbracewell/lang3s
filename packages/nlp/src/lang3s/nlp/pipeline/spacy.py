@@ -1,3 +1,11 @@
+"""SpaCy pipeline integration and linguistic feature extraction for Lang3s.
+
+Provides integration with spaCy models across supported languages (e.g. English,
+Japanese, Spanish). Includes custom pipeline components for social media entity
+extraction (hashtags, mentions, URLs), token/sentence annotation mapping into
+Lang3s Document schemas, stopword/junk sentence heuristics, and sentence weighting.
+"""
+
 import json
 import os.path
 import re
@@ -19,12 +27,15 @@ from lang3s.core.normalizers import normalize_url
 from ..language import get_language
 from ..schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
+# Default spaCy model packages for supported language codes.
 SPACY_MODELS = {
     "en": "en_core_web_sm",
     "ja": "ja_core_news_sm",
     "es": "es_core_news_sm",
 }
 
+# Disabled pipeline components per language if needed (e.g., standard NER
+# when overridden by external neural taggers).
 SPACY_DISABLED = {
     # "en": ["ner"],
 }
@@ -32,13 +43,33 @@ SPACY_DISABLED = {
 
 @Language.factory("social_media_matcher")
 class SocialMatcher:
-    """spaCy component that recognizes social-media patterns."""
-    def __init__(self, nlp, name):
+    """spaCy pipeline component that recognizes and normalizes social-media patterns.
+
+    Detects hashtags (#topic), user mentions (@user), and web URLs, annotating
+    and re-tokenizing them with appropriate Part-of-Speech tags (PROPN for hashtags
+    and mentions, X for URLs).
+    """
+
+    def __init__(self, nlp: Language, name: str) -> None:
+        """Initialize regex patterns for hashtag, mention, and URL detection.
+
+        Args:
+            nlp: The parent spaCy Language pipeline.
+            name: The pipeline component name registered with spaCy.
+        """
         self.nlp = nlp
         self.tag_pattern = re.compile(r"(?u)(?<!\w)([#@])\w+")
         self.url_pattern = re.compile(r"(https?://\S+|www\.\S+)")
 
-    def __call__(self, doc):
+    def __call__(self, doc: Doc) -> Doc:
+        """Execute pattern matching and re-tokenization on the input spaCy Doc.
+
+        Args:
+            doc: The spaCy Doc to process.
+
+        Returns:
+            The modified spaCy Doc with social media tokens merged and classified.
+        """
         matches = []
 
         # --- A. Find Hashtags and Mentions ---
@@ -83,20 +114,37 @@ class SocialMatcher:
 
 
 class CoreLanguageProcessor(metaclass=SingletonMeta):
-    """Cache and provide language-specific spaCy pipelines."""
-    def __init__(self):
+    """Thread-safe singleton caching and providing language-specific spaCy pipelines.
+
+    Maintains thread-local pipeline instances with lazy model loading, optional
+    custom model overlay configurations from disk, and automatic attachment of the
+    social media pattern matcher.
+    """
+
+    def __init__(self) -> None:
+        """Initialize the processor with thread-local storage and loading lock."""
         self._local = threading.local()
         self._load_lock = threading.Lock()
 
     @property
     def pipelines(self) -> dict[str, Language]:
-        """Return the cached language pipelines."""
+        """Return the thread-local dictionary of cached language pipelines."""
         if not hasattr(self._local, "pipelines"):
             self._local.pipelines = {}
         return self._local.pipelines
 
     def get_pipeline(self, language: str) -> Language:
-        """Return or construct the spaCy pipeline for a language."""
+        """Return or construct the spaCy pipeline for a given language code.
+
+        Args:
+            language: ISO 639-1 language code (e.g., 'en', 'es', 'ja').
+
+        Returns:
+            The loaded and configured spaCy Language pipeline.
+
+        Raises:
+            RuntimeError: If the required spaCy model cannot be found or downloaded.
+        """
         if language in self.pipelines:
             return self.pipelines[language]
 
@@ -116,6 +164,7 @@ class CoreLanguageProcessor(metaclass=SingletonMeta):
                         f"Run 'python -m lang3s.nlp download -l {language}' to install it."
                     ) from e
 
+            # Load custom model overrides/adapters if configured on disk
             custom_model_dir = os.path.join(config.models_dir, "spacy", language)
             custom_model_config = os.path.join(custom_model_dir, "config.json")
             if os.path.exists(custom_model_config):
@@ -136,8 +185,16 @@ class CoreLanguageProcessor(metaclass=SingletonMeta):
             return self.pipelines[language]
 
 
-def core_nlp(language: str, texts: list[Document]):
-    """Process documents with the spaCy pipeline for the specified language."""
+def core_nlp(language: str, texts: list[Document]) -> None:
+    """Process documents with the spaCy pipeline for the specified language.
+
+    Uses spaCy's memory zone for temporary allocations and populates each
+    document's text with tokens, sentences, noun chunks, and entities.
+
+    Args:
+        language: Language code to select the appropriate pipeline.
+        texts: List of Lang3s Document instances to process.
+    """
     core = CoreLanguageProcessor()
     nlp = core.get_pipeline(language)
 
@@ -145,8 +202,17 @@ def core_nlp(language: str, texts: list[Document]):
         _core_nlp(nlp, texts)
 
 
-def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
-    """Transfer spaCy tokens, sentences, and annotations into a Lang3s document."""
+def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
+    """Transfer spaCy tokens, sentences, and annotations into a Lang3s document.
+
+    Converts tokens with morphological features, dependency relations, lemmas,
+    and POS tags. Converts sentences and computes sentence weights. For non-English
+    documents, transfers entity annotations from spaCy (English uses GLiNER NER).
+
+    Args:
+        spacy_doc: Processed spaCy Doc instance.
+        lang3s_doc: Target Lang3s Document to populate.
+    """
     all_mentions = []
     all_hashtags = []
     all_urls = []
@@ -292,7 +358,13 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document):
 def _core_nlp(
     nlp: Language,
     docs: list[Document],
-):
+) -> None:
+    """Internal helper to batch process Document texts via nlp.pipe.
+
+    Args:
+        nlp: The spaCy Language pipeline.
+        docs: List of Lang3s Document instances to process.
+    """
     spacy_docs = nlp.pipe((doc.text.content for doc in docs))
 
     for lang3s_doc, spacy_doc in zip(docs, spacy_docs):
@@ -302,12 +374,36 @@ def _core_nlp(
 
 
 def is_token_stopword(token: spacy.tokens.Token) -> bool:
-    """Identify stopwords, punctuation, numbers, brackets, and currency tokens."""
-    return token.is_stop or token.is_bracket or token.is_digit or token.is_currency or token.is_punct or token.like_num
+    """Identify stopwords, punctuation, numbers, brackets, and currency tokens.
+
+    Args:
+        token: A spaCy token to evaluate.
+
+    Returns:
+        True if the token is non-content or punctuation, False otherwise.
+    """
+    return (
+        token.is_stop
+        or token.is_bracket
+        or token.is_digit
+        or token.is_currency
+        or token.is_punct
+        or token.like_num
+    )
 
 
 def is_sentence_junk(sentence: spacy.tokens.span.Span) -> bool:
-    """Identify sentences without verbs or with too little substantive content."""
+    """Identify sentences without verbs or with too little substantive content.
+
+    A sentence is flagged as junk if it contains no verb/auxiliary verb, or if
+    stopwords constitute >= 90% of the sentence, or if there are <= 3 non-stopword tokens.
+
+    Args:
+        sentence: A spaCy Span representing a sentence.
+
+    Returns:
+        True if the sentence is judged to be noise or junk, False otherwise.
+    """
     has_verb = any(t.pos_ == "VERB" or t.pos_ == "AUX" for t in sentence)
 
     if not has_verb:
@@ -323,8 +419,16 @@ def is_sentence_junk(sentence: spacy.tokens.span.Span) -> bool:
 def compute_sentence_weight(
     sentences: list[TextAnnotation],
     positional_decay: float = 0.5,
-):
-    """Assign a weight of one to each supplied sentence."""
+) -> None:
+    """Assign default relevance weights to each supplied sentence annotation.
+
+    Args:
+        sentences: List of sentence TextAnnotation objects.
+        positional_decay: Decay factor for positional sentence weighting (reserved).
+
+    Raises:
+        ValueError: If no sentences are provided in the list.
+    """
     num_sentences = len(sentences)
     if num_sentences == 0:
         raise ValueError("No sentences provided")
@@ -334,3 +438,4 @@ def compute_sentence_weight(
 
     for weight, sentence in zip(combined_weights, sentences):
         sentence[Metadata.WEIGHT.value] = weight
+

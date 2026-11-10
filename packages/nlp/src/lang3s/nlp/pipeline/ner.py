@@ -1,3 +1,11 @@
+"""Named Entity Recognition (NER) pipeline component using GLiNER.
+
+Extracts typed entity spans from text using a zero-shot/open-vocabulary GLiNER
+model seeded with leaf entity concepts from the Lang3s ontology. Handles document
+chunking for long sequences, deduplication, span overlap resolution, and
+computes pooled subtoken embeddings for extracted entity annotations.
+"""
+
 import threading
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -21,6 +29,17 @@ __all__ = ["ner_pipeline_step"]
 
 
 def _is_valid_label(entry: OntologyEntry) -> bool:
+    """Check whether an ontology entry is eligible to serve as an NER label.
+
+    Only leaf concepts marked with `ml_tagged=True` (or lacking the property)
+    are eligible for zero-shot GLiNER extraction.
+
+    Args:
+        entry: An ontology concept entry.
+
+    Returns:
+        True if the entry is an eligible leaf label, False otherwise.
+    """
     if not entry.is_leaf:
         return False
     ml_tagged = entry.properties.get("ml_tagged", None)
@@ -31,8 +50,15 @@ def _is_valid_label(entry: OntologyEntry) -> bool:
 
 
 class NamedEntityRecognition(metaclass=SingletonMeta):
-    """Predict entity spans using GLiNER and ontology-derived labels."""
-    def __init__(self):
+    """Predict entity spans using GLiNER and ontology-derived labels.
+
+    Pre-computes label embeddings from leaf ontology concepts under `ALL.Entity`
+    and scores text spans in batched chunks. Enriches extracted entities with
+    heuristic title detection and pooled token embeddings.
+    """
+
+    def __init__(self) -> None:
+        """Initialize the GLiNER model, encode ontology labels, and load person titles."""
         try:
             self._ner_model = GLiNER.from_pretrained(
                 config.ner_model,
@@ -54,12 +80,13 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
                     f"NER model '{config.ner_model}' could not be loaded. "
                     "Run 'python -m lang3s.nlp download' to download it beforehand."
                 ) from e
-        self._labels = []
+        self._labels: list[str] = []
         self._label_embeddings = []
         self._prepare_labels()
         self._person_titles = get_language("en").common_person_titles
 
-    def _prepare_labels(self):
+    def _prepare_labels(self) -> None:
+        """Query the ontology for leaf entity labels and compute their GLiNER embeddings."""
         ontology = get_ontology()
         self._labels = [o.name for o in ontology["ALL.Entity"].ancestors if _is_valid_label(o)]
         self._label_embeddings = self._ner_model.encode_labels(  # type: ignore
@@ -67,21 +94,26 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
             batch_size=len(self._labels),
         )
 
-    def refresh(self):
+    def refresh(self) -> None:
         """Rebuild label embeddings from the current ontology."""
         self._prepare_labels()
 
     def _chunk_documents(
         self,
         docs: list[str],
-        chunk_size=1000,
-        overlap=200,
+        chunk_size: int = 1000,
+        overlap: int = 200,
     ) -> tuple[list[str], list[tuple[int, int]]]:
-        """
-        Splits a batch of documents into a flat list of chunks.
+        """Split a batch of documents into overlapping text chunks for GLiNER.
+
+        Args:
+            docs: List of raw document text strings.
+            chunk_size: Maximum character length per chunk.
+            overlap: Character overlap between consecutive chunks.
+
         Returns:
-            - all_chunks: List of text chunks
-            - chunk_map: List of (doc_index, start_offset) for each chunk
+            A tuple of (all_chunks, chunk_map) where each element in chunk_map
+            is a (doc_index, start_offset) mapping.
         """
         all_chunks = []
         chunk_map = []  # Stores (original_doc_index, character_offset)
@@ -109,6 +141,15 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
         return all_chunks, chunk_map
 
     def _process_batch(self, docs: list[str]) -> list[list[dict[str, Any]]]:
+        """Run batched GLiNER inference over chunked documents and resolve span overlaps.
+
+        Args:
+            docs: List of document strings to process.
+
+        Returns:
+            List of detected entity dictionaries per document, each with keys
+            'id', 'text', 'label', 'start', 'end', and 'score'.
+        """
         if not docs or self._label_embeddings is None:
             return []
 
@@ -179,7 +220,22 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
 
         return final_ner_results
 
-    def _align_clusters(self, span_clusters, text_clusters, ner_entities):
+    def _align_clusters(
+        self,
+        span_clusters: list[list[tuple[int, int]]],
+        text_clusters: list[list[str]],
+        ner_entities: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Align coreference clusters with predicted NER entities to resolve dominant types.
+
+        Args:
+            span_clusters: Clustered character spans (start, end).
+            text_clusters: Corresponding text strings for each cluster mention.
+            ner_entities: Predicted NER entities with start, end, label, and id.
+
+        Returns:
+            List of cluster summaries with dominant type, mentions, and linked entity IDs.
+        """
         enriched = []
 
         for cluster_idx, (spans, texts) in enumerate(zip(span_clusters, text_clusters)):
@@ -235,7 +291,14 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
         return enriched
 
     def process(self, documents: list[Document]) -> None:
-        """Add predicted entity annotations to the supplied documents."""
+        """Add predicted entity annotations to the supplied documents.
+
+        Maps character offsets to token-level annotations, adjusts person entity
+        labels when preceded by honorific titles, and computes mean token embeddings.
+
+        Args:
+            documents: List of Lang3s Document instances to annotate.
+        """
         for i in range(0, len(documents), 2):
             batch = [d for d in documents[i : i + 2] if d.text is not None]
             results = self._process_batch([d.text.content for d in batch])
@@ -277,7 +340,11 @@ _lock = threading.Lock()
 
 
 def get_ner_model() -> NamedEntityRecognition:
-    """Return the shared NER model, loading it on first use."""
+    """Return the shared NER model singleton, loading it on first use.
+
+    Returns:
+        The initialized NamedEntityRecognition singleton instance.
+    """
     global _ner
     global _lock
     _lock.acquire()
@@ -293,7 +360,15 @@ def ner_pipeline_step(
     docs: list[PiplelineDocument],
     tasks: Iterable[str] | None = None,
 ) -> None:
-    """Run entity recognition on English documents in the batch."""
+    """Run entity recognition on English documents in the batch.
+
+    Pipeline step adhering to the PipelineStep protocol. Filters documents for
+    English language and delegates to NamedEntityRecognition.process.
+
+    Args:
+        docs: List of PipelineDocument or Document instances in the current batch.
+        tasks: Optional filter for specific downstream tasks.
+    """
     unwrapped = [doc.document if isinstance(doc, PiplelineDocument) else doc for doc in docs]
     filtered_docs = [doc for doc in unwrapped if doc.language == "en" and doc.text is not None]
     if not filtered_docs:
@@ -303,7 +378,7 @@ def ner_pipeline_step(
 
 
 def warmup_ner() -> None:
-    """Preloads the NER model and ontology labels into memory."""
+    """Preload the NER model and ontology labels into memory."""
     get_ner_model()
 
 

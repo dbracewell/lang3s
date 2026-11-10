@@ -1,3 +1,5 @@
+"""Multitask transformer inference module coordinating multi-head prediction."""
+
 import itertools
 import json
 from collections import defaultdict
@@ -16,15 +18,23 @@ from .typedefs import TaskType, TransformerResult
 
 
 class TransformerOutput(NamedTuple):
-    """Task annotation type, task kind, and decoded predictions."""
+    """Container holding task annotation type, task kind, and decoded predictions."""
+
     annotation_type: str
     task_type: TaskType
     labels: TransformerResult
 
 
 class MultiTaskTransformer(nn.Module, metaclass=SingletonMeta):
-    """Run registered task heads on sentence or token embeddings."""
-    def __init__(self):
+    """Run registered task heads on sentence or token embeddings.
+
+    Discovers task adapter configurations on disk, batches embeddings,
+    dispatches forward passes across active task heads on the configured
+    device, and decodes head outputs into structured predictions.
+    """
+
+    def __init__(self) -> None:
+        """Initialize registry and discover adapter heads configured on disk."""
         super().__init__()
         self.registry = TaskRegistry()
         self.device = config.tagger_inference_device

@@ -1,3 +1,9 @@
+"""English linguistic definitions, honorific titles, acronym expansions, and pronouns.
+
+Provides specialized lexical tables and the `English` language handler for
+token normalization, coreference resolution, and entity typing in English text.
+"""
+
 from collections.abc import Set
 
 from .core import Language

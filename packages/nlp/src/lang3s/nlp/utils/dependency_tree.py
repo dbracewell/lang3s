@@ -1,17 +1,26 @@
+"""Dependency parse tree visualization utilities.
+
+Formats and prints ASCII tree representations of syntactic dependency graphs
+rooted at sentence heads or individual tokens.
+"""
+
 from lang3s.nlp.schema.text import TextAnnotation
 
 
 def print_dependency_tree(annotation: TextAnnotation) -> None:
-    """Print the dependency subtree rooted at an annotation's head token.
+    """Print an ASCII tree of the syntactic dependency subtree rooted at an annotation's head token.
 
-    Passing a sentence prints the tree rooted at its head; passing a token
-    prints that token and its descendants.
+    When given a sentence annotation, prints the entire sentence dependency tree from the ROOT.
+    When given an individual token, prints that token and all its recursive dependency descendants.
+
+    Args:
+        annotation: A sentence or token `TextAnnotation` instance.
     """
     root = annotation.head
     visited: set[str] = set()
 
     def print_node(token: TextAnnotation, prefix: str, branch: str) -> None:
-        """Print a dependency tree node."""
+        """Recursively render a dependency tree node with child branches."""
         print(f"{prefix}{branch}{token.content} ({token.dep})")
         if token.id in visited:
             return

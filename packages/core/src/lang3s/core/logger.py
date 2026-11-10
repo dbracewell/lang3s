@@ -1,7 +1,9 @@
-"""Central logging setup for the Asterism backend.
+"""Central logging configuration and security sanitization for Lang3s.
 
-Configures a single stdout stream handler with Uvicorn-style formatting and
-installs a credential-redaction filter on Uvicorn's transport loggers.
+Configures a unified stdout stream handler with optional Uvicorn-style color formatting,
+installs credential-redaction filters to prevent sensitive query tokens from leaking into logs,
+and silences verbose logging and progress bars from third-party libraries (Hugging Face,
+Transformers, GLiNER, httpx, Uvicorn access logs).
 """
 
 import importlib.util
@@ -15,31 +17,50 @@ from logging.config import dictConfig
 
 
 class RedactTransportTokens(logging.Filter):
-    """Keep socket query credentials out of Uvicorn transport diagnostics."""
+    """Logging filter to redact query authentication tokens from log records.
 
+    Inspects message text and arguments for patterns like `?token=...` or
+    `&access_token=...` and replaces secret values with `[redacted]`.
+    """
+
+    # Regex targeting sensitive query parameters such as token=... or access_token=...
     _token = re.compile(r'([?&](?:token|access_token)=)[^\s&"#]+', re.IGNORECASE)
 
     @classmethod
-    def redact(cls, value):
-        """Replace any ``token=``/``access_token=`` query values in *value* with ``[redacted]``.
+    def redact(cls, value: object) -> object:
+        """Replace query parameters ``token=``/``access_token=`` with ``[redacted]``.
 
         Args:
-            value: The log text to sanitize; non-string values are returned unchanged.
+            value: The object to inspect. If a string, query tokens are masked.
+                Non-string values are returned unchanged.
+
+        Returns:
+            The sanitized string or original non-string object.
         """
         return cls._token.sub(r"\1[redacted]", value) if isinstance(value, str) else value
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """Redact credentials in a log record's message and arguments before it is emitted."""
+        """Sanitize credential tokens in record message and arguments before emission.
+
+        Args:
+            record: The LogRecord instance about to be logged.
+
+        Returns:
+            True, indicating the record should be processed and emitted.
+        """
         record.msg = self.redact(record.msg)
         if isinstance(record.args, tuple):
-            # Preserve the tuple shape used by Uvicorn's AccessFormatter.
+            # Preserve the tuple structure commonly expected by standard formatting
             record.args = tuple(self.redact(value) for value in record.args)
         elif isinstance(record.args, dict):
             record.args = {key: self.redact(value) for key, value in record.args.items()}
         return True
 
 
+# Track initialization state so dictConfig is only executed once
 _is_initialized = False
+
+# Suppress progress bars and noisy warnings across common ML and HTTP libraries
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 os.environ["TQDM_DISABLE"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -47,7 +68,7 @@ warnings.filterwarnings("ignore")
 
 _root_logger: Logger | None = None
 
-
+# Silence Transformers library loggers if transformers is installed
 try:
     import transformers
 
@@ -55,7 +76,7 @@ try:
 except ImportError:
     pass
 
-
+# Use Uvicorn's color-coded formatter if Uvicorn is present; otherwise fallback to standard logging
 if importlib.util.find_spec("uvicorn") is not None:
     DEFAULT_FORMATTER = {
         "()": "uvicorn.logging.DefaultFormatter",
@@ -69,8 +90,8 @@ else:
         "datefmt": "%Y-%m-%d %H:%M:%S",
     }
 
-# dictConfig payload applied once at first logger use: everything goes to stdout
-# with Uvicorn-style colors; the root "asterism" namespace runs at DEBUG level.
+# Logging configuration payload: all output streams to stdout, root logger at INFO,
+# specific submodules configured individually.
 LOGGING_CONFIG = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -94,15 +115,23 @@ LOGGING_CONFIG = {
 }
 
 
-def __initialize_logging():
-    """Apply LOGGING_CONFIG once, then configure the lang3s/Uvicorn/httpx loggers."""
+def __initialize_logging() -> None:
+    """Apply LOGGING_CONFIG once, then adjust third-party log level thresholds.
+
+    Sets 'lang3s' loggers to DEBUG, while suppressing chatter from uvicorn,
+    httpx, fastcoref, transformers, gliner, and numexpr.
+    """
     global _is_initialized
     global _root_logger
     if _is_initialized:
         return
     _is_initialized = True
     dictConfig(LOGGING_CONFIG)
+
+    # Core project namespace defaults to DEBUG for rich traceability
     logging.getLogger("lang3s").setLevel(logging.DEBUG)
+
+    # Restrict verbose third-party loggers to WARNING or ERROR
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("fastcoref.modeling").setLevel(logging.WARNING)
@@ -113,18 +142,21 @@ def __initialize_logging():
     logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 
+# Internal cache of instantiated logger instances mapped by name
 __existing_loggers: dict[str, Logger] = {}
 
 
 def get_logger(name: str) -> Logger:
     """Return a DEBUG-level logger under the given name, initializing logging on first use.
 
+    Loggers are cached by name to ensure consistent handler attachments.
+
     Args:
         name: Logger name; typically ``__name__`` of the calling module or a
-            dotted namespace such as ``"lang3s.agents"``. Loggers are cached by name.
+            hierarchical dotted namespace such as ``"lang3s.agents"``.
 
     Returns:
-        The (cached) logger instance for *name*.
+        The cached Logger instance configured for the specified name.
     """
     __initialize_logging()
     logger = __existing_loggers.get(name, None)
@@ -138,5 +170,5 @@ def get_logger(name: str) -> Logger:
     return logger
 
 
-# Module-level convenience logger for code without a specific namespace.
-DEFAULT_LOGGER = get_logger("lang3s")
+# Module-level convenience logger for general framework components
+DEFAULT_LOGGER: Logger = get_logger("lang3s")

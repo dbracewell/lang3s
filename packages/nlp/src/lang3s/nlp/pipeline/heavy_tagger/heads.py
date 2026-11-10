@@ -1,4 +1,11 @@
-from typing import Optional
+"""Neural prediction heads for the Heavy Tagger multitask transformer architecture.
+
+Implements sentence-level classification (multiclass and multilabel) and
+token-level sequence tagging heads, integrating optional LoRA/DoRA sequence
+adapters, local window attention, Mixup data augmentation, and Focal Loss.
+"""
+
+from typing import Any, Optional
 
 import torch
 import torch.nn as nn
@@ -18,7 +25,12 @@ from .typedefs import TaskType
 
 
 class SentenceClassificationHead(nn.Module):
-    """Predict sentence labels, optionally using attention, adapters, or mixup."""
+    """Predict sentence labels, optionally using attention, adapters, or mixup.
+
+    Supports multiclass classification (Softmax / CrossEntropy) and multilabel
+    classification (Sigmoid / BCEWithLogits / Focal Loss).
+    """
+
     def __init__(
         self,
         task_type: TaskType,
@@ -33,8 +45,25 @@ class SentenceClassificationHead(nn.Module):
         num_attention_heads: int = 0,
         use_adapter: bool = False,
         dropout: float = 0.15,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
+        """Initialize sentence prediction head with optional adapters and attention.
+
+        Args:
+            task_type: Either SENTENCE (multiclass) or SENTENCE_MULTILABEL.
+            hidden_size: Input feature dimension from the trunk encoder.
+            num_labels: Number of output classification targets.
+            dora_rank: Low-rank dimension for DoRA adapters.
+            lora_rank: Low-rank dimension for LoRA adapters.
+            mixup_alpha: Beta distribution parameter for Mixup augmentation.
+            use_mixup: Whether to activate Mixup training augmentation.
+            weights: Optional per-class loss weights tensor.
+            use_focal_loss: Whether to use FocalLoss instead of BCE/CrossEntropy.
+            num_attention_heads: Number of MultiheadAttention heads (0 to disable).
+            use_adapter: Whether to wrap inputs with LoRA/DoRA adapters.
+            dropout: Dropout probability before classification projection.
+            **kwargs: Extra ignored arguments passed from configuration.
+        """
         super(SentenceClassificationHead, self).__init__()
         self.task_type = task_type
         self.num_attention_heads: int = num_attention_heads
@@ -76,8 +105,26 @@ class SentenceClassificationHead(nn.Module):
             num_labels=num_labels,
         )
 
-    def forward(self, hidden, mask=None, labels=None, return_logits=False):
-        """Compute predictions or logits and, when labels are supplied, a loss."""
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        mask: Optional[torch.Tensor] = None,
+        labels: Optional[torch.Tensor] = None,
+        return_logits: bool = False,
+    ) -> Any:
+        """Compute predictions or logits and, when labels are supplied, a loss.
+
+        Args:
+            hidden: Input embedding tensor (shape: `[B, H]` or `[B, T, H]`).
+            mask: Optional boolean sequence mask (shape: `[B, T]`).
+            labels: Ground truth target labels for training loss computation.
+            return_logits: If True, return raw unbounded logits instead of argmax/sigmoid.
+
+        Returns:
+            If labels are supplied: `(logits, loss)`.
+            If return_logits: `logits`.
+            Otherwise: predicted class IDs (multiclass) or binary indicator tensor (multilabel).
+        """
         x = hidden
 
         if self.dora_adapter is not None:
@@ -127,7 +174,12 @@ class SentenceClassificationHead(nn.Module):
 
 
 class TokenClassificationHead(nn.Module):
-    """Predict token labels with optional local attention and adapters."""
+    """Predict token labels with optional local window attention and adapters.
+
+    Designed for BIO sequence tagging across sentence token sequences, supporting
+    fast local window attention and low-rank LoRA/DoRA sequence adaptation.
+    """
+
     def __init__(
         self,
         hidden_size: int,
@@ -139,8 +191,22 @@ class TokenClassificationHead(nn.Module):
         dropout: float = 0.15,
         window_radius: int = 2,
         weights: Optional[torch.Tensor] = None,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
+        """Initialize token classification head.
+
+        Args:
+            hidden_size: Embedding feature dimension.
+            num_labels: Number of output token classes (including 'O' and BIO tags).
+            dora_rank: Rank for DoRA adapter.
+            lora_rank: Rank for LoRA adapter.
+            num_attention_heads: Number of attention heads for local window attention.
+            use_adapter: Whether to apply sequence adapter layers.
+            dropout: Dropout probability.
+            window_radius: Radius for FastLocalWindowAttention receptive field.
+            weights: Optional per-class cross-entropy weights tensor.
+            **kwargs: Extra ignored arguments passed from configuration.
+        """
         super(TokenClassificationHead, self).__init__()
         self.task_type = TaskType.TOKEN
         self.num_labels = num_labels
@@ -165,9 +231,29 @@ class TokenClassificationHead(nn.Module):
 
         self.classifier = MLPClassificationHead(num_labels=num_labels, hidden=hidden_size)
 
-    def forward(self, hidden, mask, labels=None, return_logits=False):
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        mask: Optional[torch.Tensor],
+        labels: Optional[torch.Tensor] = None,
+        return_logits: bool = False,
+    ) -> Any:
+        """Compute token-level predictions or logits and, when labels are supplied, a loss.
 
-        """Compute predictions or logits and, when labels are supplied, a loss."""
+        Args:
+            hidden: Sequence tensor (shape: `[B, T, H]`).
+            mask: Boolean mask indicating valid token positions (shape: `[B, T]`).
+            labels: Ground truth token label IDs (shape: `[B, T]`).
+            return_logits: Whether to return raw logits tensor instead of decoded paths.
+
+        Returns:
+            If labels are supplied: `(logits, loss)` or `(best_paths, loss)`.
+            If return_logits: `logits`.
+            Otherwise: List of predicted integer label paths per batch element.
+
+        Raises:
+            ValueError: If mask is None.
+        """
         if mask is None:
             raise ValueError("Mask is required for token classification")
 

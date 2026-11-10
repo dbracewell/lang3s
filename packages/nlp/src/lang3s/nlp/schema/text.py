@@ -1,3 +1,16 @@
+"""Core text representation models, span annotations, documents, and event structures.
+
+Provides the primary data structures used throughout the Lang3s NLP stack:
+- `Document`: High-level container encapsulating text, document ID, title, metadata,
+  and hierarchical weak references.
+- `TextObject`: Abstract base class implementing span mathematics, token offsets,
+  linguistic querying (lemmas, stopwords, entities, chunks), and event frame resolution.
+- `Text`: Root text body storing character strings, dense embeddings, and indexed annotations.
+- `TextAnnotation`: Typed token-indexed span (tokens, sentences, named entities, noun chunks)
+  providing dependency relations, coreference resolution, and syntactic tree navigation.
+- `Event`: Structured event frame binding a predicate trigger to semantic roles (agent, patient, time, location).
+"""
+
 from __future__ import annotations
 
 import abc
@@ -21,62 +34,107 @@ from .validator import NumpyArray
 
 
 def _token_offset_match(target: int, low: int, high: int) -> int:
+    """Binary search comparator matching a character offset against a token span `[low, high)`.
+
+    Args:
+        target: Target character offset.
+        low: Token start character offset (inclusive).
+        high: Token end character offset (exclusive).
+
+    Returns:
+        0 if `target` is within `[low, high)`, -1 if `target < low`, 1 if `target >= high`.
+    """
     if low <= target < high:
         return 0
     return -1 if target < low else 1
 
 
-def start_end_key(a) -> tuple[int, int]:
-    """Return the start and end offsets as a sorting key."""
+def start_end_key(a: TextObject) -> tuple[int, int]:
+    """Sorting key extracting the `(start, end)` token offsets of a text object.
+
+    Args:
+        a: A TextObject or TextAnnotation instance.
+
+    Returns:
+        Tuple of `(start, end)` token indices.
+    """
     return a.start, a.end
 
 
 class Document(BaseModel):
-    """A text document with an identifier, title, and metadata."""
+    """Primary document entity containing parsed text, annotations, and metadata.
+
+    Attributes:
+        text: Root `Text` instance containing the document content and annotations.
+        title: Document title or headline string.
+        id: Unique identifier for the document.
+        metadata_json: Arbitrary dictionary storing document-level metadata (e.g. language, URL, author).
+    """
+
     model_config = ConfigDict(from_attributes=True)
     text: Text
     title: str
     id: str
     metadata_json: dict[str, Any] = Field(default_factory=dict)
 
-    def __contains__(self, item: str):
+    def __contains__(self, item: str) -> bool:
+        """Check whether a key exists in document metadata."""
         return item in self.metadata_json
 
-    def __setitem__(self, key: str, value: Any):
+    def __setitem__(self, key: str, value: Any) -> None:
+        """Set a metadata value."""
         self.metadata_json[key] = value
 
-    def __delitem__(self, key: str):
+    def __delitem__(self, key: str) -> None:
+        """Remove a metadata key if present."""
         if key in self.metadata_json:
             del self.metadata_json[key]
 
-    def __getitem__(self, key: str):
+    def __getitem__(self, key: str) -> Any:
+        """Retrieve a metadata value, returning None if missing."""
         return self.metadata_json.get(key, None)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"Document(id={self.id}, title={self.title})"
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"Document(id={self.id}, title={self.title})"
 
     def get(self, key: str, default: Any = None) -> Any:
-        """Return metadata for a key, or the supplied default."""
+        """Return metadata for a key, or the supplied default if not present.
+
+        Args:
+            key: Metadata attribute name.
+            default: Fallback value if `key` does not exist.
+
+        Returns:
+            The metadata value or `default`.
+        """
         return self.metadata_json.get(key, default)
 
     @model_validator(mode="after")
     def wire_up_children(self) -> Document:
-        """Attach weak document references to the text and its annotations."""
+        """Attach weak references from child text and annotations back to this Document.
+
+        Prevents circular reference memory leaks while ensuring annotations can access
+        document-level language settings and metadata.
+
+        Returns:
+            The wired-up Document instance.
+        """
         self.text.document_ref = weakref.ref(self)
         for annotation in self.text.annotations:
             annotation.document_ref = weakref.ref(self)
         return self
 
     def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore unpickled state and rewire document references."""
         super().__setstate__(state)
         self.wire_up_children()  # type:ignore
 
     @property
     def language(self) -> str:
-        """Return the document language code, defaulting to English."""
+        """Return the document ISO language code (e.g. 'en', 'es'), defaulting to 'en'."""
         return self.metadata_json.get("language", "en")
 
     # @staticmethod
@@ -121,7 +179,18 @@ class Document(BaseModel):
         text_content: str,
         text_metadata: dict[str, Any] | None = None,
     ) -> Document:
-        """Construct a document containing a new text object."""
+        """Construct a new Document wrapping raw text and initializing default embeddings.
+
+        Args:
+            document_id: Unique string identifier for the document.
+            document_title: Human-readable title or headline.
+            document_metadata: Optional document-level metadata dictionary.
+            text_content: Raw character string of the document body.
+            text_metadata: Optional text-level metadata dictionary.
+
+        Returns:
+            An instantiated and cross-referenced `Document` object.
+        """
         text_object = Text(
             id=shortuuid.uuid(),
             start=0,
@@ -167,8 +236,8 @@ class Document(BaseModel):
     #         text=text,
     #     )
 
-    def detach(self):
-        """Clear the object’s attached data and references as implemented by its type."""
+    def detach(self) -> None:
+        """Cleanly detach and deallocate the child text tree and metadata references."""
         if self.text is not None:
             self.text.detach()
             del self.text
@@ -177,7 +246,18 @@ class Document(BaseModel):
 
 
 class TextObject(BaseModel, metaclass=abc.ABCMeta):
-    """Base class for document text and spans with token-based offsets."""
+    """Abstract base class for text spans and document bodies with token-indexed offsets.
+
+    Attributes:
+        id: Unique identifier for this text or span object.
+        start: Zero-based starting token offset (inclusive).
+        end: Zero-based ending token offset (exclusive).
+        content: Raw surface string spanned by this object.
+        document_id: Identifier of the containing parent Document.
+        metadata_json: Arbitrary dictionary storing annotations and linguistic metadata.
+        document_ref: Weak reference to the parent Document.
+    """
+
     model_config = ConfigDict(arbitrary_types_allowed=True, from_attributes=True)
     id: str = Field(default_factory=lambda: str(shortuuid.uuid()))
     start: int
@@ -189,6 +269,7 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
     document_ref: Optional[weakref.ReferenceType[Document]] = Field(default=None, exclude=True)
 
     def __getstate__(self) -> dict[str, Any]:
+        """Exclude non-picklable weakref instances during serialization."""
         state = super().__getstate__().copy()
         d_dict = state["__dict__"].copy()
         d_dict["document_ref"] = None
@@ -197,57 +278,65 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
 
     @property
     def owner(self) -> Text:
-        """Return the text object that owns this object."""
+        """Return the root Text instance containing this text object."""
         return self.document.text
 
     @property
     def document(self) -> Document:
-        """Return the document associated with this text object."""
+        """Return the parent Document instance associated via weak reference.
+
+        Raises:
+            AttributeError: If the weak reference is dead or unassigned.
+        """
         if self.document_ref is not None:
             owner_obj = self.document_ref()
             if owner_obj is not None:
                 return owner_obj
         raise AttributeError("Document reference not found.")
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.content
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.content
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         return hash(self.id)
 
-    def __contains__(self, item: str):
+    def __contains__(self, item: str) -> bool:
         return item in self.metadata_json
 
-    def __setitem__(self, key: str, value: Any):
+    def __setitem__(self, key: str, value: Any) -> None:
         self.metadata_json[key] = value
 
-    def __delitem__(self, key: str):
+    def __delitem__(self, key: str) -> None:
         if key in self.metadata_json:
             del self.metadata_json[key]
 
-    def __getitem__(self, key: str):
+    def __getitem__(self, key: str) -> Any:
         return self.metadata_json.get(key, None)
 
     def get(self, key: str, default: Any = None) -> Any:
-        """Return metadata for a key, or the supplied default."""
+        """Return metadata for `key`, or `default` if absent."""
         return self.metadata_json.get(key, default)
 
     @property
     def tokens(self) -> list[TextAnnotation]:
-        """Return token annotations associated with this text or span."""
+        """Return all token annotations enclosed within this span."""
         return self.annotations_of_type(AnnotationTypes.TOKEN)
 
     @property
     def sentences(self) -> list[TextAnnotation]:
-        """Return sentence annotations associated with this text or span."""
+        """Return all sentence annotations enclosed within this span."""
         return self.annotations_of_type(AnnotationTypes.SENTENCE)
 
     @property
     def sentence(self) -> TextAnnotation:
-        """Return the associated sentence annotation."""
+        """Return the primary sentence annotation enclosing this span.
+
+        Raises:
+            RuntimeError: If no enclosing sentence annotation is found.
+        """
         sentences = self.annotations_of_type(AnnotationTypes.SENTENCE)
         if len(sentences) == 0:
             raise RuntimeError("No sentences found")
@@ -256,34 +345,48 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
     @property
     @abc.abstractmethod
     def is_stopword(self) -> bool:
-        """Return whether this text object is treated as a stopword."""
+        """Return whether this text span consists entirely of stopwords."""
         raise NotImplementedError()
 
     @property
     @abc.abstractmethod
     def lemma(self) -> str:
-        """Return the lemma for this text object."""
+        """Return the lemmatized representation of this text span."""
         raise NotImplementedError()
 
     @property
     def entities(self) -> list[TextAnnotation]:
-        """Return entity annotations associated with this object."""
+        """Return all named entity annotations enclosed within this span."""
         return self.annotations_of_type(AnnotationTypes.ENTITY)
 
     @property
     def noun_chunks(self) -> list[TextAnnotation]:
-        """Return noun chunk annotations associated with this object."""
+        """Return all noun chunk annotations enclosed within this span."""
         return self.annotations_of_type(AnnotationTypes.NOUN_CHUNK)
 
     @abc.abstractmethod
     def annotations_of_type(self, annotation_type: str) -> list[TextAnnotation]:
-        """Return associated annotations of the specified type."""
+        """Return all annotations of a given type overlapping or contained in this span.
+
+        Args:
+            annotation_type: String type tag (e.g., 'token', 'entity', 'noun_chunk').
+
+        Returns:
+            List of matching `TextAnnotation` instances.
+        """
         raise NotImplementedError()
 
     def interleave(self, annotation_type: str) -> list[TextAnnotation]:
-        """
-        Extremely optimized version of Python’s interleave method.
-        Merges sorted tokens + sorted annotations of a given type.
+        """Merge tokens and higher-level annotations into an interleaved, non-overlapping sequence.
+
+        Where an annotation of `annotation_type` exists, it replaces the underlying tokens
+        that it spans. Unannotated tokens remain untouched in order.
+
+        Args:
+            annotation_type: Annotation type to overlay onto the token sequence.
+
+        Returns:
+            Sorted list of annotations and uncovered tokens.
         """
         anns = self.annotations_of_type(annotation_type)
         if not anns:
@@ -310,7 +413,7 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
             if ann.start <= tok.start:
                 out.append(ann)
                 ai += 1
-                # skip tokens covered by annotation
+                # Skip all tokens covered by this annotation span
                 while ti < nt and toks[ti].start < ann.end:
                     ti += 1
             else:
@@ -319,8 +422,16 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
 
         return out
 
-    def overlaps(self, other: TextObject, ignore_document_id=False) -> bool:
-        """Check whether token spans overlap, optionally ignoring document identity."""
+    def overlaps(self, other: TextObject, ignore_document_id: bool = False) -> bool:
+        """Determine whether this span overlaps with another span in token index space.
+
+        Args:
+            other: Another TextObject to compare against.
+            ignore_document_id: If True, evaluates token span overlap even if document IDs differ.
+
+        Returns:
+            True if the spans overlap, False otherwise.
+        """
         if not ignore_document_id and self.document_id != other.document_id:
             return False
         return self.start < other.end and self.end > other.start
@@ -331,8 +442,17 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
         ignore_stopwords: bool = False,
         lemmatize: bool = True,
         lowercase: bool = True,
-    ):
-        """Join token text or lemmas, optionally filtering stopwords and lowercasing."""
+    ) -> str:
+        """Convert this span into a normalized string with configurable token transformations.
+
+        Args:
+            ignore_stopwords: If True, filters out stopword tokens.
+            lemmatize: If True, uses lemmas instead of raw token strings.
+            lowercase: If True, converts all output tokens to lower case.
+
+        Returns:
+            A space-delimited string of transformed tokens.
+        """
         output = []
         for token in self.tokens:  # type:ignore
             token_str = token.content
@@ -347,7 +467,14 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
 
     @property
     def frames(self) -> list[Event]:
-        """Build event frames from event annotations and their argument references."""
+        """Extract semantic event frames associated with event annotations within this span.
+
+        Inspects each event trigger annotation and resolves references to its agent,
+        patient, and complement arguments from document annotations.
+
+        Returns:
+            List of populated `Event` frames.
+        """
         if getattr(self, "is_eventive", False):
             return []
 
@@ -379,7 +506,13 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
 
 
 class Text(TextObject):
-    """Document text and its collection of annotations."""
+    """Root document text body containing all annotations and fast indexed lookup structures.
+
+    Attributes:
+        embedding: Document-level semantic embedding vector.
+        annotations: Flat list of all attached `TextAnnotation` spans.
+    """
+
     model_config = ConfigDict(arbitrary_types_allowed=True, from_attributes=True)
     embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.semantic_embedding_dimension))
     annotations: list[TextAnnotation] = Field(default_factory=list)
@@ -395,9 +528,18 @@ class Text(TextObject):
         value: str = "",
         metadata_json: dict[str, Any] | None = None,
     ) -> TextAnnotation:
-        """
-        Create a new span annotation covering tokens[start:end].
-        Span is NOT automatically added to self.annotations.
+        """Create a new `TextAnnotation` span covering `tokens[start:end]` without attaching it.
+
+        Args:
+            start: Start token index (inclusive).
+            end: End token index (exclusive).
+            source: Producing pipeline component identifier.
+            type_: Annotation type tag (defaults to "span").
+            value: Categorical value or label.
+            metadata_json: Optional dictionary of attributes.
+
+        Returns:
+            Unattached `TextAnnotation` instance.
         """
         span_tokens = self.tokens[start:end]
         return TextAnnotation(
@@ -423,9 +565,17 @@ class Text(TextObject):
         value: str = "",
         metadata_json: dict[str, Any] | None = None,
     ) -> TextAnnotation:
-        """
-        Create a new span annotation covering tokens[start:end].
-        Span is NOT automatically added to self.annotations.
+        """Create a new span covering the outer bounds of a collection of annotations.
+
+        Args:
+            annotations: Iterable of annotations whose span envelope should be covered.
+            source: Producing component identifier.
+            type_: Annotation type tag.
+            value: Categorical value or label.
+            metadata_json: Optional metadata dictionary.
+
+        Returns:
+            Unattached `TextAnnotation` covering the minimum start and maximum end.
         """
         start = min(annotations, key=lambda x: (x.start, -x.end)).start
         end = max(annotations, key=lambda x: x.end).end
@@ -460,7 +610,24 @@ class Text(TextObject):
         metadata_json: dict[str, Any] | None = None,
         mark_dirty: bool = False,
     ) -> TextAnnotation:
-        """Create and attach an annotation to the text."""
+        """Create, instantiate, and attach a new annotation to this text object.
+
+        Args:
+            id: Optional explicit UUID (generated automatically if omitted).
+            content: Surface text content spanned by the annotation.
+            start: Start token offset (inclusive).
+            end: End token offset (exclusive).
+            sentence_index: Index of the enclosing sentence.
+            type_: Type tag (e.g. 'token', 'sentence', 'entity').
+            value: Tag value or classification label.
+            source: Identifier of the producing annotator component.
+            embedding: Optional dense embedding vector.
+            metadata_json: Optional dictionary of attributes.
+            mark_dirty: If True, invalidates cached relations on overlapping tokens.
+
+        Returns:
+            The newly created and attached `TextAnnotation`.
+        """
         new_annotation = TextAnnotation(
             id=id or shortuuid.uuid(),
             start=start,
@@ -479,14 +646,14 @@ class Text(TextObject):
 
     @property
     def tokens(self) -> list[TextAnnotation]:
-        """Return token annotations associated with this text or span."""
+        """Return all token annotations in order, caching on first access."""
         if not self._tokens:
             self._tokens = [annotation for annotation in self.annotations if annotation.type_ == AnnotationTypes.TOKEN]
         return self._tokens
 
     @property
     def sentences(self) -> list[TextAnnotation]:
-        """Return sentence annotations associated with this text or span."""
+        """Return all sentence annotations in order, caching on first access."""
         if not self._sentences:
             self._sentences = [
                 annotation for annotation in self.annotations if annotation.type_ == AnnotationTypes.SENTENCE
@@ -495,12 +662,17 @@ class Text(TextObject):
 
     @property
     def sentence(self) -> TextAnnotation:
-        """Return the associated sentence annotation."""
+        """Return the first sentence annotation of the document."""
         return self.sentences[0]
 
-    def get_annotation(self, annotation_id: str | None) -> "TextAnnotation | None":
-        """
-        Return the first annotation (token, sentence, or other) with the given id.
+    def get_annotation(self, annotation_id: str | None) -> TextAnnotation | None:
+        """Return the annotation matching `annotation_id`, or None if not found.
+
+        Args:
+            annotation_id: Unique string ID of the target annotation.
+
+        Returns:
+            The matching `TextAnnotation` or None.
         """
         if not annotation_id:
             return None
@@ -511,21 +683,28 @@ class Text(TextObject):
 
     @property
     def is_stopword(self) -> bool:
-        """Return whether this text object is treated as a stopword."""
+        """Document text is never treated as a stopword."""
         return False
 
     @property
     def owner(self) -> Text:
-        """Return the text object that owns this object."""
+        """Self-referential accessor returning this Text instance."""
         return self
 
     @property
     def lemma(self) -> str:
-        """Return the lemma for this text object."""
+        """Space-concatenated sequence of all token lemmas in the document."""
         return " ".join(t.lemma for t in self.tokens)
 
     def annotations_of_type(self, annotation_type: str) -> list[TextAnnotation]:
-        """Return associated annotations of the specified type."""
+        """Retrieve all annotations matching `annotation_type`.
+
+        Args:
+            annotation_type: String type tag (e.g. 'token', 'sentence', 'entity').
+
+        Returns:
+            List of matching `TextAnnotation` instances.
+        """
         if annotation_type == AnnotationTypes.TOKEN:
             return self.tokens
         elif annotation_type == AnnotationTypes.SENTENCE:
@@ -538,7 +717,12 @@ class Text(TextObject):
         sources: list[str] | None = None,
         types: list[str] | None = None,
     ) -> None:
-        """Remove annotations matching any supplied source or type and clear caches."""
+        """Remove annotations matching specified sources or types and clear dependent caches.
+
+        Args:
+            sources: Optional list of component source names to purge.
+            types: Optional list of annotation type names to purge.
+        """
         source_set = set(sources or [])
         types_set = set(types or [])
         remaining: list[TextAnnotation] = []
@@ -555,8 +739,8 @@ class Text(TextObject):
             ann._annotations = defaultdict(list)  # pyright: ignore[reportPrivateUsage]
             ann._tokens = []  # pyright: ignore[reportPrivateUsage]
 
-    def detach(self):
-        """Clear the object’s attached data and references as implemented by its type."""
+    def detach(self) -> None:
+        """Detach and release all annotations, tokens, sentences, and embeddings."""
         for annotation in self.annotations:
             annotation.detach()
             del annotation
@@ -566,8 +750,12 @@ class Text(TextObject):
         self.embedding = None  # type:ignore
         self.metadata_json.clear()
 
-    def tag_data(self):
-        """Return cached sentences, their tokens, and token strings."""
+    def tag_data(self) -> tuple[list[TextAnnotation], list[list[TextAnnotation]], list[list[str]]]:
+        """Extract structured sentences, token annotations, and raw token strings for taggers.
+
+        Returns:
+            Tuple of `(sentences, tokens_per_sentence, token_strings_per_sentence)`.
+        """
         sentences = []
         tokens = []
         token_strs = []
@@ -580,8 +768,15 @@ class Text(TextObject):
         return sentences, tokens, token_strs
 
     def get_token_for_char_offset(self, char_offset: int) -> TextAnnotation:
-        """Find a token using its character offsets; a missing match selects the last token."""
-        def match_fn(token):
+        """Find the token spanning a specific character offset using binary search.
+
+        Args:
+            char_offset: Zero-based character offset within the document content string.
+
+        Returns:
+            The `TextAnnotation` token enclosing `char_offset`.
+        """
+        def match_fn(token: TextAnnotation) -> int:
             return _token_offset_match(char_offset, token["start_char"], token["end_char"])
 
         index = binary_search(
@@ -590,8 +785,8 @@ class Text(TextObject):
         )
         return self.tokens[index]
 
-    def clear_cache(self):
-        """Clear cached annotation relationships."""
+    def clear_cache(self) -> None:
+        """Invalidate cached token and annotation collections on all attached annotations."""
         for ann in self.annotations:
             ann._tokens = []  # pyright: ignore[reportPrivateUsage]
             ann._annotations = defaultdict(list)  # pyright: ignore[reportPrivateUsage]
@@ -601,8 +796,14 @@ class Text(TextObject):
         annotation: TextAnnotation,
         mark_dirty: bool = False,
     ) -> TextAnnotation:
-        """
-        Attach an existing TextAnnotation if not already present.
+        """Attach an existing `TextAnnotation` instance if not already present.
+
+        Args:
+            annotation: The annotation to attach.
+            mark_dirty: If True, clears caches on all tokens spanned by this annotation.
+
+        Returns:
+            The attached `TextAnnotation`.
         """
         if annotation is None:
             return annotation
@@ -623,8 +824,16 @@ class Text(TextObject):
 
         return annotation
 
-    def find(self, text: str, start: int = 0):
-        """Find matching text and return the corresponding span."""
+    def find(self, text: str, start: int = 0) -> TextAnnotation | None:
+        """Search document content for an exact string substring and return the matched token span.
+
+        Args:
+            text: Substring to locate.
+            start: Character offset at which to start searching.
+
+        Returns:
+            A `TextAnnotation` span covering the matched tokens, or None if not found.
+        """
         try:
             index = self.content.index(text, start)
             start_token = self.get_token_for_char_offset(index)
@@ -639,8 +848,8 @@ class Text(TextObject):
         except ValueError:
             return None
 
-    def get_annotation_sources(self):
-        """Return the annotation sources represented in the text."""
+    def get_annotation_sources(self) -> set[str]:
+        """Return the set of unique component source strings that generated annotations."""
         sources = set()
         sources.add(self._tokens[0].source)
         for a in self.annotations:
@@ -649,7 +858,18 @@ class Text(TextObject):
 
 
 class TextAnnotation(TextObject):
-    """A typed, token-indexed span and its associated metadata."""
+    """Linguistic or semantic annotation span indexed by start and end token offsets.
+
+    Attributes:
+        start: Starting token index (inclusive).
+        end: Ending token index (exclusive).
+        sentence_index: Zero-based sentence index containing this annotation.
+        type_: Annotation category identifier (e.g. 'token', 'entity', 'noun_chunk').
+        value: Label or classification value (e.g. 'PERSON', 'NP').
+        source: Component or model that created this annotation.
+        embedding: Dense vector representation for this span.
+    """
+
     model_config = ConfigDict(arbitrary_types_allowed=True, from_attributes=True)
     start: int
     end: int
@@ -663,15 +883,17 @@ class TextAnnotation(TextObject):
 
     embedding: NumpyArray = Field(default_factory=lambda: np.zeros(config.semantic_embedding_dimension))
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         return hash(self.id)
 
-    def __ensure_tokens(self):
+    def __ensure_tokens(self) -> None:
+        """Populate internal cached list of tokens spanned by this annotation."""
         if not self._tokens:
             self._tokens = []
             self._tokens.extend(self.owner.tokens[self.start : self.end])
 
-    def __ensure_annotations(self):
+    def __ensure_annotations(self) -> None:
+        """Populate internal lookup map of other annotations overlapping this span."""
         if not self._annotations:
             self._annotations = defaultdict(list)
             owner = self.owner
@@ -681,27 +903,34 @@ class TextAnnotation(TextObject):
 
     @property
     def annotations(self) -> list[TextAnnotation]:
-        """Return annotations overlapping this span."""
+        """Return all annotations overlapping with this span."""
         self.__ensure_annotations()
         return list(itertools.chain.from_iterable((self._annotations.values())))
 
     @property
     def tokens(self) -> list[TextAnnotation]:
-        """Return token annotations associated with this text or span."""
+        """Return token annotations enclosed within this span."""
         if self.type_ == AnnotationTypes.TOKEN:
             return [self]
         self.__ensure_tokens()
         return self._tokens
 
     def annotations_of_type(self, annotation_type: str) -> list[TextAnnotation]:
-        """Return associated annotations of the specified type."""
+        """Return annotations overlapping this span matching `annotation_type`.
+
+        Args:
+            annotation_type: Target annotation type string.
+
+        Returns:
+            List of matching `TextAnnotation` instances.
+        """
         if annotation_type == AnnotationTypes.TOKEN:
             return self.tokens
         self.__ensure_annotations()
         return self._annotations.get(annotation_type, [])
 
-    def clear_cache(self):
-        """Clear cached annotation relationships."""
+    def clear_cache(self) -> None:
+        """Clear cached tokens and overlapping annotation maps."""
         if self.type_ == AnnotationTypes.TOKEN:
             if self._annotations:
                 prev_annotations = self._annotations
@@ -712,9 +941,8 @@ class TextAnnotation(TextObject):
         self._tokens = []
         self._annotations = defaultdict(list)
 
-    def text_with_coref(self):
-
-        """Render tokens with coreference replacements and language-dependent spacing."""
+    def text_with_coref(self) -> str:
+        """Render surface text with pronouns replaced by their resolved coreference mentions."""
         parts = ""
         last_start = self.tokens[0]["start_char"]
         need_whitespace = get_language(self.document.language).uses_whitespace
@@ -728,13 +956,13 @@ class TextAnnotation(TextObject):
         return parts.strip()
 
     @property
-    def is_eventive(self):
-        """Return whether agent or patient metadata is present."""
+    def is_eventive(self) -> bool:
+        """Return True if this annotation carries semantic agent or patient event roles."""
         return self.get(Metadata.AGENT) is not None or self.get(Metadata.PATIENT) is not None
 
     @property
-    def dep(self):
-        """Return the dependency relation, falling back to ROOT."""
+    def dep(self) -> str:
+        """Return the syntactic dependency relation (e.g. 'nsubj', 'dobj'), defaulting to 'ROOT'."""
         if self.type_ == AnnotationTypes.TOKEN:
             return self.get(Metadata.RELATION, "ROOT")
         parent = self.parent
@@ -744,7 +972,7 @@ class TextAnnotation(TextObject):
 
     @property
     def parent(self) -> Optional[TextAnnotation]:
-        """Return the dependency parent token, if available."""
+        """Return the syntactic dependency head token of this token or span."""
         if self.type_ == AnnotationTypes.TOKEN:
             head: int | None = self.get(Metadata.HEAD, None)  # pyright: ignore[reportRedeclaration]
             if head is None or head == self.start:
@@ -758,14 +986,14 @@ class TextAnnotation(TextObject):
                 return self.owner.tokens[head]
         return None
 
-    def detach(self):
-        """Clear the object’s attached data and references as implemented by its type."""
+    def detach(self) -> None:
+        """Detach references and release embedding vectors."""
         self.embedding = None  # type:ignore
         self.metadata_json.clear()
 
     @property
     def head(self) -> TextAnnotation:
-        """Return the dependency head token within this span."""
+        """Return the internal syntactic head token for this span."""
         if self.type_ == AnnotationTypes.TOKEN:
             return self
 
@@ -778,7 +1006,7 @@ class TextAnnotation(TextObject):
 
     @property
     def children(self) -> list[TextAnnotation]:
-        """Return dependency children of this token or span."""
+        """Return all direct syntactic dependency children of this token or span."""
         children: list[TextAnnotation] = []
         if self.type_ == AnnotationTypes.TOKEN:
             for token in self.sentence.tokens:
@@ -792,7 +1020,7 @@ class TextAnnotation(TextObject):
 
     @property
     def subtree(self) -> list[TextAnnotation]:
-        """Return dependency descendants sorted by token position."""
+        """Return all syntactic dependency descendants, ordered by token position."""
         out: set[TextAnnotation] = set()
         stack: list[TextAnnotation] = [self]
         visited: set[int] = set()
@@ -809,7 +1037,7 @@ class TextAnnotation(TextObject):
 
     @property
     def coref(self) -> TextAnnotation:
-        """Return the referenced coreference annotation, or this annotation if unavailable."""
+        """Return the resolved antecedent coreference mention, or self if unlinked."""
         coref_id = self.get(Metadata.COREF)
         if coref_id is None:
             return self
@@ -820,12 +1048,12 @@ class TextAnnotation(TextObject):
 
     @property
     def sentence_id(self) -> str:
-        """Return the identifier of the containing sentence."""
+        """Return the identifier of the containing sentence annotation."""
         return self.sentence.id
 
     @property
     def lemma(self) -> str:
-        """Return the lemma for this text object."""
+        """Return lowercased lemma string for this token or span."""
         lemma_str = self.get(Metadata.LEMMA, None)
         if lemma_str is None:
             if self.type_ == AnnotationTypes.TOKEN:
@@ -835,7 +1063,7 @@ class TextAnnotation(TextObject):
 
     @property
     def is_stopword(self) -> bool:
-        """Return whether this text object is treated as a stopword."""
+        """Return True if this span represents a stopword."""
         v = self.get(Metadata.IS_STOPWORD, None)
         if v is not None:
             return v
@@ -846,31 +1074,31 @@ class TextAnnotation(TextObject):
 
     @property
     def mapping(self) -> str:
-        """Return the annotation type and value as a mapping string."""
+        """Format as `type:value` identifier string."""
         return f"{self.type_}:{self.value}"
 
     @property
     def normalized(self) -> str:
-        """Return uppercase sentence text or uppercase coreference text."""
+        """Return uppercase text or resolved coreference string."""
         if self.type_ == AnnotationTypes.SENTENCE:
             return self.content.upper()
         return self.coref.content.upper()
 
     def previous_token(self) -> Optional[TextAnnotation]:
-        """Return the token immediately before this span, if any."""
+        """Return the token immediately preceding this span, or None if at beginning."""
         if self.start == 0:
             return None
         return self.owner.tokens[self.start - 1]
 
     def next_token(self) -> Optional[TextAnnotation]:
-        """Return the token immediately after this span, if any."""
+        """Return the token immediately following this span, or None if at end."""
         if self.end == len(self.owner.tokens):
             return None
         return self.owner.tokens[self.end]
 
     @property
     def cleaned(self) -> str:
-        """Return lowercased lemmas with stopwords removed."""
+        """Cleaned text representation: lowercased lemmas with stopwords removed."""
         return self.to_string(
             ignore_stopwords=True,
             lemmatize=True,
@@ -879,7 +1107,18 @@ class TextAnnotation(TextObject):
 
 
 class Event(BaseModel):
-    """An event trigger and its optional participant and context annotations."""
+    """Structured semantic event frame combining a predicate trigger and semantic arguments.
+
+    Attributes:
+        trigger: Predicate annotation (typically a verb or eventive noun).
+        type_: Coarse event type or FrameNet/VerbNet frame category.
+        agent: Entity or nominal performing the action.
+        patient: Entity or nominal undergoing the action.
+        complement: Clausal or prepositional complement of the event.
+        time: Temporal entity or expression modifying the event.
+        location: Spatial or geographic entity modifying the event.
+    """
+
     trigger: TextAnnotation
     type_: str
     agent: TextAnnotation | None = Field(default=None)

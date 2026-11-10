@@ -1,3 +1,9 @@
+"""In-document coreference resolution pipeline step.
+
+Coordinates neural candidate ranking for nominal and proper noun mentions
+with Hobbs' syntactic constituent algorithm for pronominal resolution.
+"""
+
 from collections.abc import Iterable
 
 from lang3s.nlp.schema import Document
@@ -11,7 +17,15 @@ def coref_pipeline_step(
     docs: list[PiplelineDocument] | list[Document],
     tasks: Iterable[str] | None = None,
 ) -> None:
-    """Run in-document coreference resolution on each supplied document."""
+    """Run in-document coreference resolution on each supplied document.
+
+    Applies the neural pairwise ranker and nominal sieve followed by Hobbs'
+    algorithm to resolve pronoun references.
+
+    Args:
+        docs: List of pipeline documents or core documents to process.
+        tasks: Optional filter for specific downstream tasks.
+    """
     model = get_in_document_coref_model()
     for doc in docs:
         actual_doc = doc.document if isinstance(doc, PiplelineDocument) else doc
@@ -19,7 +33,7 @@ def coref_pipeline_step(
 
 
 def warmup_coref() -> None:
-    """Preloads the coref model and ontology labels into memory."""
+    """Preload the neural coreference ranker and Hobbs model into memory."""
     get_in_document_coref_model()
     get_hobbs_coref_model()
 

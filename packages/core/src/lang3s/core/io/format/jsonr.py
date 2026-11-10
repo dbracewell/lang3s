@@ -1,3 +1,9 @@
+"""Generic JSON and JSON Lines structured file reader.
+
+Parses arbitrary JSON objects or line-delimited JSON streams, mapping fields
+into normalized `File` instances using configured `FileParameters`.
+"""
+
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -10,14 +16,22 @@ from .core import FileParameters, StructuredFileReader
 
 
 class JsonReader(StructuredFileReader):
-    """
-    Reader for JSON files, supporting both standard JSON and JSON Lines formats.
+    """Reader for arbitrary JSON and JSON Lines files.
+
+    Extracts content and metadata from arbitrary JSON structures using key mappings
+    defined in `FileParameters`.
     """
 
     def __init__(
         self,
         is_perline: bool = False,
     ) -> None:
+        """Initialize the JSON reader.
+
+        Args:
+            is_perline: If True, reads as JSON Lines (one JSON object per line);
+                if False, parses the file as a single top-level JSON document.
+        """
         super().__init__(extensions=[".json", ".jsonl"])
         self.is_perline = is_perline
 
@@ -27,6 +41,15 @@ class JsonReader(StructuredFileReader):
         file_path: Path,
         parameters: FileParameters,
     ) -> Iterable[File]:
+        """Read a JSON or JSON Lines file and produce `File` objects.
+
+        Args:
+            file_path: Path to the target JSON or JSON Lines file.
+            parameters: Extraction parameters defining content, title, and metadata keys.
+
+        Yields:
+            `File` objects extracted and parsed from the JSON records.
+        """
         if not self.is_perline:
             with file_path.open("r", encoding=parameters.encoding) as f:
                 doc = json.load(f)

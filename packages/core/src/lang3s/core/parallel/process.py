@@ -1,3 +1,10 @@
+"""Multiprocessing worker management and cross-process pipeline processing.
+
+Provides `MultiprocessingManager` for spawning isolated worker processes to bypass
+the Python Global Interpreter Lock (GIL), and `MultiprocessingQueueSource` for inter-process
+event message queues.
+"""
+
 import asyncio
 import inspect
 import multiprocessing as mp
@@ -21,66 +28,130 @@ from .core import (
 
 
 class MultiprocessingQueueSource[T](QueueSource[T]):
-    """Queue of events shared between worker processes."""
+    """Queue of events shared across worker processes using `multiprocessing.Queue`."""
+
     def __init__(
         self,
         context: BaseContext,
         workers: int,
         maxsize: int = 0,
-    ):
+    ) -> None:
+        """Initialize the inter-process queue within a specific multiprocessing context.
+
+        Args:
+            context: Multiprocessing context (spawn or fork).
+            workers: Number of active workers.
+            maxsize: Maximum queue capacity (0 for unbounded).
+        """
         super().__init__(workers)
         self._queue = context.Queue(maxsize)
 
     def put(self, item: Event[T]) -> None:
-        """Put an event into the process queue."""
+        """Put an event into the cross-process queue.
+
+        Args:
+            item: The `Event` instance to insert.
+        """
         self._queue.put(item)
 
     def get(self, timeout: float | None = None) -> Event[T]:
-        """Get an event from the queue, optionally waiting up to timeout."""
+        """Get an event from the cross-process queue, optionally waiting up to `timeout`.
+
+        Args:
+            timeout: Maximum wait time in seconds, or None to block indefinitely.
+
+        Returns:
+            The dequeued `Event` instance.
+
+        Raises:
+            queue.Empty: If no item becomes available within the timeout.
+        """
         return self._queue.get(timeout=timeout)
 
     def empty(self) -> bool:
-        """Return whether the queue appears empty."""
+        """Check whether the process queue appears empty.
+
+        Returns:
+            True if empty, False otherwise.
+        """
         return self._queue.empty()
 
     async def put_async(self, item: Event[T]) -> None:
-        """Put an event using the synchronous queue operation."""
+        """Asynchronously enqueue an event by calling `put`.
+
+        Args:
+            item: The `Event` instance to insert.
+        """
         self.put(item)
 
     async def get_async(self, timeout: float | None = None) -> Event[T]:
-        """Get an event using the synchronous queue operation."""
+        """Asynchronously dequeue an event by calling `get`.
+
+        Args:
+            timeout: Optional wait timeout.
+
+        Returns:
+            The dequeued `Event` instance.
+        """
         return self.get(timeout)
 
 
+# Default multiprocessing start method: 'spawn' on macOS avoids deadlock issues with threads/fork;
+# 'fork' is default on Linux for faster process initialization.
 default_ctx = "spawn" if sys.platform == "darwin" else "fork"
 
 
 class MultiprocessingManager(BaseSyncManager):
-    """Run workers in separate processes using a multiprocessing context."""
+    """Manages a pool of worker processes to execute parallel tasks outside the GIL.
+
+    Supports inter-process queues, barrier synchronization for batch boundaries,
+    and graceful or forced process termination.
+    """
+
     def __init__(
         self,
         context_type: str = default_ctx,
         workers: int = 1,
-    ):
+    ) -> None:
+        """Initialize the multiprocessing manager.
+
+        Args:
+            context_type: Multiprocessing start method ('spawn', 'fork', or 'forkserver').
+            workers: Number of worker processes to manage.
+        """
         super().__init__(workers)
         self.ctx = mp.get_context(context_type)
         self._stop_event = self.ctx.Event()
         self.processes: list[mp.Process] = []
 
     def create_queue[PayloadType](self, maxsize: int = 0) -> MultiprocessingQueueSource[PayloadType]:
-        """Creates a managed queue source."""
+        """Create an inter-process queue bound to this manager's context.
+
+        Args:
+            maxsize: Maximum queue capacity (0 for unbounded).
+
+        Returns:
+            A new `MultiprocessingQueueSource` instance.
+        """
         return MultiprocessingQueueSource(
             self.ctx,
             workers=self._workers,
             maxsize=maxsize,
         )
 
-    def submit(self, target: SubmittableTask, *args, **kwargs) -> None:
-        """Start and track a process, passing it the shutdown event."""
-        def async_wrapper(func, *args, **kwargs):
-            return asyncio.run(func(*args, **kwargs))
+    def submit(self, target: SubmittableTask, *args: Any, **kwargs: Any) -> None:
+        """Spawn and track a worker process, passing `self._stop_event` as the first argument.
 
-        """Submits a raw process and tracks it."""
+        If `target` is a coroutine function, wraps it in `asyncio.run`.
+
+        Args:
+            target: Function to execute in the child process.
+            *args: Additional positional arguments forwarded to `target`.
+            **kwargs: Additional keyword arguments forwarded to `target`.
+        """
+        def async_wrapper(func: Any, *a: Any, **kw: Any) -> Any:
+            return asyncio.run(func(*a, **kw))
+
         if inspect.iscoroutinefunction(target):
             process: mp.Process = self.ctx.Process(  # type: ignore
                 target=async_wrapper,
@@ -107,11 +178,25 @@ class MultiprocessingManager(BaseSyncManager):
         init_worker: Callable[..., Any] | None = None,
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
-    ):
+    ) -> None:
+        """Worker loop method executed inside each child process.
+
+        Defined as a static method so it can be pickled and spawned cleanly under
+        'spawn' multiprocessing contexts.
+
+        Args:
+            shutdown_event: Shutdown event signaling the process loop to terminate.
+            in_q: Input queue supplying incoming items.
+            out_q: Output queue receiving mapped results.
+            map_func: Mapping callable to apply to each event.
+            barrier: Multiprocessing barrier synchronizing batch completion.
+            init_worker: Optional worker initialization function.
+            init_worker_args: Arguments for `init_worker`.
+            on_job_complete: Optional callback invoked when a job boundary is hit.
+        """
         if init_worker is not None:
             init_worker(*init_worker_args)
 
-        """Top-level/Static method so it can be pickled by the spawn context."""
         while not shutdown_event.is_set():
             try:
                 item = in_q.get(timeout=1.0)
@@ -121,10 +206,12 @@ class MultiprocessingManager(BaseSyncManager):
                 if not isinstance(item, Event):
                     item = Event(payload=item)
 
+                # Poison pill received: relay to output queue and exit process loop
                 if isinstance(item, StopEvent):
                     out_q.put(item)
                     return
 
+                # Synchronize across all worker processes when a job boundary is reached
                 if isinstance(item, JobCompleteEvent):
                     rank = barrier.wait()
                     if rank == 0 and on_job_complete is not None:
@@ -136,6 +223,7 @@ class MultiprocessingManager(BaseSyncManager):
                     barrier.wait()
                     continue
 
+                # Execute synchronous or asynchronous mapping function
                 if inspect.iscoroutinefunction(map_func):
                     result = run_sync(map_func(item))
                 else:
@@ -157,7 +245,21 @@ class MultiprocessingManager(BaseSyncManager):
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
     ) -> Generator[Event[ReturnType] | None, None, None]:
-        """Map queued events across processes and yield their results."""
+        """Map items from `source_queue` across worker processes and yield mapped results.
+
+        Spawns worker processes, coordinates job completion via process barriers,
+        and yields results from the result queue until all workers exit on `StopEvent`.
+
+        Args:
+            func: Mapping function executed in worker processes.
+            source_queue: Queue delivering events to process.
+            init_worker: Optional function executed once per process upon launch.
+            init_worker_args: Arguments for `init_worker`.
+            on_job_complete: Optional callback invoked when a job finishes.
+
+        Yields:
+            Mapped `Event[ReturnType]` results.
+        """
         try:
             result_queue = self.create_queue()
             barrier = self.ctx.Barrier(self._workers)
@@ -190,7 +292,7 @@ class MultiprocessingManager(BaseSyncManager):
             self._stop_event.set()
 
     def shutdown(self) -> None:
-        """Signal shutdown and terminate tracked processes."""
+        """Signal shutdown and terminate all tracked child processes."""
         self._stop_event.set()
         for process in self.processes:
             process.terminate()

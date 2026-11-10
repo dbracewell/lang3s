@@ -1,3 +1,5 @@
+"""Heavy Tagger multitask sequence modeling pipeline step."""
+
 from collections.abc import Iterable
 
 from ..typedefs import PiplelineDocument
@@ -9,7 +11,16 @@ def heavy_tagger_step(
     docs: list[PiplelineDocument],
     tasks: Iterable[str] | None = None,
 ) -> None:
-    """Apply the heavy tagger to each document and its embeddings."""
+    """Apply the heavy tagger to each document and its embeddings.
+
+    Pipeline step adhering to the `PipelineStep` protocol. Dispatches forward
+    inference on the MultiTaskTransformer using precomputed document embeddings
+    and attaches predictions to document sentences or tokens.
+
+    Args:
+        docs: List of PipelineDocument instances in the current batch.
+        tasks: Optional filter specifying which registered tasks to run.
+    """
     for pdoc in docs:
         heavy_tagger.tag(
             doc=pdoc.document,
@@ -19,7 +30,7 @@ def heavy_tagger_step(
 
 
 def warmup_heavy_tagger() -> None:
-    """Preloads the MultiTaskTransformer singleton into memory."""
+    """Preload the MultiTaskTransformer singleton into memory."""
     MultiTaskTransformer()
 
 

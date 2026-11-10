@@ -1,50 +1,88 @@
+"""Domain-specific exception hierarchy for the Lang3s framework.
+
+Defines base exceptions and HTTP status-coded subclasses that map directly
+to standard REST API response error codes.
+"""
+
+
 class Lang3sException(Exception):
-    """Base class for all Asterism domain exceptions."""
+    """Base exception for all domain and runtime errors within Lang3s."""
 
 
 class CodedException(Lang3sException):
-    """An exception carrying an HTTP status *code* for direct API translation.
+    """Base class for exceptions carrying an HTTP status code for API translation.
 
-    Args:
-        code: The HTTP status code to associate with this error (e.g., 404).
-        message: Human-readable error detail.
+    Attributes:
+        code: The HTTP status code associated with this error (e.g., 400, 401, 404).
+        message: Human-readable error description explaining the failure reason.
     """
 
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str) -> None:
+        """Initialize a coded exception with an HTTP status code and message.
+
+        Args:
+            code: Integer HTTP status code representing the error category.
+            message: Informative error message for logging or API response bodies.
+        """
         super().__init__(message)
         self.code = code
 
 
 class BadDataException(CodedException):
-    """HTTP 400: the request payload or data is invalid."""
+    """Exception raised when client request payload or ingested data is malformed (HTTP 400)."""
 
-    def __init__(self, message: str = "Bad Data"):
+    def __init__(self, message: str = "Bad Data") -> None:
+        """Initialize with an optional custom message defaulting to 'Bad Data'.
+
+        Args:
+            message: Detailed explanation of what part of the data was invalid.
+        """
         super().__init__(400, message)
 
 
 class UnauthorizedException(CodedException):
-    """HTTP 401: the request lacks valid authentication credentials."""
+    """Exception raised when a request lacks valid authentication credentials (HTTP 401)."""
 
-    def __init__(self, message: str = "Unauthorized"):
+    def __init__(self, message: str = "Unauthorized") -> None:
+        """Initialize with an optional custom message defaulting to 'Unauthorized'.
+
+        Args:
+            message: Explanation of the authentication failure.
+        """
         super().__init__(401, message)
 
 
 class NotFoundException(CodedException):
-    """HTTP 404: the requested resource does not exist (or is not visible to the caller)."""
+    """Exception raised when a requested resource does not exist or is inaccessible (HTTP 404)."""
 
-    def __init__(self, message: str = "Resource not found"):
+    def __init__(self, message: str = "Resource not found") -> None:
+        """Initialize with an optional custom message defaulting to 'Resource not found'.
+
+        Args:
+            message: Identifier or description of the missing resource.
+        """
         super().__init__(404, message)
 
 
 class ForbiddenException(CodedException):
-    """HTTP 403: the caller is authenticated but not allowed to perform the action."""
+    """Exception raised when the caller is authenticated but lacks required permissions (HTTP 403)."""
 
-    def __init__(self, message: str = "Forbidden"):
+    def __init__(self, message: str = "Forbidden") -> None:
+        """Initialize with an optional custom message defaulting to 'Forbidden'.
+
+        Args:
+            message: Reason why access to the action or resource was denied.
+        """
         super().__init__(403, message)
 
 
 class ConflictException(CodedException):
-    """HTTP 409: the request conflicts with the current state of the resource."""
+    """Exception raised when a request conflicts with the current state of a resource (HTTP 409)."""
 
-    def __init__(self, message: str = "Conflict"):
+    def __init__(self, message: str = "Conflict") -> None:
+        """Initialize with an optional custom message defaulting to 'Conflict'.
+
+        Args:
+            message: Details regarding the state conflict (e.g., duplicate unique constraint).
+        """
         super().__init__(409, message)

@@ -1,3 +1,10 @@
+"""Task schemas, head configuration models, and BIO sequence decoding.
+
+Defines Pydantic models for configuring sentence and token classification tasks,
+dispatching task parameters based on TaskType, instantiating and loading head
+weights, and decoding raw neural network outputs into label tuples or BIO spans.
+"""
+
 from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union, cast
@@ -263,8 +270,13 @@ class Task(BaseModel):
 
 
 def bio_to_spans(labels: List[str]) -> List[Tuple[str, int, int]]:
-    """
-    BIO → spans in [start, end) format.
+    """Convert BIO sequence tags into a list of typed spans in `[start, end)` format.
+
+    Args:
+        labels: List of BIO tags (e.g. `['B-PER', 'I-PER', 'O', 'B-LOC']`).
+
+    Returns:
+        List of tuples `(entity_type, start_index, end_index)`.
     """
     spans = []
     start = None
@@ -307,7 +319,14 @@ def bio_to_spans(labels: List[str]) -> List[Tuple[str, int, int]]:
 
 
 def repair_bio_seq(labels: list[str]) -> list[str]:
-    """Repair invalid BIO label transitions."""
+    """Repair invalid BIO label transitions (e.g., converting orphan I- to B-).
+
+    Args:
+        labels: Raw predicted tag sequence.
+
+    Returns:
+        Sanitized tag sequence obeying valid BIO transition syntax.
+    """
     fixed = []
     prev = "O"
     for tag in labels:
@@ -320,8 +339,27 @@ def repair_bio_seq(labels: list[str]) -> list[str]:
     return fixed
 
 
-def decode_token_labels(logits, mask, word_ids_list, idx2label):
-    """Decode token logits into word-level labeled spans."""
+def decode_token_labels(
+    logits: torch.Tensor,
+    mask: torch.Tensor,
+    word_ids_list: list[list[int | None]],
+    idx2label: dict[int, str],
+) -> list[list[tuple[str, int, int]]]:
+    """Decode token logits into word-level labeled spans.
+
+    Aligns subword predictions with original word boundaries via `word_ids`,
+    taking the first subword prediction per word, repairing BIO syntax, and
+    converting to typed token spans.
+
+    Args:
+        logits: Output tensor from token classification head `[B, T, num_classes]`.
+        mask: Subword validity mask `[B, T]`.
+        word_ids_list: Mapping from subword token index to word index for each batch item.
+        idx2label: Class index to BIO tag string mapping.
+
+    Returns:
+        List of span tuples `(label, start_word, end_word)` per batch item.
+    """
     outputs = []
     mask = mask.bool()
     predictions = logits.argmax(dim=-1).tolist()

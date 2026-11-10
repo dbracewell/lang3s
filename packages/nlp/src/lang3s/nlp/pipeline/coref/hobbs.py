@@ -1,3 +1,11 @@
+"""Hobbs' (1978) syntax-based pronoun coreference resolution algorithm.
+
+Traverses synthesized constituent parse trees for each sentence in a Document,
+applying breadth-first left-to-right search combined with morphological agreement
+(gender, number, person, animacy), Chomskyan binding constraints (reflexives vs.
+pronouns), grammatical role salience ranking, and inter-sentential recency.
+"""
+
 from __future__ import annotations
 
 import threading

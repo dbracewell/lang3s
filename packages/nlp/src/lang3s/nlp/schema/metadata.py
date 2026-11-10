@@ -1,8 +1,20 @@
+"""Standard metadata keys for documents, tokens, and annotation spans.
+
+Defines constant string identifiers used across `TextAnnotation.metadata_json`
+and `Document.metadata_json` dictionaries for morphological features, syntactic dependencies,
+coreference links, and semantic event argument roles.
+"""
+
 from enum import StrEnum
 
 
 class Metadata(StrEnum):
-    """Keys used for document and annotation metadata."""
+    """Recognized keys used for document and annotation metadata dictionaries.
+
+    Includes linguistic tags (POS, lemma, gender, case), syntax heads, coreference links,
+    and semantic event argument relationships (agent, patient, time, location).
+    """
+
     LANGUAGE = "language"
     KIND = "kind"
     PATH = "path"

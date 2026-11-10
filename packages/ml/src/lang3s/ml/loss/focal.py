@@ -1,28 +1,50 @@
+"""Focal Loss implementations for class-imbalanced multi-class, binary, and multi-label tasks.
+
+Implements Focal Loss (Lin et al.) to dynamically down-weight the loss assigned to
+easy examples and focus learning on hard, misclassified instances:
+    $$\text{FL}(p_t) = -\alpha_t (1 - p_t)^\gamma \log(p_t)$$
+Includes `MaskedFocalLoss` with support for PyTorch `ignore_index` masking
+(e.g., ignoring subword continuation tokens or padding indices).
+"""
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
 class FocalLoss(nn.Module):
-    """
-    Focal Loss implementation supporting Multi-class, Binary, and Multi-label tasks.
+    """Focal Loss supporting multi-class, binary, and multi-label classification.
+
+    Applies a modulating factor $(1 - p_t)^\gamma$ to cross-entropy loss, suppressing
+    gradients from well-classified examples while concentrating learning on ambiguous
+    or hard examples.
+
+    Attributes:
+        gamma: Focusing parameter $\gamma \ge 0$. When $\gamma = 0$, Focal Loss reduces
+            to standard Cross Entropy.
+        alpha: Weighting factor $\alpha$ for class balancing.
+        loss_type: Problem type ('multiclass', 'binary', or 'multilabel').
+        reduction: Reduction method ('mean', 'sum', or 'none').
     """
 
     def __init__(
         self,
-        gamma=2.0,
-        alpha=0.25,
-        loss_type="multiclass",
-        reduction="mean",
-    ):
-        """
+        gamma: float = 2.0,
+        alpha: float | torch.Tensor | None = 0.25,
+        loss_type: str = "multiclass",
+        reduction: str = "mean",
+    ) -> None:
+        """Initialize the Focal Loss criterion.
+
         Args:
-            gamma (float): Focusing parameter. Higher gamma reduces
-                loss for easy examples.
-            alpha (float or torch.Tensor): Weighting factor for the
-                positive class (or per-class).
-            loss_type (str): 'multiclass', 'binary', or 'multilabel'.
-            reduction (str): 'mean' or 'sum'.
+            gamma: Focusing exponent $\gamma$. Higher values decrease loss contribution
+                from easy examples.
+            alpha: Weighting factor for positive or per-class instances.
+            loss_type: Loss formulation: 'multiclass', 'binary', or 'multilabel'.
+            reduction: Reduction mode applied to output: 'mean', 'sum', or 'none'.
+
+        Raises:
+            ValueError: If `loss_type` is not 'multiclass', 'binary', or 'multilabel'.
         """
         super().__init__()
         self.gamma = gamma
@@ -41,7 +63,16 @@ class FocalLoss(nn.Module):
             self.alpha = None
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        """Compute focal loss from logits and targets using the configured reduction."""
+        """Compute the focal loss between unnormalized logits and ground-truth targets.
+
+        Args:
+            logits: Predicted raw logits of shape `(N, C)` or `(N, ...)`.
+            targets: Target labels. For 'multiclass', integer class indices `(N,)`;
+                for 'binary' or 'multilabel', binary flags matching logits shape.
+
+        Returns:
+            Computed loss tensor (scalar if reduction is 'mean' or 'sum').
+        """
         if self.loss_type == "multiclass":
             ce_loss = F.cross_entropy(logits, targets, reduction="none")
             pt = torch.exp(-ce_loss)
@@ -72,10 +103,10 @@ class FocalLoss(nn.Module):
         else:
             raise NotImplementedError
 
-        # Focusing term: (1 - p_t)^gamma
+        # Modulating factor: (1 - p_t)^gamma
         modulating_factor = (1.0 - pt) ** self.gamma
 
-        # Apply the full Focal Loss formula
+        # Weighted loss
         loss = alpha_t * modulating_factor * ce_loss
 
         if self.reduction == "mean":
@@ -87,25 +118,31 @@ class FocalLoss(nn.Module):
 
 
 class MaskedFocalLoss(nn.Module):
-    """
-    Focal Loss (multi-class, binary, multi-label) with ignore_index support.
+    """Focal Loss with explicit `ignore_index` support for masked token classification.
+
+    Filters out tokens matching `ignore_index` (such as padding tokens or subword
+    continuations with label `-100`) before computing focal modulating factors and reduction.
     """
 
     def __init__(
         self,
-        gamma=2.0,
-        alpha=0.25,
-        loss_type="multiclass",
-        reduction="mean",
-        ignore_index=-100,
-    ):
-        """
+        gamma: float = 2.0,
+        alpha: float | torch.Tensor | None = 0.25,
+        loss_type: str = "multiclass",
+        reduction: str = "mean",
+        ignore_index: int = -100,
+    ) -> None:
+        """Initialize the masked focal loss criterion.
+
         Args:
-            gamma: focusing parameter
-            alpha: per-class or scalar weight
-            loss_type: 'multiclass', 'binary', 'multilabel'
-            reduction: 'mean' or 'sum' or 'none'
-            ignore_index: index to ignore from both CE and focal calculations
+            gamma: Focusing parameter $\gamma$.
+            alpha: Weighting factor or class weights tensor.
+            loss_type: Loss formulation: 'multiclass', 'binary', or 'multilabel'.
+            reduction: Reduction mode: 'mean', 'sum', or 'none'.
+            ignore_index: Target value to mask out from loss computation (defaults to -100).
+
+        Raises:
+            ValueError: If `loss_type` is not supported.
         """
         super().__init__()
         self.gamma = gamma
@@ -122,17 +159,17 @@ class MaskedFocalLoss(nn.Module):
             raise ValueError("loss_type must be 'multiclass', 'binary', or 'multilabel'")
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        """
-        logits: (N, C) for multiclass, or (N, C) for multilabel/binary
-        targets: same spatial shape, long for multiclass,
-            float/binary for multilabel/binary
-        """
+        """Filter out ignored indices and evaluate the focal loss.
 
-        # ----------------------------------------------------------------------
-        # 0. Mask ignored indices BEFORE any focal-loss math
-        # ----------------------------------------------------------------------
+        Args:
+            logits: Prediction logits of shape `(N, C)` or `(batch, seq_len, C)`.
+            targets: Target labels matching spatial shape.
+
+        Returns:
+            Evaluated loss tensor.
+        """
+        # 0. Mask ignored indices before focal loss computation
         if self.ignore_index is not None and self.loss_type == "multiclass":
-            # mask: True for positions to keep
             keep = (targets != self.ignore_index).view(-1)
             if keep.sum() == 0:
                 return torch.tensor(0.0, device=logits.device)
@@ -143,45 +180,30 @@ class MaskedFocalLoss(nn.Module):
             "binary",
             "multilabel",
         ]:
-            # For multilabel, ignore_index means:
-            # remove rows where ALL positions are ignore_index
             if self.ignore_index == -100:
-                # mask positions where target != ignore_index
                 keep = targets != self.ignore_index
                 if keep.sum() == 0:
                     return torch.tensor(0.0, device=logits.device)
                 logits = logits[keep]
                 targets = targets[keep]
-            else:
-                pass  # optional custom logic
 
-        # ----------------------------------------------------------------------
-        # 1. MULTICLASS CASE
-        # ----------------------------------------------------------------------
+        # 1. Multi-class Cross-Entropy and probability p_t
         if self.loss_type == "multiclass":
-            # Cross entropy per token
             ce_loss = F.cross_entropy(logits, targets, reduction="none")
-
-            # p_t
             pt = torch.exp(-ce_loss)
 
-            # per-class alpha
             if self.alpha is not None:
                 alpha_t = self.alpha.to(logits.device).gather(0, targets)
             else:
                 alpha_t = torch.ones_like(pt)
 
-        # ----------------------------------------------------------------------
-        # 2. BINARY / MULTILABEL CASE
-        # ----------------------------------------------------------------------
+        # 2. Binary / Multi-label BCE and probability p_t
         elif self.loss_type in ["binary", "multilabel"]:
             ce_loss = F.binary_cross_entropy_with_logits(logits, targets.float(), reduction="none")
 
-            # pt = p if target==1 else (1-p)
             p = torch.sigmoid(logits)
             pt = p * targets + (1 - p) * (1 - targets)
 
-            # per-class alpha (optionally per-label)
             if self.alpha is not None:
                 alpha = self.alpha.to(logits.device)
                 if alpha.numel() == logits.size(-1):
@@ -195,15 +217,11 @@ class MaskedFocalLoss(nn.Module):
         else:
             raise NotImplementedError
 
-        # ----------------------------------------------------------------------
-        # 3. Focal Loss Formula
-        # ----------------------------------------------------------------------
+        # 3. Apply Focal Loss formula
         modulating_factor = (1.0 - pt) ** self.gamma
         loss = alpha_t * modulating_factor * ce_loss
 
-        # ----------------------------------------------------------------------
         # 4. Reduction
-        # ----------------------------------------------------------------------
         if self.reduction == "mean":
             return loss.mean()
         elif self.reduction == "sum":
