@@ -24,7 +24,7 @@ from lang3s.nlp.utils.constituent_tree import (
     get_grammatical_role,
 )
 
-from .helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
+from ._helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
 
 # Grammatical role salience ranking (lower index = higher priority/salience)
 GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {

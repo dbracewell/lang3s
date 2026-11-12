@@ -18,7 +18,7 @@ from ..schema import Document
 
 
 @dataclass
-class PiplelineDocument:
+class PipelineDocument:
     """Intermediate pipeline container pairing a Document with its contextualized embeddings.
 
     Attributes:
@@ -35,7 +35,7 @@ class PipelineStep(Protocol):
 
     def __call__(
         self,
-        docs: list[PiplelineDocument],
+        docs: list[PipelineDocument],
         tasks: Iterable[str] | None,
     ) -> None:
         """Execute the pipeline stage across the batch of documents.

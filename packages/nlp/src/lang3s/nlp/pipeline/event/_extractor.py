@@ -10,6 +10,7 @@ syntactic arguments to semantic roles:
 """
 
 import json
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,6 +51,7 @@ CLAUSE_BOUNDARY_DEPS = {"prep", "acl", "relcl", "advcl", "xcomp", "ccomp", "rcmo
 
 class EventExtractor:
     """Extract events and their arguments from annotated documents."""
+
     def __init__(self) -> None:
         """Load the event frame definitions and trigger lexicon from disk."""
         with open(_EVENT_LEXICON, "r", encoding="utf-8") as f:
@@ -204,8 +206,11 @@ class EventExtractor:
             ):
                 priority = 0
             elif (
-                parent and parent.parent and parent.parent.id == trigger.id
-                and parent.dep in {"prep", "agent"} and head.dep == "pobj"
+                parent
+                and parent.parent
+                and parent.parent.id == trigger.id
+                and parent.dep in {"prep", "agent"}
+                and head.dep == "pobj"
             ):
                 allowed = {"in", "at", "on", "near", "inside", "outside", "around", "within", "from", "to"}
                 if role == "time":
@@ -216,6 +221,7 @@ class EventExtractor:
             else:
                 continue
             candidates[role].append((priority, entity.start, entity))
+
         def select(role: str) -> TextAnnotation | None:
             return min(candidates[role], key=lambda candidate: candidate[:2])[2] if candidates[role] else None
 
@@ -236,10 +242,10 @@ class EventExtractor:
                 return annotations[0]
 
         included = {head_tok}
-        queue = list(head_tok.children)
+        queue = deque(head_tok.children)
 
         while queue:
-            child = queue.pop(0)
+            child = queue.popleft()
             # Allow tightly bound 'of' post-modifiers (e.g., "his chief of staff")
             # only when `head_tok` is NOT itself an event trigger.
             if child.dep == "prep" and child.lemma.lower() == "of":

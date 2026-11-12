@@ -5,9 +5,12 @@ neural and Hobbs coreference resolution, and event extraction, consuming documen
 via parallel queue workers.
 """
 
+import time
+import warnings
 from pathlib import Path
 
 from lang3s.core.extra.typing import ShutdownEvent
+from lang3s.core.formatters import format_duration
 from lang3s.core.io.format import FileFormat
 from lang3s.core.logger import get_logger
 from lang3s.core.parallel import Event, MultiprocessingManager, QueueSource
@@ -18,21 +21,26 @@ from lang3s.nlp.pipeline import (
     coref_pipeline_step,
     event_extraction_step,
     heavy_tagger_step,
+    keyphrase_extraction_step,
     ner_pipeline_step,
 )
+from lang3s.nlp.pipeline.topic import TopicModel
+from lang3s.nlp.pipeline.topic.naming import generate_topic_keyphrase_names
 from lang3s.nlp.schema import Document
 
+warnings.filterwarnings("ignore")
 logger = get_logger(__name__)
-pipeline: Pipeline = build_pipeline(
-    steps=[
-        heavy_tagger_step,
-        ner_pipeline_step,
-        coref_pipeline_step,
-        event_extraction_step,
-    ],
-    task_runner="thread",
-    warmup=True,
-)
+# pipeline: Pipeline = build_pipeline(
+#     steps=[
+#         # heavy_tagger_step,
+#         # ner_pipeline_step,
+#         # coref_pipeline_step,
+#         # event_extraction_step,
+#         keyphrase_extraction_step,
+#     ],
+#     task_runner="thread",
+#     warmup=True,
+# )
 
 
 def do_stuff(shutdown: ShutdownEvent, queue: QueueSource) -> None:
@@ -49,11 +57,9 @@ def do_stuff(shutdown: ShutdownEvent, queue: QueueSource) -> None:
     for doc in corpus:
         batch.append(doc)
         added += 1
-        if len(batch) >= 20:
+        if len(batch) >= 100:
             queue.put(Event(payload=batch))
             batch = []
-        if added >= 10:
-            break
     if batch:
         queue.put(Event(payload=batch))
     queue.stop()
@@ -78,6 +84,7 @@ def nlp(batch: Event[list[File]]) -> Event[list[Document]] | None:
 
 def manager() -> None:
     """Orchestrate multiprocessing pipeline workers and print processed output."""
+    topic_model = TopicModel()
     with MultiprocessingManager(workers=3) as manager:
         queue = manager.create_queue()
         manager.submit(do_stuff, queue)
@@ -86,15 +93,43 @@ def manager() -> None:
             source_queue=queue,
         ):
             if event and event.payload:
-                for doc in event.payload:
-                    for sentence in doc.text.sentences:
-                        print(f'"{sentence}"')
-                        for frame in sentence.frames:
-                            print(frame)
-                        for entity in sentence.entities:
-                            print(entity)
-                        print("\n")
+                topic_model.partial_fit(event.payload)
+
+    topic_model.flush()
+    generate_topic_keyphrase_names(topic_model.topics)
+    for topic in topic_model.topics:
+        logger.info(f"Topic: {topic.name}")
 
 
 if __name__ == "__main__":
-    manager()
+    reader = FileFormat.FILE_LINES.reader()
+    corpus = reader(file_path=Path("/Users/david/prj/data/news.jsonl"))
+
+    pipeline: Pipeline = build_pipeline(
+        steps=[
+            heavy_tagger_step,
+            ner_pipeline_step,
+            coref_pipeline_step,
+            event_extraction_step,
+            keyphrase_extraction_step,
+        ],
+        task_runner="process",
+        warmup=True,
+    )
+
+    logger.info("Starting pipeline processing...")
+    start = time.perf_counter()
+    for b in pipeline(
+        corpus,
+        batch_size=100,
+        max_workers=3,
+    ):
+        logger.info(f"Processed batch of {len(b)} documents.")
+        # print(b[0].text.annotations_of_type(AnnotationTypes.PHRASE_CHUNK))
+
+    end = time.perf_counter()
+    logger.info(f"Total processing time: {format_duration(start, end)}")
+
+    # manager()
+    # agent = get_agent()
+    # print(agent.run_sync("What is the capital of Texas?").output)

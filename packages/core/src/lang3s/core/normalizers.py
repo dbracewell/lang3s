@@ -9,6 +9,8 @@ import html
 import re
 import unicodedata
 
+from lang3s.core import DEFAULT_LOGGER
+
 # Mapping of various unicode quotation marks (curly, low-9, angle guillemets)
 # to standard ASCII single and double quotes.
 _quote_mapping: dict[str, str] = {
@@ -23,6 +25,8 @@ _quote_mapping: dict[str, str] = {
     "‹": "'",  # Single left-pointing angle quotation mark
     "›": "'",  # Single right-pointing angle quotation mark
 }
+
+_quote_translation_table = str.maketrans(_quote_mapping)
 
 # Regex pattern matching zero-width space (\u200b), zero-width non-joiner (\u200c),
 # and zero-width joiner (\u200d) characters that frequently pollute scraped text.
@@ -55,9 +59,7 @@ def normalize_text(text: str) -> str:
     text = unicodedata.normalize("NFC", text)
 
     # 4. Standardize quotes to ASCII equivalents
-    normalized_text = ""
-    for char in text:
-        normalized_text += _quote_mapping.get(char, char)
+    normalized_text = text.translate(_quote_translation_table)
 
     # 5. Collapse multiple whitespace characters into single spaces and trim
     return " ".join(normalized_text.split())
@@ -83,5 +85,5 @@ def normalize_url(url_string: str) -> str:
         return normalized or url_string
     except Exception as e:
         # Fallback to the original URL string if parsing/normalization raises an error
-        print(f"Error normalizing URL: {e}")
+        DEFAULT_LOGGER.error(f"Error normalizing URL: {e}")
     return url_string

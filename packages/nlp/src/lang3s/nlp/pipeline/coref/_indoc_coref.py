@@ -18,13 +18,13 @@ from lang3s.core import config
 from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
-from .coref_ranker import (
+from ._coref_ranker import (
     REVERSE_POS_MAP,
     FastCorefRanker,
     create_coref_mention,
 )
-from .helper import should_perform_coref
-from .hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
+from ._helper import should_perform_coref
+from ._hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
 
 
 def _apply_nominal_sieve(
@@ -60,15 +60,15 @@ def _apply_nominal_sieve(
         mention.get("cleaned") == "it" and predicted_idx > 0 and candidates[predicted_idx].get("ner_idx") == 1
     )
 
-    m_pos = REVERSE_POS_MAP.get(mention.get("pos_idx"), "DEFAULT")
+    m_pos = REVERSE_POS_MAP.get(int(mention.get("pos_idx")), "DEFAULT")
     m_gen = mention.get("gender_idx")
     m_ner = mention.get("ner_idx")
     m_text_raw = mention.get("text")
-    m_text_clean: str = mention.get("cleaned")
+    m_text_clean = str(mention.get("cleaned"))
     m_text_lower = m_text_raw.lower()
 
     predicted_type = candidates[predicted_idx - 1].get("ner_idx")
-    predicted_pos = REVERSE_POS_MAP.get(candidates[predicted_idx - 1].get("pos_idx"), "DEFAULT")
+    predicted_pos = REVERSE_POS_MAP.get(int(candidates[predicted_idx - 1].get("pos_idx")), "DEFAULT")
     predicted_text = candidates[predicted_idx - 1].get("cleaned")
 
     if (
@@ -95,11 +95,11 @@ def _apply_nominal_sieve(
         c = candidates[i]
         score = all_scores[i + 1].item()
 
-        c_pos = REVERSE_POS_MAP.get(c.get("pos_idx"), "DEFAULT")
+        c_pos = REVERSE_POS_MAP.get(int(c.get("pos_idx")), "DEFAULT")
         c_gen = c.get("gender_idx")
         c_ner = c.get("ner_idx")
         c_text_raw = c.get("text")
-        c_text_clean: str = c.get("cleaned")
+        c_text_clean: str = str(c.get("cleaned"))
         c_text_lower = c_text_raw.lower()
 
         if m_text_clean == "it" and c_ner == 1:  # No it => Person
@@ -146,11 +146,12 @@ def _apply_nominal_sieve(
             if clean_c == clean_m and len(clean_m) > 0:
                 return i + 1
 
+        acronym_expansions = language_obj.acronym_expansions
         # Rule B: Known Hardcoded Acronyms (The "US" exception)
         # For a production pipeline, a tiny hardcoded dictionary saves massive compute.
-        if m_text_lower in language.acronym_expansions and language.acronym_expansions[m_text_lower] == c_text_lower:
+        if m_text_lower in acronym_expansions and acronym_expansions[m_text_lower] == c_text_lower:
             return i + 1
-        if c_text_lower in language.acronym_expansions and language.acronym_expansions[c_text_lower] == m_text_lower:
+        if c_text_lower in acronym_expansions and acronym_expansions[c_text_lower] == m_text_lower:
             return i + 1
 
         if m_pos == "PROPN" and c_pos == "PROPN":
@@ -232,6 +233,7 @@ def _extract_entity_clusters(resolved_mentions):
 
 class InDocumentCoref:
     """Resolve coreference mentions within a document."""
+
     def __init__(self, device: str = "cpu", max_antecedents=50):
         self._model = FastCorefRanker()
         self._model.eval()
@@ -259,6 +261,7 @@ class InDocumentCoref:
 
     def process_document_batched(self, language, mentions, features):
         """Score and resolve candidate antecedents for document mentions."""
+        # with self._lock:
         m_embs, m_pos, m_ner, m_gen = [], [], [], []
         c_embs, c_pos, c_ner, c_gen = [], [], [], []
         dists = []

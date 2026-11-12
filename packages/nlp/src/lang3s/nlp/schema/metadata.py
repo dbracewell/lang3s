@@ -50,3 +50,4 @@ class Metadata(StrEnum):
     LOCATION = "location"
     LOCATION_TEXT = "location_text"
     SOURCE = "source"
+    KEYWORDS = "keywords"

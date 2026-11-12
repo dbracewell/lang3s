@@ -382,14 +382,7 @@ def is_token_stopword(token: spacy.tokens.Token) -> bool:
     Returns:
         True if the token is non-content or punctuation, False otherwise.
     """
-    return (
-        token.is_stop
-        or token.is_bracket
-        or token.is_digit
-        or token.is_currency
-        or token.is_punct
-        or token.like_num
-    )
+    return token.is_stop or token.is_bracket or token.is_digit or token.is_currency or token.is_punct or token.like_num
 
 
 def is_sentence_junk(sentence: spacy.tokens.span.Span) -> bool:
@@ -438,4 +431,3 @@ def compute_sentence_weight(
 
     for weight, sentence in zip(combined_weights, sentences):
         sentence[Metadata.WEIGHT.value] = weight
-

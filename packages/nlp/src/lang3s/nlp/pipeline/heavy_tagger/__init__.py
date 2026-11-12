@@ -2,13 +2,13 @@
 
 from collections.abc import Iterable
 
-from ..typedefs import PiplelineDocument
+from ..typedefs import PipelineDocument
 from .multi_task_transformer import MultiTaskTransformer
 from .tagger import heavy_tagger
 
 
 def heavy_tagger_step(
-    docs: list[PiplelineDocument],
+    docs: list[PipelineDocument],
     tasks: Iterable[str] | None = None,
 ) -> None:
     """Apply the heavy tagger to each document and its embeddings.
@@ -21,6 +21,7 @@ def heavy_tagger_step(
         docs: List of PipelineDocument instances in the current batch.
         tasks: Optional filter specifying which registered tasks to run.
     """
+
     for pdoc in docs:
         heavy_tagger.tag(
             doc=pdoc.document,

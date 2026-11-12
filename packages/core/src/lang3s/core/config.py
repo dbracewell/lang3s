@@ -58,6 +58,8 @@ class Config(BaseSettings):
     model_config = SettingsConfigDict(
         extra="ignore",  # Ignore any unrecognized environment variables
         populate_by_name=True,  # Allow population by field name or alias
+        env_file=".env",  # Load environment variables from a .env file if present
+        env_file_encoding="utf-8",  # Use UTF-8 encoding for the .env file
     )
 
     @model_validator(mode="after")
@@ -85,40 +87,123 @@ class Config(BaseSettings):
     # System API key, loaded by default from Docker secret /run/secrets/SYSTEM_KEY if present.
     system_key: str = Field(default_factory=lambda: _file_secret("SYSTEM_KEY"))
 
-    # Vector dimensions
-    semantic_embedding_dimension: int = 384
-    """Dimension of the semantic embedding vectors used for document similarity and retrieval."""
-
-    token_embedding_dimension: int = 768
-    """Dimension of the token embedding vectors used for NER and other token-level tasks."""
-
+    ####################################################################################
+    # Redis connection settings
+    ####################################################################################
     # Infrastructure endpoints
-    redis_host: str = "localhost"
+    redis_host: str = Field(default="localhost", validation_alias="REDIS_HOST")
     """Hostname or IP address of the Redis server used for queueing, caching, and pub/sub."""
 
-    # Model inference settings
-    ner_confidence_threshold: float = 0.3
-    """Confidence threshold [0.0, 1.0] for named entity recognition (NER) predictions."""
+    ####################################################################################
+    # Keyword extraction settings
+    ####################################################################################
+    keyword_extraction_keyword_count: int = Field(default=5, validation_alias="KEYWORD_EXTRACTION_KEYWORD_COUNT")
+    """Number of keywords to extract from a document during keyword extraction."""
 
-    ner_inference_device: Literal["cpu", "cuda", "mps"] = "cpu"
-    """Hardware acceleration device to use for NER inference ('cpu', 'cuda', or 'mps')."""
+    keyword_extraction_diversity: float = Field(default=0.5, validation_alias="KEYWORD_EXTRACTION_DIVERSITY")
+    """Diversity parameter for keyword extraction; 0.0 (minimal diversity) to 1.0 (max diversity)."""
 
-    tagger_inference_device: Literal["cpu", "cuda", "mps"] = "cpu"
+    ####################################################################################
+    # Heavy tagger model settings
+    ####################################################################################
+    tagger_inference_device: Literal["cpu", "cuda", "mps"] = Field(
+        default="cpu",
+        validation_alias="TAGGER_INFERENCE_DEVICE",
+    )
     """Hardware acceleration device to use for heavy tagging inference ('cpu', 'cuda', or 'mps')."""
 
-    tagger_inference_batch_size: int = 8
+    tagger_inference_batch_size: int = Field(default=8, validation_alias="TAGGER_INFERENCE_BATCH_SIZE")
     """Maximum number of sentences to process in a single inference batch for the heavy tagger."""
 
+    ####################################################################################
+    # Embedding model settings
+    ####################################################################################
     embedder_inference_device: Literal["cpu", "cuda", "mps"] = "cpu"
     """Hardware acceleration device to use for embedding inference ('cpu', 'cuda', or 'mps')."""
 
     embedder_inference_batch_size: int = 8
     """Maximum number of chunks to process in a single inference batch for the embedder."""
 
-    ner_model: str = "knowledgator/gliner-bi-base-v2.0"
+    # Vector dimensions
+    semantic_embedding_dimension: int = Field(default=384, validation_alias="SEMANTIC_EMBEDDING_DIMENSION")
+    """Dimension of the semantic embedding vectors used for document similarity and retrieval."""
+
+    token_embedding_dimension: int = Field(default=768, validation_alias="TOKEN_EMBEDDING_DIMENSION")
+    """Dimension of the token embedding vectors used for NER and other token-level tasks."""
+
+    ####################################################################################
+    # NER model settings
+    ####################################################################################
+    ner_model: str = Field(default="knowledgator/gliner-bi-base-v2.0", validation_alias="NER_MODEL")
     """Pretrained Hugging Face model identifier or local path for NER inference."""
 
-    # Storage paths
+    ner_confidence_threshold: float = Field(default=0.3, validation_alias="NER_CONFIDENCE_THRESHOLD")
+    """Confidence threshold [0.0, 1.0] for named entity recognition (NER) predictions."""
+
+    ner_inference_device: Literal["cpu", "cuda", "mps"] = Field(default="cpu", validation_alias="NER_INFERENCE_DEVICE")
+    """Hardware acceleration device to use for NER inference ('cpu', 'cuda', or 'mps')."""
+
+    ####################################################################################
+    # Database connection settings
+    ####################################################################################
+    database_url: str = Field(
+        default="postgresql://admin:abba@localhost:5432/lang3s",
+        validation_alias="DATABASE_URL",
+    )
+    """Database connection URL, loaded from Docker secret or environment variable."""
+
+    ####################################################################################
+    # Agent settings
+    ####################################################################################
+    agent_model: str = Field(default="google/gemma-4-E2B-it", validation_alias="AGENT_MODEL")
+    """Name of agent model to use for reasoning and decision-making tasks."""
+
+    agent_base_url: str | None = Field(default=None, validation_alias="AGENT_BASE_URL")
+    """Base URL for the agent model provider, loaded from Docker secret or environment variable."""
+
+    ####################################################################################
+    # Topic modeling settings
+    ####################################################################################
+    topic_model_batch_size: int = Field(default=100, validation_alias="TOPIC_MODEL_BATCH_SIZE")
+    """Number of documents to accumulate before performing a partial fit on the topic model."""
+
+    topic_model_reduced_dimension: int = Field(default=200, validation_alias="TOPIC_MODEL_REDUCED_DIMENSION")
+    """Reduced dimension for topic modeling after applying dimensionality reduction (e.g., PCA)."""
+
+    topic_model_similarity_threshold: float = Field(default=0.45, validation_alias="TOPIC_MODEL_SIMILARITY_THRESHOLD")
+    """Similarity threshold for merging sentences into existing topics during topic modeling."""
+
+    topic_model_fixed_similarity_threshold: float = Field(
+        default=0.6,
+        validation_alias="TOPIC_MODEL_FIXED_SIMILARITY_THRESHOLD",
+    )
+    """Similarity threshold for merging sentences into fixed topics during topic modeling."""
+
+    topic_model_merge_similarity_threshold: float = Field(
+        default=0.65,
+        validation_alias="TOPIC_MODEL_MERGE_SIMILARITY_THRESHOLD",
+    )
+    """Similarity threshold for merging topics during topic model maintenance."""
+
+    topic_model_merge_fixed_similarity_threshold: float = Field(
+        default=0.75,
+        validation_alias="TOPIC_MODEL_MERGE_FIXED_SIMILARITY_THRESHOLD",
+    )
+    """Similarity threshold for merging fixed topics during topic model maintenance."""
+
+    topic_model_min_support: int = Field(default=10, validation_alias="TOPIC_MODEL_MIN_SUPPORT")
+    """Minimum number of sentences required for a topic to be considered valid and retained."""
+
+    topic_model_min_document_count: int = Field(default=4, validation_alias="TOPIC_MODEL_MIN_DOCUMENT_COUNT")
+    """Minimum number of unique documents required for a topic to be considered valid and retained."""
+
+    topic_model_merge_frequency: int = Field(default=400, validation_alias="TOPIC_MODEL_MERGE_FREQUENCY")
+    """Number of documents to process before performing a topic merge operation."""
+
+    ####################################################################################
+    # Storage path settings
+    ####################################################################################
+
     root_dir: Path = Path("/Users/david/prj/Lang3s/filestore")
     """Root storage directory for files, artifacts, and persisted model checkpoints."""
 
@@ -143,7 +228,5 @@ class Config(BaseSettings):
         return self.models_dir / "adapters"
 
 
-# Single process-wide singleton instance; constructed and validated at import time
-# so that any configuration errors surface immediately before service startup.
 config = Config()
 config.validate_runtime()

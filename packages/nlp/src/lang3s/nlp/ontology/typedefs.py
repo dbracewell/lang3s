@@ -12,7 +12,7 @@ from .core import Ontology
 class OntologyProvider(Protocol):
     """Protocol for a callable factory that builds or loads an `Ontology` hierarchy."""
 
-    def __call__(self) -> Ontology:
+    def __call__(self, refresh: bool = False) -> Ontology:
         """Construct or load an initialized Ontology instance.
 
         Returns:

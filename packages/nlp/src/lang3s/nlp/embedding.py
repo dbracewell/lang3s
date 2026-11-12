@@ -74,7 +74,7 @@ class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
                 ),
                 "search": nn.ModuleDict(
                     {
-                        "layers": copy.deepcopy(copy.deepcopy(nn.ModuleList(full_model.encoder.layer[split_layer:]))),
+                        "layers": copy.deepcopy(nn.ModuleList(full_model.encoder.layer[split_layer:])),
                         "compression": nn.Linear(config.hidden_size, 384),
                     }
                 ),

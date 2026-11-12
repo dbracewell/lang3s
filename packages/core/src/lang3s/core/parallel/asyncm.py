@@ -18,6 +18,8 @@ from typing import (
     TypeVar,
 )
 
+from lang3s.core import DEFAULT_LOGGER
+
 from .core import BaseManager, Event, JobCompleteEvent, QueueSource, StopEvent, SubmittableTask
 
 P = ParamSpec("P")
@@ -139,7 +141,7 @@ class AsyncManager(BaseManager):
         for thread in self._threads:
             await asyncio.to_thread(thread.join, timeout=2.0)
             if thread.is_alive():
-                print(f"Warning: Thread {thread.name} refused to die.")
+                DEFAULT_LOGGER.warning(f"Warning: Thread {thread.name} refused to die.")
 
     async def __aenter__(self) -> "AsyncManager":
         """Enter the async context manager."""

@@ -21,7 +21,7 @@ from lang3s.nlp.language import get_language
 from lang3s.nlp.ontology import OntologyEntry, get_ontology
 from lang3s.nlp.schema import Document, TextAnnotation
 
-from .typedefs import PiplelineDocument
+from .typedefs import PipelineDocument
 
 logger = get_logger("NER")
 
@@ -299,40 +299,42 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
         Args:
             documents: List of Lang3s Document instances to annotate.
         """
-        for i in range(0, len(documents), 2):
-            batch = [d for d in documents[i : i + 2] if d.text is not None]
-            results = self._process_batch([d.text.content for d in batch])
-            entity_id_annotation_map: dict[int, TextAnnotation] = {}
+        batch = [d for d in documents if d.text is not None]
+        if not batch:
+            return
 
-            for entities, document in zip(results, batch):
-                for entity in entities:
-                    start_token = document.text.get_token_for_char_offset(
-                        entity["start"],
-                    )
-                    end_token = document.text.get_token_for_char_offset(
-                        entity["end"] - 1,
-                    )
-                    previous_token = start_token.previous_token()
-                    if previous_token and previous_token.content.lower() in self._person_titles:
-                        entity["label"] = "Person"
+        results = self._process_batch([d.text.content for d in batch])
+        entity_id_annotation_map: dict[int, TextAnnotation] = {}
 
-                    annotation = document.text.add_annotation(
-                        content=document.text.content[start_token["start_char"] : end_token["end_char"]],
-                        type_="entity",
-                        value=entity["label"],
-                        start=start_token.start,
-                        end=end_token.end,
-                        source="ner",
-                        metadata_json={"confidence": entity["score"]},
-                        sentence_index=start_token.sentence_index,
-                    )
-                    annotation.embedding = (
-                        np.array([t.embedding for t in annotation.tokens]).mean(axis=0).astype(np.float16)
-                    )
+        for entities, document in zip(results, batch):
+            for entity in entities:
+                start_token = document.text.get_token_for_char_offset(
+                    entity["start"],
+                )
+                end_token = document.text.get_token_for_char_offset(
+                    entity["end"] - 1,
+                )
+                previous_token = start_token.previous_token()
+                if previous_token and previous_token.content.lower() in self._person_titles:
+                    entity["label"] = "Person"
 
-                    entity_id_annotation_map[entity["id"]] = annotation
+                annotation = document.text.add_annotation(
+                    content=document.text.content[start_token["start_char"] : end_token["end_char"]],
+                    type_="entity",
+                    value=entity["label"],
+                    start=start_token.start,
+                    end=end_token.end,
+                    source="ner",
+                    metadata_json={"confidence": entity["score"]},
+                    sentence_index=start_token.sentence_index,
+                )
+                annotation.embedding = (
+                    np.array([t.embedding for t in annotation.tokens]).mean(axis=0).astype(np.float32)
+                )
 
-                document.text.clear_cache()
+                entity_id_annotation_map[entity["id"]] = annotation
+
+            document.text.clear_cache()
 
 
 _ner: NamedEntityRecognition | None = None
@@ -357,7 +359,7 @@ def get_ner_model() -> NamedEntityRecognition:
 
 
 def ner_pipeline_step(
-    docs: list[PiplelineDocument],
+    docs: list[PipelineDocument],
     tasks: Iterable[str] | None = None,
 ) -> None:
     """Run entity recognition on English documents in the batch.
@@ -369,7 +371,7 @@ def ner_pipeline_step(
         docs: List of PipelineDocument or Document instances in the current batch.
         tasks: Optional filter for specific downstream tasks.
     """
-    unwrapped = [doc.document if isinstance(doc, PiplelineDocument) else doc for doc in docs]
+    unwrapped = [doc.document if isinstance(doc, PipelineDocument) else doc for doc in docs]
     filtered_docs = [doc for doc in unwrapped if doc.language == "en" and doc.text is not None]
     if not filtered_docs:
         return

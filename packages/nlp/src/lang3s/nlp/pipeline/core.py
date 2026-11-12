@@ -20,11 +20,12 @@ from lang3s.core.normalizers import normalize_text
 from lang3s.core.parallel import multiprocessing_task_runner, threaded_task_runner
 from lang3s.core.schema import File
 from lang3s.ml.extra.math import normalize
-from lang3s.nlp.pipeline.spacy import CoreLanguageProcessor, core_nlp
 
 from ..embedding import Embedder, EmbeddingResult, embedding_dtype
 from ..schema import Document, Metadata
-from .typedefs import Pipeline, PipelineStep, PiplelineDocument, Warmupable
+from .langdetect import detect_language
+from .spacy import CoreLanguageProcessor, core_nlp
+from .typedefs import Pipeline, PipelineDocument, PipelineStep, Warmupable
 
 __all__ = ["build_pipeline"]
 
@@ -95,7 +96,11 @@ def _processor(
         core_nlp(lang, lang_docs)
 
     # Wrap documents with embeddings
-    pipeline_docs = [PiplelineDocument(document=doc, embedding=_embed_document(doc)) for doc in docs]
+    embedding_results = list(threaded_task_runner(_embed_document, [(doc,) for doc in docs], max_workers=3))
+    pipeline_docs: list[PipelineDocument] = [
+        PipelineDocument(document=doc, embedding=embed_result) for doc, embed_result in zip(docs, embedding_results)
+    ]
+
     for step in steps:
         step(pipeline_docs, tasks)
     return docs
@@ -149,6 +154,12 @@ def _doc_builder(file: File) -> Document:
     """
     doc_id = _get_or_create_doc_id(file)
     base_metadata, title = _build_base_metadata(file, doc_id)
+
+    language = file.metadata.pop("language", None)
+    if language is None:
+        language = detect_language(file.content)
+    base_metadata[Metadata.LANGUAGE.value] = language
+
     return Document.create_text_document(
         document_id=doc_id,
         document_title=file.metadata.pop("title", title),
@@ -213,11 +224,14 @@ def build_pipeline(
         Yields:
             Lists of processed `Document` objects.
         """
-        docs: list[Document] = []
-        for file in files:
-            docs.append(_doc_builder(file))
+        # docs: list[Document] = []
+        # for file in files:
+        #     docs.append(_doc_builder(file))
 
-        batch_generator = batch_iterable(docs, batch_size)
+        batch_generator = batch_iterable(
+            (_doc_builder(file) for file in files),
+            batch_size,
+        )
 
         # Fast path: single worker runs inline without executor overhead
         if max_workers == 1:
@@ -227,8 +241,8 @@ def build_pipeline(
 
         runner_exec = multiprocessing_task_runner if task_runner == "process" else threaded_task_runner
 
-        jobs = ((_processor, (steps, batch, tasks), {}) for batch in batch_generator)
-        for batch in runner_exec(jobs, max_workers=max_workers):
+        jobs = ((steps, batch, tasks) for batch in batch_generator)
+        for batch in runner_exec(_processor, jobs, max_workers=max_workers):
             yield batch
 
     pipeline.warmup = warmup_pipeline  # type: ignore

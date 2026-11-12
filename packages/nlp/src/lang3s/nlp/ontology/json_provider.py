@@ -69,8 +69,7 @@ def _parse_node(
 
 
 def json_ontology_provider(
-    entity_path: str | Path | None = None,
-    verb_path: str | Path | None = None,
+    refresh: bool = False,
 ) -> Ontology:
     """Load default or specified entity and verb ontology JSON files into a unified `Ontology`.
 
@@ -83,15 +82,8 @@ def json_ontology_provider(
     Returns:
         A fully constructed and indexed `Ontology` instance.
     """
-    if entity_path is None:
-        entity_path = _DEFAULT_DIR / "entity_ontology.json"
-    else:
-        entity_path = Path(entity_path)
-
-    if verb_path is None:
-        verb_path = _DEFAULT_DIR / "verb_ontology.json"
-    else:
-        verb_path = Path(verb_path)
+    entity_path = _DEFAULT_DIR / "entity_ontology.json"
+    verb_path = _DEFAULT_DIR / "verb_ontology.json"
 
     with open(entity_path, "r", encoding="utf-8") as f:
         entity_data: dict[str, Any] = json.load(f)

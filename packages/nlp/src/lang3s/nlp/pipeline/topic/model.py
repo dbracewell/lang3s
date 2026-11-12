@@ -1,0 +1,269 @@
+import time
+from collections.abc import Iterable
+
+import numpy as np
+
+from lang3s.core import config, get_logger
+from lang3s.core.formatters import format_duration
+from lang3s.ml.decomposition.online import OnlineReducer
+from lang3s.ml.extra.math import cosine, normalize
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
+from lang3s.nlp.schema.search import AnnotationSearch
+from lang3s.nlp.schema.topic import Topic
+
+from .naming import generate_topic_names
+from .typedefs import TopicCollection, TopicInfo, TopicReader, TopicWriter
+
+logger = get_logger("TOPIC_MODEL")
+
+
+class TopicModel:
+    def __init__(self) -> None:
+        self._batch: list[np.ndarray] = []
+        self._merge_docs: int = 0
+        self._batch_docs: int = 0
+        self._next_doc_id: int = 0
+        self._batch_ids: list[int] = []
+        self._topics: TopicCollection = TopicCollection()
+        self._to_remove: list[TopicInfo] = []
+
+        reducer_path = config.models_dir / "topic_reducer.pkl"
+        if reducer_path.exists():
+            self._reducer = OnlineReducer.load(reducer_path, throw_on_error=False)
+        else:
+            self._reducer = OnlineReducer(config.topic_model_reduced_dimension)
+
+    async def read_topics(self, reader: TopicReader) -> None:
+        self._topics.clear()
+        topics = await reader()
+        for topic in topics:
+            self._topics.add_topic(topic)
+            self._next_doc_id = max(self._next_doc_id, max(topic.doc_ids, default=0) + 1)
+
+    async def write_topics(self, writer: TopicWriter, search: AnnotationSearch) -> None:
+        for topic in list(self._topics):
+            topic.doc_ids.clear()
+            total_sentences = await search.embedding_search(
+                embedding=topic.embedding,
+                limit=1000,
+                min_similarity=topic.min_sim_threshold,
+                annotation_type=AnnotationTypes.SENTENCE.value,
+            )
+            total_documents = await search.embedding_document_search(
+                embedding=topic.embedding,
+                limit=1000,
+                min_similarity=topic.min_sim_threshold,
+                annotation_type=AnnotationTypes.SENTENCE.value,
+            )
+            topic.sentence_count = len(total_sentences)
+            topic.document_count = len(total_documents)
+            if not topic.is_fixed and not self._has_enough_support(topic):
+                self._to_remove.append(topic)
+                self._topics.remove_topic(topic.id)
+
+        await generate_topic_names(self._topics, search=search)
+
+        updated_topics = await writer(self._topics, self._to_remove)
+
+        self._topics.clear()
+        self._topics.rebuild(updated_topics)
+        for topic in self._topics:
+            self._next_doc_id = max(self._next_doc_id, topic.id if topic.id is not None else 0) + 1
+        self._to_remove = []
+
+    def partial_fit(self, docs: Iterable[Document]) -> None:
+        for doc in docs:
+            if not doc.text.sentences:
+                continue
+            embeddings = [s.embedding for s in doc.text.sentences if s.embedding.any()]
+            if embeddings:
+                self.partial_fit_document_sentences(embeddings, doc[Metadata.KEYWORDS])
+
+    def partial_fit_document_sentences(
+        self,
+        embeddings: list[list[float]] | list[np.ndarray] | np.ndarray,
+        document_keyphrases: list[str] | None = None,
+    ):
+        if isinstance(embeddings, list):
+            if isinstance(embeddings[0], list):
+                self._batch.extend([normalize(np.array(e)) for e in embeddings])
+            else:
+                self._batch.extend([normalize(e) for e in embeddings])  # type: ignore
+        else:
+            self._batch.extend([normalize(e) for e in embeddings])
+
+        self._batch_ids.extend([self._next_doc_id for _ in embeddings])
+        self._next_doc_id += 1
+        self._merge_docs += 1
+        self._batch_docs += 1
+
+        if self._batch_docs >= config.topic_model_batch_size:
+            self._partial_fit_batch(document_keyphrases)
+
+    def _partial_fit_batch(
+        self,
+        document_keyphrases: list[str] | None = None,
+    ) -> None:
+        """Perform a partial fit on the topic model using the provided batch of sentence embeddings.
+
+        Args:
+            batch (list[list[float]]): A list of sentence embeddings to use for partial fitting.
+        """
+        if not self._batch:
+            return
+
+        start = time.perf_counter()
+
+        embeddings = np.array(self._batch)
+        if len(embeddings) == 0:
+            return
+
+        if len(embeddings) > config.topic_model_reduced_dimension:
+            self._reducer.fit_batch(embeddings)
+            self._topics.renormalize_topic_embeddings(reducer=self._reducer)
+
+        reduced = normalize(self._reducer.transform(embeddings))
+
+        for i, (remb, emb, doc_id) in enumerate(zip(reduced, embeddings, self._batch_ids)):
+            neighbor = self._topics.find_best(remb)
+
+            if neighbor:
+                current_threshold = (
+                    config.topic_model_similarity_threshold
+                    if not neighbor.topic.is_fixed
+                    else config.topic_model_fixed_similarity_threshold
+                )
+                if neighbor.score > current_threshold:
+                    neighbor.topic.add_sentence(
+                        doc_id=doc_id,
+                        embedding=emb,
+                        reduced_embedding=remb,
+                        keyphrases=document_keyphrases,
+                    )
+                    self._topics.update_topic(neighbor.topic)
+                    continue
+
+            self._topics.create_topic(
+                embedding=emb,
+                pca_centroid=remb,
+                reducer=self._reducer,
+                min_sim_threshold=config.topic_model_similarity_threshold,
+                document_id=doc_id,
+                keyphrases=document_keyphrases,
+            )
+
+        self._batch = []
+        self._batch_ids = []
+
+        logger.info(
+            f"Processed a batch of {self._batch_docs} documents, "
+            f"Total Topics: {len(self._topics)}, "
+            f"Time: {format_duration(start, time.perf_counter())}",
+        )
+        self._batch_docs = 0
+
+        if self._merge_docs >= config.topic_model_merge_frequency:
+            self._merge_topics()
+
+    def _merge_topics(self):
+        self._merge_docs = 0
+        topics: list[TopicInfo] = list(self._topics)
+        updated_topics: list[TopicInfo] = []
+
+        try:
+            start = time.perf_counter()
+            old_topic_count = len(self._topics)
+            merged = set()
+
+            for i in range(len(topics)):
+                if i in merged:
+                    continue
+
+                topic_i = topics[i]
+
+                for j in range(i + 1, len(topics)):
+                    topic_j = topics[j]
+
+                    if j in merged or topic_j.is_fixed:
+                        continue
+
+                    sim = cosine(topic_i.reduced_centroid, topic_j.reduced_centroid)
+
+                    can_merge = sim > config.topic_model_merge_similarity_threshold
+                    if topic_i.is_fixed:
+                        can_merge = sim > config.topic_model_merge_fixed_similarity_threshold
+
+                    if can_merge:
+                        self._topics.merge_topics(topic_i, topic_j)
+                        if topic_j.is_existing:
+                            self._to_remove.append(topic_j)
+                        merged.add(j)
+
+                if self._has_enough_support(topic_i):
+                    updated_topics.append(topic_i)
+
+            self._topics.rebuild(updated_topics)
+            end = time.perf_counter()
+            logger.info(
+                f"Merged {old_topic_count} topics down to {len(self._topics)} topics in {end - start:.2f} seconds"
+            )
+
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            logger.exception(f"Error in merge: {e}", stack_info=True)
+
+    def _has_enough_support(self, topic: TopicInfo) -> bool:
+        return (
+            topic.sentence_count >= config.topic_model_min_support
+            and topic.updated_document_count() >= config.topic_model_min_document_count
+        )
+
+    def flush(self) -> None:
+        """Flush any remaining accumulated sentence embeddings to the topic model."""
+        if self._batch:
+            self._partial_fit_batch()
+        self._merge_topics()
+        for topic in self._topics:
+            topic.document_count += len(topic.doc_ids)
+            topic.doc_ids.clear()
+
+    def transform(
+        self,
+        docs: Iterable[Document],
+        similarity_threshold: float = config.topic_model_similarity_threshold,
+    ) -> list[list[Topic]]:
+        return [
+            self.transform_one(
+                doc,
+                similarity_threshold,
+            )
+            for doc in docs
+        ]
+
+    def transform_one(
+        self,
+        doc: Document,
+        similarity_threshold: float,
+    ) -> list[Topic]:
+        matched: set[Topic] = set()
+        for sentence in doc.text.sentences:
+            if not sentence.embedding.any():
+                continue
+            reduced = normalize(self._reducer.transform(sentence.embedding.reshape(1, -1)))
+            neighbors = self._topics.find_n_best(
+                reduced,
+                similarity_threshold=similarity_threshold,
+                k=20,
+            )
+            for neighbor in neighbors:
+                matched.add(neighbor.topic)
+        return list(matched)
+
+    @property
+    def topics(self) -> list[Topic]:
+        return list(self._topics)
+
+    def __len__(self) -> int:
+        return len(self.topics)
