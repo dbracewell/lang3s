@@ -274,7 +274,7 @@ TITLES = frozenset({
     "model", "fashion designer", "stylist", "photographer", "filmmaker",
     "director", "cinematographer", "animator", "illustrator", "artist",
     "activist", "advocate", "spokesperson", "negotiator", "mediator",
-    "spy", "agent", "operative", "bodyguard", "security officer"
+    "spy", "agent", "operative", "bodyguard", "security officer",
     "king", "queen", "prince", "princess", "duke", "duchess", "earl", "count",
     "countess", "baron", "baroness", "lord", "lady", "emperor", "empress",
     "tsar", "sultan", "sheikh",

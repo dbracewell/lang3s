@@ -24,6 +24,7 @@ class TopicModel:
         self._batch_docs: int = 0
         self._next_doc_id: int = 0
         self._batch_ids: list[int] = []
+        self._batch_keyphrases: dict[int, list[str] | None] = {}
         self._topics: TopicCollection = TopicCollection()
         self._to_remove: list[TopicInfo] = []
 
@@ -92,23 +93,18 @@ class TopicModel:
         else:
             self._batch.extend([normalize(e) for e in embeddings])
 
-        self._batch_ids.extend([self._next_doc_id for _ in embeddings])
+        doc_id = self._next_doc_id
+        self._batch_ids.extend([doc_id for _ in embeddings])
+        self._batch_keyphrases[doc_id] = document_keyphrases
         self._next_doc_id += 1
         self._merge_docs += 1
         self._batch_docs += 1
 
         if self._batch_docs >= config.topic_model_batch_size:
-            self._partial_fit_batch(document_keyphrases)
+            self._partial_fit_batch()
 
-    def _partial_fit_batch(
-        self,
-        document_keyphrases: list[str] | None = None,
-    ) -> None:
-        """Perform a partial fit on the topic model using the provided batch of sentence embeddings.
-
-        Args:
-            batch (list[list[float]]): A list of sentence embeddings to use for partial fitting.
-        """
+    def _partial_fit_batch(self) -> None:
+        """Perform a partial fit on the topic model using the accumulated batch of sentence embeddings."""
         if not self._batch:
             return
 
@@ -124,7 +120,8 @@ class TopicModel:
 
         reduced = normalize(self._reducer.transform(embeddings))
 
-        for i, (remb, emb, doc_id) in enumerate(zip(reduced, embeddings, self._batch_ids)):
+        for remb, emb, doc_id in zip(reduced, embeddings, self._batch_ids):
+            doc_keyphrases = self._batch_keyphrases.get(doc_id)
             neighbor = self._topics.find_best(remb)
 
             if neighbor:
@@ -138,7 +135,7 @@ class TopicModel:
                         doc_id=doc_id,
                         embedding=emb,
                         reduced_embedding=remb,
-                        keyphrases=document_keyphrases,
+                        keyphrases=doc_keyphrases,
                     )
                     self._topics.update_topic(neighbor.topic)
                     continue
@@ -149,11 +146,12 @@ class TopicModel:
                 reducer=self._reducer,
                 min_sim_threshold=config.topic_model_similarity_threshold,
                 document_id=doc_id,
-                keyphrases=document_keyphrases,
+                keyphrases=doc_keyphrases,
             )
 
         self._batch = []
         self._batch_ids = []
+        self._batch_keyphrases = {}
 
         logger.info(
             f"Processed a batch of {self._batch_docs} documents, "

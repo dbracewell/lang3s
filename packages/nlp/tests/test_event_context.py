@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from lang3s.nlp.pipeline.event import event_extraction_step, warmpu_event_extractor
-from lang3s.nlp.pipeline.event.extractor import EventExtractor
+from lang3s.nlp.pipeline.event import event_extraction_step
+from lang3s.nlp.pipeline.event._extractor import EventExtractor
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 
@@ -9,8 +9,15 @@ def make_doc(words, entities):
     doc = Document.create_text_document(
         document_id="test", document_title="test", text_content=" ".join(w[0] for w in words)
     )
-    doc.text.add_annotation(content=doc.text.content, start=0, end=len(words), sentence_index=0,
-                            type_=AnnotationTypes.SENTENCE, value="sentence", source="test")
+    doc.text.add_annotation(
+        content=doc.text.content,
+        start=0,
+        end=len(words),
+        sentence_index=0,
+        type_=AnnotationTypes.SENTENCE,
+        value="sentence",
+        source="test",
+    )
     for index, (word, lemma, pos, dep, head) in enumerate(words):
         doc.text.add_annotation(
             content=word,
@@ -50,7 +57,6 @@ def test_attaches_context_and_persists_metadata():
     event = EventExtractor().extract_events(doc)[0]
     assert event.location.content == "Paris"
     assert event.time.content == "Monday"
-    warmpu_event_extractor()
     event_extraction_step([SimpleNamespace(document=doc)])
     frame = doc.text.annotations_of_type(AnnotationTypes.EVENT)[0]
     assert frame[Metadata.LOCATION] == event.location.id

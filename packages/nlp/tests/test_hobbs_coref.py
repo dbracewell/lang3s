@@ -1,9 +1,11 @@
+from lang3s.nlp.embedding import EmbeddingResult
 from lang3s.nlp.pipeline import coref_pipeline_step
-from lang3s.nlp.pipeline.coref.hobbs import (
+from lang3s.nlp.pipeline.coref._hobbs import (
     HobbsCoref,
     get_hobbs_coref_model,
 )
 from lang3s.nlp.pipeline.spacy import core_nlp
+from lang3s.nlp.pipeline.typedefs import PipelineDocument
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 from lang3s.nlp.utils.constituent_tree import build_constituent_tree
 
@@ -17,6 +19,18 @@ def _make_doc(text: str, doc_id: str = "doc1") -> Document:
     )
     core_nlp("en", [doc])
     return doc
+
+
+def _make_pipeline_doc(doc: Document) -> PipelineDocument:
+    return PipelineDocument(
+        doc,
+        embedding=EmbeddingResult(
+            mapping=[],
+            sentence_embeddings=[],
+            word_embeddings=[],
+            token_embeddings=[],
+        ),
+    )
 
 
 def _resolved_map(doc: Document) -> dict[tuple[int, int, str], str]:
@@ -124,7 +138,7 @@ def test_pleonastic_it_ignored():
 
 def test_perform_coref_annotations_and_pipeline_step():
     doc = _make_doc("John entered the room. He opened his laptop.")
-    coref_pipeline_step([doc])
+    coref_pipeline_step([_make_pipeline_doc(doc)])
 
     entities = doc.text.entities
     coref_entities = [e for e in entities if e.get(Metadata.COREF) is not None]

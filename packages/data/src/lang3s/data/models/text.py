@@ -119,28 +119,66 @@ class TextAnnotationModel(Base):
         server_default="{}",
     )
 
-    a0_text: Mapped[list[str]] = mapped_column(
-        ARRAY(SqlAlchemyText),
+    agent_text: Mapped[Optional[str]] = mapped_column(
+        String,
         Computed(
-            "jsonb_array_to_text_array(metadata->'A0_TEXT')",
+            "metadata->>'agent_text'",
             persisted=True,
         ),
+        nullable=True,
+        index=True,
     )
-    # This field is used to pull out the normalized textual representation of the A1
-    # roles for events
-    a1_text: Mapped[list[str]] = mapped_column(
-        ARRAY(SqlAlchemyText),
+    agent_coref_text: Mapped[Optional[str]] = mapped_column(
+        String,
         Computed(
-            "jsonb_array_to_text_array(metadata->'A1_TEXT')",
+            "metadata->>'agent_coref_text'",
             persisted=True,
         ),
+        nullable=True,
+        index=True,
+    )
+    patient_text: Mapped[Optional[str]] = mapped_column(
+        String,
+        Computed(
+            "metadata->>'patient_text'",
+            persisted=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    patient_coref_text: Mapped[Optional[str]] = mapped_column(
+        String,
+        Computed(
+            "metadata->>'patient_coref_text'",
+            persisted=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    complement_text: Mapped[Optional[str]] = mapped_column(
+        String,
+        Computed(
+            "metadata->>'complement_text'",
+            persisted=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    complement_coref_text: Mapped[Optional[str]] = mapped_column(
+        String,
+        Computed(
+            "metadata->>'complement_coref_text'",
+            persisted=True,
+        ),
+        nullable=True,
+        index=True,
     )
     # This field is used to pull out the normalized textual representation of the time
     # role for events
     time_text: Mapped[Optional[str]] = mapped_column(
         String,
         Computed(
-            "metadata->>'TIME_TEXT'",
+            "metadata->>'time_text'",
             persisted=True,
         ),
         nullable=True,
@@ -148,42 +186,44 @@ class TextAnnotationModel(Base):
     )
     # This field is used to pull out the normalized textual representation of the
     # location role for events
-    loc_text: Mapped[Optional[str]] = mapped_column(
+    location_text: Mapped[Optional[str]] = mapped_column(
         String,
         Computed(
-            "metadata->>'LOC_TEXT'",
+            "metadata->>'location_text'",
             persisted=True,
         ),
         nullable=True,
         index=True,
     )
-    # This field is used to pull out the text_annotation id of the A0 roles for events
-    a0_id: Mapped[list[str]] = mapped_column(
-        ARRAY(String),
-        Computed(
-            "jsonb_array_to_text_array(metadata->'A0')",
-            persisted=True,
-        ),
+    # This field is used to pull out the text_annotation id of the agent role for events
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        String,
+        Computed("(metadata->>'agent')", persisted=True),
+        nullable=True,
     )
-    # This field is used to pull out the text_annotation id of the A1 roles for events
-    a1_id: Mapped[list[str]] = mapped_column(
-        ARRAY(String),
-        Computed(
-            "jsonb_array_to_text_array(metadata->'A1')",
-            persisted=True,
-        ),
+    # This field is used to pull out the text_annotation id of the patient role for events
+    patient_id: Mapped[Optional[str]] = mapped_column(
+        String,
+        Computed("(metadata->>'patient')", persisted=True),
+        nullable=True,
+    )
+    # This field is used to pull out the text_annotation id of the complement role for events
+    complement_id: Mapped[Optional[str]] = mapped_column(
+        String,
+        Computed("(metadata->>'complement')", persisted=True),
+        nullable=True,
     )
     # This field is used to pull out the text_annotation id of the time role for events
     time_id: Mapped[Optional[str]] = mapped_column(
         String,
-        Computed("(metadata->>'TIME')", persisted=True),
+        Computed("(metadata->>'time')", persisted=True),
         nullable=True,
     )
     # This field is used to pull out the text_annotation id of the location role for
     # events
-    loc_id: Mapped[Optional[str]] = mapped_column(
+    location_id: Mapped[Optional[str]] = mapped_column(
         String,
-        Computed("(metadata->>'LOC')", persisted=True),
+        Computed("(metadata->>'location')", persisted=True),
         nullable=True,
     )
     created_at: Mapped[datetime.datetime] = mapped_column(
@@ -238,16 +278,6 @@ class TextAnnotationModel(Base):
             "embedding",
             postgresql_using="hnsw",
             postgresql_ops={"embedding": "halfvec_cosine_ops"},
-        ),
-        Index(
-            "idx_text_annotations_a0_text_gin_idx",
-            "a0_text",
-            postgresql_using="GIN",
-        ),
-        Index(
-            "idx_text_annotations_a1_text_gin_idx",
-            "a1_text",
-            postgresql_using="GIN",
         ),
         Index(
             "idx_text_annotations_metadata_gin_idx",

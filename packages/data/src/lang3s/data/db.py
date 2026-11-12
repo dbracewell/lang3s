@@ -155,19 +155,21 @@ def sync_db_session(autocommit: bool = False):
 
 @asynccontextmanager
 async def async_db_session(autocommit: bool = False):
-    if not session_manager.is_current_loop():
-        temp = DatabaseSessionManager()
-    else:
-        temp = session_manager
+    is_temp = not session_manager.is_current_loop()
+    temp = DatabaseSessionManager() if is_temp else session_manager
     temp.init()
-    async with temp.session() as session:
-        try:
-            yield session
-            if autocommit:
-                await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    try:
+        async with temp.session() as session:
+            try:
+                yield session
+                if autocommit:
+                    await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
+    finally:
+        if is_temp:
+            await temp.close()
 
 
 async def drop_indexes[T](

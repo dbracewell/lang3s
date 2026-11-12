@@ -427,6 +427,7 @@ class DoRA(nn.Module):
         original_layer: nn.Linear,
         rank: int = 8,
         alpha: int = 8,
+        eps: float = 1e-8,
     ) -> None:
         """Wrap and augment an existing `nn.Linear` layer with DoRA parameters.
 
@@ -434,6 +435,7 @@ class DoRA(nn.Module):
             original_layer: The pre-trained linear layer to adapt.
             rank: Bottleneck rank $r$.
             alpha: Scaling multiplier $\alpha$.
+            eps: Small constant for numerical stability in row norm division.
         """
         super().__init__()
         self.register_buffer(
@@ -445,6 +447,7 @@ class DoRA(nn.Module):
         self.out_features = original_layer.out_features
         self.bias = original_layer.bias
         self.scaling = alpha / rank
+        self.eps = eps
 
         # Low-rank factor matrices
         self.lora_A = nn.Parameter(torch.empty(rank, self.in_features))
@@ -473,7 +476,7 @@ class DoRA(nn.Module):
         W_dir = self.original_weight + delta_W  # type: ignore
 
         # 3. Compute row-wise Euclidean norm of W_dir: [out_features, 1]
-        W_dir_norm = torch.linalg.norm(W_dir, dim=1, keepdim=True)
+        W_dir_norm = torch.linalg.norm(W_dir, dim=1, keepdim=True) + self.eps
 
         # 4. Synthesize final DoRA weight with learned magnitude
         W_DoRA = self.m * (W_dir / W_dir_norm)

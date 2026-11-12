@@ -14,6 +14,7 @@ Provides the primary data structures used throughout the Lang3s NLP stack:
 from __future__ import annotations
 
 import abc
+import bisect
 import itertools
 import weakref
 from collections import defaultdict
@@ -458,6 +459,10 @@ class Text(TextObject):
     annotations: list[TextAnnotation] = Field(default_factory=list)
     _tokens: list[TextAnnotation] = PrivateAttr(default_factory=list)
     _sentences: list[TextAnnotation] = PrivateAttr(default_factory=list)
+    _annotation_by_id: dict[str, TextAnnotation] = PrivateAttr(default_factory=dict)
+    _sorted_annotations: list[TextAnnotation] = PrivateAttr(default_factory=list)
+    _sorted_starts: list[int] = PrivateAttr(default_factory=list)
+    _max_span_length: int = PrivateAttr(default=0)
 
     def create_span(
         self,
@@ -605,6 +610,20 @@ class Text(TextObject):
         """Return the first sentence annotation of the document."""
         return self.sentences[0]
 
+    def _ensure_id_index(self) -> dict[str, TextAnnotation]:
+        """Ensure the O(1) annotation ID lookup dictionary is synced with `self.annotations`."""
+        if len(self._annotation_by_id) != len(self.annotations):
+            self._annotation_by_id = {a.id: a for a in self.annotations}
+        return self._annotation_by_id
+
+    def _ensure_sorted_index(self) -> tuple[list[TextAnnotation], list[int], int]:
+        """Ensure the sorted annotation index and max span length are built once per batch of changes."""
+        if not self._sorted_annotations and self.annotations:
+            self._sorted_annotations = sorted(self.annotations, key=start_end_key)
+            self._sorted_starts = [a.start for a in self._sorted_annotations]
+            self._max_span_length = max((a.end - a.start for a in self._sorted_annotations), default=0)
+        return self._sorted_annotations, self._sorted_starts, self._max_span_length
+
     def get_annotation(self, annotation_id: str | None) -> TextAnnotation | None:
         """Return the annotation matching `annotation_id`, or None if not found.
 
@@ -616,10 +635,7 @@ class Text(TextObject):
         """
         if not annotation_id:
             return None
-        for a in self.annotations:
-            if a.id == annotation_id:
-                return a
-        return None
+        return self._ensure_id_index().get(annotation_id)
 
     @property
     def is_stopword(self) -> bool:
@@ -675,6 +691,10 @@ class Text(TextObject):
         self.annotations = remaining
         self._tokens.clear()
         self._sentences.clear()
+        self._annotation_by_id = {a.id: a for a in remaining}
+        self._sorted_annotations.clear()
+        self._sorted_starts.clear()
+        self._max_span_length = 0
         for ann in self.annotations:
             ann._annotations = defaultdict(list)  # pyright: ignore[reportPrivateUsage]
             ann._tokens = []  # pyright: ignore[reportPrivateUsage]
@@ -686,6 +706,10 @@ class Text(TextObject):
             del annotation
         self._tokens.clear()
         self._sentences.clear()
+        self._annotation_by_id.clear()
+        self._sorted_annotations.clear()
+        self._sorted_starts.clear()
+        self._max_span_length = 0
         self.annotations.clear()
         self.embedding = None  # type:ignore
         self.metadata_json.clear()
@@ -728,6 +752,9 @@ class Text(TextObject):
 
     def clear_cache(self) -> None:
         """Invalidate cached token and annotation collections on all attached annotations."""
+        self._sorted_annotations.clear()
+        self._sorted_starts.clear()
+        self._max_span_length = 0
         for ann in self.annotations:
             ann._tokens = []  # pyright: ignore[reportPrivateUsage]
             ann._annotations = defaultdict(list)  # pyright: ignore[reportPrivateUsage]
@@ -749,10 +776,16 @@ class Text(TextObject):
         if annotation is None:
             return annotation
 
-        if any((a.id == annotation.id for a in self.annotations)):
+        id_index = self._ensure_id_index()
+        if annotation.id in id_index:
             return annotation
 
         self.annotations.append(annotation)
+        id_index[annotation.id] = annotation
+        
+        self._sorted_annotations.clear()
+        self._sorted_starts.clear()
+        self._max_span_length = 0
         if annotation.type_ == AnnotationTypes.TOKEN:
             self._tokens.append(annotation)
             self.end = len(self._tokens)
@@ -838,8 +871,15 @@ class TextAnnotation(TextObject):
         if not self._annotations:
             self._annotations = defaultdict(list)
             owner = self.owner
-            for annotation in sorted(owner.annotations, key=start_end_key):
-                if self.overlaps(annotation):
+            sorted_anns, sorted_starts, max_len = owner._ensure_sorted_index()
+            # Any annotation overlapping [self.start, self.end) must have:
+            # 1) annotation.start < self.end
+            # 2) annotation.end > self.start => annotation.start >= self.start - max_len
+            low_idx = bisect.bisect_left(sorted_starts, max(0, self.start - max_len))
+            high_idx = bisect.bisect_left(sorted_starts, self.end)
+            for idx in range(low_idx, high_idx):
+                annotation = sorted_anns[idx]
+                if annotation.end > self.start and annotation.document_id == self.document_id:
                     self._annotations[annotation.type_].append(annotation)
 
     @property
@@ -977,15 +1017,24 @@ class TextAnnotation(TextObject):
         return sorted(out, key=lambda x: x.start)
 
     @property
+    def sentence(self) -> TextAnnotation:
+        """Return the primary sentence annotation enclosing this span."""
+        if self.type_ == AnnotationTypes.SENTENCE:
+            return self
+        owner_sentences = self.owner.sentences
+        if 0 <= self.sentence_index < len(owner_sentences):
+            sent = owner_sentences[self.sentence_index]
+            if sent.start <= self.start and sent.end >= self.end:
+                return sent
+        return super().sentence
+
+    @property
     def coref(self) -> TextAnnotation:
         """Return the resolved antecedent coreference mention, or self if unlinked."""
         coref_id = self.get(Metadata.COREF)
         if coref_id is None:
             return self
-        for ann in self.owner.annotations:
-            if ann.id == coref_id:
-                return ann
-        return self
+        return self.owner.get_annotation(str(coref_id)) or self
 
     @property
     def sentence_id(self) -> str:

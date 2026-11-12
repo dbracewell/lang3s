@@ -99,9 +99,11 @@ class TopicCollection:
         self._topic_map = dict()
 
     def _ensure_capacity(self, capacity: int):
-        """Doubles the index capacity if we hit the limit."""
+        """Doubles the index capacity until it can hold `capacity` elements."""
         if capacity >= self._max_elements:
-            new_max = self._max_elements * 2
+            new_max = self._max_elements
+            while capacity >= new_max:
+                new_max *= 2
             self._index.resize_index(new_max)
             self._max_elements = new_max
 
@@ -210,7 +212,7 @@ class TopicCollection:
                 self.update_topic(topic)
 
     def add_topic(self, topic: TopicInfo):
-        self._ensure_capacity(len(self._topic_map) + 1)
+        self._ensure_capacity(self._index.get_current_count() + 1)
         if topic.id is None:
             topic.id = self._next_topic_id
             self._next_topic_id += 1

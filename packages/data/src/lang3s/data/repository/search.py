@@ -1,7 +1,7 @@
 from typing import Literal
 
 import numpy as np
-from sqlalchemy import Boolean, cast, distinct, func, not_, select
+from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.nlp.schema.search import AnnotationSearch, SearchResult
@@ -63,7 +63,7 @@ class SearchRepository(AnnotationSearch):
             .where(
                 TextAnnotationModel.type_ == annotation_type,
                 distance_score <= (1 - min_similarity),
-                not_(cast(TextAnnotationModel.metadata_json["is_stopword"], Boolean)),
+                TextAnnotationModel.is_stopword.is_(False),
             )
             .order_by(func.random() if randomize else distance_score.asc())
             .limit(limit)
@@ -91,7 +91,7 @@ class SearchRepository(AnnotationSearch):
             select(distinct(TextAnnotationModel.document_id))
             .where(
                 distance_score <= (1 - min_similarity),
-                not_(cast(TextAnnotationModel.metadata_json["is_stopword"], Boolean)),
+                TextAnnotationModel.is_stopword.is_(False),
                 TextAnnotationModel.type_ == annotation_type if annotation_type else True,
             )
             .order_by(distance_score.asc())

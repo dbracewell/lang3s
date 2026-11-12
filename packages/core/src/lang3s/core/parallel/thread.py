@@ -173,8 +173,6 @@ class ThreadingManager(BaseSyncManager):
         Yields:
             `Event[ReturnType]` results produced by `func`.
         """
-        if init_worker is not None:
-            init_worker(*init_worker_args)
         result_queue = self.create_queue()
         barrier = threading.Barrier(self._workers)
         for _ in range(self._workers):
@@ -184,6 +182,8 @@ class ThreadingManager(BaseSyncManager):
                 result_queue,
                 func,
                 barrier,
+                init_worker,
+                init_worker_args,
                 on_job_complete,
             )
 
@@ -217,6 +217,8 @@ class ThreadingManager(BaseSyncManager):
         out_q: QueueSource,
         map_func: Callable[[Event], Event] | Coroutine[Any, Event, Event],
         barrier: threading.Barrier,
+        init_worker: Callable[..., Any] | None = None,
+        init_worker_args: tuple = (),
         on_job_complete: Callable[[Event], None | Awaitable[None]] | None = None,
     ) -> None:
         """Worker loop method executed inside each thread.
@@ -230,8 +232,13 @@ class ThreadingManager(BaseSyncManager):
             out_q: Destination output queue.
             map_func: Mapping callable or coroutine.
             barrier: Threading barrier coordinating all workers.
+            init_worker: Optional worker initialization function.
+            init_worker_args: Arguments for `init_worker`.
             on_job_complete: Optional callback executed when a job completes.
         """
+        if init_worker is not None:
+            init_worker(*init_worker_args)
+
         while not shutdown_event.is_set():
             try:
                 item = in_q.get(timeout=1.0)

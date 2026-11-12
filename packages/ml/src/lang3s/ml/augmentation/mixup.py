@@ -28,7 +28,7 @@ class Mixup(nn.Module):
     def __init__(
         self,
         alpha: float = 0.2,
-        loss_fn: nn.Module = nn.CrossEntropyLoss(),
+        loss_fn: nn.Module | None = None,
     ) -> None:
         """Initialize the Mixup augmentation module.
 
@@ -38,7 +38,7 @@ class Mixup(nn.Module):
         """
         super().__init__()
         self.alpha = alpha
-        self.loss_fn = loss_fn
+        self.loss_fn = loss_fn if loss_fn is not None else nn.CrossEntropyLoss()
         if self.alpha > 0.0:
             self.beta_dist = dist.Beta(self.alpha, self.alpha)
 

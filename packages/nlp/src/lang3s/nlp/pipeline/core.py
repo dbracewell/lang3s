@@ -30,26 +30,11 @@ from .typedefs import Pipeline, PipelineDocument, PipelineStep, Warmupable
 __all__ = ["build_pipeline"]
 
 
-def _embed_document(doc: Document) -> EmbeddingResult:
-    """Compute dense token and sentence embeddings for a document and attach them to schema nodes.
+def _assign_document_embeddings(doc: Document, result: EmbeddingResult) -> None:
+    """Attach sentence, token, and weighted document-level embeddings onto `doc`."""
+    if not result.sentence_embeddings:
+        return
 
-    Extracts word token sequences from all sentences in `doc`, passes them to the shared `Embedder`,
-    normalizes sentence embeddings, computes a weighted sum for the overall document embedding,
-    and assigns embeddings onto individual `token.embedding` and `sentence.embedding` attributes.
-
-    Args:
-        doc: The `Document` whose text nodes should be embedded.
-
-    Returns:
-        The raw `EmbeddingResult` produced by the transformer embedder.
-    """
-    embedder = Embedder()
-    embedder.model.eval()
-    sentences = [[t.content for t in s.tokens] for s in doc.text.sentences]
-    result = embedder(
-        sentences,
-        is_split_into_words=True,
-    )
     doc_emb = np.zeros(result.sentence_embeddings[0].shape[-1], dtype=embedding_dtype)
 
     for sentence, word_embeddings, sentence_embedding in zip(
@@ -68,7 +53,53 @@ def _embed_document(doc: Document) -> EmbeddingResult:
 
     # Document-level embedding is the normalized weighted sum of sentence embeddings
     doc.text.embedding = normalize(doc_emb).astype(embedding_dtype)
-    return result
+
+
+def _embed_documents(docs: list[Document]) -> list[EmbeddingResult]:
+    """Batch-compute token and sentence embeddings across multiple documents in a single Embedder pass.
+
+    Flattens all sentences across `docs`, executes a single batched `Embedder` inference pass,
+    slices the resulting `EmbeddingResult` back per document, and attaches sentence, token,
+    and document embeddings onto each `Document`.
+
+    Args:
+        docs: Batch of `Document` instances whose text nodes should be embedded.
+
+    Returns:
+        List of per-document `EmbeddingResult` instances aligned with `docs`.
+    """
+    if not docs:
+        return []
+
+    embedder = Embedder()
+    embedder.model.eval()
+
+    all_sentences: list[list[str]] = []
+    doc_ranges: list[tuple[int, int]] = []
+
+    for doc in docs:
+        start = len(all_sentences)
+        doc_sentences = [[t.content for t in s.tokens] for s in doc.text.sentences]
+        all_sentences.extend(doc_sentences)
+        doc_ranges.append((start, len(all_sentences)))
+
+    batch_result = embedder(
+        all_sentences,
+        is_split_into_words=True,
+    )
+
+    results: list[EmbeddingResult] = []
+    for doc, (start, end) in zip(docs, doc_ranges):
+        doc_result = EmbeddingResult(
+            word_embeddings=batch_result.word_embeddings[start:end],
+            sentence_embeddings=batch_result.sentence_embeddings[start:end],
+            token_embeddings=batch_result.token_embeddings[start:end],
+            mapping=batch_result.mapping[start:end],
+        )
+        _assign_document_embeddings(doc, doc_result)
+        results.append(doc_result)
+
+    return results
 
 
 def _processor(
@@ -96,7 +127,7 @@ def _processor(
         core_nlp(lang, lang_docs)
 
     # Wrap documents with embeddings
-    embedding_results = list(threaded_task_runner(_embed_document, [(doc,) for doc in docs], max_workers=3))
+    embedding_results = _embed_documents(docs)
     pipeline_docs: list[PipelineDocument] = [
         PipelineDocument(document=doc, embedding=embed_result) for doc, embed_result in zip(docs, embedding_results)
     ]

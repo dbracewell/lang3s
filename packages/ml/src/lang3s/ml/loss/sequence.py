@@ -44,73 +44,79 @@ class TransitionPenaltyLoss(nn.Module):
         self.penalty = penalty
 
         # Precompute prefix and type IDs for fast GPU vectorization
-        prefixes = []
-        types = []
+        num_classes = len(idx2label)
+        prefixes = [0] * num_classes
+        types = [-1] * num_classes
+        type_to_id: dict[str, int] = {}
 
-        for lbl in idx2label.values():
+        for idx, lbl in idx2label.items():
             if lbl == "O":
-                prefixes.append(0)  # O = 0
-                types.append(-1)    # No entity type
+                prefixes[idx] = 0  # O = 0
+                types[idx] = -1    # No entity type
             else:
-                p, t = lbl.split("-")
-                prefixes.append(1 if p == "B" else 2)  # B = 1, I = 2
-                types.append(hash(t) % 997)            # Deterministic bucketed type ID
+                p, t = lbl.split("-", 1)
+                prefixes[idx] = 1 if p == "B" else 2  # B = 1, I = 2
+                if t not in type_to_id:
+                    type_to_id[t] = len(type_to_id)
+                types[idx] = type_to_id[t]
 
-        self.register_buffer("prefix_ids", torch.tensor(prefixes))
-        self.register_buffer("type_ids", torch.tensor(types))
+        prefix_tensor = torch.tensor(prefixes, dtype=torch.long)
+        type_tensor = torch.tensor(types, dtype=torch.long)
+
+        # Precompute (C, C) illegal transition matrix M[prev, curr] in {0.0, 1.0}
+        prev_prefix = prefix_tensor.unsqueeze(1)  # (C, 1)
+        curr_prefix = prefix_tensor.unsqueeze(0)  # (1, C)
+        prev_type = type_tensor.unsqueeze(1)      # (C, 1)
+        curr_type = type_tensor.unsqueeze(0)      # (1, C)
+
+        curr_is_I = curr_prefix == 2
+        prev_is_O = prev_prefix == 0
+        illegal_O_to_I = curr_is_I & prev_is_O
+
+        prev_is_B_or_I = (prev_prefix == 1) | (prev_prefix == 2)
+        illegal_type = curr_is_I & prev_is_B_or_I & (prev_type != curr_type)
+
+        illegal_matrix = (illegal_O_to_I | illegal_type).float()
+
+        self.register_buffer("prefix_ids", prefix_tensor)
+        self.register_buffer("type_ids", type_tensor)
+        self.register_buffer("illegal_matrix", illegal_matrix)
 
     def forward(
         self,
         logits: torch.Tensor,
         mask: torch.Tensor,
     ) -> torch.Tensor:
-        """Evaluate the illegal transition penalty over predicted label sequences.
+        """Evaluate the differentiable illegal transition penalty over predicted label distributions.
 
-        Takes argmax predictions across class logits, aligns adjacent token pairs $(y_{t-1}, y_t)$,
-        checks for illegal BIO grammar violations, and computes the penalized ratio over valid tokens.
+        Computes token-level softmax probabilities across class logits, evaluates the expected
+        probability mass assigned to illegal BIO transitions across adjacent token pairs $(y_{t-1}, y_t)$,
+        and returns the scaled mean penalty over valid transitions.
 
         Args:
             logits: Output classification logits of shape `(batch_size, seq_len, num_classes)`.
             mask: Boolean mask of shape `(batch_size, seq_len)` where True indicates valid locations.
 
         Returns:
-            Scalar penalty loss tensor.
+            Scalar differentiable penalty loss tensor.
         """
-        # Argmax class predictions: (B, T)
-        pred = logits.argmax(dim=-1)
+        if logits.size(1) < 2:
+            return logits.sum() * 0.0
 
-        # Shifted consecutive pairs: prev = y_{t-1}, curr = y_t
-        prev = pred[:, :-1]  # (B, T - 1)
-        curr = pred[:, 1:]   # (B, T - 1)
+        # Class probabilities: (B, T, C)
+        probs = torch.softmax(logits, dim=-1)
 
-        # Validity mask ignoring t = 0 and masked padding
-        valid = mask[:, 1:]
+        # Shifted consecutive distributions: prev = P(y_{t-1}), curr = P(y_t)
+        prev_probs = probs[:, :-1, :]  # (B, T - 1, C)
+        curr_probs = probs[:, 1:, :]   # (B, T - 1, C)
 
-        # Lookup prefix and type codes (vectorized on GPU): (B, T - 1)
-        prev_prefix = self.prefix_ids[prev]  # type: ignore
-        curr_prefix = self.prefix_ids[curr]  # type: ignore
+        # Expected illegal transition probability at each step: sum_{i,j} P(y_{t-1}=i) M_{i,j} P(y_t=j)
+        illegal_matrix = self.illegal_matrix.to(dtype=probs.dtype)  # type: ignore
+        step_illegal_prob = (torch.matmul(prev_probs, illegal_matrix) * curr_probs).sum(dim=-1)  # (B, T - 1)
 
-        prev_type = self.type_ids[prev]      # type: ignore
-        curr_type = self.type_ids[curr]      # type: ignore
+        # Validity mask requiring both t-1 and t to be valid non-padding positions
+        valid = (mask[:, :-1] & mask[:, 1:]).to(dtype=probs.dtype)
 
-        # 1. Check if current token has prefix I (prefix code 2)
-        curr_is_I = curr_prefix == 2
-
-        # 2. Check if previous token was O (prefix code 0) -> O -> I-X is illegal
-        prev_is_O = prev_prefix == 0
-        illegal_O_to_I = curr_is_I & prev_is_O
-
-        # 3. Check if previous token was B or I and entity type changed -> B-Y/I-Y -> I-X is illegal
-        prev_is_B_or_I = (prev_prefix == 1) | (prev_prefix == 2)
-        type_mismatch = prev_type != curr_type
-        illegal_type = curr_is_I & prev_is_B_or_I & type_mismatch
-
-        # Combine illegal flags and mask out invalid positions
-        illegal = (illegal_O_to_I | illegal_type) & valid
-
-        # Calculate penalized ratio
-        num_illegal = illegal.sum()
-        total_pairs = valid.sum().clamp(min=1)
-
-        penalty_value = self.penalty * (num_illegal.float() / total_pairs.float())
+        total_pairs = valid.sum().clamp(min=1.0)
+        penalty_value = self.penalty * ((step_illegal_prob * valid).sum() / total_pairs)
         return penalty_value

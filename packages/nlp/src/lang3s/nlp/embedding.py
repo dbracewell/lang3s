@@ -388,12 +388,13 @@ class Embedder(metaclass=SingletonMeta):
 
         bs = batch_size or config.embedder_inference_batch_size
 
+        num_sentences = len(chunk_result.mapping)
         chunk_frozen_tokens: list[np.ndarray] = []  # For NER (Layers 8-10)
         chunk_semantic_tokens: list[np.ndarray] = []  # For Words/Spans (Layer 12)
         final_sentence_embeddings: list[np.ndarray] = [
-            np.zeros(config.semantic_embedding_dimension) for _ in set([c.sentence_index for c in chunks])
+            np.zeros(config.semantic_embedding_dimension, dtype=embedding_dtype) for _ in range(num_sentences)
         ]
-        final_sentence_embeddings_counts: list[int] = [0] * len(set([c.sentence_index for c in chunks]))
+        final_sentence_embeddings_counts: list[int] = [0] * num_sentences
 
         with torch.inference_mode():
             for i in range(0, len(chunks), bs):
@@ -470,7 +471,10 @@ class Embedder(metaclass=SingletonMeta):
                 final_word_embeddings.append(words_norm.detach().cpu().numpy())
 
         for i in range(len(final_sentence_embeddings)):
-            final_sentence_embeddings[i] = normalize(final_sentence_embeddings[i] / final_sentence_embeddings_counts[i])
+            if final_sentence_embeddings_counts[i] > 0:
+                final_sentence_embeddings[i] = normalize(
+                    final_sentence_embeddings[i] / final_sentence_embeddings_counts[i]
+                )
 
         return EmbeddingResult(
             token_embeddings=token_embeddings,  # 768-d (Frozen, good for NER)
