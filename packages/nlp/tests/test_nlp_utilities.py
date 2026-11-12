@@ -87,3 +87,19 @@ def test_annotation_span_removal_and_cache():
     text.remove_annotations(sources=["test"])
     assert text.get_annotation(span.id) is None
     assert [token.content for token in text.tokens] == ["Hello", "world"]
+
+
+def test_english_social_media_entities():
+    from lang3s.nlp.pipeline.spacy import core_nlp
+
+    doc = Document.create_text_document(
+        document_id="social",
+        document_title="Social",
+        text_content="Check out #nlp and @openai at https://openai.com today.",
+    )
+    core_nlp("en", [doc])
+    assert doc["hashtags"] == ["nlp"]
+    assert doc["mentions"] == ["openai"]
+    assert doc["urls"] == ["https://openai.com/"]
+    social_entities = [a for a in doc.text.entities if a.value in ("hashtag", "mention", "url")]
+    assert len(social_entities) == 3

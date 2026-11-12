@@ -22,6 +22,7 @@ from .typedefs import TaskType, TransformerResult
 
 class CommonParams(BaseModel):
     """Shared configuration for task heads."""
+
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
         extra="ignore",
@@ -63,6 +64,7 @@ class CommonParams(BaseModel):
 
 class SentenceClassificationParams(CommonParams):
     """Configuration for sentence classification tasks."""
+
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
         extra="ignore",
@@ -103,6 +105,7 @@ class SentenceClassificationParams(CommonParams):
 
 class TokenClassificationParams(CommonParams):
     """Configuration for token classification tasks."""
+
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
         extra="ignore",
@@ -131,6 +134,7 @@ class TokenClassificationParams(CommonParams):
 
 class Task(BaseModel):
     """Definition and loaded model head for a prediction task."""
+
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str
@@ -221,7 +225,6 @@ class Task(BaseModel):
         mask: torch.Tensor | None,
         embedding: EmbeddingResult,
     ) -> TransformerResult:
-
         """Decode task head outputs into sentence labels or token spans."""
         if self.type.is_sentence_level():
             sentence_params = cast(SentenceClassificationParams, self.params)

@@ -41,6 +41,7 @@ TASK_MODELS = {
 
 class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
     """Transformer with a shared encoder and task-specific semantic heads."""
+
     def __init__(
         self,
         base_model_name: str | os.PathLike,
@@ -129,6 +130,7 @@ class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
 
 class Chunk(NamedTuple):
     """Tokenized slice of a sentence and its original offsets."""
+
     input_ids: list[torch.Tensor]
     attention_mask: list[torch.Tensor]
     word_ids: list[int]
@@ -140,12 +142,14 @@ class Chunk(NamedTuple):
 @dataclass
 class SentenceTokenMapping:
     """Map a sentence’s token positions to original word indices."""
+
     token_count: int
     word_ids: list[int | None]
 
 
 class ChunkResult(NamedTuple):
     """Tokenized chunks and their sentence mappings."""
+
     chunks: list[Chunk]
     mapping: list[SentenceTokenMapping]
 
@@ -153,6 +157,7 @@ class ChunkResult(NamedTuple):
 @dataclass
 class EmbeddingResult:
     """Word, sentence, and token embeddings with token-to-word mappings."""
+
     word_embeddings: list[NDArray[np.floating]]
     sentence_embeddings: list[NDArray[np.floating]]
     token_embeddings: list[NDArray[np.floating]]
@@ -261,6 +266,7 @@ def _token_to_word(
 
 class Embedder(metaclass=SingletonMeta):
     """Tokenize, chunk, and embed sentences using the configured model."""
+
     def __init__(
         self,
     ) -> None:

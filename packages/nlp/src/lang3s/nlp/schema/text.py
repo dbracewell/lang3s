@@ -400,8 +400,8 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
             if ignore_stopwords and token.is_stopword:
                 continue
             if lemmatize:
-                token_str = token[Metadata.LEMMA]
-            if lowercase:
+                token_str = token.lemma or token.content
+            if lowercase and token_str:
                 token_str = token_str.lower()
             output.append(token_str)
         return " ".join(output)
@@ -724,10 +724,10 @@ class Text(TextObject):
         tokens = []
         token_strs = []
 
-        for sent in self._sentences:
+        for sent in self.sentences:
             sentences.append(sent)
             tokens.append(sent.tokens)
-            token_strs.append([tok.text for tok in sent.tokens])  # type: ignore
+            token_strs.append([tok.content for tok in sent.tokens])
 
         return sentences, tokens, token_strs
 
@@ -738,17 +738,42 @@ class Text(TextObject):
             char_offset: Zero-based character offset within the document content string.
 
         Returns:
-            The `TextAnnotation` token enclosing `char_offset`.
+            The `TextAnnotation` token enclosing `char_offset` (or the nearest token if
+            `char_offset` falls on inter-token whitespace).
+
+        Raises:
+            ValueError: If the document has no tokens or `char_offset` is out of bounds.
         """
+        tokens = self.tokens
+        if not tokens:
+            raise ValueError("Cannot look up character offset on a Text object with no tokens.")
+        if char_offset < 0 or char_offset >= len(self.content):
+            raise ValueError(
+                f"Character offset {char_offset} is out of bounds for content of length {len(self.content)}."
+            )
 
         def match_fn(token: TextAnnotation) -> int:
             return _token_offset_match(char_offset, token["start_char"], token["end_char"])
 
         index = binary_search(
-            self.tokens,
+            tokens,
             match_fn,
         )
-        return self.tokens[index]
+        if index != -1:
+            return tokens[index]
+
+        # If char_offset falls on whitespace between tokens, snap to the nearest token
+        low = 0
+        high = len(tokens) - 1
+        while low <= high:
+            mid = (low + high) // 2
+            if tokens[mid]["end_char"] <= char_offset:
+                low = mid + 1
+            else:
+                high = mid - 1
+        if low < len(tokens):
+            return tokens[low]
+        return tokens[-1]
 
     def clear_cache(self) -> None:
         """Invalidate cached token and annotation collections on all attached annotations."""
@@ -782,7 +807,7 @@ class Text(TextObject):
 
         self.annotations.append(annotation)
         id_index[annotation.id] = annotation
-        
+
         self._sorted_annotations.clear()
         self._sorted_starts.clear()
         self._max_span_length = 0
@@ -808,10 +833,12 @@ class Text(TextObject):
         Returns:
             A `TextAnnotation` span covering the matched tokens, or None if not found.
         """
+        if not text:
+            return None
         try:
             index = self.content.index(text, start)
             start_token = self.get_token_for_char_offset(index)
-            end_token = self.get_token_for_char_offset(index + len(text) + 1)
+            end_token = self.get_token_for_char_offset(index + len(text) - 1)
             return self.create_span(
                 start_token.start,
                 end_token.end,
@@ -824,11 +851,7 @@ class Text(TextObject):
 
     def get_annotation_sources(self) -> set[str]:
         """Return the set of unique component source strings that generated annotations."""
-        sources = set()
-        sources.add(self._tokens[0].source)
-        for a in self.annotations:
-            sources.add(a.source)
-        return sources
+        return {a.source for a in self.annotations}
 
 
 class TextAnnotation(TextObject):

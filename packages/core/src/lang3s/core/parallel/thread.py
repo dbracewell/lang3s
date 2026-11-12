@@ -5,6 +5,7 @@ pipelines with barrier synchronization and `BasicQueueSource` for thread-safe
 in-memory event queues.
 """
 
+import asyncio
 import inspect
 import queue
 import threading
@@ -70,15 +71,15 @@ class BasicQueueSource[T](QueueSource[T]):
         return self._queue.empty()
 
     async def put_async(self, item: Event[T]) -> None:
-        """Asynchronously enqueue an event by calling `put`.
+        """Asynchronously enqueue an event using a worker thread.
 
         Args:
             item: The `Event` instance to insert.
         """
-        self.put(item)
+        await asyncio.to_thread(self.put, item)
 
     async def get_async(self, timeout: float | None = None) -> Event[T]:
-        """Asynchronously dequeue an event by calling `get`.
+        """Asynchronously dequeue an event using a worker thread.
 
         Args:
             timeout: Optional wait timeout.
@@ -86,7 +87,7 @@ class BasicQueueSource[T](QueueSource[T]):
         Returns:
             The dequeued `Event` instance.
         """
-        return self.get(timeout)
+        return await asyncio.to_thread(self.get, timeout)
 
 
 class ThreadingManager(BaseSyncManager):
@@ -130,6 +131,7 @@ class ThreadingManager(BaseSyncManager):
             *args: Additional positional arguments forwarded to `target`.
             **kwargs: Additional keyword arguments forwarded to `target`.
         """
+
         def async_wrapper(func: Any, *a: Any, **kw: Any) -> Any:
             return run_sync(func(*a, **kw))
 

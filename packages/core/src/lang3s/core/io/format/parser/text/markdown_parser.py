@@ -61,10 +61,20 @@ def markdown_parser(text: str | bytes, encoding: str | None = None) -> ParseResu
     soup = BeautifulSoup(html, "html.parser")
     text = soup.get_text()
 
-    # Extract all embedded URLs into metadata
-    urls = []
+    # Extract all embedded URLs into metadata (hyperlinks and bare text URLs)
+    urls: list[str] = []
+    seen: set[str] = set()
+    for a in soup.find_all("a"):
+        href = a.get("href")
+        if href is not None and href not in seen:
+            urls.append(href)
+            seen.add(href)
+
     for url in _url_regex.findall(text):
-        urls.append(url)
+        if url not in seen:
+            urls.append(url)
+            seen.add(url)
+
     metadata = {}
     if urls:
         metadata["urls"] = urls

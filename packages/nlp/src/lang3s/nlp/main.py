@@ -124,7 +124,14 @@ if __name__ == "__main__":
         batch_size=100,
         max_workers=3,
     ):
-        logger.info(f"Processed batch of {len(b)} documents.")
+        for doc in b:
+            for sentence in doc.text.sentences:
+                print(f"Sentence: {sentence}")
+                for event in sentence.frames:
+                    print(
+                        f"Event: {event.trigger} | Type: {event.type_} | Agent: {event.agent} | Patient: {event.patient} | Time: {event.time} | Location: {event.location} | Complement: {event.complement}"
+                    )
+                print()
         # print(b[0].text.annotations_of_type(AnnotationTypes.PHRASE_CHUNK))
 
     end = time.perf_counter()

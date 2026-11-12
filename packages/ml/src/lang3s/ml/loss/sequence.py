@@ -52,7 +52,7 @@ class TransitionPenaltyLoss(nn.Module):
         for idx, lbl in idx2label.items():
             if lbl == "O":
                 prefixes[idx] = 0  # O = 0
-                types[idx] = -1    # No entity type
+                types[idx] = -1  # No entity type
             else:
                 p, t = lbl.split("-", 1)
                 prefixes[idx] = 1 if p == "B" else 2  # B = 1, I = 2
@@ -66,8 +66,8 @@ class TransitionPenaltyLoss(nn.Module):
         # Precompute (C, C) illegal transition matrix M[prev, curr] in {0.0, 1.0}
         prev_prefix = prefix_tensor.unsqueeze(1)  # (C, 1)
         curr_prefix = prefix_tensor.unsqueeze(0)  # (1, C)
-        prev_type = type_tensor.unsqueeze(1)      # (C, 1)
-        curr_type = type_tensor.unsqueeze(0)      # (1, C)
+        prev_type = type_tensor.unsqueeze(1)  # (C, 1)
+        curr_type = type_tensor.unsqueeze(0)  # (1, C)
 
         curr_is_I = curr_prefix == 2
         prev_is_O = prev_prefix == 0
@@ -108,7 +108,7 @@ class TransitionPenaltyLoss(nn.Module):
 
         # Shifted consecutive distributions: prev = P(y_{t-1}), curr = P(y_t)
         prev_probs = probs[:, :-1, :]  # (B, T - 1, C)
-        curr_probs = probs[:, 1:, :]   # (B, T - 1, C)
+        curr_probs = probs[:, 1:, :]  # (B, T - 1, C)
 
         # Expected illegal transition probability at each step: sum_{i,j} P(y_{t-1}=i) M_{i,j} P(y_t=j)
         illegal_matrix = self.illegal_matrix.to(dtype=probs.dtype)  # type: ignore

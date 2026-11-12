@@ -71,9 +71,9 @@ def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
     """
     embedding = annotation.embedding
     if embedding is None:
-        embedding = np.mean([t.embedding for t in annotation.tokens])
+        embedding = np.mean([t.embedding for t in annotation.tokens], axis=0)
     mention: dict[str, Any] = {
-        "emb": torch.from_numpy(embedding),
+        "emb": torch.from_numpy(embedding).float(),
         "text": annotation.content,
         "id": annotation.id,
         "type": annotation.type_,

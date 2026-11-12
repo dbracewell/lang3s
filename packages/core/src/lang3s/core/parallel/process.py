@@ -77,15 +77,15 @@ class MultiprocessingQueueSource[T](QueueSource[T]):
         return self._queue.empty()
 
     async def put_async(self, item: Event[T]) -> None:
-        """Asynchronously enqueue an event by calling `put`.
+        """Asynchronously enqueue an event using a worker thread.
 
         Args:
             item: The `Event` instance to insert.
         """
-        self.put(item)
+        await asyncio.to_thread(self.put, item)
 
     async def get_async(self, timeout: float | None = None) -> Event[T]:
-        """Asynchronously dequeue an event by calling `get`.
+        """Asynchronously dequeue an event using a worker thread.
 
         Args:
             timeout: Optional wait timeout.
@@ -93,7 +93,7 @@ class MultiprocessingQueueSource[T](QueueSource[T]):
         Returns:
             The dequeued `Event` instance.
         """
-        return self.get(timeout)
+        return await asyncio.to_thread(self.get, timeout)
 
 
 # Default multiprocessing start method: 'spawn' on macOS avoids deadlock issues with threads/fork;
@@ -149,6 +149,7 @@ class MultiprocessingManager(BaseSyncManager):
             *args: Additional positional arguments forwarded to `target`.
             **kwargs: Additional keyword arguments forwarded to `target`.
         """
+
         def async_wrapper(func: Any, *a: Any, **kw: Any) -> Any:
             return asyncio.run(func(*a, **kw))
 
@@ -296,3 +297,4 @@ class MultiprocessingManager(BaseSyncManager):
         self._stop_event.set()
         for process in self.processes:
             process.terminate()
+            process.join(timeout=2.0)

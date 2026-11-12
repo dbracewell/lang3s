@@ -20,7 +20,7 @@ class TaskRunner(Protocol):
     def __call__[T](
         self,
         function: Callable[..., T],
-        args: Iterable[tuple[tuple[Any, ...]]],
+        args: Iterable[tuple[Any, ...]],
         *,
         max_workers: int = 1,
     ) -> Generator[T, None, None]:
@@ -46,7 +46,7 @@ class AsyncTaskRunner(Protocol):
     def __call__[T](
         self,
         function: Callable[..., T],
-        args: Iterable[tuple[tuple[Any, ...]]],
+        args: Iterable[tuple[Any, ...]],
         *,
         max_workers: int = 1,
     ) -> AsyncGenerator[T, None]:
@@ -65,7 +65,7 @@ class AsyncTaskRunner(Protocol):
 
 async def async_task_runner[T](
     function: Callable[..., T],
-    args: Iterable[tuple[tuple[Any, ...]]],
+    args: Iterable[tuple[Any, ...]],
     *,
     max_workers: int = 1,
 ) -> AsyncGenerator[T, None]:

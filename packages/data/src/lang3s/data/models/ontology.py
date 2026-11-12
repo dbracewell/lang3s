@@ -119,13 +119,12 @@ class OntologyModel(Base):
             "idx_ontology_properties",
             "properties",
             postgresql_using="GIN",
-            postgresql_ops={"metadata": "jsonb_path_ops"},
+            postgresql_ops={"properties": "jsonb_path_ops"},
         ),
         Index(
             "idx_ontology_path",
             "path",
             postgresql_using="GIST",
-            postgresql_ops={"metadata": "jsonb_path_ops"},
         ),
     )
 

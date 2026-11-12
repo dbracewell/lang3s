@@ -114,11 +114,7 @@ def retry(
 
 def retry_async(
     no_retry: (
-        type[Exception]
-        | tuple[type[Exception], ...]
-        | list[type[Exception]]
-        | Callable[P, Awaitable[R]]
-        | None
+        type[Exception] | tuple[type[Exception], ...] | list[type[Exception]] | Callable[P, Awaitable[R]] | None
     ) = None,
     max_retries: int = 3,
     delay_base: float = 2,

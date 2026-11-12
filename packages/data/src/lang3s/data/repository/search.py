@@ -1,7 +1,7 @@
 from typing import Literal
 
 import numpy as np
-from sqlalchemy import distinct, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.nlp.schema.search import AnnotationSearch, SearchResult
@@ -25,13 +25,9 @@ class SearchRepository(AnnotationSearch):
         elif mode == "fuzzy":
             match = TextAnnotationModel.content.ilike(f"%{query}%")
 
-        stmt = (
-            select(TextAnnotationModel)
-            .where(
-                func.lower(TextAnnotationModel.type_) == annotation_type.lower().strip(),
-                match,
-            )
-            .where()
+        stmt = select(TextAnnotationModel).where(
+            func.lower(TextAnnotationModel.type_) == annotation_type.lower().strip(),
+            match,
         )
         result = await self.session.stream_scalars(stmt)
 
@@ -59,7 +55,7 @@ class SearchRepository(AnnotationSearch):
         embedding_list = embedding if isinstance(embedding, list) else embedding.tolist()
         distance_score = TextAnnotationModel.embedding.cosine_distance(embedding_list)
         stmt = (
-            select(TextAnnotationModel)
+            select(TextAnnotationModel, distance_score.label("distance"))
             .where(
                 TextAnnotationModel.type_ == annotation_type,
                 distance_score <= (1 - min_similarity),
@@ -68,14 +64,14 @@ class SearchRepository(AnnotationSearch):
             .order_by(func.random() if randomize else distance_score.asc())
             .limit(limit)
         )
-        result = await self.session.scalars(stmt)
+        result = await self.session.execute(stmt)
         return [
             SearchResult(
                 id=annotation.id,
-                score=1 - distance_score.eval(annotation),
+                score=float(1.0 - distance),
                 content=annotation.content,
             )
-            for annotation in result
+            for annotation, distance in result.all()
         ]
 
     async def embedding_document_search(
@@ -87,14 +83,16 @@ class SearchRepository(AnnotationSearch):
     ) -> list[str]:
         embedding_list = embedding if isinstance(embedding, list) else embedding.tolist()
         distance_score = TextAnnotationModel.embedding.cosine_distance(embedding_list)
+        min_distance = func.min(distance_score)
         stmt = (
-            select(distinct(TextAnnotationModel.document_id))
+            select(TextAnnotationModel.document_id)
             .where(
                 distance_score <= (1 - min_similarity),
                 TextAnnotationModel.is_stopword.is_(False),
                 TextAnnotationModel.type_ == annotation_type if annotation_type else True,
             )
-            .order_by(distance_score.asc())
+            .group_by(TextAnnotationModel.document_id)
+            .order_by(min_distance.asc())
             .limit(limit)
         )
         return list(await self.session.scalars(stmt))

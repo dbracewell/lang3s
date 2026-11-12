@@ -114,19 +114,25 @@ class FastLocalWindowAttention(nn.Module):
         q_exp = q.unsqueeze(3)  # (B, heads, T, 1, head_dim)
         att = (q_exp * k_w).sum(-1) / math.sqrt(self.head_dim)
 
-        # Mask invalid tokens and roll boundary wrapping
+        # Explicit positional bounds to neutralize circular wrap-around from torch.roll
+        pos = torch.arange(T, device=x.device).unsqueeze(1)  # (T, 1)
+        offsets = torch.arange(-self.r, self.r + 1, device=x.device).unsqueeze(0)  # (1, W)
+        orig_pos = pos - offsets  # (T, W)
+        valid_mask = (orig_pos >= 0) & (orig_pos < T)  # (T, W)
+        valid_mask = valid_mask.unsqueeze(0).unsqueeze(1)  # (1, 1, T, W)
+
+        # Apply padding mask if provided
         if mask is not None:
-            # Expand mask to (B, 1, T, 1) and extract corresponding roll windows
-            m_exp = mask.unsqueeze(1).unsqueeze(3)
-            mask_w = self.extract_roll_windows(m_exp.float()).squeeze(-1).bool()
-            mask_w = mask_w.squeeze(1).unsqueeze(1)  # Reshape to (B, 1, T, W)
+            clamped_pos = orig_pos.clamp(0, T - 1)
+            token_mask = mask[:, clamped_pos].unsqueeze(1)  # (B, 1, T, W)
+            valid_mask = valid_mask & token_mask
 
-            # Mask out invalid locations with -inf
-            att = att.masked_fill(~mask_w, float("-inf"))
+        # Mask out invalid locations with -inf
+        att = att.masked_fill(~valid_mask, float("-inf"))
 
-            # Neutralize rows where all tokens are masked out to avoid NaN gradients in softmax
-            all_inf = torch.isneginf(att).all(-1, keepdim=True)
-            att = att.masked_fill(all_inf, 0)
+        # Neutralize rows where all tokens are masked out to avoid NaN gradients in softmax
+        all_inf = torch.isneginf(att).all(-1, keepdim=True)
+        att = att.masked_fill(all_inf, 0)
 
         # Compute attention probabilities
         att = torch.softmax(att, dim=-1)
@@ -206,7 +212,7 @@ class LocalWindowAttention(nn.Module):
         # Dynamically build window gather indices: (T, w)
         idx = torch.arange(T, device=x.device).unsqueeze(1)
         offsets = torch.arange(-self.r, self.r + 1, device=x.device)
-        window_indices = idx + offsets
+        window_indices = (idx + self.r) + offsets
         window_indices = window_indices.clamp(0, T + 2 * self.r - 1)
 
         # Gather local sliding windows: (B, heads, T, w, head_dim)
@@ -217,15 +223,17 @@ class LocalWindowAttention(nn.Module):
         q_exp = q.unsqueeze(3)  # (B, heads, T, 1, head_dim)
         att = (q_exp * k_win).sum(-1) / math.sqrt(self.head_dim)  # (B, heads, T, w)
 
-        # Apply padding and validity mask if supplied
-        if mask is not None:
-            mask_pad = F.pad(mask.unsqueeze(1).float(), (self.r, self.r))
-            mask_win = mask_pad[:, :, window_indices].bool()  # (B, 1, T, w)
-            att = att.masked_fill(~mask_win, float("-inf"))
+        # Apply padding and validity mask
+        if mask is None:
+            mask_pad = F.pad(torch.ones(1, 1, T, dtype=torch.bool, device=x.device), (self.r, self.r))
+        else:
+            mask_pad = F.pad(mask.unsqueeze(1).bool(), (self.r, self.r))
+        mask_win = mask_pad[:, :, window_indices]  # (B, 1, T, w)
+        att = att.masked_fill(~mask_win, float("-inf"))
 
-            # Guard against entirely masked rows
-            all_inf = torch.isneginf(att).all(-1, keepdim=True)
-            att = att.masked_fill(all_inf, 0)
+        # Guard against entirely masked rows
+        all_inf = torch.isneginf(att).all(-1, keepdim=True)
+        att = att.masked_fill(all_inf, 0)
 
         # Softmax and dropout
         att = torch.softmax(att, dim=-1)

@@ -1,4 +1,4 @@
-import threading
+import asyncio
 from collections.abc import Sequence
 
 from lang3s.data.models import OntologyModel
@@ -10,7 +10,7 @@ from lang3s.nlp.ontology import Ontology, OntologyEntry
 from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 
 _ontology: Ontology | None = None
-_lock = threading.Lock()
+_lock = asyncio.Lock()
 
 
 def _build_schema(models: Sequence[OntologyModel]) -> Ontology:
@@ -38,7 +38,7 @@ class OntologyRepository:
 
     async def get_ontology(self, refresh: bool = False) -> Ontology:
         global _ontology
-        with _lock:
+        async with _lock:
             if refresh or _ontology is None:
                 stmt = (
                     select(OntologyModel)

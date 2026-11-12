@@ -94,8 +94,10 @@ queue = manager.create_queue()
 queue.put(Event(payload="sample task"))
 queue.stop()  # Broadcast StopEvent to all workers
 
+
 def process_event(event):
     return Event(payload=event.payload.upper())
+
 
 # Stream mapped results in parallel
 for result in manager.imap(process_event, queue):
@@ -126,13 +128,13 @@ files = list(md_reader(Path("docs/README.md")))
 ```python
 from lang3s.core.retries import retry, retry_async
 
+
 @retry(max_retries=3, delay_base=2, no_retry=(ValueError, KeyError))
-def fetch_data():
-    ...
+def fetch_data(): ...
+
 
 @retry_async(max_retries=5)
-async def query_api():
-    ...
+async def query_api(): ...
 ```
 
 ---

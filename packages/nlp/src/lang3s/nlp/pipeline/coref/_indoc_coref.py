@@ -55,11 +55,6 @@ def _apply_nominal_sieve(
     # 1. Get the neural network's top choice
     predicted_idx: int = torch.argmax(all_scores).item()  # type: ignore
 
-    # Don't allow "it" to be corefed to Person
-    is_it_person = (
-        mention.get("cleaned") == "it" and predicted_idx > 0 and candidates[predicted_idx].get("ner_idx") == 1
-    )
-
     m_pos = REVERSE_POS_MAP.get(int(mention.get("pos_idx")), "DEFAULT")
     m_gen = mention.get("gender_idx")
     m_ner = mention.get("ner_idx")
@@ -67,27 +62,33 @@ def _apply_nominal_sieve(
     m_text_clean = str(mention.get("cleaned"))
     m_text_lower = m_text_raw.lower()
 
-    predicted_type = candidates[predicted_idx - 1].get("ner_idx")
-    predicted_pos = REVERSE_POS_MAP.get(int(candidates[predicted_idx - 1].get("pos_idx")), "DEFAULT")
-    predicted_text = candidates[predicted_idx - 1].get("cleaned")
+    if predicted_idx > 0:
+        predicted_cand = candidates[predicted_idx - 1]
+        predicted_type = predicted_cand.get("ner_idx")
+        predicted_pos = REVERSE_POS_MAP.get(int(predicted_cand.get("pos_idx")), "DEFAULT")
+        predicted_text = str(predicted_cand.get("cleaned"))
 
-    if (
-        predicted_type == 1
-        and m_ner == 1
-        and m_pos != "PRON"
-        and predicted_pos != "PRON"
-        and predicted_text.lower() not in language_obj.common_person_titles
-        and m_text_clean.lower() not in language_obj.common_person_titles
-    ):
-        # Both are person and neither are pronouns or titles,
-        # so they have to have some overlap
-        m_words = set([re.sub(r"\W+", "", s).lower() for s in m_text_clean.split(" ")])
-        c_words = set([re.sub(r"\W+", "", s).lower() for s in predicted_text.split(" ")])
-        if len(m_words.intersection(c_words)) == 0:
-            return 0
+        # Don't allow "it" to be corefed to Person
+        is_it_person = m_text_lower == "it" and predicted_type == 1
 
-    if predicted_idx != 0 and not is_it_person:
-        return predicted_idx
+        if (
+            predicted_type == 1
+            and m_ner == 1
+            and m_pos != "PRON"
+            and predicted_pos != "PRON"
+            and predicted_text.lower() not in language_obj.common_person_titles
+            and m_text_clean.lower() not in language_obj.common_person_titles
+        ):
+            # Both are person and neither are pronouns or titles,
+            # so they have to have some overlap
+            m_words = {re.sub(r"\W+", "", s).lower() for s in m_text_clean.split(" ") if s}
+            c_words = {re.sub(r"\W+", "", s).lower() for s in predicted_text.split(" ") if s}
+            if len(m_words.intersection(c_words)) == 0:
+                predicted_idx = 0
+
+        if predicted_idx != 0 and not is_it_person:
+            return predicted_idx
+        predicted_idx = 0
 
     # 3. Scan candidates backwards (closest mentions first)
     # all_scores is [dummy_score, cand_1_score, cand_2_score, ...]
@@ -300,14 +301,14 @@ class InDocumentCoref:
         device = self._device
 
         batched_m = {
-            "emb": torch.stack(m_embs),
+            "emb": torch.stack(m_embs).to(device=device, dtype=torch.float32),
             "pos_idx": torch.tensor(m_pos, device=device),
             "ner_idx": torch.tensor(m_ner, device=device),
             "gender_idx": torch.tensor(m_gen, device=device),
         }
 
         batched_c = {
-            "emb": torch.stack(c_embs),
+            "emb": torch.stack(c_embs).to(device=device, dtype=torch.float32),
             "pos_idx": torch.tensor(c_pos, device=device),
             "ner_idx": torch.tensor(c_ner, device=device),
             "gender_idx": torch.tensor(c_gen, device=device),

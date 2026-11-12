@@ -76,7 +76,7 @@ class TopicModel:
         for doc in docs:
             if not doc.text.sentences:
                 continue
-            embeddings = [s.embedding for s in doc.text.sentences if s.embedding.any()]
+            embeddings = [s.embedding for s in doc.text.sentences if s.embedding is not None and s.embedding.any()]
             if embeddings:
                 self.partial_fit_document_sentences(embeddings, doc[Metadata.KEYWORDS])
 
@@ -247,7 +247,7 @@ class TopicModel:
     ) -> list[Topic]:
         matched: set[Topic] = set()
         for sentence in doc.text.sentences:
-            if not sentence.embedding.any():
+            if sentence.embedding is None or not sentence.embedding.any():
                 continue
             reduced = normalize(self._reducer.transform(sentence.embedding.reshape(1, -1)))
             neighbors = self._topics.find_n_best(

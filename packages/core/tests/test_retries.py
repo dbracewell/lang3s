@@ -221,11 +221,13 @@ async def test_retry_async_direct_call():
 
 def test_retry_uses_exponential_delays(monkeypatch):
     delays = []
-    monkeypatch.setattr('lang3s.core.retries.time.sleep', delays.append)
+    monkeypatch.setattr("lang3s.core.retries.time.sleep", delays.append)
+
     @retry(max_retries=2, delay_base=3)
     def fail():
-        raise RuntimeError('permanent')
-    with pytest.raises(RuntimeError, match='permanent'):
+        raise RuntimeError("permanent")
+
+    with pytest.raises(RuntimeError, match="permanent"):
         fail()
     assert delays == [3, 9]
 
@@ -233,11 +235,13 @@ def test_retry_uses_exponential_delays(monkeypatch):
 @pytest.mark.anyio
 async def test_async_retry_single_exception_is_not_retried():
     calls = 0
+
     @retry_async(no_retry=ValueError, delay_base=0)
     async def fail():
         nonlocal calls
         calls += 1
-        raise ValueError('excluded')
-    with pytest.raises(ValueError, match='excluded'):
+        raise ValueError("excluded")
+
+    with pytest.raises(ValueError, match="excluded"):
         await fail()
     assert calls == 1

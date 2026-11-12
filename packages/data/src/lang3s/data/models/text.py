@@ -6,7 +6,6 @@ from typing import Any, Optional
 from pgvector import HalfVector
 from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
-    ARRAY,
     Boolean,
     Computed,
     DateTime,

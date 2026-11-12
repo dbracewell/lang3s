@@ -156,11 +156,11 @@ def test_set_inheritable_property_preserves_tree():
     from lang3s.nlp.ontology.core import OntologyProperty
 
     ontology = Ontology()
-    parent = ontology.add_node('Parent', 'parent', ontology.root)
-    child = ontology.add_node('Child', 'child', parent)
-    grandchild = ontology.add_node('Grandchild', 'grandchild', child)
-    ontology.set_property(parent, 'visible', OntologyProperty(value=True, dataType='boolean', inherit=True))
+    parent = ontology.add_node("Parent", "parent", ontology.root)
+    child = ontology.add_node("Child", "child", parent)
+    grandchild = ontology.add_node("Grandchild", "grandchild", child)
+    ontology.set_property(parent, "visible", OntologyProperty(value=True, dataType="boolean", inherit=True))
     assert parent.children == [child]
     assert child.children == [grandchild]
-    assert child.properties['visible'].value is True
-    assert grandchild.properties['visible'].definedBy == parent.path
+    assert child.properties["visible"].value is True
+    assert grandchild.properties["visible"].definedBy == parent.path

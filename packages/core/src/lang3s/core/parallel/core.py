@@ -7,13 +7,14 @@ Redis-backed queue source (`RedisQueueSource`).
 """
 
 import abc
+import queue
 from collections.abc import Callable, Generator
 from typing import Any, Concatenate, ParamSpec, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from lang3s.core.extra.typing import ShutdownEvent
-from lang3s.core.redis import RedisClient
+from lang3s.core.redis import RedisAsyncClient, RedisClient
 
 P = ParamSpec("P")
 
@@ -329,7 +330,13 @@ class RedisQueueSource[T](QueueSource[T]):
         super().__init__(workers)
         self.queue_name = queue_name
         self._queue = RedisClient()
+        self._async_queue: RedisAsyncClient | None = None
         self._payload_model = payload_model
+
+    def _get_async_queue(self) -> RedisAsyncClient:
+        if self._async_queue is None:
+            self._async_queue = RedisAsyncClient()
+        return self._async_queue
 
     def put(self, item: Event[T]) -> None:
         """Push an event onto the Redis queue list (RPUSH).
@@ -341,6 +348,25 @@ class RedisQueueSource[T](QueueSource[T]):
             queue_name=self.queue_name,
             item=item,
         )
+
+    async def put_async(self, item: Event[T]) -> None:
+        """Asynchronously push an event onto the Redis queue list (RPUSH).
+
+        Args:
+            item: The `Event` instance to enqueue.
+        """
+        await self._get_async_queue().enqueue(
+            queue_name=self.queue_name,
+            item=item,
+        )
+
+    def empty(self) -> bool:
+        """Check whether the Redis queue is currently empty.
+
+        Returns:
+            True if the queue length is 0, False otherwise.
+        """
+        return self._queue.queue_length(self.queue_name) == 0
 
     def _deserialize_payload(self, item: Any) -> Any:
         """Attempt to validate and deserialize raw JSON data using `self._payload_model`.
@@ -379,22 +405,7 @@ class RedisQueueSource[T](QueueSource[T]):
         except ValidationError:
             return False
 
-    def get(self, timeout: float | None = None) -> Event[T]:
-        """Pop an event from the Redis queue, reconstructing appropriate event types.
-
-        Inspects the deserialized JSON object to re-instantiate `StopEvent`, `JobCompleteEvent`,
-        or standard `Event` instances with deserialized payloads.
-
-        Args:
-            timeout: Optional blocking timeout in seconds.
-
-        Returns:
-            The reconstructed `Event` instance.
-        """
-        item = self._queue.dequeue(
-            queue_name=self.queue_name,
-            timeout=timeout,
-        )
+    def _reconstruct_event(self, item: Any) -> Event[T]:
         if isinstance(item, list):
             if self._can_deserialize(item[0], self._payload_model):
                 item = self._deserialize_payload(item)
@@ -416,3 +427,38 @@ class RedisQueueSource[T](QueueSource[T]):
             item = Event.model_validate(item)
 
         return item
+
+    def get(self, timeout: float | None = None) -> Event[T]:
+        """Pop an event from the Redis queue, reconstructing appropriate event types.
+
+        Inspects the deserialized JSON object to re-instantiate `StopEvent`, `JobCompleteEvent`,
+        or standard `Event` instances with deserialized payloads.
+
+        Args:
+            timeout: Optional blocking timeout in seconds.
+
+        Returns:
+            The reconstructed `Event` instance.
+        """
+        item = self._queue.dequeue(
+            queue_name=self.queue_name,
+            timeout=timeout,
+        )
+        if item is None:
+            raise queue.Empty()
+        return self._reconstruct_event(item)
+
+    async def get_async(self, timeout: float | None = None) -> Event[T]:
+        """Asynchronously pop an event from the Redis queue, reconstructing appropriate event types.
+
+        Args:
+            timeout: Optional blocking timeout in seconds.
+
+        Returns:
+            The reconstructed `Event` instance.
+        """
+        item = await self._get_async_queue().dequeue(
+            queue_name=self.queue_name,
+            timeout=timeout,
+        )
+        return self._reconstruct_event(item)

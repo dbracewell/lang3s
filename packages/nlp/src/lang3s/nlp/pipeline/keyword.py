@@ -106,9 +106,7 @@ def extract_keywords(
             candidate_embeddings.append(np.sum(buffer_embedding, axis=0) / len(buffer_embedding))
 
     candidate_tokens = [c.split() for c in candidates]
-    multi_word_tokens: set[str] = {
-        word for tokens in candidate_tokens if len(tokens) > 1 for word in tokens
-    }
+    multi_word_tokens: set[str] = {word for tokens in candidate_tokens if len(tokens) > 1 for word in tokens}
 
     final_candidates = []
     final_candidate_embeddings = []

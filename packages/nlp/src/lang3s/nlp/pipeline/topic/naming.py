@@ -128,5 +128,5 @@ async def generate_topic_names(
         if topic.is_fixed or not topic.last_updated:
             continue
         jobs.append((topic, search))
-    async for r in async_task_runner(_generate_topic_name_from_agent, max_workers=10):
+    async for r in async_task_runner(_generate_topic_name_from_agent, jobs, max_workers=10):
         pass

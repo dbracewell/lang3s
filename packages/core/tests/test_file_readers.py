@@ -19,7 +19,7 @@ def test_json_reader_yields_a_document(tmp_path):
 
 def test_csv_directory_reader_selects_csv_files(tmp_path):
     (tmp_path / "one.csv").write_text('content,title\n"Hello, world",First\n')
-    (tmp_path / "ignore.txt").write_text('content,title\nWrong,Wrong\n')
+    (tmp_path / "ignore.txt").write_text("content,title\nWrong,Wrong\n")
     result = list(FileFormat.CSV.reader()(tmp_path, FileParameters(title="title")))
     assert [(item.content, item.metadata["title"]) for item in result] == [("Hello, world", "First")]
 
@@ -55,21 +55,21 @@ def test_lang3s_file_reader_reads_document_from_directory(tmp_path):
 
 
 def test_tsv_reader_and_markdown_file(tmp_path):
-    tsv = tmp_path / 'input.tsv'
-    tsv.write_text('content\ttitle\nHello\tGreeting\n')
-    records = list(FileFormat.TSV.reader()(tsv, FileParameters(title='title')))
-    assert [(item.content, item.metadata['title']) for item in records] == [('Hello', 'Greeting')]
-    markdown = tmp_path / 'note.md'
-    markdown.write_text('# Heading\n\n**Important**')
+    tsv = tmp_path / "input.tsv"
+    tsv.write_text("content\ttitle\nHello\tGreeting\n")
+    records = list(FileFormat.TSV.reader()(tsv, FileParameters(title="title")))
+    assert [(item.content, item.metadata["title"]) for item in records] == [("Hello", "Greeting")]
+    markdown = tmp_path / "note.md"
+    markdown.write_text("# Heading\n\n**Important**")
     item = list(FileFormat.MARKDOWN.reader()(markdown))[0]
-    assert item.content == 'Heading Important'
-    assert item.metadata['title'] == 'note'
+    assert item.content == "Heading Important"
+    assert item.metadata["title"] == "note"
 
 
 def test_saved_file_lines_and_invalid_record(tmp_path):
-    path = tmp_path / 'records.jsonl'
+    path = tmp_path / "records.jsonl"
     path.write_text('{"content":"one","doc_id":"1"}\n{"content":"two","doc_id":"2"}\n')
-    assert [item.doc_id for item in FileFormat.FILE_LINES.reader()(path)] == ['1', '2']
+    assert [item.doc_id for item in FileFormat.FILE_LINES.reader()(path)] == ["1", "2"]
     path.write_text('{"doc_id":"missing content"}\n')
     with pytest.raises(ValueError):
         list(FileFormat.FILE_LINES.reader()(path))

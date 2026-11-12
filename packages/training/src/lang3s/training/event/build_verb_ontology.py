@@ -23,8 +23,7 @@ ONTOLOGY_HIERARCHY = {
     "Process": {
         "name": "Process",
         "description": (
-            "Processes are dynamic, unfolding happenings that involve change, "
-            "activity, or transformation over time."
+            "Processes are dynamic, unfolding happenings that involve change, activity, or transformation over time."
         ),
         "children": [
             {
@@ -103,8 +102,7 @@ ONTOLOGY_HIERARCHY = {
                     {
                         "name": "Creation",
                         "description": (
-                            "Processes that bring new entities, structures, or configurations "
-                            "into existence."
+                            "Processes that bring new entities, structures, or configurations into existence."
                         ),
                         "children": [],
                         "mappings": [
@@ -133,8 +131,7 @@ ONTOLOGY_HIERARCHY = {
                     {
                         "name": "Destruction",
                         "description": (
-                            "Processes that degrade, dismantle, or eliminate an entity or its "
-                            "functionality."
+                            "Processes that degrade, dismantle, or eliminate an entity or its functionality."
                         ),
                         "children": [],
                         "mappings": [

@@ -299,36 +299,38 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
 
     entity_map: dict[int, TextAnnotation] = {}
     entity: Span
-    if lang3s_doc.language != "en":
-        for entity in spacy_doc.ents:
-            label = entity.label_
+    for entity in spacy_doc.ents:
+        label = entity.label_
+        is_social = label in ("hashtag", "mention", "url")
+        if lang3s_doc.language == "en" and not is_social:
+            continue
 
-            if get_language(lang3s_doc.language).is_person_pronoun(entity) and entity.text != "US":
-                label = "PERSON"
+        if not is_social and get_language(lang3s_doc.language).is_person_pronoun(entity) and entity.text != "US":
+            label = "PERSON"
 
-            metadata = {Metadata.LEMMA.value: entity.lemma_}
-            if label == "hashtag":
-                metadata["hashtag"] = entity.text[1:]
-                all_hashtags.append(entity.text[1:])
-            if label == "mention":
-                metadata["mention"] = entity.text[1:]
-                all_mentions.append(entity.text[1:])
-            if label == "url":
-                metadata["url"] = normalize_url(entity.text)
-                all_urls.append(metadata["url"])
+        metadata = {Metadata.LEMMA.value: entity.lemma_}
+        if label == "hashtag":
+            metadata["hashtag"] = entity.text[1:]
+            all_hashtags.append(entity.text[1:])
+        elif label == "mention":
+            metadata["mention"] = entity.text[1:]
+            all_mentions.append(entity.text[1:])
+        elif label == "url":
+            metadata["url"] = normalize_url(entity.text)
+            all_urls.append(metadata["url"])
 
-            annotation_type = AnnotationTypes.ENTITY.value
-            annotation = text.add_annotation(
-                start=entity.start,
-                end=entity.end,
-                content=entity.text,
-                sentence_index=sentences[entity.sent.start],
-                type_=annotation_type,
-                source="core",
-                value=label,
-                metadata_json=metadata,
-            )
-            entity_map[entity.start] = annotation
+        annotation_type = AnnotationTypes.ENTITY.value
+        annotation = text.add_annotation(
+            start=entity.start,
+            end=entity.end,
+            content=entity.text,
+            sentence_index=sentences[entity.sent.start],
+            type_=annotation_type,
+            source="core",
+            value=label,
+            metadata_json=metadata,
+        )
+        entity_map[entity.start] = annotation
 
     try:
         for chunk in spacy_doc.noun_chunks:

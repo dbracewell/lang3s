@@ -48,13 +48,13 @@ class FocalLoss(nn.Module):
         """
         super().__init__()
         self.gamma = gamma
-        self.alpha = alpha
         self.reduction = reduction
         self.loss_type = loss_type.lower()
 
         if self.loss_type not in ["multiclass", "binary", "multilabel"]:
             raise ValueError("loss_type must be 'multiclass', 'binary', or 'multilabel'")
 
+        self.alpha: torch.Tensor | None
         if isinstance(alpha, (int, float)):
             self.alpha = torch.tensor([alpha], dtype=torch.float32)
         elif isinstance(alpha, torch.Tensor):
@@ -77,7 +77,14 @@ class FocalLoss(nn.Module):
             ce_loss = F.cross_entropy(logits, targets, reduction="none")
             pt = torch.exp(-ce_loss)
             if self.alpha is not None:
-                alpha_t = self.alpha.gather(0, targets.data.view(-1)).to(logits.device)
+                alpha_device = self.alpha.to(logits.device).view(-1)
+                num_classes = logits.size(-1)
+                if alpha_device.numel() != num_classes:
+                    raise ValueError(
+                        f"Expected alpha to have {num_classes} elements for multiclass loss, "
+                        f"but got {alpha_device.numel()}."
+                    )
+                alpha_t = alpha_device.gather(0, targets.view(-1)).view_as(targets)
             else:
                 alpha_t = torch.ones_like(pt)
 
@@ -150,13 +157,14 @@ class MaskedFocalLoss(nn.Module):
         self.loss_type = loss_type.lower()
         self.ignore_index = ignore_index
 
+        if self.loss_type not in ["multiclass", "binary", "multilabel"]:
+            raise ValueError("loss_type must be 'multiclass', 'binary', or 'multilabel'")
+
+        self.alpha: torch.Tensor | None
         if isinstance(alpha, (int, float)):
             self.alpha = None if alpha is None else torch.tensor([alpha], dtype=torch.float32)
         else:
             self.alpha = alpha.float() if isinstance(alpha, torch.Tensor) else None
-
-        if self.loss_type not in ["multiclass", "binary", "multilabel"]:
-            raise ValueError("loss_type must be 'multiclass', 'binary', or 'multilabel'")
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Filter out ignored indices and evaluate the focal loss.
@@ -193,7 +201,14 @@ class MaskedFocalLoss(nn.Module):
             pt = torch.exp(-ce_loss)
 
             if self.alpha is not None:
-                alpha_t = self.alpha.to(logits.device).gather(0, targets)
+                alpha_device = self.alpha.to(logits.device).view(-1)
+                num_classes = logits.size(-1)
+                if alpha_device.numel() != num_classes:
+                    raise ValueError(
+                        f"Expected alpha to have {num_classes} elements for multiclass loss, "
+                        f"but got {alpha_device.numel()}."
+                    )
+                alpha_t = alpha_device.gather(0, targets.view(-1)).view_as(targets)
             else:
                 alpha_t = torch.ones_like(pt)
 

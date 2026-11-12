@@ -48,22 +48,30 @@ class AsyncQueueSource[T](QueueSource[T]):
         self._queue.put_nowait(item)
 
     def get(self, timeout: float | None = None) -> Event[T]:
-        """Poll the queue synchronously until an event is available.
-
-        Sleeps for `timeout` seconds between polling attempts if specified.
+        """Poll the queue synchronously until an event is available or `timeout` elapses.
 
         Args:
-            timeout: Sleep interval between non-blocking queue queries.
+            timeout: Maximum time in seconds to wait before raising `queue.Empty`,
+                or None to poll indefinitely.
 
         Returns:
             The dequeued `Event` instance.
+
+        Raises:
+            queue.Empty: If no item is available within `timeout` seconds.
         """
+        deadline = (time.monotonic() + timeout) if timeout is not None else None
         while True:
             try:
                 return self._queue.get_nowait()
             except asyncio.QueueEmpty:
-                if timeout is not None:
-                    time.sleep(timeout)
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise queue.Empty()
+                    time.sleep(min(0.01, remaining))
+                else:
+                    time.sleep(0.01)
 
     async def put_async(self, item: Event[T]) -> None:
         """Wait for available buffer space and enqueue an event asynchronously.
@@ -77,12 +85,20 @@ class AsyncQueueSource[T](QueueSource[T]):
         """Wait asynchronously until an event is available and dequeue it.
 
         Args:
-            timeout: Kept for interface parity; currently unconstrained async wait.
+            timeout: Maximum wait time in seconds before raising `queue.Empty`, or None for unbounded wait.
 
         Returns:
             The dequeued `Event` instance.
+
+        Raises:
+            queue.Empty: If `timeout` expires before an item is available.
         """
-        return await self._queue.get()
+        if timeout is None:
+            return await self._queue.get()
+        try:
+            return await asyncio.wait_for(self._queue.get(), timeout=timeout)
+        except TimeoutError as exc:
+            raise queue.Empty() from exc
 
     def empty(self) -> bool:
         """Check whether the asyncio queue is empty.
@@ -212,7 +228,7 @@ class AsyncManager(BaseManager):
         """
         if not inspect.iscoroutinefunction(func):
             raise TypeError(f"Expected an async function (async def), but got a synchronous function: {func.__name__}")
-        if on_job_complete is not None and not inspect.iscoroutinefunction(func):
+        if on_job_complete is not None and not inspect.iscoroutinefunction(on_job_complete):
             raise TypeError(
                 f"Expected an async function (async def), but got a synchronous function: {on_job_complete.__name__}"
             )
@@ -241,9 +257,9 @@ class AsyncManager(BaseManager):
                             yield item
                     self._tasks = list(pending)
 
-                # Fetch next event from source queue in worker thread to prevent blocking event loop
+                # Fetch next event from source queue
                 try:
-                    item = await asyncio.to_thread(source_queue.get, timeout=0.5)
+                    item = await source_queue.get_async(timeout=0.5)
                 except queue.Empty:
                     continue
 
@@ -284,3 +300,10 @@ class AsyncManager(BaseManager):
                 # Fallback for keyboard interruption
                 self.shutdown_event.set()
                 break
+
+        if self._tasks:
+            done, _ = await asyncio.wait(self._tasks, return_when=asyncio.ALL_COMPLETED)
+            for task in done:
+                res = task.result()
+                if res is not None:
+                    yield res
