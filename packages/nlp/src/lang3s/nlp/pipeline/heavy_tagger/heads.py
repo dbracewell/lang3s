@@ -86,16 +86,16 @@ class SentenceClassificationHead(nn.Module):
             self.attention_layer = MultiheadAttention(hidden_size, num_heads=num_attention_heads, batch_first=True)
 
         loss_type = "multiclass" if self.task_type == TaskType.SENTENCE else "multilabel"
-        if use_focal_loss and weights is not None:
+        if use_focal_loss:
             self.loss_function = FocalLoss(
                 alpha=weights,
                 loss_type=loss_type,
                 reduction="mean",
             )
         elif self.task_type == TaskType.SENTENCE:
-            self.loss_function = nn.CrossEntropyLoss()
+            self.loss_function = nn.CrossEntropyLoss(weight=weights)
         else:
-            self.loss_function = nn.BCEWithLogitsLoss()
+            self.loss_function = nn.BCEWithLogitsLoss(pos_weight=weights)
 
         if use_mixup:
             self.mixup = Mixup(alpha=self.mixup_alpha, loss_fn=self.loss_function)

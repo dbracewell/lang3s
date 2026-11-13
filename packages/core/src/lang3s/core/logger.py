@@ -95,6 +95,11 @@ else:
 LOGGING_CONFIG = {
     "version": 1,
     "disable_existing_loggers": False,
+    "filters": {
+        "redact_tokens": {
+            "()": RedactTransportTokens,
+        },
+    },
     "formatters": {
         "default_formatter": DEFAULT_FORMATTER,
     },
@@ -103,6 +108,7 @@ LOGGING_CONFIG = {
             "class": "logging.StreamHandler",
             "stream": "ext://sys.stdout",
             "formatter": "default_formatter",
+            "filters": ["redact_tokens"],
             "level": "DEBUG",
         },
     },

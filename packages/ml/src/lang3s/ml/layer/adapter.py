@@ -387,8 +387,10 @@ class LoRA(nn.Module):
             self.register_buffer("original_bias", None, persistent=True)
 
         # Trainable low-rank parameters: A (down) and B (up)
-        self.lora_A = nn.Parameter(torch.empty(rank, self.in_features, device=device))
-        self.lora_B = nn.Parameter(torch.empty(self.out_features, rank, device=device))
+        target_device = device if device is not None else original_layer.weight.device
+        target_dtype = original_layer.weight.dtype
+        self.lora_A = nn.Parameter(torch.empty(rank, self.in_features, device=target_device, dtype=target_dtype))
+        self.lora_B = nn.Parameter(torch.empty(self.out_features, rank, device=target_device, dtype=target_dtype))
 
         # Initialize A with Kaiming uniform; B with zeros for identity starting point
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
@@ -438,20 +440,29 @@ class DoRA(nn.Module):
             eps: Small constant for numerical stability in row norm division.
         """
         super().__init__()
+        target_device = original_layer.weight.device
+        target_dtype = original_layer.weight.dtype
         self.register_buffer(
             "original_weight",
             original_layer.weight.data,
             persistent=True,
         )
+        if original_layer.bias is not None:
+            self.register_buffer(
+                "original_bias",
+                original_layer.bias.data,
+                persistent=True,
+            )
+        else:
+            self.register_buffer("original_bias", None, persistent=True)
         self.in_features = original_layer.in_features
         self.out_features = original_layer.out_features
-        self.bias = original_layer.bias
         self.scaling = alpha / rank
         self.eps = eps
 
         # Low-rank factor matrices
-        self.lora_A = nn.Parameter(torch.empty(rank, self.in_features))
-        self.lora_B = nn.Parameter(torch.empty(self.out_features, rank))
+        self.lora_A = nn.Parameter(torch.empty(rank, self.in_features, device=target_device, dtype=target_dtype))
+        self.lora_B = nn.Parameter(torch.empty(self.out_features, rank, device=target_device, dtype=target_dtype))
 
         # Learnable magnitude initialized to row-wise L2 norm of the original weight matrix
         self.m = nn.Parameter(torch.linalg.norm(self.original_weight, dim=1, keepdim=True))
@@ -482,4 +493,4 @@ class DoRA(nn.Module):
         W_DoRA = self.m * (W_dir / W_dir_norm)
 
         # 5. Perform linear transformation
-        return F.linear(x, W_DoRA, self.bias)
+        return F.linear(x, W_DoRA, self.original_bias)  # type: ignore

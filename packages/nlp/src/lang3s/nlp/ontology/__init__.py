@@ -27,8 +27,9 @@ def register_ontology_provider(provider: OntologyProvider) -> None:
         provider: Callable adhering to the `OntologyProvider` protocol returning an `Ontology`.
     """
     with _lock:
-        global _ontology_provider
+        global _ontology, _ontology_provider
         _ontology_provider = provider
+        _ontology = None
 
 
 def get_ontology(refresh: bool = False) -> Ontology:

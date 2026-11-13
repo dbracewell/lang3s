@@ -50,15 +50,18 @@ class TransitionPenaltyLoss(nn.Module):
         type_to_id: dict[str, int] = {}
 
         for idx, lbl in idx2label.items():
-            if lbl == "O":
-                prefixes[idx] = 0  # O = 0
+            if lbl == "O" or "-" not in lbl:
+                prefixes[idx] = 0  # O = 0 (or non-BIO label)
                 types[idx] = -1  # No entity type
             else:
                 p, t = lbl.split("-", 1)
-                prefixes[idx] = 1 if p == "B" else 2  # B = 1, I = 2
-                if t not in type_to_id:
-                    type_to_id[t] = len(type_to_id)
-                types[idx] = type_to_id[t]
+                prefixes[idx] = 1 if p == "B" else (2 if p == "I" else 0)
+                if prefixes[idx] == 0:
+                    types[idx] = -1
+                else:
+                    if t not in type_to_id:
+                        type_to_id[t] = len(type_to_id)
+                    types[idx] = type_to_id[t]
 
         prefix_tensor = torch.tensor(prefixes, dtype=torch.long)
         type_tensor = torch.tensor(types, dtype=torch.long)
@@ -115,7 +118,8 @@ class TransitionPenaltyLoss(nn.Module):
         step_illegal_prob = (torch.matmul(prev_probs, illegal_matrix) * curr_probs).sum(dim=-1)  # (B, T - 1)
 
         # Validity mask requiring both t-1 and t to be valid non-padding positions
-        valid = (mask[:, :-1] & mask[:, 1:]).to(dtype=probs.dtype)
+        bool_mask = mask.bool()
+        valid = (bool_mask[:, :-1] & bool_mask[:, 1:]).to(dtype=probs.dtype)
 
         total_pairs = valid.sum().clamp(min=1.0)
         penalty_value = self.penalty * ((step_illegal_prob * valid).sum() / total_pairs)

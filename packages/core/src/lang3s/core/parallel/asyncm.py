@@ -126,17 +126,24 @@ class AsyncManager(BaseManager):
         self._tasks: list[asyncio.Task] = []
         self._threads: list[threading.Thread] = []
         self.shutdown_event = asyncio.Event()
+        self._signals_registered = False
         self._register_signals()
 
     def _register_signals(self) -> None:
         """Attach SIGINT and SIGTERM signal handlers to the running asyncio loop."""
-        loop = asyncio.get_running_loop()
+        if self._signals_registered:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
         try:
             loop.add_signal_handler(signal.SIGINT, self._handle_sigint)  # type:ignore
             loop.add_signal_handler(signal.SIGTERM, self._handle_sigint)  # type:ignore
         except NotImplementedError:
             # Fallback on platforms that do not support add_signal_handler (e.g. Windows)
             pass
+        self._signals_registered = True
 
     def _handle_sigint(self) -> None:
         """Signal handler for graceful shutdown on first interrupt, hard exit on second."""
@@ -232,78 +239,92 @@ class AsyncManager(BaseManager):
             raise TypeError(
                 f"Expected an async function (async def), but got a synchronous function: {on_job_complete.__name__}"
             )
+        self._register_signals()
         if init_worker is not None:
             init_worker(*init_worker_args)
         active_workers = self._workers
-        while active_workers > 0 and not self.shutdown_event.is_set():
-            try:
-                # When maximum concurrency is reached, wait for at least one task to finish
-                if len(self._tasks) >= active_workers:
-                    done, pending = await asyncio.wait(
-                        self._tasks,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    for result in done:
-                        item = result.result()
-                        if item is not None:
-                            yield item
-                    self._tasks = list(pending)
-                elif self._tasks:
-                    # Briefly poll running tasks to yield early completed results
-                    done, pending = await asyncio.wait(self._tasks, timeout=0.1)
-                    for result in done:
-                        item = result.result()
-                        if item is not None:
-                            yield item
-                    self._tasks = list(pending)
-
-                # Fetch next event from source queue
+        skip_job_complete = 0
+        try:
+            while active_workers > 0 and not self.shutdown_event.is_set():
                 try:
-                    item = await source_queue.get_async(timeout=0.5)
-                except queue.Empty:
-                    continue
-
-                if item is None:
-                    continue
-
-                # Poison pill received
-                if isinstance(item, StopEvent):
-                    active_workers -= 1
-                    continue
-
-                # Job boundary reached: wait for all outstanding tasks to finish before callback
-                if isinstance(item, JobCompleteEvent):
-                    if self._tasks:
+                    # When maximum concurrency is reached, wait for at least one task to finish
+                    if len(self._tasks) >= active_workers:
                         done, pending = await asyncio.wait(
                             self._tasks,
-                            return_when=asyncio.ALL_COMPLETED,
+                            return_when=asyncio.FIRST_COMPLETED,
                         )
-                        for task in done:
-                            item = task.result()
-                            if item is not None:
-                                yield item
-                        self._tasks = []
-                    if on_job_complete:
-                        await on_job_complete(item)  # type: ignore
+                        for result in done:
+                            res = result.result()
+                            if res is not None:
+                                yield res
+                        self._tasks = list(pending)
+                    elif self._tasks:
+                        # Briefly poll running tasks to yield early completed results
+                        done, pending = await asyncio.wait(self._tasks, timeout=0.1)
+                        for result in done:
+                            res = result.result()
+                            if res is not None:
+                                yield res
+                        self._tasks = list(pending)
+
+                    # Fetch next event from source queue
+                    try:
+                        item = await source_queue.get_async(timeout=0.5)
+                    except queue.Empty:
+                        continue
+
+                    if item is None:
+                        continue
+
+                    # Poison pill received
+                    if isinstance(item, StopEvent):
+                        active_workers -= 1
+                        continue
+
+                    # Job boundary reached: wait for all outstanding tasks to finish before callback
+                    if isinstance(item, JobCompleteEvent):
+                        if skip_job_complete > 0:
+                            skip_job_complete -= 1
+                            continue
+                        skip_job_complete = max(0, self._workers - 1)
+                        if self._tasks:
+                            done, _ = await asyncio.wait(
+                                self._tasks,
+                                return_when=asyncio.ALL_COMPLETED,
+                            )
+                            for task in done:
+                                res = task.result()
+                                if res is not None:
+                                    yield res
+                            self._tasks = []
+                        if on_job_complete:
+                            await on_job_complete(item)  # type: ignore
+                        continue
+
+                    if not isinstance(item, Event):
+                        item = Event(payload=item)
+
+                    # Spawn new async worker task
+                    self._tasks.append(asyncio.get_running_loop().create_task(func(item)))
+
+                except queue.Empty:
+                    await asyncio.sleep(0.1)
                     continue
+                except KeyboardInterrupt:
+                    # Fallback for keyboard interruption
+                    self.shutdown_event.set()
+                    break
 
-                if not isinstance(item, Event):
-                    item = Event(payload=item)
-
-                # Spawn new async worker task
-                self._tasks.append(asyncio.get_running_loop().create_task(func(item)))
-
-            except queue.Empty:
-                await asyncio.sleep(0.1)
-                continue
-            except KeyboardInterrupt:
-                # Fallback for keyboard interruption
-                self.shutdown_event.set()
-                break
-
-        if self._tasks:
-            done, _ = await asyncio.wait(self._tasks, return_when=asyncio.ALL_COMPLETED)
-            for task in done:
-                res = task.result()
-                if res is not None:
-                    yield res
+            if self._tasks:
+                done, _ = await asyncio.wait(self._tasks, return_when=asyncio.ALL_COMPLETED)
+                for task in done:
+                    res = task.result()
+                    if res is not None:
+                        yield res
+                self._tasks = []
+        finally:
+            if self._tasks:
+                for task in self._tasks:
+                    task.cancel()
+                await asyncio.gather(*self._tasks, return_exceptions=True)
+                self._tasks = []

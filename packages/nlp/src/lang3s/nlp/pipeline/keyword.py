@@ -31,6 +31,9 @@ def mmr_rank(
         and their corresponding embeddings.
     """
 
+    if top_n <= 0 or not candidates:
+        return []
+
     candidate_similarity = cosine_similarity(candidate_embeddings, doc_embedding).reshape(-1, 1)
     weighting = np.linspace(0, 0.2, 5)  # weight longer keywords a little more
     weights = np.array([weighting[min(len(c.split()), 4)] for c in candidates]).reshape(-1, 1)
@@ -115,7 +118,10 @@ def extract_keywords(
             final_candidates.append(c)
             final_candidate_embeddings.append(e)
 
-    if len(final_candidates) < top_n:
+    if top_n <= 0 or not final_candidates:
+        return []
+
+    if len(final_candidates) <= top_n:
         return [(keyword, embedding) for keyword, embedding in zip(final_candidates, final_candidate_embeddings)]
 
     keywords = mmr_rank(

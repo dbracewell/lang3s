@@ -69,7 +69,8 @@ class TopicModel:
         self._topics.clear()
         self._topics.rebuild(updated_topics)
         for topic in self._topics:
-            self._next_doc_id = max(self._next_doc_id, topic.id if topic.id is not None else 0) + 1
+            if topic.id is not None:
+                self._next_doc_id = max(self._next_doc_id, topic.id + 1)
         self._to_remove = []
 
     def partial_fit(self, docs: Iterable[Document]) -> None:
@@ -85,6 +86,8 @@ class TopicModel:
         embeddings: list[list[float]] | list[np.ndarray] | np.ndarray,
         document_keyphrases: list[str] | None = None,
     ):
+        if len(embeddings) == 0:
+            return
         if isinstance(embeddings, list):
             if isinstance(embeddings[0], list):
                 self._batch.extend([normalize(np.array(e)) for e in embeddings])
@@ -197,8 +200,10 @@ class TopicModel:
                             self._to_remove.append(topic_j)
                         merged.add(j)
 
-                if self._has_enough_support(topic_i):
+                if topic_i.is_fixed or self._has_enough_support(topic_i):
                     updated_topics.append(topic_i)
+                elif topic_i.is_existing:
+                    self._to_remove.append(topic_i)
 
             self._topics.rebuild(updated_topics)
             end = time.perf_counter()

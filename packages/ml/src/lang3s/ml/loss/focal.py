@@ -74,17 +74,19 @@ class FocalLoss(nn.Module):
             Computed loss tensor (scalar if reduction is 'mean' or 'sum').
         """
         if self.loss_type == "multiclass":
-            ce_loss = F.cross_entropy(logits, targets, reduction="none")
+            num_classes = logits.size(-1)
+            logits_flat = logits.reshape(-1, num_classes) if logits.ndim > 2 else logits
+            targets_flat = targets.reshape(-1) if targets.ndim > 1 else targets
+            ce_loss = F.cross_entropy(logits_flat, targets_flat, reduction="none").view_as(targets)
             pt = torch.exp(-ce_loss)
             if self.alpha is not None:
                 alpha_device = self.alpha.to(logits.device).view(-1)
-                num_classes = logits.size(-1)
                 if alpha_device.numel() != num_classes:
                     raise ValueError(
                         f"Expected alpha to have {num_classes} elements for multiclass loss, "
                         f"but got {alpha_device.numel()}."
                     )
-                alpha_t = alpha_device.gather(0, targets.view(-1)).view_as(targets)
+                alpha_t = alpha_device.gather(0, targets.reshape(-1)).view_as(targets)
             else:
                 alpha_t = torch.ones_like(pt)
 
@@ -97,11 +99,10 @@ class FocalLoss(nn.Module):
                 if (
                     self.loss_type == "multilabel"
                     and alpha_device.dim() == 1
-                    and alpha_device.size(0) == logits.size(1)
+                    and alpha_device.size(0) == logits.size(-1)
                 ):
-                    alpha_t = alpha_device.unsqueeze(0).expand_as(targets) * targets + (
-                        1 - alpha_device.unsqueeze(0).expand_as(targets)
-                    ) * (1 - targets)
+                    alpha_view = alpha_device.view(*([1] * (targets.dim() - 1)), -1).expand_as(targets)
+                    alpha_t = alpha_view * targets + (1 - alpha_view) * (1 - targets)
                 else:
                     alpha_t = alpha_device * targets + (1 - alpha_device) * (1 - targets)
             else:
@@ -177,23 +178,19 @@ class MaskedFocalLoss(nn.Module):
             Evaluated loss tensor.
         """
         # 0. Mask ignored indices before focal loss computation
+        keep_mask: torch.Tensor | None = None
         if self.ignore_index is not None and self.loss_type == "multiclass":
             keep = (targets != self.ignore_index).view(-1)
             if keep.sum() == 0:
-                return torch.tensor(0.0, device=logits.device)
-            logits = logits.view(-1, logits.size(-1))[keep]
-            targets = targets.view(-1)[keep]
+                return logits.sum() * 0.0
+            logits = logits.reshape(-1, logits.size(-1))[keep]
+            targets = targets.reshape(-1)[keep]
 
-        elif self.ignore_index is not None and self.loss_type in [
-            "binary",
-            "multilabel",
-        ]:
-            if self.ignore_index == -100:
-                keep = targets != self.ignore_index
-                if keep.sum() == 0:
-                    return torch.tensor(0.0, device=logits.device)
-                logits = logits[keep]
-                targets = targets[keep]
+        elif self.ignore_index is not None and self.loss_type in ["binary", "multilabel"]:
+            keep_mask = targets != self.ignore_index
+            if keep_mask.sum() == 0:
+                return logits.sum() * 0.0
+            targets = torch.where(keep_mask, targets, torch.zeros_like(targets))
 
         # 1. Multi-class Cross-Entropy and probability p_t
         if self.loss_type == "multiclass":
@@ -221,8 +218,8 @@ class MaskedFocalLoss(nn.Module):
 
             if self.alpha is not None:
                 alpha = self.alpha.to(logits.device)
-                if alpha.numel() == logits.size(-1):
-                    alpha_t = alpha.unsqueeze(0).expand_as(targets)
+                if self.loss_type == "multilabel" and alpha.dim() == 1 and alpha.size(0) == logits.size(-1):
+                    alpha_t = alpha.view(*([1] * (targets.dim() - 1)), -1).expand_as(targets)
                     alpha_t = alpha_t * targets + (1 - alpha_t) * (1 - targets)
                 else:
                     alpha_t = alpha * targets + (1 - alpha) * (1 - targets)
@@ -236,8 +233,13 @@ class MaskedFocalLoss(nn.Module):
         modulating_factor = (1.0 - pt) ** self.gamma
         loss = alpha_t * modulating_factor * ce_loss
 
+        if keep_mask is not None:
+            loss = loss * keep_mask.to(loss.dtype)
+
         # 4. Reduction
         if self.reduction == "mean":
+            if keep_mask is not None:
+                return loss.sum() / keep_mask.sum().clamp(min=1)
             return loss.mean()
         elif self.reduction == "sum":
             return loss.sum()

@@ -234,12 +234,15 @@ class Ontology(BaseModel):
         Returns:
             The fully indexed Ontology instance.
         """
-        stack = [
-            (
-                self.root,
-                {k: v for k, v in self.root.properties.items() if v.inherit},
+        root_inheritable = {
+            k: OntologyProperty(
+                **v.model_dump(exclude_none=True, exclude={"definedBy"}),
+                definedBy=self.root.path,
             )
-        ]
+            for k, v in self.root.properties.items()
+            if v.inherit
+        }
+        stack = [(self.root, root_inheritable)]
         while stack:
             current, inherited = stack.pop()
             self.path_to_node[current.path] = current
@@ -248,20 +251,19 @@ class Ontology(BaseModel):
                 self.mappings[m.mapping] = current.path
 
             for child in current.children:
-                child_inheritable = {k: v for k, v in child.properties.items() if v.inherit}
-                merged = {**inherited, **child_inheritable}
-                child.properties.update(merged)
-                merged = {
-                    **inherited,
-                    **{
-                        k: OntologyProperty(
-                            **v.model_dump(exclude_none=True, exclude={"definedBy"}),
-                            definedBy=child.path,
-                        )
-                        for k, v in child_inheritable.items()
-                    },
+                local_non_inheritable = {k: v for k, v in child.properties.items() if not v.inherit}
+                child_inheritable = {
+                    k: OntologyProperty(
+                        **v.model_dump(exclude_none=True, exclude={"definedBy"}),
+                        definedBy=child.path,
+                    )
+                    for k, v in child.properties.items()
+                    if v.inherit
                 }
-                stack.append((child, merged))
+                merged_inherited = {**inherited, **child_inheritable}
+                child.properties.update(merged_inherited)
+                child.properties.update(local_non_inheritable)
+                stack.append((child, merged_inherited))
 
         return self
 
@@ -324,6 +326,7 @@ class Ontology(BaseModel):
             color=hashed_select(name, COLOR_NAMES),
             parent_id=parent_node.id,
             parent_node=parent_node,
+            properties={k: v for k, v in parent_node.properties.items() if v.inherit},
         )
         parent_node.children.append(child)
         self.name_to_node[name] = child
@@ -472,6 +475,8 @@ class Ontology(BaseModel):
         """
         ont_type = ont_type.lower()
         target = target.lower()
+        if ont_type == target:
+            return True
         if ont_type.endswith(f".{target}"):
             return True
         if ont_type.startswith(f"{target}."):

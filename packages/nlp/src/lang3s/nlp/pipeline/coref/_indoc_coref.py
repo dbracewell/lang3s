@@ -134,18 +134,22 @@ def _apply_nominal_sieve(
                 if len(clean_m) > 3 and len(clean_c) > 3:  # Prevent 'US' from matching 'Just'
                     return i + 1
 
-            # Acronyms like BBB => Better Business Bureau
-            if all(c.isupper() for c in m_text_clean):
-                clean_m = m_text_clean
-            else:
-                clean_m = "".join([c[0] for c in m_text_clean.split() if c[0].isupper()])
-            if all(c.isupper() for c in c_text_clean):
-                clean_c = c_text_clean
-            else:
-                clean_c = "".join([c[0] for c in c_text_clean.split() if c[0].isupper()])
-
-            if clean_c == clean_m and len(clean_m) > 0:
-                return i + 1
+            # Acronyms like BBB => Better Business Bureau (require at least one side to be all-caps acronym)
+            m_is_acronym = len(m_text_clean) >= 2 and m_text_clean.isupper()
+            c_is_acronym = len(c_text_clean) >= 2 and c_text_clean.isupper()
+            if m_is_acronym ^ c_is_acronym:
+                clean_m = (
+                    m_text_clean
+                    if m_is_acronym
+                    else "".join([c[0] for c in m_text_clean.split() if c[0].isupper()])
+                )
+                clean_c = (
+                    c_text_clean
+                    if c_is_acronym
+                    else "".join([c[0] for c in c_text_clean.split() if c[0].isupper()])
+                )
+                if clean_c == clean_m and len(clean_m) >= 2:
+                    return i + 1
 
         acronym_expansions = language_obj.acronym_expansions
         # Rule B: Known Hardcoded Acronyms (The "US" exception)
@@ -291,7 +295,7 @@ class InDocumentCoref:
                 c_ner.append(c_feat["ner_idx"])
                 c_gen.append(c_feat["gender_idx"])
 
-                dists.append(min(i - j, 9))
+                dists.append(min(i - j, self._model.max_distance_bins - 1))
 
                 pair_routing[i].append(len(dists) - 1)
 
@@ -355,6 +359,8 @@ class InDocumentCoref:
         # 1. Resolve Nominal & Proper Noun Entities
         # ---------------------------------------------------------
         """Resolve mentions and attach coreference information to the document."""
+        if document.text is None:
+            return
         language = get_language(document.language)
 
         mentions = []

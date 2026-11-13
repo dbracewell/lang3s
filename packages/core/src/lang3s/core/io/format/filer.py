@@ -55,5 +55,5 @@ class Lang3sFileReader(FileReader):
                 yield File.model_validate(doc)
             return
 
-        for index, doc in enumerate(jsonlines_reader(file_path)):
+        for index, doc in enumerate(jsonlines_reader(file_path, encoding=parameters.encoding)):
             yield File.model_validate(doc)

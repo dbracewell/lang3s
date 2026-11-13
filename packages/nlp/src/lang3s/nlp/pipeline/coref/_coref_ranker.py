@@ -196,10 +196,12 @@ class FastCorefRanker(nn.Module):
             Tensor of scores prepended with the dummy (unlinked) score at index 0.
         """
         num_cands = len(candidates)
+        if num_cands == 0:
+            return self.dummy_score.view(1)
 
         # Stack all the text embeddings
-        cand_embs = torch.stack([c["emb"] for c in candidates])
-        ment_emb_repeated = mention["emb"].unsqueeze(0).expand(num_cands, -1)
+        cand_embs = torch.stack([c["emb"] for c in candidates]).to(self.device)
+        ment_emb_repeated = mention["emb"].to(self.device).unsqueeze(0).expand(num_cands, -1)
 
         # Get Metadata Embeddings for the current Mention
         m_pos = torch.tensor([mention["pos_idx"]] * num_cands, device=self.device)

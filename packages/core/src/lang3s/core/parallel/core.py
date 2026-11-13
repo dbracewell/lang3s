@@ -71,7 +71,7 @@ class JobCompleteEvent(Event[None]):
             ValueError: If `v` is not True.
         """
         if v is not True:
-            raise ValueError("is_terminated must always be True for StopEvents")
+            raise ValueError("is_terminated must always be True for JobCompleteEvents")
         return v
 
 
@@ -102,7 +102,7 @@ class StopEvent(Event[str]):
             ValueError: If `v` is not True.
         """
         if v is not True:
-            raise ValueError("is_terminated must always be True for StopEvents")
+            raise ValueError("is_terminated must always be True for JobCompleteEvents")
         return v
 
 
@@ -317,7 +317,7 @@ class RedisQueueSource[T](QueueSource[T]):
         self,
         queue_name: str,
         workers: int,
-        payload_model: BaseModel | None = None,
+        payload_model: type[BaseModel] | None = None,
     ) -> None:
         """Initialize the Redis queue source.
 
@@ -407,26 +407,48 @@ class RedisQueueSource[T](QueueSource[T]):
 
     def _reconstruct_event(self, item: Any) -> Event[T]:
         if isinstance(item, list):
-            if self._can_deserialize(item[0], self._payload_model):
+            if item and self._can_deserialize(item[0], self._payload_model):
                 item = self._deserialize_payload(item)
-                item = cast(Event[T], Event(payload=item))
-            elif self._can_deserialize(item, StopEvent):
-                item = StopEvent.model_validate(item)
-            elif self._can_deserialize(item, JobCompleteEvent):
-                item = JobCompleteEvent.model_validate(item)
-            else:
-                item = cast(Event[T], Event(payload=item))
-        elif self._can_deserialize(item, self._payload_model):
-            item = self._deserialize_payload(item)
-            item = cast(Event[T], Event(payload=item))
-        elif self._can_deserialize(item, StopEvent):
-            item = StopEvent.model_validate(item)
-        elif self._can_deserialize(item, JobCompleteEvent):
-            item = JobCompleteEvent.model_validate(item)
-        elif self._can_deserialize(item, Event):
-            item = Event.model_validate(item)
+                return cast(Event[T], Event(payload=item))
+            if self._can_deserialize(item, StopEvent):
+                return cast(Event[T], StopEvent.model_validate(item))
+            if self._can_deserialize(item, JobCompleteEvent):
+                return cast(Event[T], JobCompleteEvent.model_validate(item))
+            return cast(Event[T], Event(payload=item))
 
-        return item
+        if isinstance(item, dict) and "payload" in item and "is_terminated" in item:
+            if self._can_deserialize(item, StopEvent):
+                return cast(Event[T], StopEvent.model_validate(item))
+            if self._can_deserialize(item, JobCompleteEvent):
+                return cast(Event[T], JobCompleteEvent.model_validate(item))
+            if self._can_deserialize(item, Event):
+                event = Event.model_validate(item)
+                if self._payload_model is not None and event.payload is not None:
+                    event.payload = self._deserialize_payload(event.payload)
+                return cast(Event[T], event)
+
+        if self._can_deserialize(item, self._payload_model):
+            item = self._deserialize_payload(item)
+            return cast(Event[T], Event(payload=item))
+        if self._can_deserialize(item, StopEvent):
+            return cast(Event[T], StopEvent.model_validate(item))
+        if self._can_deserialize(item, JobCompleteEvent):
+            return cast(Event[T], JobCompleteEvent.model_validate(item))
+        if self._can_deserialize(item, Event):
+            return cast(Event[T], Event.model_validate(item))
+
+        return cast(Event[T], item)
+
+    def close(self) -> None:
+        """Close the synchronous Redis client connection."""
+        self._queue.close()
+
+    async def close_async(self) -> None:
+        """Close both synchronous and asynchronous Redis client connections."""
+        self._queue.close()
+        if self._async_queue is not None:
+            await self._async_queue.close()
+            self._async_queue = None
 
     def get(self, timeout: float | None = None) -> Event[T]:
         """Pop an event from the Redis queue, reconstructing appropriate event types.
@@ -461,4 +483,6 @@ class RedisQueueSource[T](QueueSource[T]):
             queue_name=self.queue_name,
             timeout=timeout,
         )
+        if item is None:
+            raise queue.Empty()
         return self._reconstruct_event(item)

@@ -15,6 +15,7 @@ from queue import Empty
 from typing import Any
 
 from lang3s.core.extra.asyncio import run_sync
+from lang3s.core.logger import DEFAULT_LOGGER
 
 from .core import (
     BaseSyncManager,
@@ -25,6 +26,11 @@ from .core import (
     StopEvent,
     SubmittableTask,
 )
+
+
+def _run_async_target(func: Any, *args: Any, **kwargs: Any) -> Any:
+    """Module-level picklable wrapper to run a coroutine target in a spawned process."""
+    return asyncio.run(func(*args, **kwargs))
 
 
 class MultiprocessingQueueSource[T](QueueSource[T]):
@@ -67,6 +73,11 @@ class MultiprocessingQueueSource[T](QueueSource[T]):
             queue.Empty: If no item becomes available within the timeout.
         """
         return self._queue.get(timeout=timeout)
+
+    def close(self) -> None:
+        """Close the underlying multiprocessing queue and join its feeder thread."""
+        self._queue.close()
+        self._queue.join_thread()
 
     def empty(self) -> bool:
         """Check whether the process queue appears empty.
@@ -150,12 +161,9 @@ class MultiprocessingManager(BaseSyncManager):
             **kwargs: Additional keyword arguments forwarded to `target`.
         """
 
-        def async_wrapper(func: Any, *a: Any, **kw: Any) -> Any:
-            return asyncio.run(func(*a, **kw))
-
         if inspect.iscoroutinefunction(target):
             process: mp.Process = self.ctx.Process(  # type: ignore
-                target=async_wrapper,
+                target=_run_async_target,
                 args=(target, self._stop_event, *args),
                 kwargs=kwargs,
             )
@@ -195,48 +203,63 @@ class MultiprocessingManager(BaseSyncManager):
             init_worker_args: Arguments for `init_worker`.
             on_job_complete: Optional callback invoked when a job boundary is hit.
         """
-        if init_worker is not None:
-            init_worker(*init_worker_args)
+        sent_stop = False
+        try:
+            if init_worker is not None:
+                init_worker(*init_worker_args)
 
-        while not shutdown_event.is_set():
-            try:
-                item = in_q.get(timeout=1.0)
-                if item is None:
+            while not shutdown_event.is_set():
+                try:
+                    item = in_q.get(timeout=1.0)
+                    if item is None:
+                        continue
+
+                    if not isinstance(item, Event):
+                        item = Event(payload=item)
+
+                    # Poison pill received: relay to output queue and exit process loop
+                    if isinstance(item, StopEvent):
+                        out_q.put(item)
+                        sent_stop = True
+                        return
+
+                    # Synchronize across all worker processes when a job boundary is reached
+                    if isinstance(item, JobCompleteEvent):
+                        try:
+                            rank = barrier.wait()
+                            if rank == 0 and on_job_complete is not None:
+                                if inspect.iscoroutinefunction(on_job_complete):
+                                    run_sync(on_job_complete(item))
+                                else:
+                                    on_job_complete(item)
+                            barrier.wait()
+                        except Exception:
+                            barrier.abort()
+                            raise
+                        continue
+
+                    # Execute synchronous or asynchronous mapping function
+                    if inspect.iscoroutinefunction(map_func):
+                        result = run_sync(map_func(item))
+                    else:
+                        result = map_func(item)
+
+                    if result is not None:
+                        out_q.put(result)
+
+                except Empty:
                     continue
-
-                if not isinstance(item, Event):
-                    item = Event(payload=item)
-
-                # Poison pill received: relay to output queue and exit process loop
-                if isinstance(item, StopEvent):
-                    out_q.put(item)
-                    return
-
-                # Synchronize across all worker processes when a job boundary is reached
-                if isinstance(item, JobCompleteEvent):
-                    rank = barrier.wait()
-                    if rank == 0 and on_job_complete is not None:
-                        if inspect.iscoroutinefunction(on_job_complete):
-                            run_sync(on_job_complete(item))
-                        else:
-                            on_job_complete(item)
-
-                    barrier.wait()
-                    continue
-
-                # Execute synchronous or asynchronous mapping function
-                if inspect.iscoroutinefunction(map_func):
-                    result = run_sync(map_func(item))
-                else:
-                    result = map_func(item)
-
-                out_q.put(result)
-
-            except Empty:
-                continue
-            except KeyboardInterrupt:
-                shutdown_event.set()
-                break
+                except KeyboardInterrupt:
+                    shutdown_event.set()
+                    break
+        except Exception:
+            DEFAULT_LOGGER.exception("Worker process failed with an unhandled exception.")
+        finally:
+            if not sent_stop:
+                try:
+                    out_q.put(StopEvent())
+                except Exception:
+                    pass
 
     def imap[PayloadType, ReturnType](
         self,
@@ -261,6 +284,7 @@ class MultiprocessingManager(BaseSyncManager):
         Yields:
             Mapped `Event[ReturnType]` results.
         """
+        result_queue = None
         try:
             result_queue = self.create_queue()
             barrier = self.ctx.Barrier(self._workers)
@@ -291,6 +315,9 @@ class MultiprocessingManager(BaseSyncManager):
                     break
         except KeyboardInterrupt:
             self._stop_event.set()
+        finally:
+            if isinstance(result_queue, MultiprocessingQueueSource):
+                result_queue.close()
 
     def shutdown(self) -> None:
         """Signal shutdown and terminate all tracked child processes."""

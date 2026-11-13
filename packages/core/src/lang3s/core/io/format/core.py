@@ -93,7 +93,7 @@ class FileReader(abc.ABC):
         Args:
             extensions: List of lowercase file extensions (e.g. `['.csv', '.tsv']`).
         """
-        self.extensions = extensions
+        self.extensions = [ext.lower() for ext in extensions]
 
     @abc.abstractmethod
     def _read_file(
@@ -134,7 +134,8 @@ class FileReader(abc.ABC):
         if file_path.is_dir():
             matching_files = (p for p in file_path.glob("*") if p.suffix.lower() in self.extensions)
             for child in matching_files:
-                yield from self._read_file(child, parameters)
+                if child.is_file():
+                    yield from self._read_file(child, parameters)
         else:
             yield from self._read_file(file_path, parameters)
 
@@ -169,7 +170,7 @@ class StructuredFileReader(FileReader):
             A populated and normalized `File` instance.
         """
         # Retrieve MIME type from document field or fallback to parameter default
-        mime_type = doc.get(parameters.mime_type, parameters.mime_type)
+        mime_type = doc.get(parameters.mime_type) or parameters.mime_type
 
         # Parse text content using the appropriate MIME parser
         result = parse(

@@ -171,6 +171,7 @@ def threaded_task_runner[T](
                 for future in futures:
                     yield future.result()
             finally:
+                executor.shutdown(wait=True, cancel_futures=True)
                 futures.clear()
 
 

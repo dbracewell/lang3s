@@ -38,10 +38,10 @@ async def test_async_client_serializes_and_validates_without_server():
     client._client.rpush = AsyncMock(return_value=1)
     client._client.lpop = AsyncMock(return_value=b'{"value":5}')
     client._client.blpop = AsyncMock(return_value=None)
-    client._client.close = AsyncMock()
+    client._client.aclose = AsyncMock()
     assert await client.enqueue("jobs", Payload(value=5)) == 1
     assert json.loads(client._client.rpush.call_args.args[1]) == {"value": 5}
     assert await client.dequeue("jobs", model=Payload) == Payload(value=5)
     assert await client.dequeue("jobs", timeout=1) is None
     await client.close()
-    client._client.close.assert_awaited_once()
+    client._client.aclose.assert_awaited_once()

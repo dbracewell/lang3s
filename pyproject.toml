@@ -38,6 +38,7 @@ src = [
   "packages/nlp/src",
   "packages/core/src",
   "packages/ml/src",
+  "packages/data/src",
   "packages/training/src",
 ]
 line-length = 120
@@ -55,14 +56,14 @@ include = [
   "packages/core/src",
   "packages/nlp/src",
   "packages/ml/src",
-  "packages/data/src",
+  "packages/services/src",
   "packages/training/src",
 ]
 extraPaths = [
   "packages/core/src",
   "packages/nlp/src",
   "packages/ml/src",
-  "packages/data/src",
+  "packages/services/src",
   "packages/training/src",
 ]
 exclude = ["**/.venv", "**/__pycache__", "**/node_modules", "**/.*"]

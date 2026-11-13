@@ -93,3 +93,30 @@ def test_focal_loss_binary_and_multilabel():
     loss_multi = loss_ml(logits_ml, targets_ml)
     assert not torch.isnan(loss_multi)
     assert loss_multi.item() > 0
+
+
+def test_focal_loss_3d_sequence_logits():
+    logits = torch.randn(2, 5, 3, requires_grad=True)
+    targets_mc = torch.randint(0, 3, (2, 5))
+    loss_mc = FocalLoss(alpha=torch.tensor([0.2, 0.3, 0.5]), loss_type="multiclass")(logits, targets_mc)
+    assert loss_mc.ndim == 0 and not torch.isnan(loss_mc)
+
+    targets_ml = torch.randint(0, 2, (2, 5, 3)).float()
+    loss_ml = FocalLoss(alpha=torch.tensor([0.2, 0.3, 0.5]), loss_type="multilabel")(logits, targets_ml)
+    assert loss_ml.ndim == 0 and not torch.isnan(loss_ml)
+
+
+def test_masked_focal_loss_multilabel_custom_ignore_and_all_masked_backward():
+    loss_fn = MaskedFocalLoss(alpha=torch.tensor([0.2, 0.8]), loss_type="multilabel", ignore_index=-1)
+    logits = torch.randn(3, 2, requires_grad=True)
+    targets = torch.tensor([[1.0, -1.0], [-1.0, 0.0], [0.0, 1.0]])
+    loss = loss_fn(logits, targets)
+    assert not torch.isnan(loss)
+    loss.backward()
+
+    # All-masked batch should still allow backward()
+    logits2 = torch.randn(2, 3, requires_grad=True)
+    targets2 = torch.full((2,), -100, dtype=torch.long)
+    loss2 = MaskedFocalLoss(alpha=None, loss_type="multiclass", ignore_index=-100)(logits2, targets2)
+    assert loss2.item() == 0.0
+    loss2.backward()

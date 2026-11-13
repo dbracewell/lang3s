@@ -8,9 +8,11 @@ and publish/subscribe communication.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 import redis
 import redis.asyncio as async_redis
@@ -27,23 +29,40 @@ if TYPE_CHECKING:
 from lang3s.core import config
 
 # Thread-safe global singletons for connection pools
+_async_connection_pools: WeakKeyDictionary[asyncio.AbstractEventLoop, AsyncConnectionPool] = WeakKeyDictionary()
 _global_async_connection_pool: AsyncConnectionPool | None = None
 _global_sync_connection_pool: redis.ConnectionPool | None = None
 _lock = threading.Lock()
 
 
 def get_async_connection_pool() -> AsyncConnectionPool:
-    """Return the lazily initialized shared asynchronous Redis connection pool.
+    """Return the lazily initialized asynchronous Redis connection pool for the current loop.
 
     Configured with a 30-second health check interval and an exponential backoff
     retry policy (up to 3 retries capped at 10 seconds).
 
     Returns:
-        The process-wide asynchronous Redis ConnectionPool.
+        An asynchronous Redis ConnectionPool bound to the current event loop.
     """
     global _global_async_connection_pool
-    _lock.acquire()
     try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    with _lock:
+        if loop is not None:
+            pool = _async_connection_pools.get(loop)
+            if pool is None:
+                pool = async_redis.ConnectionPool(
+                    host=config.redis_host,
+                    health_check_interval=30,
+                    retry_on_timeout=True,
+                    retry=AsyncRetry(ExponentialBackoff(cap=10, base=1), 3),
+                )
+                _async_connection_pools[loop] = pool
+            return pool
+
         if not _global_async_connection_pool:
             _global_async_connection_pool = async_redis.ConnectionPool(
                 host=config.redis_host,
@@ -51,9 +70,7 @@ def get_async_connection_pool() -> AsyncConnectionPool:
                 retry_on_timeout=True,
                 retry=AsyncRetry(ExponentialBackoff(cap=10, base=1), 3),
             )
-    finally:
-        _lock.release()
-    return _global_async_connection_pool
+        return _global_async_connection_pool
 
 
 def get_sync_connection_pool() -> redis.ConnectionPool:
@@ -81,16 +98,20 @@ def get_sync_connection_pool() -> redis.ConnectionPool:
 
 
 def _objectify(item: Any) -> Any:
-    """Convert an object or Pydantic model into a dictionary or primitive for JSON serialization.
+    """Convert an object or Pydantic model into a JSON-serializable structure.
 
     Args:
         item: Object to prepare for serialization.
 
     Returns:
-        Dictionary representation if the item is a Pydantic model, or the item itself.
+        JSON-serializable representation of `item`.
     """
     if hasattr(item, "model_dump"):
         return item.model_dump()
+    if isinstance(item, dict):
+        return {k: _objectify(v) for k, v in item.items()}
+    if isinstance(item, (list, tuple, set)):
+        return [_objectify(i) for i in item]
     return item
 
 
@@ -103,14 +124,10 @@ def _create_json_payload(item: Any) -> str:
     Returns:
         A UTF-8 JSON-encoded string.
     """
-    if isinstance(item, (list, set)):
-        # Recursively objectify items within collections
-        return json.dumps([_objectify(i) for i in item])
-    elif hasattr(item, "model_dump_json"):
+    if hasattr(item, "model_dump_json"):
         # Leverage native Pydantic V2 high-performance JSON serialization
         return item.model_dump_json()
-    else:
-        return json.dumps(item)
+    return json.dumps(_objectify(item))
 
 
 class RedisAsyncClient:
@@ -179,8 +196,10 @@ class RedisAsyncClient:
             The deserialized Python object, instantiated Pydantic model (or list of models),
             or None if the queue is empty or the timeout expired.
         """
+        if timeout is not None and timeout < 0:
+            raise ValueError("timeout must be non-negative")
         item = None
-        if timeout:
+        if timeout is not None:
             r = await self._client.blpop([queue_name], timeout)
             if r:
                 _, item = r
@@ -223,7 +242,7 @@ class RedisAsyncClient:
 
     async def close(self) -> None:
         """Close the underlying client connection."""
-        await self._client.close()
+        await self._client.aclose()
 
 
 class RedisClient:
@@ -292,8 +311,10 @@ class RedisClient:
             The deserialized Python object, instantiated Pydantic model (or list of models),
             or None if the queue is empty or the timeout expired.
         """
+        if timeout is not None and timeout < 0:
+            raise ValueError("timeout must be non-negative")
         item = None
-        if timeout:
+        if timeout is not None:
             r = self._client.blpop([queue_name], timeout)
             if r:
                 _, item = r

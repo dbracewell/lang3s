@@ -347,6 +347,9 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
             if ai >= na:
                 out.extend(toks[ti:])
                 break
+            if ti >= nt:
+                out.extend(anns[ai:])
+                break
 
             tok = toks[ti]
             ann = anns[ai]
@@ -487,11 +490,16 @@ class Text(TextObject):
             Unattached `TextAnnotation` instance.
         """
         span_tokens = self.tokens[start:end]
+        if not span_tokens:
+            raise ValueError(f"Cannot create span for empty token range [{start}, {end})")
+        start_char = span_tokens[0]["start_char"]
+        end_char = span_tokens[-1]["end_char"]
+        content = self.content[start_char:end_char] if start_char is not None and end_char is not None else ""
         return TextAnnotation(
             id=shortuuid.uuid(),
             start=start,
             end=end,
-            content=self.content[span_tokens[0]["start_char"] : span_tokens[-1]["end_char"]],
+            content=content,
             sentence_index=min((t.sentence_index for t in span_tokens)),
             type_=type_,
             value=value,
@@ -522,14 +530,22 @@ class Text(TextObject):
         Returns:
             Unattached `TextAnnotation` covering the minimum start and maximum end.
         """
-        start = min(annotations, key=lambda x: (x.start, -x.end)).start
-        end = max(annotations, key=lambda x: x.end).end
+        ann_list = list(annotations)
+        if not ann_list:
+            raise ValueError("Cannot create span from empty annotations")
+        start = min(ann_list, key=lambda x: (x.start, -x.end)).start
+        end = max(ann_list, key=lambda x: x.end).end
         span_tokens = self.tokens[start:end]
+        if not span_tokens:
+            raise ValueError(f"Cannot create span for empty token range [{start}, {end})")
+        start_char = span_tokens[0]["start_char"]
+        end_char = span_tokens[-1]["end_char"]
+        content = self.content[start_char:end_char] if start_char is not None and end_char is not None else ""
         return TextAnnotation(
             id=shortuuid.uuid(),
             start=start,
             end=end,
-            content=self.content[span_tokens[0]["start_char"] : span_tokens[-1]["end_char"]],
+            content=content,
             sentence_index=min((t.sentence_index for t in span_tokens)),
             type_=type_,
             value=value,
@@ -608,7 +624,13 @@ class Text(TextObject):
     @property
     def sentence(self) -> TextAnnotation:
         """Return the first sentence annotation of the document."""
+        if not self.sentences:
+            raise RuntimeError("This text does not have any sentences.")
         return self.sentences[0]
+
+    def ensure_sorted_index(self) -> tuple[list[TextAnnotation], list[int], int]:
+        """Public wrapper for `_ensure_sorted_index`."""
+        return self._ensure_sorted_index()
 
     def _ensure_id_index(self) -> dict[str, TextAnnotation]:
         """Ensure the O(1) annotation ID lookup dictionary is synced with `self.annotations`."""
@@ -805,6 +827,11 @@ class Text(TextObject):
         if annotation.id in id_index:
             return annotation
 
+        if annotation.type_ == AnnotationTypes.TOKEN:
+            _ = self.tokens
+        elif annotation.type_ == AnnotationTypes.SENTENCE:
+            _ = self.sentences
+
         self.annotations.append(annotation)
         id_index[annotation.id] = annotation
 
@@ -894,7 +921,7 @@ class TextAnnotation(TextObject):
         if not self._annotations:
             self._annotations = defaultdict(list)
             owner = self.owner
-            sorted_anns, sorted_starts, max_len = owner._ensure_sorted_index()
+            sorted_anns, sorted_starts, max_len = owner.ensure_sorted_index()
             # Any annotation overlapping [self.start, self.end) must have:
             # 1) annotation.start < self.end
             # 2) annotation.end > self.start => annotation.start >= self.start - max_len
@@ -947,13 +974,15 @@ class TextAnnotation(TextObject):
 
     def text_with_coref(self) -> str:
         """Render surface text with pronouns replaced by their resolved coreference mentions."""
+        if not self.tokens:
+            return ""
         parts = ""
         last_start = self.tokens[0]["start_char"]
         need_whitespace = get_language(self.document.language).uses_whitespace
         for token in self.tokens:
             coref = token.coref
-            if need_whitespace:
-                parts += " " * (token["start_char"] - last_start)  # pyright: ignore[reportOptionalOperand]
+            if need_whitespace and token["start_char"] is not None and last_start is not None:
+                parts += " " * (token["start_char"] - last_start)
                 last_start = token["end_char"]
             parts += coref.content
 
@@ -969,10 +998,9 @@ class TextAnnotation(TextObject):
         """Return the syntactic dependency relation (e.g. 'nsubj', 'dobj'), defaulting to 'ROOT'."""
         if self.type_ == AnnotationTypes.TOKEN:
             return self.get(Metadata.RELATION, "ROOT")
-        parent = self.parent
-        if parent is None:
+        if not self.tokens:
             return "ROOT"
-        return parent.get(Metadata.RELATION, "ROOT")
+        return self.head.get(Metadata.RELATION, "ROOT")
 
     @property
     def parent(self) -> Optional[TextAnnotation]:
@@ -986,7 +1014,7 @@ class TextAnnotation(TextObject):
         span_set = set((token.start for token in self.tokens))
         for token in self.tokens:
             head: int | None = token.get(Metadata.HEAD, None)
-            if head is not None and (head not in span_set or head == token.start):
+            if head is not None and head not in span_set:
                 return self.owner.tokens[head]
         return None
 
@@ -999,6 +1027,9 @@ class TextAnnotation(TextObject):
     def head(self) -> TextAnnotation:
         """Return the internal syntactic head token for this span."""
         if self.type_ == AnnotationTypes.TOKEN:
+            return self
+
+        if not self.tokens:
             return self
 
         span_set = set((token.start for token in self.tokens))
@@ -1083,7 +1114,7 @@ class TextAnnotation(TextObject):
         elif self.type_ == AnnotationTypes.TOKEN or self.type_ == AnnotationTypes.SENTENCE:
             return False
 
-        return all(t.is_stopword for t in self.tokens)
+        return bool(self.tokens) and all(t.is_stopword for t in self.tokens)
 
     @property
     def mapping(self) -> str:

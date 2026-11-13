@@ -72,6 +72,9 @@ class EventExtractor:
         """Extract event frames from a document."""
         extracted_events = []
 
+        if doc.text is None:
+            return extracted_events
+
         for tok in doc.text.tokens:
             # Only consider verbs and nouns/proper-nouns as potential event triggers
             if tok.value not in ("VERB", "NOUN", "PROPN"):

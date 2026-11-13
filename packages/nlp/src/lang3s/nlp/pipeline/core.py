@@ -132,8 +132,9 @@ def _processor(
         PipelineDocument(document=doc, embedding=embed_result) for doc, embed_result in zip(docs, embedding_results)
     ]
 
+    task_list = list(tasks) if tasks is not None else None
     for step in steps:
-        step(pipeline_docs, tasks)
+        step(pipeline_docs, task_list)
     return docs
 
 
@@ -166,11 +167,12 @@ def _build_base_metadata(file: File, doc_id: str) -> tuple[dict[str, str], str]:
     if file.path is not None:
         metadata["path"] = file.path
 
-    title = file.metadata.pop("title", None)
+    file_meta = dict(file.metadata)
+    title = file_meta.pop("title", None)
     if title is None:
         title = os.path.basename(file.path) if file.path is not None else doc_id
 
-    metadata.update(file.metadata)
+    metadata.update(file_meta)
     return metadata, title
 
 
@@ -186,14 +188,14 @@ def _doc_builder(file: File) -> Document:
     doc_id = _get_or_create_doc_id(file)
     base_metadata, title = _build_base_metadata(file, doc_id)
 
-    language = file.metadata.pop("language", None)
+    language = base_metadata.pop("language", None)
     if language is None:
         language = detect_language(file.content)
     base_metadata[Metadata.LANGUAGE.value] = language
 
     return Document.create_text_document(
         document_id=doc_id,
-        document_title=file.metadata.pop("title", title),
+        document_title=title,
         document_metadata=base_metadata,
         text_content=normalize_text(file.content),
     )
@@ -264,15 +266,17 @@ def build_pipeline(
             batch_size,
         )
 
+        task_list = list(tasks) if tasks is not None else None
+
         # Fast path: single worker runs inline without executor overhead
         if max_workers == 1:
             for batch in batch_generator:
-                yield _processor(steps, batch, tasks)
+                yield _processor(steps, batch, task_list)
             return
 
         runner_exec = multiprocessing_task_runner if task_runner == "process" else threaded_task_runner
 
-        jobs = ((steps, batch, tasks) for batch in batch_generator)
+        jobs = ((steps, batch, task_list) for batch in batch_generator)
         for batch in runner_exec(_processor, jobs, max_workers=max_workers):
             yield batch
 

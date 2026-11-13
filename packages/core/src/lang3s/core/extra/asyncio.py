@@ -6,6 +6,7 @@ and await their results without conflicting with or blocking existing event loop
 
 import asyncio
 import atexit
+import os
 import threading
 from collections.abc import Coroutine
 from concurrent.futures import Future
@@ -26,12 +27,14 @@ class BackgroundAsyncRunner:
         and registers an `atexit` cleanup hook to guarantee graceful shutdown.
         """
         self._loop = asyncio.new_event_loop()
+        self._started = threading.Event()
         self._thread = threading.Thread(
             target=self._start_background_loop,
             daemon=True,
             name="BackgroundAsyncRunnerLoop",
         )
         self._thread.start()
+        self._started.wait(timeout=5.0)
         # Ensure the loop shuts down gracefully when the Python process exits
         atexit.register(self.shutdown)
 
@@ -42,6 +45,7 @@ class BackgroundAsyncRunner:
         cancels and drains any remaining pending tasks before closing the loop.
         """
         asyncio.set_event_loop(self._loop)
+        self._loop.call_soon(self._started.set)
         self._loop.run_forever()
 
         # Clean up any pending tasks when run_forever() stops
@@ -88,10 +92,15 @@ class BackgroundAsyncRunner:
             Exception: Re-raises any exception raised by the executed coroutine.
         """
         try:
-            # Check if there is already an active running loop in the caller's thread
+            # Disallow blocking an already-running event loop in the caller's thread
             asyncio.get_running_loop()
         except RuntimeError:
             pass
+        else:
+            raise RuntimeError(
+                "BackgroundAsyncRunner.run() cannot be called from a running event loop; "
+                "await the coroutine directly instead."
+            )
 
         future = self.submit(coro)
         return future.result()
@@ -103,8 +112,27 @@ class BackgroundAsyncRunner:
             self._thread.join(timeout=5.0)
 
 
-# Process-wide singleton instance of the background async runner
-runner = BackgroundAsyncRunner()
+_runner_lock = threading.Lock()
+_runner: BackgroundAsyncRunner | None = None
+
+
+def _reset_runner_after_fork() -> None:
+    global _runner
+    _runner = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_runner_after_fork)
+
+
+def get_runner() -> BackgroundAsyncRunner:
+    """Return the lazily initialized process-wide `BackgroundAsyncRunner`."""
+    global _runner
+    if _runner is None:
+        with _runner_lock:
+            if _runner is None:
+                _runner = BackgroundAsyncRunner()
+    return _runner
 
 
 def run_sync[_ReturnType](
@@ -120,4 +148,4 @@ def run_sync[_ReturnType](
     Returns:
         The result produced by the coroutine.
     """
-    return runner.run(coro)
+    return get_runner().run(coro)

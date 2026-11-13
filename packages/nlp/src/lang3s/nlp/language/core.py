@@ -78,7 +78,9 @@ class Language(abc.ABC):
         Returns:
             True if the input is identified as a personal pronoun, False otherwise.
         """
-        if isinstance(word, (Span, Token)):
+        if isinstance(word, Token):
+            return word.tag_ == "PRP" or word.text.lower() in self.personal_pronouns
+        if isinstance(word, Span):
             return len(word) == 1 and (word[0].tag_ == "PRP" or word.text.lower() in self.personal_pronouns)  # type: ignore
         elif isinstance(word, str):
             return word.lower() in self.personal_pronouns

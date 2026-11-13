@@ -13,18 +13,20 @@ import jsonlines
 from jsonlines import Writer
 
 
-def jsonlines_reader(file: str | Path) -> Generator[Any, Any, Any]:
+def jsonlines_reader(file: str | Path, encoding: str = "utf-8") -> Generator[Any, Any, Any]:
     """Yield parsed JSON records sequentially from a JSON Lines (.jsonl) file.
 
     Streams records one by one without loading the entire file into memory.
 
     Args:
         file: Path or string filename of the JSON Lines file to read.
+        encoding: Character encoding used to open the file.
 
     Yields:
         Parsed JSON objects (dictionaries, lists, or primitives) for each line.
     """
-    with jsonlines.open(file, mode="r") as reader:
+    with open(file, mode="r", encoding=encoding) as f:
+        reader = jsonlines.Reader(f)
         for doc in reader:
             yield doc
 

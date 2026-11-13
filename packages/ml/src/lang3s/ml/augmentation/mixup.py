@@ -65,9 +65,9 @@ class Mixup(nn.Module):
         """
         # Sample mixing coefficient lambda
         if self.alpha > 0:
-            lam = self.beta_dist.sample().to(x.device)
+            lam = self.beta_dist.sample().to(device=x.device, dtype=x.dtype)
         else:
-            lam = torch.tensor(1.0, device=x.device)
+            lam = torch.tensor(1.0, device=x.device, dtype=x.dtype)
 
         batch_size = x.size(0)
         # Randomly permute batch indices

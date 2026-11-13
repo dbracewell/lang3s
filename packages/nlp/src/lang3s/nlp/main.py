@@ -65,6 +65,26 @@ def do_stuff(shutdown: ShutdownEvent, queue: QueueSource) -> None:
     queue.stop()
 
 
+_default_pipeline: Pipeline | None = None
+
+
+def _get_default_pipeline() -> Pipeline:
+    global _default_pipeline
+    if _default_pipeline is None:
+        _default_pipeline = build_pipeline(
+            steps=[
+                heavy_tagger_step,
+                ner_pipeline_step,
+                coref_pipeline_step,
+                event_extraction_step,
+                keyphrase_extraction_step,
+            ],
+            task_runner=None,
+            warmup=False,
+        )
+    return _default_pipeline
+
+
 def nlp(batch: Event[list[File]]) -> Event[list[Document]] | None:
     """Process a batch of input files through the NLP pipeline.
 
@@ -77,7 +97,8 @@ def nlp(batch: Event[list[File]]) -> Event[list[Document]] | None:
     if batch.is_terminated or not batch.payload:
         return None
     docs = []
-    for b in pipeline(batch.payload, batch_size=len(batch.payload), max_workers=1):
+    pipeline_fn = _get_default_pipeline()
+    for b in pipeline_fn(batch.payload, batch_size=len(batch.payload), max_workers=1):
         docs.extend(b)
     return Event(payload=docs)
 
@@ -129,14 +150,12 @@ if __name__ == "__main__":
                 print(f"Sentence: {sentence}")
                 for event in sentence.frames:
                     print(
-                        f"Event: {event.trigger} | Type: {event.type_} | Agent: {event.agent} | Patient: {event.patient} | Time: {event.time} | Location: {event.location} | Complement: {event.complement}"
+                        f"Event: {event.trigger} | Type: {event.type_} | Agent: {event.agent} "
+                        f"| Patient: {event.patient} | Time: {event.time} "
+                        f"| Location: {event.location} | Complement: {event.complement}"
                     )
                 print()
         # print(b[0].text.annotations_of_type(AnnotationTypes.PHRASE_CHUNK))
 
     end = time.perf_counter()
     logger.info(f"Total processing time: {format_duration(start, end)}")
-
-    # manager()
-    # agent = get_agent()
-    # print(agent.run_sync("What is the capital of Texas?").output)

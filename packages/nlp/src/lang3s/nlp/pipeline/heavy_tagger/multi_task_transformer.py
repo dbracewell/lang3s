@@ -60,7 +60,8 @@ class MultiTaskTransformer(nn.Module, metaclass=SingletonMeta):
         """Run matching task heads in batches and return decoded outputs by task name."""
         outputs = defaultdict(list)
 
-        if tasks is not None and len(set(tasks)) == 0:
+        task_list = list(tasks) if tasks is not None else None
+        if task_list is not None and len(task_list) == 0:
             return {}
 
         if not embedding.mapping or not embedding.token_embeddings:
@@ -81,7 +82,7 @@ class MultiTaskTransformer(nn.Module, metaclass=SingletonMeta):
 
             for task_name in self.registry.list_tasks(
                 language=language,
-                task_filter=tasks,
+                task_filter=task_list,
             ):
                 with torch.inference_mode():
                     task = self.registry.load_task(task_name)

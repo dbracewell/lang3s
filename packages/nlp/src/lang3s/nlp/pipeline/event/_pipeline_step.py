@@ -48,6 +48,8 @@ def event_extraction_step(
 
     for doc in docs:
         text = doc.document.text
+        if text is None:
+            continue
         events = extractor.extract_events(doc.document)
         for e in events:
             if not e.agent and not e.patient and not e.complement:

@@ -66,6 +66,8 @@ def markdown_parser(text: str | bytes, encoding: str | None = None) -> ParseResu
     seen: set[str] = set()
     for a in soup.find_all("a"):
         href = a.get("href")
+        if isinstance(href, list):
+            href = " ".join(str(item) for item in href)
         if href is not None and href not in seen:
             urls.append(href)
             seen.add(href)

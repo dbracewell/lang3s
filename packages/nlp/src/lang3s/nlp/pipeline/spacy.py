@@ -222,7 +222,9 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
     sentences = {s.start: i for i, s in enumerate(spacy_doc.sents) if s.text.strip() != ""}
     if len(sentences) == 0:
         return
+    last_sent_idx = 0
     for token in spacy_doc:
+        last_sent_idx = sentences.get(token.sent.start, last_sent_idx)
         metadata = {
             Metadata.HEAD: token.head.i,
             Metadata.RELATION: token.dep_,
@@ -270,7 +272,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
             content=token.text,
             type_=AnnotationTypes.TOKEN.value,
             value=token.pos_,
-            sentence_index=sentences[token.sent.start],
+            sentence_index=last_sent_idx,
             source="core",
             embedding=None,
             metadata_json=metadata,
@@ -319,12 +321,15 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
             metadata["url"] = normalize_url(entity.text)
             all_urls.append(metadata["url"])
 
+        sent_idx = sentences.get(entity.sent.start)
+        if sent_idx is None:
+            continue
         annotation_type = AnnotationTypes.ENTITY.value
         annotation = text.add_annotation(
             start=entity.start,
             end=entity.end,
             content=entity.text,
-            sentence_index=sentences[entity.sent.start],
+            sentence_index=sent_idx,
             type_=annotation_type,
             source="core",
             value=label,
@@ -334,10 +339,13 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
 
     try:
         for chunk in spacy_doc.noun_chunks:
+            chunk_sent_idx = sentences.get(chunk.sent.start)
+            if chunk_sent_idx is None:
+                continue
             text.add_annotation(
                 start=chunk.start,
                 end=chunk.end,
-                sentence_index=sentences[chunk.sent.start],
+                sentence_index=chunk_sent_idx,
                 content=chunk.text,
                 source="core",
                 type_=AnnotationTypes.NOUN_CHUNK.value,

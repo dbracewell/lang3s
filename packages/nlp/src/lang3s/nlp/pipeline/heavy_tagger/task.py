@@ -7,6 +7,7 @@ weights, and decoding raw neural network outputs into label tuples or BIO spans.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union, cast
 
 import torch
@@ -188,7 +189,7 @@ class Task(BaseModel):
 
         return data
 
-    def load_model_head(self, path: str):
+    def load_model_head(self, path: str | Path | None):
         """Construct a task head, load weights when a path is supplied, and set evaluation mode."""
         label_list = [""] * len(self.label2id)
         for idx, label in self.id2label.items():
@@ -215,7 +216,7 @@ class Task(BaseModel):
             )
 
         if path is not None:
-            self.head.load_state_dict(torch.load(f"{path}/{self.name}_head.pt"))  # type: ignore
+            self.head.load_state_dict(torch.load(f"{path}/{self.name}_head.pt", map_location="cpu"))  # type: ignore
         self.head.eval()  # type: ignore
         return self.head
 

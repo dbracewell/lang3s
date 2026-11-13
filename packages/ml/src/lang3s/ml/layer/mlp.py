@@ -5,6 +5,7 @@ or sentence embeddings into class prediction logits using LayerNorm, GELU activa
 dropout, and Kaiming uniform weight initialization.
 """
 
+import torch
 from torch import nn
 from torch.nn import init
 
@@ -56,7 +57,7 @@ class MLPClassificationHead(nn.Module):
                 if m.bias is not None:
                     init.constant_(m.bias, 0)
 
-    def forward(self, x: object) -> object:
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass computing classification logits from input representations.
 
         Args:

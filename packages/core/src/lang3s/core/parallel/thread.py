@@ -201,6 +201,7 @@ class ThreadingManager(BaseSyncManager):
             except queue.Empty:
                 pass
             except KeyboardInterrupt:
+                self._stop_event.set()
                 print("\nInterrupt received. Shutting down generator.")
                 return
 
@@ -238,49 +239,64 @@ class ThreadingManager(BaseSyncManager):
             init_worker_args: Arguments for `init_worker`.
             on_job_complete: Optional callback executed when a job completes.
         """
-        if init_worker is not None:
-            init_worker(*init_worker_args)
+        sent_stop = False
+        try:
+            if init_worker is not None:
+                init_worker(*init_worker_args)
 
-        while not shutdown_event.is_set():
-            try:
-                item = in_q.get(timeout=1.0)
+            while not shutdown_event.is_set():
+                try:
+                    item = in_q.get(timeout=1.0)
 
-                if item is None:
+                    if item is None:
+                        continue
+
+                    # Poison pill received: relay to output queue and terminate this worker
+                    if isinstance(item, StopEvent):
+                        out_q.put(item)
+                        sent_stop = True
+                        return
+
+                    # Job boundary reached: synchronize across all workers
+                    if isinstance(item, JobCompleteEvent):
+                        try:
+                            # First barrier: wait for all workers to arrive at the job boundary
+                            rank = barrier.wait()
+                            # Exactly one worker (rank 0) executes the completion callback
+                            if rank == 0 and on_job_complete:
+                                if inspect.iscoroutinefunction(on_job_complete):
+                                    run_sync(on_job_complete(item))
+                                else:
+                                    on_job_complete(item)
+                            # Second barrier: ensure callback completes before any worker resumes
+                            barrier.wait()
+                        except Exception:
+                            barrier.abort()
+                            raise
+                        continue
+
+                    if not isinstance(item, Event):
+                        item = Event(payload=item)
+
+                    # Execute synchronous or asynchronous mapping function
+                    if inspect.iscoroutinefunction(map_func):
+                        result = run_sync(map_func(item))
+                    else:
+                        result = map_func(item)  # type: ignore
+
+                    if result is not None:
+                        out_q.put(result)
+
+                except queue.Empty:
                     continue
-
-                # Poison pill received: relay to output queue and terminate this worker
-                if isinstance(item, StopEvent):
-                    out_q.put(item)
-                    return
-
-                # Job boundary reached: synchronize across all workers
-                if isinstance(item, JobCompleteEvent):
-                    # First barrier: wait for all workers to arrive at the job boundary
-                    rank = barrier.wait()
-                    # Exactly one worker (rank 0) executes the completion callback
-                    if rank == 0 and on_job_complete:
-                        if inspect.iscoroutinefunction(on_job_complete):
-                            run_sync(on_job_complete(item))
-                        else:
-                            on_job_complete(item)
-                    # Second barrier: ensure callback completes before any worker resumes
-                    barrier.wait()
-                    continue
-
-                if not isinstance(item, Event):
-                    item = Event(payload=item)
-
-                # Execute synchronous or asynchronous mapping function
-                if inspect.iscoroutinefunction(map_func):
-                    result = run_sync(map_func(item))
-                else:
-                    result = map_func(item)  # type: ignore
-
-                if result is not None:
-                    out_q.put(result)
-
-            except queue.Empty:
-                continue
-            except KeyboardInterrupt:
-                shutdown_event.set()
-                break
+                except KeyboardInterrupt:
+                    shutdown_event.set()
+                    break
+        except Exception:
+            print("Worker thread failed with an unhandled exception.")
+        finally:
+            if not sent_stop:
+                try:
+                    out_q.put(StopEvent())
+                except Exception:
+                    pass

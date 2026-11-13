@@ -37,6 +37,6 @@ def deserialize(file: str) -> Iterable[Document]:
         Validated `Document` objects.
     """
     with open(file, "rb") as reader:
-        unpacker = msgpack.Unpacker(reader, raw=False, use_list=False)
+        unpacker = msgpack.Unpacker(reader, raw=False, use_list=True)
         for obj in unpacker:
             yield Document.model_validate(obj)

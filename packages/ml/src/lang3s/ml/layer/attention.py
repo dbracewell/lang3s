@@ -124,7 +124,7 @@ class FastLocalWindowAttention(nn.Module):
         # Apply padding mask if provided
         if mask is not None:
             clamped_pos = orig_pos.clamp(0, T - 1)
-            token_mask = mask[:, clamped_pos].unsqueeze(1)  # (B, 1, T, W)
+            token_mask = mask[:, clamped_pos].unsqueeze(1).bool()  # (B, 1, T, W)
             valid_mask = valid_mask & token_mask
 
         # Mask out invalid locations with -inf

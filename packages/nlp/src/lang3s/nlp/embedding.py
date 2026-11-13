@@ -177,6 +177,8 @@ class EmbeddingResult:
     ) -> tuple[NDArray[np.floating], NDArray[np.bool_]]:
         """Pad token embeddings to the longest sequence and return a validity mask."""
         token_embeddings = self.token_embeddings
+        if not token_embeddings:
+            return np.zeros((0, 0, 0), dtype=embedding_dtype), np.zeros((0, 0), dtype=np.bool_)
 
         B = len(token_embeddings)
         T_lengths = [arr.shape[0] for arr in token_embeddings]  # original subword lengths
@@ -228,13 +230,13 @@ def _token_to_word(
     """
     num_tokens = token_emb.shape[0]
     if num_tokens == 0:
-        return np.zeros((0, hidden_size))
+        return np.zeros((0, hidden_size), dtype=embedding_dtype)
 
     assert len(word_ids) == num_tokens, f"token_to_word: word_ids length {len(word_ids)} != num_tokens {num_tokens}"
 
     valid_word_ids = [w for w in word_ids if w is not None]
     if not valid_word_ids:
-        return np.zeros((0, hidden_size))
+        return np.zeros((0, hidden_size), dtype=embedding_dtype)
 
     num_words = max(valid_word_ids) + 1
     word_arr = np.zeros((num_words, hidden_size), dtype=embedding_dtype)

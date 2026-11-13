@@ -52,17 +52,32 @@ class JsonReader(StructuredFileReader):
         """
         if not self.is_perline:
             with file_path.open("r", encoding=parameters.encoding) as f:
-                doc = json.load(f)
+                data = json.load(f)
 
+            if isinstance(data, list):
+                for index, doc in enumerate(data):
+                    if not isinstance(doc, dict):
+                        raise ValueError(
+                            f"Expected JSON object at index {index} in {file_path}, got {type(doc).__name__}"
+                        )
+                    yield self._create_file(
+                        doc=doc,
+                        path=f"{file_path}-{index}",
+                        doc_id=f"{file_path.absolute()}-{index}",
+                        parameters=parameters,
+                    )
+            elif isinstance(data, dict):
                 yield self._create_file(
-                    doc=doc,
+                    doc=data,
                     path=str(file_path),
                     doc_id=str(file_path.absolute()),
                     parameters=parameters,
                 )
+            else:
+                raise ValueError(f"Expected JSON object or array in {file_path}, got {type(data).__name__}")
             return
 
-        for index, doc in enumerate(jsonlines_reader(file_path)):
+        for index, doc in enumerate(jsonlines_reader(file_path, encoding=parameters.encoding)):
             yield self._create_file(
                 doc=doc,
                 path=f"{file_path}-{index}",

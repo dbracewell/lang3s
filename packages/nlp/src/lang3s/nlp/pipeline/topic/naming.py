@@ -49,6 +49,8 @@ async def _generate_topic_keyword_names(
     topics: TopicCollection,
     search: AnnotationSearch,
 ) -> None:
+    if len(topics) == 0:
+        return
     vectorizer = TfidfVectorizer()
     text = [
         [
@@ -62,16 +64,20 @@ async def _generate_topic_keyword_names(
         ]
         for topic in topics
     ]
-    vectorizer.fit(flatten(text))
-    to_name = []
+    all_sentences = list(flatten(text))
+    if not all_sentences:
+        return
+    try:
+        vectorizer.fit(all_sentences)
+    except ValueError:
+        return
+    words = np.array(vectorizer.get_feature_names_out())
     for sentences, topic in zip(text, topics):
-        if topic.is_fixed or not topic.last_updated:
+        if topic.is_fixed or not topic.last_updated or not sentences:
             continue
 
-        to_name.append(topic)
         X = vectorizer.transform(sentences)
         tfidf_scores = np.asarray(X.mean(axis=0)).flatten()  # type: ignore
-        words = np.array(vectorizer.get_feature_names_out())
         topic.name = ", ".join(words[np.argsort(tfidf_scores)[-5:]][::-1])
 
 

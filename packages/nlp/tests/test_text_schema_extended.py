@@ -168,3 +168,74 @@ def test_tag_data():
     assert sentences[0] == sent0
     assert sentences[1] == sent1
     assert token_strs == [["One", "two"], ["Three", "four"]]
+
+
+def test_interleave_trailing_annotations_and_generator_span():
+    doc = Document.create_text_document(
+        document_id="doc-interleave",
+        document_title="Interleave",
+        text_content="Hello world",
+    )
+    t0 = doc.text.add_annotation(
+        start=0,
+        end=1,
+        type_=AnnotationTypes.TOKEN,
+        value="INTJ",
+        content="Hello",
+        source="core",
+        sentence_index=0,
+        metadata_json={Metadata.START_CHAR: 0, Metadata.END_CHAR: 5},
+    )
+    t1 = doc.text.add_annotation(
+        start=1,
+        end=2,
+        type_=AnnotationTypes.TOKEN,
+        value="NOUN",
+        content="world",
+        source="core",
+        sentence_index=0,
+        metadata_json={Metadata.START_CHAR: 6, Metadata.END_CHAR: 11},
+    )
+    ent1 = doc.text.add_annotation(
+        start=1,
+        end=2,
+        type_=AnnotationTypes.ENTITY,
+        value="LOC",
+        content="world",
+        source="ner",
+        sentence_index=0,
+    )
+    ent2 = doc.text.add_annotation(
+        start=1,
+        end=2,
+        type_=AnnotationTypes.ENTITY,
+        value="MISC",
+        content="world",
+        source="ner",
+        sentence_index=0,
+    )
+
+    interleaved = doc.text.interleave(AnnotationTypes.ENTITY)
+    assert interleaved == [t0, ent1, ent2]
+
+    span = doc.text.create_span_from_annotations((t for t in [t0, t1]), source="test")
+    assert span.start == 0
+    assert span.end == 2
+    assert span.content == "Hello world"
+
+
+def test_ontology_exact_type_and_acronym_sieve():
+    import torch
+
+    from lang3s.nlp.language import get_language
+    from lang3s.nlp.ontology import Ontology
+    from lang3s.nlp.pipeline.coref._indoc_coref import _apply_nominal_sieve
+
+    assert Ontology.is_ontology_type("Person", "Person") is True
+    assert Ontology.is_ontology_type("ALL.Entity.Person", "Person") is True
+
+    lang = get_language("en")
+    bob = {"text": "Bob", "ner_idx": 1, "pos_idx": 12}
+    bill = {"text": "Bill", "ner_idx": 1, "pos_idx": 12}
+    scores = torch.tensor([0.0, -5.0])
+    assert _apply_nominal_sieve(lang, bob, [bill], scores, threshold=-1.5) == 0

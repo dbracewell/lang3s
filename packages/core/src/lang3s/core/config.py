@@ -83,6 +83,8 @@ class Config(BaseSettings):
             raise ConfigValidationError(
                 f"SEMANTIC_EMBEDDING_DIMENSION={self.semantic_embedding_dimension} is out of range"
             )
+        if self.system_key and self.system_key.startswith(_PLACEHOLDER_PREFIXES):
+            raise ConfigValidationError("SYSTEM_KEY contains a placeholder secret value")
 
     # System API key, loaded by default from Docker secret /run/secrets/SYSTEM_KEY if present.
     system_key: str = Field(default_factory=lambda: _file_secret("SYSTEM_KEY"))
@@ -144,6 +146,12 @@ class Config(BaseSettings):
     """Hardware acceleration device to use for NER inference ('cpu', 'cuda', or 'mps')."""
 
     ####################################################################################
+    # Training settings
+    ####################################################################################
+    training_device: Literal["cpu", "cuda", "mps"] = Field(default="cpu", validation_alias="TRAINING_DEVICE")
+    """Hardware acceleration device to use for model training ('cpu', 'cuda', or 'mps')."""
+
+    ####################################################################################
     # Database connection settings
     ####################################################################################
     database_url: str = Field(
@@ -160,6 +168,18 @@ class Config(BaseSettings):
 
     agent_base_url: str | None = Field(default=None, validation_alias="AGENT_BASE_URL")
     """Base URL for the agent model provider, loaded from Docker secret or environment variable."""
+
+    agent_model_context_window: int = Field(default=9186, validation_alias="AGENT_MODEL_CONTEXT_WINDOW")
+    """Context window size for the agent model."""
+
+    ####################################################################################
+    # Local LoRA Agent settings
+    ####################################################################################
+    lora_agent_base_url: str = Field(default="http://localhost:8000", validation_alias="LORA_AGENT_BASE_URL")
+    """Name of the local LoRA agent model to use for reasoning and decision-making tasks."""
+
+    lora_agent_base_model: str = Field(default="qwen-2.5-1.5b", validation_alias="LORA_AGENT_BASE_MODEL")
+    """Name of the base model for the local LoRA agent, used for reasoning and decision-making tasks."""
 
     ####################################################################################
     # Topic modeling settings

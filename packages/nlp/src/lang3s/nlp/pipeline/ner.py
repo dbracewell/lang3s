@@ -206,7 +206,10 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
 
         final_ner_results = []
         for doc_idx in range(len(docs)):
-            sorted_entities = sorted(doc_entities[doc_idx], key=lambda x: (x["start"], -x["end"]))
+            sorted_entities = sorted(
+                doc_entities[doc_idx],
+                key=lambda x: (x["start"], -x["end"], -x.get("score", 0.0)),
+            )
 
             deduplicated_entities = []
             for ent in sorted_entities:
@@ -308,6 +311,8 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
 
         for entities, document in zip(results, batch):
             for entity in entities:
+                if entity["end"] <= entity["start"] or entity["end"] <= 0:
+                    continue
                 start_token = document.text.get_token_for_char_offset(
                     entity["start"],
                 )
@@ -328,9 +333,9 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
                     metadata_json={"confidence": entity["score"]},
                     sentence_index=start_token.sentence_index,
                 )
-                annotation.embedding = (
-                    np.array([t.embedding for t in annotation.tokens]).mean(axis=0).astype(np.float32)
-                )
+                token_embs = [t.embedding for t in annotation.tokens if t.embedding is not None]
+                if token_embs:
+                    annotation.embedding = np.array(token_embs).mean(axis=0).astype(np.float32)
 
                 entity_id_annotation_map[entity["id"]] = annotation
 

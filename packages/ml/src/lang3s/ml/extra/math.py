@@ -55,7 +55,11 @@ def cosine(
     Returns:
         Cosine similarity scalar float bounded within [-1.0, 1.0].
     """
-    sim = 1.0 - scipy_cosine(n1.ravel(), n2.ravel())
+    v1 = n1.ravel()
+    v2 = n2.ravel()
+    if np.linalg.norm(v1) == 0 or np.linalg.norm(v2) == 0:
+        return 0.0
+    sim = 1.0 - scipy_cosine(v1, v2)
     return float(np.clip(sim, -1.0, 1.0))
 
 
