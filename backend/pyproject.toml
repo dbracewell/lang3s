@@ -53,18 +53,18 @@ fixable = ["ALL"]
 venvPath = "."
 venv = ".venv"
 include = [
-  "packages/backend/core/src",
-  "packages/backend/nlp/src",
-  "packages/backend/ml/src",
-  "packages/backend/services/src",
-  "packages/backend/training/src",
+  "packages/core/src",
+  "packages/nlp/src",
+  "packages/ml/src",
+  "packages/services/src",
+  "packages/training/src",
 ]
 extraPaths = [
-  "packages/backend/core/src",
-  "packages/backend/nlp/src",
-  "packages/backend/ml/src",
-  "packages/backend/services/src",
-  "packages/backend/training/src",
+  "packages/core/src",
+  "packages/nlp/src",
+  "packages/ml/src",
+  "packages/services/src",
+  "packages/training/src",
 ]
 exclude = ["**/.venv", "**/__pycache__", "**/node_modules", "**/.*"]
 typeCheckingMode = "standard"
