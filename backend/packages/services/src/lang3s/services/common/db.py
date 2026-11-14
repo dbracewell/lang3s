@@ -138,6 +138,7 @@ sync_session_manager = SyncDatabaseSessionManager()
 
 
 async def get_db_session():
+    session_manager.init()
     async with session_manager.session() as session:
         yield session
 

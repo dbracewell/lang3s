@@ -63,7 +63,7 @@ class OntologyModel(Base):
 
     parent: Mapped[OntologyModel | None] = relationship(
         "OntologyModel",
-        remote_side="Ontology.id",
+        remote_side="OntologyModel.id",
         back_populates="children",
     )
 

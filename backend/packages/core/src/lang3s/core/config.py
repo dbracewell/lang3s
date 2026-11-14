@@ -247,6 +247,22 @@ class Config(BaseSettings):
         """
         return self.models_dir / "adapters"
 
+    ####################################################################################
+    # Service settings
+    ####################################################################################
+    cors_allowed_origins: list[str] | None = Field(default=None, validation_alias="CORS_ALLOWED_ORIGINS")
+    """List of allowed origins for CORS requests; if None, defaults to localhost:3000 for local development."""
+
+    main_api_port: int = Field(default=23000, validation_alias="MAIN_API_PORT")
+    """Port number for the main FastAPI service to listen on."""
+
+    auth_url: str = Field(default="http://lang3s_frontend:3000", validation_alias="AUTH_URL")
+
+    @computed_field
+    @property
+    def jwks_url(self) -> str:
+        return f"{self.auth_url}/api/auth/jwks"
+
 
 config = Config()
 config.validate_runtime()

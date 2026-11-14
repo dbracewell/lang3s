@@ -1,27 +1,13 @@
-import asyncio
 from collections.abc import Sequence
-from weakref import WeakKeyDictionary
 
+from lang3s.services.common.db import sync_db_session
+from lang3s.services.domain.ontology.models import OntologyModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from lang3s.nlp.ontology import Ontology, OntologyEntry
 from lang3s.nlp.ontology.core import IsolatedOntologyEntry
-
-from .models import OntologyModel
-
-_ontology: Ontology | None = None
-_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
-
-
-def _get_lock() -> asyncio.Lock:
-    loop = asyncio.get_running_loop()
-    lock = _locks.get(loop)
-    if lock is None:
-        lock = asyncio.Lock()
-        _locks[loop] = lock
-    return lock
 
 
 def _build_schema(models: Sequence[OntologyModel]) -> Ontology:
@@ -50,15 +36,28 @@ class OntologyRepository:
     def __init__(self, session: AsyncSession):
         self.session: AsyncSession = session
 
-    async def get_ontology(self, refresh: bool = False) -> Ontology:
-        global _ontology
-        async with _get_lock():
-            if refresh or _ontology is None:
-                stmt = (
-                    select(OntologyModel)
-                    .order_by(func.nlevel(OntologyModel.path))
-                    .options(selectinload(OntologyModel.mappings))
-                )
-                result = await self.session.scalars(stmt)
-                _ontology = _build_schema(result.all())
-            return _ontology
+    async def get_ontology(self) -> Ontology:
+        stmt = (
+            select(OntologyModel)
+            .order_by(func.nlevel(OntologyModel.path))
+            .options(selectinload(OntologyModel.mappings))
+        )
+        result = await self.session.scalars(stmt)
+        _ontology = _build_schema(result.all())
+        return _ontology
+
+    async def name_exists(self, name: str) -> bool:
+        stmt = select(OntologyModel.name).where(OntologyModel.name == name)
+        r = await self.session.scalar(stmt)
+        return r is not None
+
+
+def db_ontology_provider() -> Ontology:
+    with sync_db_session() as session:
+        stmt = (
+            select(OntologyModel)
+            .order_by(func.nlevel(OntologyModel.path))
+            .options(selectinload(OntologyModel.mappings))
+        )
+        models = session.scalars(stmt).all()
+        return _build_schema(models)

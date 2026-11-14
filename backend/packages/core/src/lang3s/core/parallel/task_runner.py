@@ -23,6 +23,8 @@ class TaskRunner(Protocol):
         args: Iterable[tuple[Any, ...]],
         *,
         max_workers: int = 1,
+        initializer: Callable[..., Any] | None = None,
+        initargs: tuple[Any, ...] = (),
     ) -> Generator[T, None, None]:
         """Execute the task triples and yield their results.
 
@@ -134,6 +136,8 @@ def threaded_task_runner[T](
     args: Iterable[tuple[Any, ...]],
     *,
     max_workers: int = 1,
+    initializer: Callable[..., Any] | None = None,
+    initargs: tuple[Any, ...] = (),
 ) -> Generator[T, None, None]:
     """Execute a list of task triples in a thread pool (or inline if max_workers=1).
 
@@ -156,12 +160,18 @@ def threaded_task_runner[T](
 
     # Fast path: execute sequentially without thread pool overhead
     if max_workers == 1:
+        if initializer:
+            initializer(*initargs)
         for task_args in args:
             yield function(*task_args)
     else:
         from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        with ThreadPoolExecutor(
+            max_workers=max_workers,
+            initializer=initializer,
+            initargs=initargs,
+        ) as executor:
             futures = []
             try:
                 # Submit all tasks while retaining their submission order
@@ -180,6 +190,8 @@ def multiprocessing_task_runner[T](
     args: Iterable[tuple[Any, ...]],
     *,
     max_workers: int = 1,
+    initializer: Callable[..., Any] | None = None,
+    initargs: tuple[Any, ...] = (),
 ) -> Generator[T, None, None]:
     """Execute a list of task triples in a process pool (or inline if max_workers=1).
 
@@ -192,6 +204,8 @@ def multiprocessing_task_runner[T](
         function: Callable to execute for each task.
         args: Iterable of tuples containing positional arguments for each task.
         max_workers: Number of worker processes. When set to 1, executes synchronously inline.
+        initializer: A callable to be called before each worker process starts.
+        initargs: A tuple of arguments to be passed to the initializer.
 
     Yields:
         Results of each task in the exact order specified in `tasks`.
@@ -204,6 +218,8 @@ def multiprocessing_task_runner[T](
 
     # Fast path: execute sequentially without process pool overhead
     if max_workers == 1:
+        if initializer:
+            initializer(*initargs)
         for task_args in args:
             yield function(*task_args)
     else:
@@ -215,6 +231,8 @@ def multiprocessing_task_runner[T](
         with ProcessPoolExecutor(
             max_workers=max_workers,
             mp_context=mp_context,
+            initializer=initializer,
+            initargs=initargs,
         ) as executor:
             futures = []
             try:

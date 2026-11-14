@@ -1,3 +1,5 @@
+from pydantic import BaseModel
+
 """Domain-specific exception hierarchy for the Lang3s framework.
 
 Defines base exceptions and HTTP status-coded subclasses that map directly
@@ -26,6 +28,7 @@ class CodedException(Lang3sException):
         """
         super().__init__(message)
         self.code = code
+        self.reason = message  # Stable machine-readable reason for the error, if applicable.
 
 
 class BadDataException(CodedException):
@@ -86,3 +89,15 @@ class ConflictException(CodedException):
             message: Details regarding the state conflict (e.g., duplicate unique constraint).
         """
         super().__init__(409, message)
+
+
+class ErrorDetail(BaseModel):
+    """Standard error response body: a message plus its HTTP status code.
+
+    ``reason`` is a stable machine-readable cause for errors a client must tell
+    apart (for example ``course_managed``); most errors omit it.
+    """
+
+    detail: str
+    code: int
+    reason: str | None = None

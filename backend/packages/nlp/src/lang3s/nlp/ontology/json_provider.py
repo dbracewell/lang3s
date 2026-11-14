@@ -68,9 +68,7 @@ def _parse_node(
     )
 
 
-def json_ontology_provider(
-    refresh: bool = False,
-) -> Ontology:
+def json_ontology_provider() -> Ontology:
     """Load default or specified entity and verb ontology JSON files into a unified `Ontology`.
 
     Merges both taxonomy hierarchies beneath a single common root node named "ALL".
