@@ -5,7 +5,6 @@ import {
 	dataLoader,
 	modeller,
 	user,
-	user as userPermissions,
 } from "#lib/features/auth/permissions.ts";
 import { BETTER_AUTH_SECRET, DATABASE_URL, ORIGIN } from "$app/env/private";
 import { getRequestEvent } from "$app/server";
@@ -36,7 +35,7 @@ export const getPermissionsForRole = (
 	} else if (role === "dataLoader") {
 		return dataLoader.statements;
 	}
-	return userPermissions.statements;
+	return user.statements;
 };
 
 export const auth = betterAuth({
@@ -57,7 +56,7 @@ export const auth = betterAuth({
 		enabled: true,
 		autoSignIn: true,
 		minPasswordLength: 8,
-		maxPasswordLength: 16,
+		maxPasswordLength: 128,
 	},
 	plugins: [
 		jwt({

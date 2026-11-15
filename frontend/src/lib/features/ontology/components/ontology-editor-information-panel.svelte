@@ -13,9 +13,7 @@
 		updateOntologyEntryMutation,
 	} from "#lib/features/ontology/stubs.ts";
 	import { cn } from "#lib/utils.ts";
-	import { replaceState } from "$app/navigation";
 	import { resolve } from "$app/paths";
-	import { page } from "$app/state";
 	import ArrowUpFromLineIcon from "@lucide/svelte/icons/arrow-up-from-line";
 	import RouteIcon from "@lucide/svelte/icons/route";
 	import TablePropertiesIcon from "@lucide/svelte/icons/table-properties";
@@ -24,12 +22,12 @@
 		createQuery,
 		useQueryClient,
 	} from "@tanstack/svelte-query";
-	import { untrack } from "svelte";
 	import { toast } from "svelte-sonner";
 	import AddPropertyDialog from "./add-property-dialog.svelte";
 	import AnnotationTypeValueFormDialog from "./annotation-type-value-form-dialog.svelte";
-	import ColorPickerDialog from "./color-picker-dialong.svelte";
+	import ColorPickerDialog from "./color-picker-dialog.svelte";
 	import { useOntology } from "./ontology-selector";
+	import { useSyncPathParam } from "./ontology-selector/use-sync-path-param.svelte.ts";
 
 	const ctx = useOntology();
 	const queryClient = useQueryClient();
@@ -69,28 +67,7 @@
 		},
 	}));
 
-	$effect(() => {
-		const nextPath = ctx.currentNode ? ctx.currentNode.path : "";
-		const rootNode = ctx.rootNode;
-		untrack(() => {
-			const currentParam = page.url.searchParams.get("path") ?? rootNode;
-			if (!nextPath || nextPath === rootNode) {
-				if (page.url.searchParams.has("path")) {
-					replaceState(
-						resolve("/(main)/system/ontology/editor"),
-						page.state,
-					);
-				}
-			} else if (currentParam !== nextPath) {
-				replaceState(
-					resolve(
-						`/(main)/system/ontology/editor?path=${encodeURIComponent(nextPath)}`,
-					),
-					page.state,
-				);
-			}
-		});
-	});
+	useSyncPathParam(resolve("/(main)/system/ontology/editor"));
 </script>
 
 {#if ctx.currentNode != null}

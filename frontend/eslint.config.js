@@ -23,7 +23,7 @@ export default defineConfig(
 			"no-undef": "off",
 		},
 	},
-	globalIgnores(["src/lib/clients/**"]),
+	globalIgnores(["src/lib/clients/**", ".agents/**", ".claude/**"]),
 	{
 		files: ["**/*.svelte", "**/*.svelte.ts", "**/*.svelte.js"],
 		languageOptions: {
@@ -35,8 +35,17 @@ export default defineConfig(
 		},
 	},
 	{
-		// Override or add rule settings here, such as:
-		// 'svelte/button-has-type': 'error'
-		rules: {},
+		rules: {
+			// Allow intentionally unused args/vars when prefixed with `_`.
+			"@typescript-eslint/no-unused-vars": [
+				"error",
+				{ argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+			],
+		},
+	},
+	{
+		// shadcn-svelte primitives forward caller-provided hrefs; callers resolve them.
+		files: ["src/lib/components/ui/**"],
+		rules: { "svelte/no-navigation-without-resolve": "off" },
 	},
 );

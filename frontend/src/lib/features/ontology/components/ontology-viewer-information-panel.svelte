@@ -1,38 +1,15 @@
 <script lang="ts">
 	import { AnnotationColors } from "#lib/features/common/constants.ts";
 	import { cn } from "#lib/utils.ts";
-	import { replaceState } from "$app/navigation";
 	import { resolve } from "$app/paths";
-	import { page } from "$app/state";
 	import RouteIcon from "@lucide/svelte/icons/route";
 	import TablePropertiesIcon from "@lucide/svelte/icons/table-properties";
-	import { untrack } from "svelte";
 	import { useOntology } from "./ontology-selector";
+	import { useSyncPathParam } from "./ontology-selector/use-sync-path-param.svelte.ts";
 
 	const ctx = useOntology();
 
-	$effect(() => {
-		const nextPath = ctx.currentNode ? ctx.currentNode.path : "";
-		const rootNode = ctx.rootNode;
-		untrack(() => {
-			const currentParam = page.url.searchParams.get("path") ?? rootNode;
-			if (!nextPath || nextPath === rootNode) {
-				if (page.url.searchParams.has("path")) {
-					replaceState(
-						resolve("/(main)/system/ontology/viewer"),
-						page.state,
-					);
-				}
-			} else if (currentParam !== nextPath) {
-				replaceState(
-					resolve(
-						`/(main)/system/ontology/viewer?path=${encodeURIComponent(nextPath)}`,
-					),
-					page.state,
-				);
-			}
-		});
-	});
+	useSyncPathParam(resolve("/(main)/system/ontology/viewer"));
 </script>
 
 {#if ctx.currentNode != null}

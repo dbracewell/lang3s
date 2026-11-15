@@ -8,8 +8,8 @@
 		AlertDialogFooter,
 		AlertDialogHeader,
 		AlertDialogTitle,
-	} from "#lib/components/ui/alert-dialog/index.js";
-	import { Spinner } from "#lib/components/ui/spinner/index.js";
+	} from "#lib/components/ui/alert-dialog/index.ts";
+	import { Spinner } from "#lib/components/ui/spinner/index.ts";
 	import { confirmationState } from "./confirmation-dialog.svelte.ts";
 
 	const options = $derived(confirmationState.options);

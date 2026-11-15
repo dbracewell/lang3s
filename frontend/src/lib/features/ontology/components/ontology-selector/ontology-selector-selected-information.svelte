@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { cn } from "#lib/utils.ts";
 	import type { Snippet } from "svelte";
-	import { useOntology } from "./context.svelte.ts";
+	import { useOntology } from "./context.ts";
 
 	let {
 		class: className,

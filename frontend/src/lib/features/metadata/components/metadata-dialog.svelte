@@ -24,6 +24,7 @@
 	} from "#lib/features/metadata/schemas.ts";
 	import { capitalize } from "#lib/formatters.ts";
 	import { cn } from "#lib/utils.ts";
+	import { browser } from "$app/env";
 	import { goto } from "$app/navigation";
 	import { resolve } from "$app/paths";
 	import { page } from "$app/state";
@@ -34,6 +35,8 @@
 	} from "@tanstack/svelte-query";
 	import { toast } from "svelte-sonner";
 	import { SvelteURLSearchParams } from "svelte/reactivity";
+
+	const DEFAULT_DATE_FORMAT = "%Y-%m-%d";
 
 	const DATE_TOKENS = [
 		{
@@ -115,11 +118,13 @@
 
 	const queryClient = useQueryClient();
 
+	let urlOpen = $derived(page.url.searchParams.get("edit") === "true");
+
+	// Only probe for available metadata names while the dialog is open.
 	const probeQuery = createQuery(() => ({
 		...metadataProbeOptions({ client }),
+		enabled: browser && urlOpen,
 	}));
-
-	let urlOpen = $derived(page.url.searchParams.get("edit") === "true");
 	let urlId = $derived(page.url.searchParams.get("id"));
 	let urlName = $derived(page.url.searchParams.get("name"));
 	let urlDataType = $derived.by<DataType>(() => {
@@ -141,7 +146,8 @@
 	let name = $derived(urlName ?? "");
 	let source = $derived<MetadataSource>(urlSource);
 	let dataType = $derived<DataType>(urlDataType);
-	let formatter = $derived(urlFormatter ?? "YYYY-MM-dd");
+	// Formatters are Python strftime patterns (see DATE_TOKENS).
+	let formatter = $derived(urlFormatter ?? DEFAULT_DATE_FORMAT);
 	let errorMessage = $state<string | null>(null);
 
 	let nameOptions = $derived.by<string[]>(() => {
@@ -178,7 +184,7 @@
 		const search = params.toString();
 		const nextUrl = `${resolve("/(main)/system/metadata")}${search ? `?${search}` : ""}`;
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		await goto(nextUrl, { replaceState: true });
+		await goto(nextUrl, { replace: true });
 	}
 
 	const createMetadata = createMutation(() => ({
@@ -214,7 +220,7 @@
 	function handleDataTypeChange(nextType: string) {
 		dataType = nextType as DataType;
 		if (nextType === "date") {
-			formatter = "yyyy-MM-dd";
+			formatter = DEFAULT_DATE_FORMAT;
 		} else if (nextType === "float") {
 			formatter = "2";
 		}
@@ -266,31 +272,32 @@
 	);
 </script>
 
-{#if probeQuery.isPending}
-	<Spinner />
-{:else if probeQuery.error}
-	<p class="text-sm text-destructive">
-		{probeQuery.error.detail ?? "Failed to probe available metadata"}
-	</p>
-{:else}
-	<Dialog.Root
-		open={urlOpen}
-		onOpenChange={(nextOpen) => {
-			if (!nextOpen) {
-				void onClose();
-			}
-		}}
-	>
-		<Dialog.Content class={cn("", dataType === "date" && "max-w-215!")}>
-			<Dialog.Header>
-				<Dialog.Title>Metadata Editor</Dialog.Title>
-				<Dialog.Description>
-					{isEdit
-						? "Update global metadata configuration."
-						: "Configure a global metadata field."}
-				</Dialog.Description>
-			</Dialog.Header>
+<Dialog.Root
+	open={urlOpen}
+	onOpenChange={(nextOpen) => {
+		if (!nextOpen) {
+			void onClose();
+		}
+	}}
+>
+	<Dialog.Content class={cn("", dataType === "date" && "max-w-215!")}>
+		<Dialog.Header>
+			<Dialog.Title>Metadata Editor</Dialog.Title>
+			<Dialog.Description>
+				{isEdit
+					? "Update global metadata configuration."
+					: "Configure a global metadata field."}
+			</Dialog.Description>
+		</Dialog.Header>
 
+		{#if probeQuery.isPending}
+			<Spinner />
+		{:else if probeQuery.error}
+			<p class="text-sm text-destructive">
+				{probeQuery.error.detail ??
+					"Failed to probe available metadata"}
+			</p>
+		{:else}
 			<form
 				onsubmit={handleSubmit}
 				class={cn(
@@ -481,6 +488,6 @@
 					</div>
 				{/if}
 			</form>
-		</Dialog.Content>
-	</Dialog.Root>
-{/if}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

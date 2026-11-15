@@ -1,16 +1,22 @@
 import { auth, db, hasUsers } from "#lib/server/auth.ts";
-import { RolePermissions } from "#lib/server/role-permissions.ts";
+import { roleHasPermissions } from "#lib/server/role-permissions.ts";
 import { ADMIN_PASSPHRASE, ORIGIN } from "$app/env/private";
 import { command, form, getRequestEvent, query } from "$app/server";
-import { invalid, redirect } from "@sveltejs/kit";
+import { error, invalid, redirect } from "@sveltejs/kit";
 import { APIError } from "better-auth";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
-import type { UserRole } from "#lib/features/auth/permissions.ts";
+import {
+	UserRoles,
+	type Permission,
+	type UserRole,
+} from "#lib/features/auth/permissions.ts";
 import type { CurrentUser } from "#lib/features/auth/user-context.ts";
 import { PAGE_SIZE } from "#lib/features/common/constants.ts";
-import { error } from "@sveltejs/kit";
+
+// Keep in sync with `emailAndPassword` limits in #lib/server/auth.ts.
+const passwordSchema = z.string().min(8).max(128);
 
 let installLock: Promise<void> = Promise.resolve();
 
@@ -25,6 +31,17 @@ function requireUser() {
 		session: event.locals.session,
 		headers: event.request.headers,
 	};
+}
+
+/** Like `requireUser`, but also fails with 403 unless the user's role grants `permission`. */
+function requirePermission(permission: Permission) {
+	const ctx = requireUser();
+	if (
+		!roleHasPermissions({ role: ctx.user.role, permissions: [permission] })
+	) {
+		error(403, "Forbidden");
+	}
+	return ctx;
 }
 
 async function withInstallLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -55,7 +72,7 @@ export const logout = command(async () => {
 });
 
 export const login = form(
-	z.object({ email: z.email(), password: z.string().min(8).max(16) }),
+	z.object({ email: z.email(), password: passwordSchema }),
 	async ({ email, password }) => {
 		try {
 			await auth.api.signInEmail({
@@ -79,7 +96,7 @@ export const login = form(
 export const install = form(
 	z.object({
 		email: z.email(),
-		password: z.string().min(8).max(16),
+		password: passwordSchema,
 		name: z.string().min(1),
 		passphrase: z.string().min(1),
 	}),
@@ -118,25 +135,6 @@ export const install = form(
 	},
 );
 
-export const roleHasPermissions = query(
-	z.object({
-		role: z.enum(["admin", "user", "analyst", "modeller", "dataLoader"]),
-		permissions: z.array(z.string()),
-		requireAll: z.boolean().optional(),
-	}),
-	async ({ role, permissions, requireAll = false }) => {
-		// if (role === "admin" && RolePermissions[role]) return true;
-		const pSet = new Set(permissions);
-		const rSet = new Set(RolePermissions[role]);
-		if (rSet.size === 0) return false;
-		const intersection = pSet.intersection(rSet);
-		if (requireAll) {
-			return pSet.size === intersection.size;
-		}
-		return intersection.size > 0;
-	},
-);
-
 export const getApiKeys = query(
 	z.object({ offset: z.number().optional() }),
 	async ({ offset = 0 }) => {
@@ -159,15 +157,7 @@ export const getApiKeys = query(
 export const deleteApiKey = form(
 	z.object({ id: z.string().min(1) }),
 	async ({ id }) => {
-		const { headers, user } = requireUser();
-		if (
-			!(await roleHasPermissions({
-				role: user.role,
-				permissions: ["apiKey:delete"],
-			}))
-		) {
-			error(403, "Forbidden");
-		}
+		const { headers } = requirePermission("apiKey:delete");
 		try {
 			const key = await auth.api.deleteApiKey({
 				headers,
@@ -188,15 +178,7 @@ export const deleteApiKey = form(
 export const createApiKey = form(
 	z.object({ name: z.string().min(1).max(64) }),
 	async ({ name }) => {
-		const { headers, user } = requireUser();
-		if (
-			!(await roleHasPermissions({
-				role: user.role,
-				permissions: ["apiKey:create"],
-			}))
-		) {
-			error(403, "Forbidden");
-		}
+		const { headers } = requirePermission("apiKey:create");
 		try {
 			const key = await auth.api.createApiKey({
 				headers,
@@ -220,15 +202,7 @@ export const createApiKey = form(
 export const listUsers = query(
 	z.object({ offset: z.number().optional() }),
 	async ({ offset = 0 }) => {
-		const { headers, user } = requireUser();
-		if (
-			!(await roleHasPermissions({
-				role: user.role,
-				permissions: ["user:list"],
-			}))
-		) {
-			error(403, "Forbidden");
-		}
+		const { headers } = requirePermission("user:list");
 		const users = await auth.api.listUsers({
 			headers,
 			query: { offset, limit: PAGE_SIZE },
@@ -244,7 +218,7 @@ export const listUsers = query(
 				role: u.role as UserRole,
 				createdAt: u.createdAt,
 				updatedAt: u.updatedAt,
-			})) as CurrentUser[],
+			})),
 		};
 	},
 );
@@ -252,20 +226,12 @@ export const listUsers = query(
 export const createUser = form(
 	z.object({
 		email: z.email(),
-		password: z.string().min(8).max(16),
+		password: passwordSchema,
 		name: z.string().min(1),
-		role: z.enum(["admin", "user", "analyst", "modeller", "dataLoader"]),
+		role: z.enum(UserRoles),
 	}),
 	async ({ email, password, name, role }) => {
-		const { headers, user } = requireUser();
-		if (
-			!(await roleHasPermissions({
-				role: user.role,
-				permissions: ["user:create"],
-			}))
-		) {
-			error(403, "Forbidden");
-		}
+		const { headers } = requirePermission("user:create");
 		try {
 			const result = await auth.api.createUser({
 				headers,
@@ -292,15 +258,9 @@ export const createUser = form(
 export const deleteUser = form(
 	z.object({ id: z.string().min(1) }),
 	async ({ id }) => {
-		const { headers, user } = requireUser();
-		if (
-			id === user.id ||
-			!(await roleHasPermissions({
-				role: user.role,
-				permissions: ["user:delete"],
-			}))
-		) {
-			error(403, "Forbidden");
+		const { headers, user } = requirePermission("user:delete");
+		if (id === user.id) {
+			error(403, "You cannot delete your own account");
 		}
 		try {
 			const result = await auth.api.removeUser({

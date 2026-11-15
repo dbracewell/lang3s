@@ -1,11 +1,11 @@
 <script lang="ts">
 	import * as ScrollableBox from "#lib/components/scrollable-box/index.ts";
-	import { Button } from "#lib/components/ui/button/index.js";
+	import { Button } from "#lib/components/ui/button/index.ts";
 	import {
 		MetadataDialog,
 		MetadataTable,
-	} from "#lib/features/metadata/index.js";
-	import { PlusIcon } from "@lucide/svelte";
+	} from "#lib/features/metadata/index.ts";
+	import PlusIcon from "@lucide/svelte/icons/plus";
 </script>
 
 <ScrollableBox.Container class="m-1">

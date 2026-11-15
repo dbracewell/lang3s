@@ -10,7 +10,11 @@
 	import { addOntologyEntryMutation } from "#lib/features/ontology/stubs.ts";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import PlusIcon from "@lucide/svelte/icons/plus";
-	import { createMutation, createQuery } from "@tanstack/svelte-query";
+	import {
+		createMutation,
+		createQuery,
+		useQueryClient,
+	} from "@tanstack/svelte-query";
 	import { toast } from "svelte-sonner";
 
 	let {
@@ -26,33 +30,34 @@
 	let open = $state(false);
 	let name = $state("");
 	let description = $state("");
-	let debouncedName = $state("");
+	// The name that was last checked for uniqueness (set on blur).
+	let checkedName = $state("");
 
-	$effect(() => {
-		const currentName = name;
-		const timer = setTimeout(() => {
-			debouncedName = currentName;
-		}, 500);
-		return () => clearTimeout(timer);
-	});
+	const queryClient = useQueryClient();
 
 	const addConcept = createMutation(() => ({
 		...addOntologyEntryMutation({ client }),
-		onSuccess: () => toast.success("Successfully created new concept"),
+		onSuccess: async () => {
+			toast.success("Successfully created new concept");
+			resetForm();
+			open = false;
+			await queryClient.invalidateQueries();
+		},
 		onError: () => toast.error("Failed to create new concept"),
 	}));
 
+	// Runs automatically whenever `checkedName` changes (i.e. on blur).
 	const nameExistsQuery = createQuery(() => ({
 		...ontologyNameExistsOptions({
 			client,
-			path: {
-				name: debouncedName || "_",
-			},
+			path: { name: checkedName },
 		}),
-		enabled: false,
+		enabled: checkedName.length > 0,
 	}));
 
-	let nameAlreadyExists = $derived(nameExistsQuery.data?.exists ?? false);
+	let nameAlreadyExists = $derived(
+		checkedName === name.trim() && (nameExistsQuery.data?.exists ?? false),
+	);
 
 	let nameError = $derived<string | null>(
 		nameAlreadyExists ? "Name already exists" : null,
@@ -61,6 +66,7 @@
 	function resetForm() {
 		name = "";
 		description = "";
+		checkedName = "";
 		nameError = null;
 	}
 
@@ -87,8 +93,6 @@
 				name: parsed.data.name,
 			},
 		});
-		resetForm();
-		open = false;
 	}
 
 	let pathCrumbs = $derived(parentPath.split("."));
@@ -136,10 +140,7 @@
 						id="concept-name"
 						bind:value={name}
 						onblur={() => {
-							if (name.trim()) {
-								debouncedName = name.trim();
-								void nameExistsQuery.refetch();
-							}
+							checkedName = name.trim();
 						}}
 						required
 						aria-invalid={nameError ? "true" : undefined}
@@ -162,6 +163,7 @@
 			<Button
 				type="submit"
 				class="w-full"
+				disabled={addConcept.isPending}
 			>
 				Create
 			</Button>

@@ -52,7 +52,6 @@ export const handleError: HandleServerError = ({ error }) => {
 			stack: error.stack,
 		};
 	}
-	return {
-		message: error instanceof Error ? error.message : "Unexpected Error",
-	};
+	// Never leak internal error details (SQL, stack-derived text, etc.) in production.
+	return { message: "Unexpected Error" };
 };

@@ -5,7 +5,7 @@
 	import CheckIcon from "@lucide/svelte/icons/check";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import NetworkIcon from "@lucide/svelte/icons/network";
-	import { useOntology } from "./context.svelte.ts";
+	import { useOntology } from "./context.ts";
 
 	let { maxBreadcrumbs = 4 }: { maxBreadcrumbs?: number } = $props();
 

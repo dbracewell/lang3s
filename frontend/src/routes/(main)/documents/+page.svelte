@@ -19,8 +19,8 @@
 	<ScrollableBox.Header>
 		<h1>Documents</h1>
 	</ScrollableBox.Header>
-	{#each documents.data?.pages as page (page.next_cursor)}
-		{#each page.items as document (document.id)}
+	{#each documents.data?.pages ?? [] as documentPage, i (documents.data?.pageParams[i] ?? i)}
+		{#each documentPage.items as document (document.id)}
 			<a
 				href={resolve(`/(main)/documents/[id]`, { id: document.id })}
 				class="w-full"

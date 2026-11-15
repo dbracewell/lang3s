@@ -1,4 +1,4 @@
-import type { ButtonVariant } from "#lib/components/ui/button/index.js";
+import type { ButtonVariant } from "#lib/components/ui/button/index.ts";
 
 export type ConfirmOptions = {
 	title: string;

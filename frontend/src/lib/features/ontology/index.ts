@@ -1,7 +1,7 @@
 export { default as AddConceptDialog } from "./components/add-concept-dialog.svelte";
 export { default as AddPropertyDialog } from "./components/add-property-dialog.svelte";
 export { default as AnnotationTypeValueFormDialog } from "./components/annotation-type-value-form-dialog.svelte";
-export { default as ColorPickerDialog } from "./components/color-picker-dialong.svelte";
+export { default as ColorPickerDialog } from "./components/color-picker-dialog.svelte";
 export { default as DeleteConceptButton } from "./components/delete-concept-button.svelte";
 export {
 	OntologySelector,

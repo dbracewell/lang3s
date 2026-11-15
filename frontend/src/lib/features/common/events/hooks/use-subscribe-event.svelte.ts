@@ -104,13 +104,11 @@ export const useSubscribeEvent = <T extends EventType>({
 	type,
 	handler,
 }: SubscribeEventProps<T>): void => {
+	// Reading `status` keeps the shared SSE connection alive while this scope
+	// lives. It's a separate effect so status changes don't resubscribe below.
 	$effect(() => {
 		void appEventStream.status;
-		const unsubscribe = eventBus.on(type, (payload) => {
-			handler(payload);
-		});
-		return () => {
-			unsubscribe();
-		};
 	});
+
+	$effect(() => eventBus.on(type, (payload) => handler(payload)));
 };

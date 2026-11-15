@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
-	import { Badge } from "#lib/components/ui/badge/index.js";
-	import { Button } from "#lib/components/ui/button/index.js";
+	import FieldIssues from "#lib/components/field-issues.svelte";
+	import OffsetPagination from "#lib/components/offset-pagination.svelte";
+	import { Badge } from "#lib/components/ui/badge/index.ts";
+	import { Button } from "#lib/components/ui/button/index.ts";
 	import {
 		Dialog,
 		DialogContent,
@@ -10,11 +12,10 @@
 		DialogHeader,
 		DialogTitle,
 		DialogTrigger,
-	} from "#lib/components/ui/dialog/index.js";
-	import { Input } from "#lib/components/ui/input/index.js";
-	import { Label } from "#lib/components/ui/label/index.js";
-	import * as Pagination from "#lib/components/ui/pagination/index.js";
-	import { Spinner } from "#lib/components/ui/spinner/index.js";
+	} from "#lib/components/ui/dialog/index.ts";
+	import { Input } from "#lib/components/ui/input/index.ts";
+	import { Label } from "#lib/components/ui/label/index.ts";
+	import { Spinner } from "#lib/components/ui/spinner/index.ts";
 	import {
 		Table,
 		TableBody,
@@ -23,7 +24,7 @@
 		TableHead,
 		TableHeader,
 		TableRow,
-	} from "#lib/components/ui/table/index.js";
+	} from "#lib/components/ui/table/index.ts";
 	import {
 		createUser,
 		deleteUser,
@@ -33,10 +34,8 @@
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
 	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
-	import { goto } from "$app/navigation";
-	import { resolve } from "$app/paths";
 	import { page } from "$app/state";
-	import { PlusIcon } from "@lucide/svelte";
+	import PlusIcon from "@lucide/svelte/icons/plus";
 	import Trash2Icon from "@lucide/svelte/icons/trash-2";
 	import { toast } from "svelte-sonner";
 
@@ -66,10 +65,6 @@
 		});
 	}
 
-	$effect(() => {
-		if (createOpen) resetCreateForm();
-	});
-
 	async function copyPassword() {
 		try {
 			await navigator.clipboard.writeText(
@@ -81,39 +76,22 @@
 		}
 	}
 
-	function navigateToOffset(targetOffset: number, replaceState = false) {
-		goto(resolve(`/(main)/admin/users?offset=${targetOffset}`), {
-			replaceState,
-		});
-	}
-
 	let parsed = $derived(
 		sanitizeOffsetParam(page.url.searchParams.get("offset")),
 	);
 	let usersData = $derived(await listUsers({ offset: parsed }));
 
-	let currentPage = $derived(Math.floor(parsed / PAGE_SIZE) + 1);
 	let rangeStart = $derived(usersData.total === 0 ? 0 : parsed + 1);
 	let rangeEnd = $derived(Math.min(parsed + PAGE_SIZE, usersData.total));
-
-	function handlePageChange(newPage: number) {
-		const newOffset = Math.max(0, (newPage - 1) * PAGE_SIZE);
-		navigateToOffset(newOffset);
-	}
-
-	$effect(() => {
-		if (parsed > rangeEnd) {
-			const newOffset = Math.max(
-				0,
-				Math.ceil(usersData.total / PAGE_SIZE) - 1,
-			);
-			navigateToOffset(newOffset, true);
-		}
-	});
 </script>
 
 {#snippet createUserDialog()}
-	<Dialog bind:open={createOpen}>
+	<Dialog
+		bind:open={createOpen}
+		onOpenChange={(open) => {
+			if (open) resetCreateForm();
+		}}
+	>
 		<DialogTrigger>
 			{#snippet child({ props })}
 				<Button
@@ -151,11 +129,7 @@
 						id="create-name"
 						{...createUser.fields.name.as("text")}
 					/>
-					{#each createUser.fields.name.issues() as issue, i (i)}
-						<p class="text-sm text-destructive">
-							{issue.message}
-						</p>
-					{/each}
+					<FieldIssues issues={createUser.fields.name.issues()} />
 				</div>
 				<div class="space-y-2">
 					<Label for="create-email">Email</Label>
@@ -163,11 +137,7 @@
 						id="create-email"
 						{...createUser.fields.email.as("email")}
 					/>
-					{#each createUser.fields.email.issues() as issue, i (i)}
-						<p class="text-sm text-destructive">
-							{issue.message}
-						</p>
-					{/each}
+					<FieldIssues issues={createUser.fields.email.issues()} />
 				</div>
 				<div class="space-y-2">
 					<Label for="create-password">Password</Label>
@@ -195,11 +165,7 @@
 							Copy
 						</Button>
 					</div>
-					{#each createUser.fields.password.issues() as issue, i (i)}
-						<p class="text-sm text-destructive">
-							{issue.message}
-						</p>
-					{/each}
+					<FieldIssues issues={createUser.fields.password.issues()} />
 				</div>
 				<div class="space-y-2">
 					<Label for="create-role">Role</Label>
@@ -212,17 +178,9 @@
 							<option value={role}>{role}</option>
 						{/each}
 					</select>
-					{#each createUser.fields.role.issues() as issue, i (i)}
-						<p class="text-sm text-destructive">
-							{issue.message}
-						</p>
-					{/each}
+					<FieldIssues issues={createUser.fields.role.issues()} />
 				</div>
-				{#each createUser.fields.allIssues() as issue, i (i)}
-					<p class="text-sm text-destructive">
-						{issue.message}
-					</p>
-				{/each}
+				<FieldIssues issues={createUser.fields.allIssues()} />
 				<DialogFooter>
 					<Button
 						type="button"
@@ -336,10 +294,15 @@
 												confirmText: "Delete",
 												confirmVariant: "destructive",
 												onConfirm: async () => {
-													await submit();
-													toast.success(
-														"User deleted",
-													);
+													if (await submit()) {
+														toast.success(
+															"User deleted",
+														);
+													} else {
+														toast.error(
+															"Failed to delete user",
+														);
+													}
 												},
 											}).catch(() =>
 												toast.error(
@@ -381,40 +344,9 @@
 		</Table>
 	</div>
 
-	{#if usersData.total > PAGE_SIZE}
-		<Pagination.Root
-			count={usersData.total}
-			perPage={PAGE_SIZE}
-			page={currentPage}
-			onPageChange={handlePageChange}
-			class="mt-2 flex justify-end"
-		>
-			{#snippet children({ pages, currentPage: activePage })}
-				<Pagination.Content>
-					<Pagination.Item>
-						<Pagination.Previous />
-					</Pagination.Item>
-					{#each pages as item (item.key)}
-						{#if item.type === "ellipsis"}
-							<Pagination.Item>
-								<Pagination.Ellipsis />
-							</Pagination.Item>
-						{:else}
-							<Pagination.Item>
-								<Pagination.Link
-									page={item}
-									isActive={activePage === item.value}
-								>
-									{item.value}
-								</Pagination.Link>
-							</Pagination.Item>
-						{/if}
-					{/each}
-					<Pagination.Item>
-						<Pagination.Next />
-					</Pagination.Item>
-				</Pagination.Content>
-			{/snippet}
-		</Pagination.Root>
-	{/if}
+	<OffsetPagination
+		total={usersData.total}
+		offset={parsed}
+		perPage={PAGE_SIZE}
+	/>
 </section>

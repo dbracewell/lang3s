@@ -4,11 +4,7 @@
 	import { cn } from "#lib/utils.ts";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import type { Snippet } from "svelte";
-	import {
-		useOntology,
-		type Section,
-		type SectionItem,
-	} from "./context.svelte.ts";
+	import { useOntology, type Section, type SectionItem } from "./context.ts";
 
 	let {
 		class: className,
@@ -162,29 +158,42 @@
 												toggleEntry(o, !!checked)}
 										/>
 									{/if}
-									<!-- svelte-ignore a11y_click_events_have_key_events -->
-									<!-- svelte-ignore a11y_no_static_element_interactions -->
-									<div
-										class="flex flex-1 items-center justify-between"
-										onclick={() => ctx.setCurrent(o.path)}
-									>
-										<h2>{o.name}</h2>
-										<div class="flex items-center gap-2">
-											{#each toolButtonSnippets as fn, idx (idx)}
-												{@render fn(o)}
-											{/each}
-											{#if o.hasChildren}
-												<div class="px-1">
-													<ChevronRightIcon
-														class="size-4"
-													/>
-												</div>
-											{:else if entryAlternativeNextButton}
-												{@render entryAlternativeNextButton(
-													o,
-												)}
-											{/if}
-										</div>
+									<div class="flex flex-1 items-center gap-2">
+										<button
+											type="button"
+											class="flex-1 cursor-pointer text-left focus-visible:underline focus-visible:outline-none"
+											aria-current={ctx.breadcrumbs.includes(
+												o.name,
+											)
+												? "true"
+												: undefined}
+											onclick={() =>
+												ctx.setCurrent(o.path)}
+										>
+											{o.name}
+										</button>
+										{#each toolButtonSnippets as fn, idx (idx)}
+											{@render fn(o)}
+										{/each}
+										{#if o.hasChildren}
+											<!-- Duplicate of the name button for mouse users; skipped by keyboard and screen readers. -->
+											<button
+												type="button"
+												class="cursor-pointer px-1"
+												tabindex="-1"
+												aria-hidden="true"
+												onclick={() =>
+													ctx.setCurrent(o.path)}
+											>
+												<ChevronRightIcon
+													class="size-4"
+												/>
+											</button>
+										{:else if entryAlternativeNextButton}
+											{@render entryAlternativeNextButton(
+												o,
+											)}
+										{/if}
 									</div>
 								</div>
 							{/each}

@@ -9,7 +9,7 @@
 		DropdownMenuTrigger,
 	} from "#lib/components/ui/dropdown-menu/index.ts";
 	import type { NavigationGroup } from "#lib/features/common/navigation.ts";
-	import { cn } from "#lib/utils.js";
+	import { cn } from "#lib/utils.ts";
 	import BinocularsIcon from "@lucide/svelte/icons/binoculars";
 	import ChartAreaIcon from "@lucide/svelte/icons/chart-area";
 	import UserCircleIcon from "@lucide/svelte/icons/circle-user";

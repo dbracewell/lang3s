@@ -9,7 +9,7 @@
 		setOntologyContext,
 		type Section,
 		type SetCheckedNodesFn,
-	} from "./context.svelte.ts";
+	} from "./context.ts";
 
 	let {
 		rootNode = ONTOLOGY_ROOT,
@@ -29,8 +29,9 @@
 		...ontologyGetOptions({ client }),
 	}));
 
-	let current = $state<string | undefined>(undefined);
-	let effectiveCurrent = $derived(current ?? selectedNode ?? rootNode);
+	// Follows `selectedNode` (e.g. the `?path=` param) whenever it changes, but
+	// can be overridden locally by clicking through the sections.
+	let current = $derived(selectedNode ?? rootNode);
 
 	const setCurrent = (value: string) => {
 		current = value;
@@ -57,17 +58,17 @@
 	let currentNode = $derived.by(() => {
 		const ontology = ontologyQuery.data;
 		if (ontology == null) return undefined;
-		if (effectiveCurrent === rootNode) {
+		if (current === rootNode) {
 			return ontology.nodes[rootNode];
 		}
-		return ontology.nodes[effectiveCurrent];
+		return ontology.nodes[current];
 	});
 
 	let breadcrumbs = $derived.by(() => {
 		const ontology = ontologyQuery.data;
 		if (ontology == null) return [];
-		if (!ontology.nodes[effectiveCurrent]) return [rootNode];
-		const parts = effectiveCurrent.split(".");
+		if (!ontology.nodes[current]) return [rootNode];
+		const parts = current.split(".");
 		const topIndex = parts.findIndex((n) => n === rootNode);
 		return parts.slice(topIndex >= 0 ? topIndex : 0);
 	});
@@ -97,11 +98,11 @@
 
 		const builtSections: Section[] = [firstSection];
 
-		if (effectiveCurrent === rootNode) {
+		if (current === rootNode) {
 			return builtSections;
 		}
 
-		const parts = effectiveCurrent.split(".").slice(1);
+		const parts = current.split(".").slice(1);
 		for (const currentPart of parts) {
 			const lastPart = builtSections[builtSections.length - 1].filter(
 				(o) => o.name === currentPart,
@@ -139,7 +140,7 @@
 			return rootNode;
 		},
 		get current() {
-			return effectiveCurrent;
+			return current;
 		},
 		get currentNode() {
 			return currentNode;

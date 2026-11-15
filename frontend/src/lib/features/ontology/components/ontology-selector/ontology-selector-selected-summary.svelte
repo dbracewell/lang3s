@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { useOntology } from "./context.svelte.ts";
+	import { useOntology } from "./context.ts";
 
 	const ctx = useOntology();
 

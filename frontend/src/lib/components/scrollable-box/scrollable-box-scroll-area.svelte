@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { cn } from "#lib/utils.js";
+	import { cn } from "#lib/utils.ts";
 	import type { HTMLAttributes } from "svelte/elements";
 
 	let {
@@ -15,7 +15,7 @@
 <div
 	data-slot="scrollable-box-scroll-area"
 	class={cn(
-		"scrollable flex-1 overscroll-contain rounded-lg border p-2 [scrollbar-gutter:stable]",
+		"scrollable flex-1 [scrollbar-gutter:stable] overscroll-contain rounded-lg border p-2",
 		outerClass,
 	)}
 	{...restProps}

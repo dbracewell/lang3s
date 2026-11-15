@@ -45,3 +45,19 @@ export const RolePermissions: Record<UserRole, Permission[]> = {
 		"apiKey:delete",
 	],
 };
+
+export function roleHasPermissions({
+	role,
+	permissions,
+	requireAll = false,
+}: {
+	role: UserRole;
+	permissions: readonly Permission[];
+	requireAll?: boolean;
+}): boolean {
+	const granted = new Set(RolePermissions[role] ?? []);
+	if (granted.size === 0) return false;
+	return requireAll
+		? permissions.every((p) => granted.has(p))
+		: permissions.some((p) => granted.has(p));
+}

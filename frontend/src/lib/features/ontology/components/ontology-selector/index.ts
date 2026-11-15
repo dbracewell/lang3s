@@ -12,7 +12,7 @@ export {
 	type Section,
 	type SectionItem,
 	type SetCheckedNodesFn,
-} from "./context.svelte.ts";
+} from "./context.ts";
 
 export const OntologySelector = {
 	Provider: OntologySelectorProvider,

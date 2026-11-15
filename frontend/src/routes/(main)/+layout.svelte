@@ -6,7 +6,10 @@
 	import type { LayoutProps } from "./$types";
 	let { children, data }: LayoutProps = $props();
 
-	setUserContext(() => data.user as CurrentUser);
+	setUserContext(
+		() => data.user as CurrentUser,
+		() => data.permissions,
+	);
 	setNavigationContext(() => data.navigation);
 </script>
 

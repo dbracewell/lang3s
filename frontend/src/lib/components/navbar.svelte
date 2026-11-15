@@ -1,7 +1,7 @@
 <script lang="ts">
 	import logo from "#lib/assets/image.png";
 	import NavbarMenu from "#lib/components/navbar-menu.svelte";
-	import * as Avatar from "#lib/components/ui/avatar/index.js";
+	import * as Avatar from "#lib/components/ui/avatar/index.ts";
 	import DropdownMenuItem from "#lib/components/ui/dropdown-menu/dropdown-menu-item.svelte";
 	import DropdownMenuSeparator from "#lib/components/ui/dropdown-menu/dropdown-menu-separator.svelte";
 	import {
@@ -25,7 +25,7 @@
 	const navigation = getNavigationContext();
 	async function handleSignOut() {
 		await logout();
-		await goto(resolve("/auth"), { invalidateAll: true });
+		await goto(resolve("/(public)/auth"), { invalidateAll: true });
 	}
 </script>
 

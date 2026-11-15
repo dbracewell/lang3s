@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
+	import FieldIssues from "#lib/components/field-issues.svelte";
+	import OffsetPagination from "#lib/components/offset-pagination.svelte";
 	import Button, {
 		buttonVariants,
 	} from "#lib/components/ui/button/button.svelte";
@@ -12,7 +14,6 @@
 		DialogTitle,
 		DialogTrigger,
 	} from "#lib/components/ui/dialog/index.ts";
-	import * as Pagination from "#lib/components/ui/pagination/index.js";
 	import { TableCell } from "#lib/components/ui/table/index.ts";
 	import TableBody from "#lib/components/ui/table/table-body.svelte";
 	import TableHead from "#lib/components/ui/table/table-head.svelte";
@@ -23,13 +24,10 @@
 		createApiKey,
 		deleteApiKey,
 		getApiKeys,
-		roleHasPermissions,
 	} from "#lib/features/auth/auth.remote.ts";
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
 	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
-	import { goto } from "$app/navigation";
-	import { resolve } from "$app/paths";
 	import { page } from "$app/state";
 	import CheckIcon from "@lucide/svelte/icons/check";
 	import CopyIcon from "@lucide/svelte/icons/copy";
@@ -42,7 +40,6 @@
 	let parsed = $derived(
 		sanitizeOffsetParam(page.url.searchParams.get("offset")),
 	);
-	let currentPage = $derived(Math.floor(parsed / PAGE_SIZE) + 1);
 	let dialogOpen = $state(false);
 	let submitError = $state("");
 	let createdKey = $state("");
@@ -52,27 +49,6 @@
 
 	let rangeStart = $derived(apiKeys.total === 0 ? 0 : parsed + 1);
 	let rangeEnd = $derived(Math.min(parsed + PAGE_SIZE, apiKeys.total));
-
-	function navigateToOffset(targetOffset: number, replaceState = false) {
-		goto(resolve(`/(main)/profile?offset=${targetOffset}`), {
-			replaceState,
-		});
-	}
-
-	function handlePageChange(newPage: number) {
-		const newOffset = Math.max(0, (newPage - 1) * PAGE_SIZE);
-		navigateToOffset(newOffset);
-	}
-
-	$effect(() => {
-		if (parsed > rangeEnd) {
-			const newOffset = Math.max(
-				0,
-				Math.ceil(apiKeys.total / PAGE_SIZE) - 1,
-			);
-			navigateToOffset(newOffset, true);
-		}
-	});
 </script>
 
 {#snippet rowEntry(apiKey: (typeof apiKeys.keys)[number])}
@@ -196,16 +172,8 @@
 				)}
 				class="p-1"
 			/>
-			{#each createApiKey.fields.name.issues() as issue, i (i)}
-				<p class="text-sm text-destructive">
-					{issue.message}
-				</p>
-			{/each}
-			{#each createApiKey.fields.issues() as issue, i (i)}
-				<p class="text-sm text-destructive">
-					{issue.message}
-				</p>
-			{/each}
+			<FieldIssues issues={createApiKey.fields.name.issues()} />
+			<FieldIssues issues={createApiKey.fields.issues()} />
 			{#if submitError}
 				<p class="text-sm text-destructive">
 					{submitError}
@@ -233,110 +201,73 @@
 	</p>
 </section>
 
-{#await roleHasPermissions( { role: user.current.role, permissions: ["apiKey:create"] } )}
-	<!-- Loading permission check -->
-{:then hasPermission}
-	{#if hasPermission}
-		<section class="mt-8">
-			<header class="mb-2 flex flex-1 items-center justify-between gap-3">
-				<h3 class="text-lg font-medium">API Keys</h3>
-				<div class="flex items-center justify-end gap-2">
-					<Dialog
-						bind:open={dialogOpen}
-						onOpenChange={(open) => {
-							if (open) {
-								submitError = "";
-								createdKey = "";
-								copied = false;
-							}
-						}}
-					>
-						<DialogTrigger
-							class={buttonVariants({
-								variant: "listButton",
-								size: "sm",
-							})}
-						>
-							<PlusIcon /> Generate API Key
-						</DialogTrigger>
-						<DialogContent class="max-w-md">
-							<DialogHeader>
-								<DialogTitle>Generate API Key</DialogTitle>
-								<DialogDescription>
-									Please enter a name for your new API key.
-								</DialogDescription>
-							</DialogHeader>
-							{@render createApiKeyForm()}
-						</DialogContent>
-					</Dialog>
-					<p class="flex justify-end text-sm text-muted-foreground">
-						{#if apiKeys.total === 0}
-							0 users
-						{:else}
-							Showing {rangeStart}–{rangeEnd} of {apiKeys.total} API
-							keys
-						{/if}
-					</p>
-				</div>
-			</header>
-
-			<Table class="border border-border">
-				<TableHeader>
-					<TableRow class="bg-muted">
-						<TableHead>API Key Name</TableHead>
-						<TableHead>Created At</TableHead>
-						<TableHead class="w-10">Actions</TableHead>
-					</TableRow>
-				</TableHeader>
-				<TableBody>
-					{#each apiKeys.keys as apiKey, index (index)}
-						{@render rowEntry(apiKey)}
-					{:else}
-						<TableRow>
-							<TableCell colspan={3}
-								>No API keys available.</TableCell
-							>
-						</TableRow>
-					{/each}
-				</TableBody>
-			</Table>
-
-			{#if apiKeys.total > PAGE_SIZE}
-				<Pagination.Root
-					count={apiKeys.total}
-					perPage={PAGE_SIZE}
-					page={currentPage}
-					onPageChange={handlePageChange}
-					class="mt-2 flex justify-end"
+{#if user.can("apiKey:create")}
+	<section class="mt-8">
+		<header class="mb-2 flex flex-1 items-center justify-between gap-3">
+			<h3 class="text-lg font-medium">API Keys</h3>
+			<div class="flex items-center justify-end gap-2">
+				<Dialog
+					bind:open={dialogOpen}
+					onOpenChange={(open) => {
+						if (open) {
+							submitError = "";
+							createdKey = "";
+							copied = false;
+						}
+					}}
 				>
-					{#snippet children({ pages, currentPage: activePage })}
-						<Pagination.Content>
-							<Pagination.Item>
-								<Pagination.Previous />
-							</Pagination.Item>
-							{#each pages as item (item.key)}
-								{#if item.type === "ellipsis"}
-									<Pagination.Item>
-										<Pagination.Ellipsis />
-									</Pagination.Item>
-								{:else}
-									<Pagination.Item>
-										<Pagination.Link
-											page={item}
-											isActive={activePage === item.value}
-										>
-											{item.value}
-										</Pagination.Link>
-									</Pagination.Item>
-								{/if}
-							{/each}
-							<Pagination.Item>
-								<Pagination.Next />
-							</Pagination.Item>
-						</Pagination.Content>
-					{/snippet}
-				</Pagination.Root>
-			{/if}
-		</section>
-	{/if}
-{/await}
+					<DialogTrigger
+						class={buttonVariants({
+							variant: "listButton",
+							size: "sm",
+						})}
+					>
+						<PlusIcon /> Generate API Key
+					</DialogTrigger>
+					<DialogContent class="max-w-md">
+						<DialogHeader>
+							<DialogTitle>Generate API Key</DialogTitle>
+							<DialogDescription>
+								Please enter a name for your new API key.
+							</DialogDescription>
+						</DialogHeader>
+						{@render createApiKeyForm()}
+					</DialogContent>
+				</Dialog>
+				<p class="flex justify-end text-sm text-muted-foreground">
+					{#if apiKeys.total === 0}
+						0 API keys
+					{:else}
+						Showing {rangeStart}–{rangeEnd} of {apiKeys.total} API keys
+					{/if}
+				</p>
+			</div>
+		</header>
+
+		<Table class="border border-border">
+			<TableHeader>
+				<TableRow class="bg-muted">
+					<TableHead>API Key Name</TableHead>
+					<TableHead>Created At</TableHead>
+					<TableHead class="w-10">Actions</TableHead>
+				</TableRow>
+			</TableHeader>
+			<TableBody>
+				{#each apiKeys.keys as apiKey (apiKey.id)}
+					{@render rowEntry(apiKey)}
+				{:else}
+					<TableRow>
+						<TableCell colspan={3}>No API keys available.</TableCell
+						>
+					</TableRow>
+				{/each}
+			</TableBody>
+		</Table>
+
+		<OffsetPagination
+			total={apiKeys.total}
+			offset={parsed}
+			perPage={PAGE_SIZE}
+		/>
+	</section>
+{/if}
