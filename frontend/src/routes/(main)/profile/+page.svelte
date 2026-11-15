@@ -1,17 +1,9 @@
 <script lang="ts">
+	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
 	import Button, {
 		buttonVariants,
 	} from "#lib/components/ui/button/button.svelte";
-	import PlusIcon from "@lucide/svelte/icons/plus";
-	import MailIcon from "@lucide/svelte/icons/mail";
-	import UserShieldIcon from "@lucide/svelte/icons/user-shield";
-	import { getUserContext } from "#lib/features/auth/user-context.ts";
-	import {
-		createApiKey,
-		deleteApiKey,
-		getApiKeys,
-		roleHasPermissions,
-	} from "#lib/features/auth/auth.remote.ts";
+	import DialogClose from "#lib/components/ui/dialog/dialog-close.svelte";
 	import {
 		Dialog,
 		DialogContent,
@@ -20,24 +12,32 @@
 		DialogTitle,
 		DialogTrigger,
 	} from "#lib/components/ui/dialog/index.ts";
-	import DialogClose from "#lib/components/ui/dialog/dialog-close.svelte";
-	import Table from "#lib/components/ui/table/table.svelte";
-	import TableHeader from "#lib/components/ui/table/table-header.svelte";
-	import TableHead from "#lib/components/ui/table/table-head.svelte";
-	import TableBody from "#lib/components/ui/table/table-body.svelte";
-	import TableRow from "#lib/components/ui/table/table-row.svelte";
-	import { TableCell } from "#lib/components/ui/table/index.ts";
-	import Trash2Icon from "@lucide/svelte/icons/trash-2";
-	import CopyIcon from "@lucide/svelte/icons/copy";
-	import CheckIcon from "@lucide/svelte/icons/check";
-	import { toast } from "svelte-sonner";
-	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
 	import * as Pagination from "#lib/components/ui/pagination/index.js";
+	import { TableCell } from "#lib/components/ui/table/index.ts";
+	import TableBody from "#lib/components/ui/table/table-body.svelte";
+	import TableHead from "#lib/components/ui/table/table-head.svelte";
+	import TableHeader from "#lib/components/ui/table/table-header.svelte";
+	import TableRow from "#lib/components/ui/table/table-row.svelte";
+	import Table from "#lib/components/ui/table/table.svelte";
+	import {
+		createApiKey,
+		deleteApiKey,
+		getApiKeys,
+		roleHasPermissions,
+	} from "#lib/features/auth/auth.remote.ts";
+	import { getUserContext } from "#lib/features/auth/user-context.ts";
 	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
-	import { page } from "$app/state";
 	import { goto } from "$app/navigation";
 	import { resolve } from "$app/paths";
+	import { page } from "$app/state";
+	import CheckIcon from "@lucide/svelte/icons/check";
+	import CopyIcon from "@lucide/svelte/icons/copy";
+	import MailIcon from "@lucide/svelte/icons/mail";
+	import PlusIcon from "@lucide/svelte/icons/plus";
+	import Trash2Icon from "@lucide/svelte/icons/trash-2";
+	import UserShieldIcon from "@lucide/svelte/icons/user-shield";
+	import { toast } from "svelte-sonner";
 
 	let parsed = $derived(
 		sanitizeOffsetParam(page.url.searchParams.get("offset")),
@@ -75,9 +75,9 @@
 	});
 </script>
 
-{#snippet rowEntry(apiKey: (typeof apiKeys.keys)[number], index: number)}
+{#snippet rowEntry(apiKey: (typeof apiKeys.keys)[number])}
 	{@const deleteForm = deleteApiKey.for(apiKey.id)}
-	<TableRow class={index % 2 === 0 ? "bg-row" : "bg-alternate-row"}>
+	<TableRow class="bg-alternate-row odd:bg-row">
 		<TableCell class="p-1">{apiKey.name}</TableCell>
 		<TableCell class="p-1"
 			>{new Date(apiKey.createdAt).toLocaleDateString()}</TableCell
@@ -111,8 +111,8 @@
 			>
 				<input {...deleteForm.fields.id.as("hidden", apiKey.id)} />
 				<Button
-					size="sm"
-					variant="destructive"
+					size="icon"
+					variant="ghostDestructive"
 					type="submit"
 					aria-label="Delete API Key"
 				>
@@ -238,45 +238,48 @@
 {:then hasPermission}
 	{#if hasPermission}
 		<section class="mt-8">
-			<header class="mb-2 flex items-center gap-3">
+			<header class="mb-2 flex flex-1 items-center justify-between gap-3">
 				<h3 class="text-lg font-medium">API Keys</h3>
-				<Dialog
-					bind:open={dialogOpen}
-					onOpenChange={(open) => {
-						if (open) {
-							submitError = "";
-							createdKey = "";
-							copied = false;
-						}
-					}}
-				>
-					<DialogTrigger
-						class={buttonVariants({
-							variant: "listButton",
-							size: "sm",
-						})}
+				<div class="flex items-center justify-end gap-2">
+					<Dialog
+						bind:open={dialogOpen}
+						onOpenChange={(open) => {
+							if (open) {
+								submitError = "";
+								createdKey = "";
+								copied = false;
+							}
+						}}
 					>
-						<PlusIcon /> Generate API Key
-					</DialogTrigger>
-					<DialogContent class="max-w-md">
-						<DialogHeader>
-							<DialogTitle>Generate API Key</DialogTitle>
-							<DialogDescription>
-								Please enter a name for your new API key.
-							</DialogDescription>
-						</DialogHeader>
-						{@render createApiKeyForm()}
-					</DialogContent>
-				</Dialog>
+						<DialogTrigger
+							class={buttonVariants({
+								variant: "listButton",
+								size: "sm",
+							})}
+						>
+							<PlusIcon /> Generate API Key
+						</DialogTrigger>
+						<DialogContent class="max-w-md">
+							<DialogHeader>
+								<DialogTitle>Generate API Key</DialogTitle>
+								<DialogDescription>
+									Please enter a name for your new API key.
+								</DialogDescription>
+							</DialogHeader>
+							{@render createApiKeyForm()}
+						</DialogContent>
+					</Dialog>
+					<p class="flex justify-end text-sm text-muted-foreground">
+						{#if apiKeys.total === 0}
+							0 users
+						{:else}
+							Showing {rangeStart}–{rangeEnd} of {apiKeys.total} API
+							keys
+						{/if}
+					</p>
+				</div>
 			</header>
 
-			<p class="mb-2 flex justify-end text-sm text-muted-foreground">
-				{#if apiKeys.total === 0}
-					0 users
-				{:else}
-					Showing {rangeStart}–{rangeEnd} of {apiKeys.total} API keys
-				{/if}
-			</p>
 			<Table class="border border-border">
 				<TableHeader>
 					<TableRow class="bg-muted">
@@ -287,7 +290,7 @@
 				</TableHeader>
 				<TableBody>
 					{#each apiKeys.keys as apiKey, index (index)}
-						{@render rowEntry(apiKey, index)}
+						{@render rowEntry(apiKey)}
 					{:else}
 						<TableRow>
 							<TableCell colspan={3}

@@ -13,4 +13,8 @@ export const variables = defineEnvVars({
 		description:
 			"Passphrase required on the /install page to authorize creating the initial admin account.",
 	},
+	PUBLIC_BACKEND_URL: {
+		description: "The base URL of the backend API.",
+		public: true,
+	},
 });

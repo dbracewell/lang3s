@@ -1,11 +1,11 @@
 import { auth, hasUsers } from "#lib/server/auth.ts";
-import { building } from "$app/env";
+import { building, dev } from "$app/env";
 import { redirect } from "@sveltejs/kit";
-import type { Handle } from "@sveltejs/kit/hooks";
+import type { Handle, HandleServerError } from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 
-const PUBLIC_PATHS = ["/auth", "/api/auth", "/demo"];
-const EXEMPT_PATHS = ["/api/auth", "/demo"];
+const PUBLIC_PATHS = ["/auth", "/api/auth", "/api/stream", "/demo"];
+const EXEMPT_PATHS = ["/api/auth", "/api/stream", "/demo"];
 
 function matchesPath(pathname: string, paths: string[]): boolean {
 	return paths.some(
@@ -43,3 +43,16 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 };
 
 export const handle: Handle = handleBetterAuth;
+
+export const handleError: HandleServerError = ({ error }) => {
+	console.error("[Server Error]", error);
+	if (dev && error instanceof Error) {
+		return {
+			message: error.message,
+			stack: error.stack,
+		};
+	}
+	return {
+		message: error instanceof Error ? error.message : "Unexpected Error",
+	};
+};

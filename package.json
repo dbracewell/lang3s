@@ -5,7 +5,7 @@
   "description": "Lang3s monorepo (frontend + backend)",
   "main": "index.js",
   "scripts": {
-    "dev": "mprocs",
+    "dev": "dekit mprocs --config mprocs.yaml",
     "uv": "uv --directory backend"
   },
   "keywords": [],

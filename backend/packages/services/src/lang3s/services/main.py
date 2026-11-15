@@ -13,8 +13,10 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from lang3s.services.common.db import session_manager
 from lang3s.services.common.exceptions import CodedException, ErrorDetail
+from lang3s.services.domain.metadata.router import metadata_router
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.ontology.router import ontology_router
+from lang3s.services.domain.text.router import document_router
 
 from lang3s.core import config
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
@@ -76,7 +78,7 @@ app.openapi = openapi_schema  # type:ignore
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=config.cors_allowed_origins or ["http://localhost:3000"],
+    allow_origins=config.cors_allowed_origins or ["http://localhost:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -125,7 +127,8 @@ async def validation_exception_handler(
 
 
 app.include_router(ontology_router)
-
+app.include_router(metadata_router)
+app.include_router(document_router)
 
 if __name__ == "__main__":
     uvicorn.run(

@@ -9,7 +9,10 @@ declare global {
 			session?: typeof auth.$Infer.Session.session;
 		}
 
-		// interface Error {}
+		interface Error {
+			message: string;
+			stack?: string;
+		}
 		// interface PageData {}
 		// interface PageState {}
 		// interface Platform {}

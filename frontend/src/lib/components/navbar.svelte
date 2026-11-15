@@ -1,25 +1,25 @@
 <script lang="ts">
-	import { goto } from "$app/navigation";
-	import { resolve } from "$app/paths";
 	import logo from "#lib/assets/image.png";
 	import NavbarMenu from "#lib/components/navbar-menu.svelte";
-	import { getUserContext } from "#lib/features/auth/user-context.ts";
-	import { getNavigationContext } from "#lib/features/common/navigation-context.ts";
-	import LogoutIcon from "@lucide/svelte/icons/log-out";
-	import UserIcon from "@lucide/svelte/icons/user";
 	import * as Avatar from "#lib/components/ui/avatar/index.js";
-	import MoonIcon from "@lucide/svelte/icons/moon";
-	import SunIcon from "@lucide/svelte/icons/sun";
+	import DropdownMenuItem from "#lib/components/ui/dropdown-menu/dropdown-menu-item.svelte";
+	import DropdownMenuSeparator from "#lib/components/ui/dropdown-menu/dropdown-menu-separator.svelte";
 	import {
 		DropdownMenu,
 		DropdownMenuContent,
 		DropdownMenuGroup,
 		DropdownMenuTrigger,
 	} from "#lib/components/ui/dropdown-menu/index.ts";
-	import DropdownMenuItem from "#lib/components/ui/dropdown-menu/dropdown-menu-item.svelte";
-	import { setMode } from "mode-watcher";
-	import DropdownMenuSeparator from "#lib/components/ui/dropdown-menu/dropdown-menu-separator.svelte";
 	import { logout } from "#lib/features/auth/auth.remote.ts";
+	import { getUserContext } from "#lib/features/auth/user-context.ts";
+	import { getNavigationContext } from "#lib/features/common/navigation-context.ts";
+	import { goto } from "$app/navigation";
+	import { resolve } from "$app/paths";
+	import LogoutIcon from "@lucide/svelte/icons/log-out";
+	import MoonIcon from "@lucide/svelte/icons/moon";
+	import SunIcon from "@lucide/svelte/icons/sun";
+	import UserIcon from "@lucide/svelte/icons/user";
+	import { setMode } from "mode-watcher";
 
 	const user = getUserContext(); // access user.current
 	const navigation = getNavigationContext();
@@ -76,14 +76,18 @@
 					</a>
 				{/snippet}
 			</DropdownMenuItem>
+			<DropdownMenuItem onclick={handleSignOut}>
+				<LogoutIcon /> Sign Out
+			</DropdownMenuItem>
 			<DropdownMenuSeparator />
 			<DropdownMenuGroup>
 				<div
-					class="my-2 mb-1 flex w-full items-center justify-center rounded-full"
+					class="my-2 mb-1 flex w-full items-center justify-center gap-1"
 				>
 					<button
+						aria-label="Set light mode"
 						type="button"
-						class="flex w-1/2 items-center justify-center rounded-full rounded-r-none border border-r-0 bg-accent p-1 px-2 text-accent-foreground dark:cursor-pointer dark:bg-transparent dark:hover:bg-accent/50"
+						class="flex w-1/2 items-center justify-center rounded-full border-r-0 bg-accent p-1 text-accent-foreground dark:cursor-pointer dark:bg-transparent dark:hover:bg-accent/50"
 						onclick={() => {
 							setMode("light");
 						}}
@@ -91,8 +95,9 @@
 						<SunIcon class="size-4" />
 					</button>
 					<button
+						aria-label="Set dark mode"
 						type="button"
-						class="flex w-1/2 cursor-pointer items-center justify-center rounded-full rounded-l-none border border-l-0 bg-transparent p-1 px-2 transition-all hover:bg-accent/50 dark:cursor-default dark:bg-accent"
+						class="flex w-1/2 cursor-pointer items-center justify-center rounded-full bg-transparent p-1 transition-all hover:bg-accent/50 dark:cursor-default dark:bg-accent"
 						onclick={() => {
 							setMode("dark");
 						}}
@@ -101,10 +106,6 @@
 					</button>
 				</div>
 			</DropdownMenuGroup>
-			<DropdownMenuSeparator />
-			<DropdownMenuItem onclick={handleSignOut}>
-				<LogoutIcon /> Sign Out
-			</DropdownMenuItem>
 		</DropdownMenuContent>
 	</DropdownMenu>
 </nav>

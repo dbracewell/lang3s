@@ -1,5 +1,6 @@
 from sqlalchemy import DDL, event
 
+from ..domain.metadata.models import GlobalMetadataModel  # noqa: F401
 from ..domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel  # noqa: F401
 from .base_model import Base
 from .text_models import DocumentModel, TextAnnotationModel, TextModel  # noqa: F401

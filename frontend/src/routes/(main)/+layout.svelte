@@ -1,9 +1,9 @@
 <script lang="ts">
 	import Navbar from "#lib/components/navbar.svelte";
 	import { setUserContext } from "#lib/features/auth/user-context.ts";
+	import type { CurrentUser } from "#lib/features/auth/user-context.ts";
 	import { setNavigationContext } from "#lib/features/common/navigation-context.ts";
 	import type { LayoutProps } from "./$types";
-	import type { CurrentUser } from "#lib/features/auth/user-context.ts";
 	let { children, data }: LayoutProps = $props();
 
 	setUserContext(() => data.user as CurrentUser);

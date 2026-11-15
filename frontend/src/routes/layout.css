@@ -116,7 +116,7 @@
 	--primary-foreground: oklch(0.985 0 0);
 	/*--secondary: oklch(0.97 0 0);*/
 	--secondary: var(--color-slate-500);
-	--secondary-foreground: oklch(0.205 0 0);
+	--secondary-foreground: oklch(0.92 0 0);
 	--muted: oklch(0.97 0 0);
 	--muted-foreground: oklch(0.556 0 0);
 	--accent: var(--color-dodger-blue-200);
@@ -142,7 +142,7 @@
 	--sidebar-ring: oklch(0.871 0.006 286.286);
 
 	--row: var(--color-white);
-	--alternate-row: var(--color-gray-100);
+	--alternate-row: var(--color-slate-50);
 	--heading: var(--color-dodger-blue-500);
 	--shadow-color: var(--color-gray-400);
 	--insert-shadow-border: var(--color-gray-400);
@@ -189,7 +189,6 @@
 	--sidebar-ring: oklch(0.442 0.017 285.786);
 	--heading: var(--color-dodger-blue-900);
 	--shadow-color: var(--color-gray-800);
-	--alternate-row: var(--color-slate-900);
 	--row: var(--color-background);
 	--alternate-row: color-mix(
 		in srgb,
@@ -312,19 +311,25 @@
 
 .scrollable {
 	@apply min-h-0 overflow-y-auto;
-}
-
-.scrollable::-webkit-scrollbar {
-	width: 8px;
-}
-
-.scrollable::-webkit-scrollbar-track {
-	background: transparent;
-}
-
-.scrollable {
+	--scrollbar-thumb: #6c757d;
+	--scrollbar-track: transparent;
 	scrollbar-width: thin;
-	scrollbar-color: #6c757d transparent;
+	scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+	.scrollable::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+
+	.scrollable::-webkit-scrollbar-thumb {
+		background: var(--scrollbar-thumb);
+	}
+
+	.scrollable::-webkit-scrollbar-track {
+		background: var(--scrollbar-track);
+	}
 }
 
 .dropdown-arrow {

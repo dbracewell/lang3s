@@ -13,13 +13,12 @@ and semantic roles:
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -37,7 +36,7 @@ class OntologyMapping(BaseModel):
     """
 
     model_config = ConfigDict(from_attributes=True)
-    id: Annotated[int | None, WithJsonSchema({"type": "integer", "nullable": True})] = None
+    id: int | None = None
     mapping: str
 
     @model_validator(mode="after")
@@ -63,7 +62,7 @@ class OntologyProperty(BaseModel):
     dataType: Literal["string", "boolean", "number", "metadata"]
     inherit: bool = False
     display: bool = False
-    definedBy: Annotated[str | None, WithJsonSchema({"type": "string", "nullable": True})] = None
+    definedBy: str | None = None
 
 
 class IsolatedOntologyEntry(BaseModel):
@@ -81,12 +80,12 @@ class IsolatedOntologyEntry(BaseModel):
     """
 
     model_config = ConfigDict(from_attributes=True)
-    id: Annotated[int | None, WithJsonSchema({"type": "integer", "nullable": True})] = None
+    id: int | None = None
     name: str
     path: str
     description: str
     color: str = ""
-    parent_id: Annotated[int | None, WithJsonSchema({"type": "integer", "nullable": True})] = None
+    parent_id: int | None = None
     mappings: list[OntologyMapping] = Field(default_factory=list)
     properties: dict[str, OntologyProperty] = Field(default_factory=dict)
 
@@ -122,7 +121,15 @@ class IsolatedOntologyEntry(BaseModel):
                 mappings.append(OntologyMapping(**item))
             elif isinstance(item, OntologyMapping):
                 mappings.append(item)
-        return mappings
+            else:
+                mappings.append(OntologyMapping.model_validate(item))
+        seen: set[str] = set()
+        deduped: list[OntologyMapping] = []
+        for m in mappings:
+            if m.mapping not in seen:
+                seen.add(m.mapping)
+                deduped.append(m)
+        return deduped
 
     @field_validator("properties", mode="before")
     @classmethod

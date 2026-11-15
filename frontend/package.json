@@ -1,5 +1,5 @@
 {
-  "name": "frontend",
+  "name": "@lang3s/frontend",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -19,7 +19,8 @@
     "test:unit": "vitest",
     "test": "npm run test:unit -- --run && npm run test:e2e",
     "test:e2e": "playwright install && playwright test",
-    "auth:migrate": "auth migrate --config src/lib/server/auth.ts --yes"
+    "auth:migrate": "auth migrate --config src/lib/server/auth.ts --yes",
+    "codegen": "openapi-ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -71,6 +72,8 @@
   },
   "dependencies": {
     "@better-auth/api-key": "^1.7.22",
+    "@hey-api/client-fetch": "^0.13.1",
+    "@tanstack/svelte-query": "^6.4.1",
     "better-sqlite3": "^13.0.2",
     "zod": "^4.6.7"
   }

@@ -1,0 +1,141 @@
+<script lang="ts">
+	import { client } from "#lib/api.ts";
+	import { metadataGetBySourceOptions } from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+	import type { GlobalMetadataLinkedSource } from "#lib/clients/core/types.gen.ts";
+	import { buttonVariants } from "#lib/components/ui/button/index.ts";
+	import { Spinner } from "#lib/components/ui/spinner/index.ts";
+	import {
+		TableBody,
+		TableCaption,
+		TableCell,
+	} from "#lib/components/ui/table/index.ts";
+	import TableHead from "#lib/components/ui/table/table-head.svelte";
+	import TableHeader from "#lib/components/ui/table/table-header.svelte";
+	import TableRow from "#lib/components/ui/table/table-row.svelte";
+	import Table from "#lib/components/ui/table/table.svelte";
+	import { formatURLSearchParams } from "#lib/formatters.ts";
+	import { resolve } from "$app/paths";
+	import PencilIcon from "@lucide/svelte/icons/pencil";
+	import { createQuery } from "@tanstack/svelte-query";
+	import DeleteMetadataButton from "./delete-metadata-button.svelte";
+
+	const metadataQuery = createQuery(() => ({
+		...metadataGetBySourceOptions({ client }),
+	}));
+
+	type MetadataRowEntry = {
+		key: string;
+		source: string;
+		name: string;
+		data: GlobalMetadataLinkedSource;
+	};
+
+	let rows = $derived.by<MetadataRowEntry[]>(() => {
+		const metadata = metadataQuery.data;
+		if (!metadata) return [];
+		const list: MetadataRowEntry[] = [];
+		for (const [source, items] of Object.entries(metadata)) {
+			for (const [name, data] of Object.entries(items)) {
+				list.push({
+					key: `${source}-${name}`,
+					source,
+					name,
+					data,
+				});
+			}
+		}
+		return list;
+	});
+</script>
+
+{#if metadataQuery.isPending}
+	<Spinner />
+{:else if metadataQuery.error}
+	<p class="text-sm text-destructive">
+		{metadataQuery.error.reason ?? "Failed to load metadata"}
+	</p>
+{:else}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		tabindex="0"
+		role="region"
+		aria-label="Global metadata definitions"
+		class="w-full max-w-full overflow-y-auto"
+	>
+		<Table class="w-full border-separate border-spacing-0">
+			<TableCaption class="sr-only"
+				>Global metadata definitions</TableCaption
+			>
+			<TableHeader class="inset-block-start-0 sticky z-1">
+				<TableRow class="bg-muted/50">
+					<TableHead
+						scope="col"
+						class="p-1 pl-4 text-left">Source</TableHead
+					>
+					<TableHead
+						scope="col"
+						class="p-1 text-left">Name</TableHead
+					>
+					<TableHead
+						scope="col"
+						class="p-1 text-left">Data Type</TableHead
+					>
+					<TableHead
+						scope="col"
+						class="p-1 text-left">Formatter</TableHead
+					>
+					<TableHead scope="col"
+						><span class="sr-only">Actions</span></TableHead
+					>
+				</TableRow>
+			</TableHeader>
+			<TableBody>
+				{#each rows as row (row.key)}
+					<TableRow class="bg-alternate-row odd:bg-row">
+						<TableCell class="p-1 pl-4">{row.source}</TableCell>
+						<TableCell
+							scope="row"
+							class="p-1 text-left font-normal"
+						>
+							{row.name}
+						</TableCell>
+						<TableCell class="p-1">{row.data.data_type}</TableCell>
+						<TableCell class="p-1"
+							>{row.data.formatter ?? ""}</TableCell
+						>
+						<TableCell class="w-10 p-1 pr-4">
+							<div class="flex items-center gap-2">
+								<DeleteMetadataButton
+									name={row.name}
+									id={row.data.id}
+								/>
+								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+								<a
+									href={resolve(
+										`/(main)/system/metadata?${formatURLSearchParams(
+											{
+												edit: true,
+												id: row.data.id,
+												source: row.data.source,
+												name: row.name,
+												dataType: row.data.data_type,
+												formatter: row.data.formatter,
+											},
+										)}`,
+									)}
+									class={buttonVariants({
+										variant: "ghost",
+										size: "sm",
+									})}
+									aria-label={`Edit ${row.name}`}
+								>
+									<PencilIcon />
+								</a>
+							</div>
+						</TableCell>
+					</TableRow>
+				{/each}
+			</TableBody>
+		</Table>
+	</div>
+{/if}

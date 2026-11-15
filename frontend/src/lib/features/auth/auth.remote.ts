@@ -248,3 +248,73 @@ export const listUsers = query(
 		};
 	},
 );
+
+export const createUser = form(
+	z.object({
+		email: z.email(),
+		password: z.string().min(8).max(16),
+		name: z.string().min(1),
+		role: z.enum(["admin", "user", "analyst", "modeller", "dataLoader"]),
+	}),
+	async ({ email, password, name, role }) => {
+		const { headers, user } = requireUser();
+		if (
+			!(await roleHasPermissions({
+				role: user.role,
+				permissions: ["user:create"],
+			}))
+		) {
+			error(403, "Forbidden");
+		}
+		try {
+			const result = await auth.api.createUser({
+				headers,
+				body: {
+					email,
+					password,
+					name,
+					role,
+				},
+			});
+			return {
+				success: true,
+				userId: result.user.id,
+			};
+		} catch (err) {
+			if (err instanceof APIError) {
+				invalid(err.message);
+			}
+			throw err;
+		}
+	},
+);
+
+export const deleteUser = form(
+	z.object({ id: z.string().min(1) }),
+	async ({ id }) => {
+		const { headers, user } = requireUser();
+		if (
+			id === user.id ||
+			!(await roleHasPermissions({
+				role: user.role,
+				permissions: ["user:delete"],
+			}))
+		) {
+			error(403, "Forbidden");
+		}
+		try {
+			const result = await auth.api.removeUser({
+				headers,
+				body: { userId: id },
+			});
+			return {
+				success: result.success,
+			};
+		} catch (err) {
+			if (err instanceof APIError) {
+				invalid(err.message);
+			}
+			throw err;
+		}
+	},
+);
