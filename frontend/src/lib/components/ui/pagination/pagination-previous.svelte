@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Pagination as PaginationPrimitive } from "bits-ui";
-	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
+	import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
 	import { buttonVariants } from "#lib/components/ui/button/index.js";
 	import { cn } from "#lib/utils.js";
 
@@ -17,10 +17,13 @@
 	class={cn(
 		buttonVariants({ variant: "ghost", size: "default" }),
 		"pl-1.5!",
-		className
+		className,
 	)}
 	{...restProps}
 >
-	<ChevronLeftIcon data-icon="inline-start" class="cn-rtl-flip" />
+	<ChevronLeftIcon
+		data-icon="inline-start"
+		class="cn-rtl-flip"
+	/>
 	<span class="hidden sm:block">Previous</span>
 </PaginationPrimitive.PrevButton>

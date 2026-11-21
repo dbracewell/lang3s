@@ -144,14 +144,14 @@ Pin interaction states with a `data-preview` attribute. Override the hover, focu
 
 ```css
 @custom-variant hover {
-  @media (hover: hover) {
-    &:hover {
-      @slot;
-    }
-  }
-  &[data-preview~="hover"] {
-    @slot;
-  }
+	@media (hover: hover) {
+		&:hover {
+			@slot;
+		}
+	}
+	&[data-preview~="hover"] {
+		@slot;
+	}
 }
 @custom-variant focus-visible (&:focus-visible, &[data-preview~="focus"]);
 @custom-variant active (&:active, &[data-preview~="active"]);
@@ -163,24 +163,27 @@ Render the matrix with `StateMatrix` and `previewState` from the helpers:
 
 ```svelte
 <script lang="ts">
-  import { Button } from "$lib/components/ui/button/index.js";
-  import StateMatrix from "$lib/showcase/state-matrix.svelte";
-  import { previewState } from "$lib/showcase/preview-state.js";
+	import { Button } from "$lib/components/ui/button/index.js";
+	import StateMatrix from "$lib/showcase/state-matrix.svelte";
+	import { previewState } from "$lib/showcase/preview-state.js";
 
-  const variants = [
-    "default",
-    "secondary",
-    "outline",
-    "ghost",
-    "destructive",
-    "link",
-  ] as const;
+	const variants = [
+		"default",
+		"secondary",
+		"outline",
+		"ghost",
+		"destructive",
+		"link",
+	] as const;
 </script>
 
 <StateMatrix rows={variants}>
-  {#snippet render(variant, state)}
-    <Button {variant} {...previewState(state)}>Save draft</Button>
-  {/snippet}
+	{#snippet render(variant, state)}
+		<Button
+			{variant}
+			{...previewState(state)}>Save draft</Button
+		>
+	{/snippet}
 </StateMatrix>
 ```
 
@@ -188,22 +191,22 @@ The columns are default, hover, focus, active and disabled. Add `loading` with S
 
 ```svelte
 <script lang="ts">
-  import { Input } from "$lib/components/ui/input/index.js";
-  import StateMatrix from "$lib/showcase/state-matrix.svelte";
-  import { previewState } from "$lib/showcase/preview-state.js";
+	import { Input } from "$lib/components/ui/input/index.js";
+	import StateMatrix from "$lib/showcase/state-matrix.svelte";
+	import { previewState } from "$lib/showcase/preview-state.js";
 </script>
 
 <StateMatrix
-  rows={["input"]}
-  states={["default", "hover", "focus", "disabled", "invalid"]}
+	rows={["input"]}
+	states={["default", "hover", "focus", "disabled", "invalid"]}
 >
-  {#snippet render(_, state)}
-    <Input
-      placeholder="you@company.com"
-      aria-invalid={state === "invalid" || undefined}
-      {...previewState(state)}
-    />
-  {/snippet}
+	{#snippet render(_, state)}
+		<Input
+			placeholder="you@company.com"
+			aria-invalid={state === "invalid" || undefined}
+			{...previewState(state)}
+		/>
+	{/snippet}
 </StateMatrix>
 ```
 
@@ -234,14 +237,14 @@ Pick the two to four DESIGN.md rules that are easiest to break and render each a
 
 ```svelte
 <div class="grid gap-4 md:grid-cols-2">
-  <Example title="Do">
-    <Button>Get started</Button>
-    <Button variant="outline">Contact sales</Button>
-  </Example>
-  <Example title="Don't">
-    <Button>Get started</Button>
-    <Button>Contact sales</Button>
-  </Example>
+	<Example title="Do">
+		<Button>Get started</Button>
+		<Button variant="outline">Contact sales</Button>
+	</Example>
+	<Example title="Don't">
+		<Button>Get started</Button>
+		<Button>Contact sales</Button>
+	</Example>
 </div>
 ```
 

@@ -30,7 +30,7 @@
 		"focus:relative focus:border-ring focus:ring-ring/50",
 		// inner spans
 		"[&>span]:text-xs [&>span]:opacity-70",
-		className
+		className,
 	)}
 	{...restProps}
 />

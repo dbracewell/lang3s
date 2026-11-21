@@ -43,10 +43,7 @@ export const OPTIONS: RequestHandler = async () => {
 export const POST: RequestHandler = async ({ request, locals }) => {
 	const user = locals.user;
 	const systemKey = request.headers.get("x-lang3s-system-key");
-	const isAuthorizedSystem = hashMatch(
-		systemKey,
-		ADMIN_PASSPHRASE,
-	);
+	const isAuthorizedSystem = hashMatch(systemKey, ADMIN_PASSPHRASE);
 
 	if (!user && !isAuthorizedSystem) {
 		return Response.json({ message: "Unauthorized" }, { status: 401 });

@@ -7,11 +7,7 @@ import type {
 } from "#lib/workers/sse-worker.ts";
 
 export type SSEConnectionStatus =
-	| "idle"
-	| "connecting"
-	| "open"
-	| "error"
-	| "unsupported";
+	"idle" | "connecting" | "open" | "error" | "unsupported";
 
 export interface SSEStreamOptions<T = string> {
 	/** Stream endpoint URL (defaults to `"/api/stream"`). */
@@ -164,7 +160,10 @@ export class SSEStream<T = string> {
 			port.start();
 
 			if (this.#url) {
-				const cmd: SSEClientCommand = { type: "connect", url: this.#url };
+				const cmd: SSEClientCommand = {
+					type: "connect",
+					url: this.#url,
+				};
 				port.postMessage(cmd);
 			}
 

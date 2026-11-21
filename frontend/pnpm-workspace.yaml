@@ -1,6 +1,6 @@
 allowBuilds:
-  esbuild: true
+    esbuild: true
 engineStrict: true
 overrides:
-  # Clears GHSA advisories for quadratic-CPU YAML parsing (via @hey-api/openapi-ts).
-  js-yaml: 4.3.2
+    # Clears GHSA advisories for quadratic-CPU YAML parsing (via @hey-api/openapi-ts).
+    js-yaml: 4.3.2

@@ -24,4 +24,3 @@ export const AnnotationColors: Record<string, string> = {
 	ROSE: "bg-rose-500/30 border-rose-500",
 	STONE: "bg-stone-500/30 border-stone-500",
 };
-

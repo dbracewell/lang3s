@@ -231,7 +231,7 @@
 
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
-		class="scrollable min-h-0 flex-1 overflow-auto rounded-md border border-border bg-card [scrollbar-gutter:stable]"
+		class="scrollable min-h-0 flex-1 [scrollbar-gutter:stable] overflow-auto rounded-md border border-border bg-card"
 		tabindex="0"
 		role="region"
 		aria-labelledby="users-table-heading"

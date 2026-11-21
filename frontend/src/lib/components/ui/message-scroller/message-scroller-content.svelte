@@ -12,6 +12,6 @@
 <MessageScrollerPrimitive.Content
 	bind:ref
 	data-slot="message-scroller-content"
-	class={cn("gap-6 flex h-max min-h-full flex-col", className)}
+	class={cn("flex h-max min-h-full flex-col gap-6", className)}
 	{...restProps}
 />

@@ -11,9 +11,9 @@ This feature is currently experimental, and you must opt in by adding the `exper
 export default {
 	compilerOptions: {
 		experimental: {
-			async: true
-		}
-	}
+			async: true,
+		},
+	},
 };
 ```
 
@@ -37,8 +37,14 @@ When an `await` expression depends on a particular piece of state, changes to th
 	}
 </script>
 
-<input type="number" bind:value={a}>
-<input type="number" bind:value={b}>
+<input
+	type="number"
+	bind:value={a}
+/>
+<input
+	type="number"
+	bind:value={b}
+/>
 
 <p>{a} + {b} = {await add(a, b)}</p>
 ```
@@ -60,8 +66,7 @@ Updates can overlap — a fast update will be reflected in the UI while an earli
 Svelte will do as much asynchronous work as it can in parallel. For example if you have two `await` expressions in your markup...
 
 ```svelte
-<p>{await one(x)}</p>
-<p>{await two(y)}</p>
+<p>{await one(x)}</p><p>{await two(y)}</p>
 ```
 
 ...both functions will run at the same time, as they are independent expressions, even though they are _visually_ sequential.
@@ -87,7 +92,7 @@ After the contents of a boundary have resolved for the first time and have repla
 You can also use [`settled()`](https://svelte.dev/docs/svelte/svelte/llms.txt#settled) to get a promise that resolves when the current update is complete:
 
 ```js
-import { tick, settled } from 'svelte';
+import { tick, settled } from "svelte";
 
 async function onclick() {
 	updating = true;
@@ -97,7 +102,7 @@ async function onclick() {
 	// won't be reflected in the UI
 	await tick();
 
-	color = 'octarine';
+	color = "octarine";
 	answer = 42;
 
 	await settled();
@@ -136,8 +141,8 @@ The [`fork(...)`](https://svelte.dev/docs/svelte/svelte/llms.txt#fork) API, adde
 
 ```svelte
 <script>
-	import { fork } from 'svelte';
-	import Menu from './Menu.svelte';
+	import { fork } from "svelte";
+	import Menu from "./Menu.svelte";
 
 	let open = $state(false);
 
@@ -168,13 +173,13 @@ The [`fork(...)`](https://svelte.dev/docs/svelte/svelte/llms.txt#fork) API, adde
 		// in case `pending` didn't exist
 		// (if it did, this is a no-op)
 		open = true;
-	}}
->open menu</button>
+	}}>open menu</button
+>
 
 {#if open}
 	<!-- any async work inside this component will start
 	     as soon as the fork is created -->
-	<Menu onclose={() => open = false} />
+	<Menu onclose={() => (open = false)} />
 {/if}
 ```
 

@@ -22,7 +22,14 @@ export default {
 	thresholds: { high: 80, low: 70, break: 70 },
 	incremental: false,
 	// Keep agent tooling (symlinked skills), reports, and the local database out of the sandbox.
-	ignorePatterns: [".claude", ".agents", "reports", "local.db", "build", ".svelte-kit/output"],
+	ignorePatterns: [
+		".claude",
+		".agents",
+		"reports",
+		"local.db",
+		"build",
+		".svelte-kit/output",
+	],
 	tempDirName: ".stryker-tmp",
 	cleanTempDir: "always",
 };

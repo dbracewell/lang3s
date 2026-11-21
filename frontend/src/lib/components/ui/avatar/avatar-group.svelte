@@ -15,7 +15,7 @@
 	data-slot="avatar-group"
 	class={cn(
 		"group/avatar-group flex -space-x-2 *:data-[slot=avatar]:ring-2 *:data-[slot=avatar]:ring-background",
-		className
+		className,
 	)}
 	{...restProps}
 >
