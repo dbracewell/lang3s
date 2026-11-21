@@ -8,7 +8,7 @@ The `$inspect` rune is roughly equivalent to `console.log`, with the exception t
 <!--- file: App.svelte --->
 <script>
 	let count = $state(0);
-	let message = $state('hello');
+	let message = $state("hello");
 
 	$inspect(count, message); // will console.log when `count` or `message` change
 </script>
@@ -33,7 +33,7 @@ On updates, a stack trace will be printed, making it easy to find the origin of 
 	let count = $state(0);
 
 	$inspect(count).with((type, count) => {
-		if (type === 'update') {
+		if (type === "update") {
 			debugger; // or `console.trace`, or whatever you want
 		}
 	});

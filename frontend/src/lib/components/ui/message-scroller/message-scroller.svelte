@@ -14,7 +14,7 @@
 	data-slot="message-scroller"
 	class={cn(
 		"group/message-scroller relative flex size-full min-h-0 flex-col overflow-hidden",
-		className
+		className,
 	)}
 	{...restProps}
 />

@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const bubbleReactionsVariants = tv({
@@ -19,8 +22,12 @@
 		},
 	});
 
-	export type BubbleReactionsSide = VariantProps<typeof bubbleReactionsVariants>["side"];
-	export type BubbleReactionsAlign = VariantProps<typeof bubbleReactionsVariants>["align"];
+	export type BubbleReactionsSide = VariantProps<
+		typeof bubbleReactionsVariants
+	>["side"];
+	export type BubbleReactionsAlign = VariantProps<
+		typeof bubbleReactionsVariants
+	>["align"];
 </script>
 
 <script lang="ts">

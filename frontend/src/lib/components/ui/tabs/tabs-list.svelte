@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const tabsListVariants = tv({
@@ -14,7 +17,9 @@
 		},
 	});
 
-	export type TabsListVariant = VariantProps<typeof tabsListVariants>["variant"];
+	export type TabsListVariant = VariantProps<
+		typeof tabsListVariants
+	>["variant"];
 </script>
 
 <script lang="ts">

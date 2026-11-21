@@ -1,4 +1,7 @@
-<script lang="ts" generics="Row extends string">
+<script
+	lang="ts"
+	generics="Row extends string"
+>
 	import { cn } from "$lib/utils.js";
 	import type { Snippet } from "svelte";
 
@@ -21,7 +24,10 @@
 			<tr>
 				<th scope="col"><span class="sr-only">Variant</span></th>
 				{#each states as state (state)}
-					<th scope="col" class="text-left font-mono text-xs font-normal text-muted-foreground">
+					<th
+						scope="col"
+						class="text-left font-mono text-xs font-normal text-muted-foreground"
+					>
 						{state}
 					</th>
 				{/each}

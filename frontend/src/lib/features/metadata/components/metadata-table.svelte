@@ -60,7 +60,7 @@
 		tabindex="0"
 		role="region"
 		aria-label="Global metadata definitions"
-		class="scrollable min-h-0 flex-1 overflow-auto rounded-lg border bg-card [scrollbar-gutter:stable]"
+		class="scrollable min-h-0 flex-1 [scrollbar-gutter:stable] overflow-auto rounded-lg border bg-card"
 	>
 		<Table
 			containerClass="overflow-visible"

@@ -6,8 +6,7 @@ export type SSEWorkerMessage<T = string> =
 	| { type: "error"; data: string };
 
 export type SSEClientCommand =
-	| { type: "connect"; url?: string }
-	| { type: "unload" };
+	{ type: "connect"; url?: string } | { type: "unload" };
 
 const workerScope = self as unknown as SharedWorkerGlobalScope;
 
@@ -83,7 +82,10 @@ workerScope.onconnect = (event: MessageEvent) => {
 
 	port.onmessage = (e: MessageEvent<SSEClientCommand | "unload">) => {
 		const msg = e.data;
-		if (msg === "unload" || (typeof msg === "object" && msg?.type === "unload")) {
+		if (
+			msg === "unload" ||
+			(typeof msg === "object" && msg?.type === "unload")
+		) {
 			ports.delete(port);
 			if (ports.size === 0) {
 				closeSSE();

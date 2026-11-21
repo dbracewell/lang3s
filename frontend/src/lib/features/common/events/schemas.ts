@@ -26,4 +26,3 @@ export const EventPayloadSchemas = {
 export type EventPayloadMap = {
 	[K in EventType]: z.infer<(typeof EventPayloadSchemas)[K]>;
 };
-

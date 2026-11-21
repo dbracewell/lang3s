@@ -71,10 +71,13 @@
 		"[&_.lc-tooltip-rects-g]:fill-transparent",
 		"[&_.lc-layout-svg-g]:fill-transparent",
 		"[&_.lc-root-container]:w-full",
-		className
+		className,
 	)}
 	{...restProps}
 >
-	<ChartStyle id={chartId} {config} />
+	<ChartStyle
+		id={chartId}
+		{config}
+	/>
 	{@render children?.()}
 </div>

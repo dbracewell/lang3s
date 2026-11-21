@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const itemVariants = tv({
@@ -55,7 +58,10 @@
 {#if child}
 	{@render child({ props: mergedProps })}
 {:else}
-	<div bind:this={ref} {...mergedProps}>
+	<div
+		bind:this={ref}
+		{...mergedProps}
+	>
 		{@render mergedProps.children?.()}
 	</div>
 {/if}

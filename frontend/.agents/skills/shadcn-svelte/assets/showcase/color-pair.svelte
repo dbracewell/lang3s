@@ -39,13 +39,17 @@
 	function luminance(rgb: Rgb) {
 		const [r, g, b] = rgb.map((value) => {
 			const channel = value / 255;
-			return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+			return channel <= 0.04045
+				? channel / 12.92
+				: ((channel + 0.055) / 1.055) ** 2.4;
 		});
 		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 	}
 
 	function contrast(a: Rgb, b: Rgb) {
-		const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+		const [light, dark] = [luminance(a), luminance(b)].sort(
+			(x, y) => y - x,
+		);
 		return (light + 0.05) / (dark + 0.05);
 	}
 
@@ -57,7 +61,11 @@
 		if (!element) return;
 
 		const ancestors: HTMLElement[] = [];
-		for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+		for (
+			let parent = element.parentElement;
+			parent;
+			parent = parent.parentElement
+		) {
 			ancestors.push(parent);
 		}
 
@@ -65,7 +73,10 @@
 			const style = getComputedStyle(element);
 			let backdrop = "#fff";
 			for (const ancestor of [...ancestors].reverse()) {
-				const rgb = toRgb(getComputedStyle(ancestor).backgroundColor, backdrop);
+				const rgb = toRgb(
+					getComputedStyle(ancestor).backgroundColor,
+					backdrop,
+				);
 				if (rgb) backdrop = toHex(rgb);
 			}
 			const bg = toRgb(style.backgroundColor, backdrop);
@@ -90,7 +101,7 @@
 					? "AA"
 					: info.ratio >= 3
 						? "AA Large"
-						: "Fail"
+						: "Fail",
 	);
 </script>
 
@@ -103,7 +114,9 @@
 	>
 		<span class="text-2xl font-medium">Aa</span>
 		{#if info}
-			<span class="rounded-full border border-current/20 px-2 py-0.5 font-mono text-xs">
+			<span
+				class="rounded-full border border-current/20 px-2 py-0.5 font-mono text-xs"
+			>
 				{info.ratio.toFixed(2)}
 				{level}
 			</span>
@@ -115,7 +128,9 @@
 			--{background} / --{foreground}
 		</span>
 		{#if info}
-			<span class="font-mono text-xs text-muted-foreground">{info.bg}</span>
+			<span class="font-mono text-xs text-muted-foreground"
+				>{info.bg}</span
+			>
 		{/if}
 	</div>
 </div>

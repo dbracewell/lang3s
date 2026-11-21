@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const markerVariants = tv({
@@ -6,7 +9,8 @@
 		variants: {
 			variant: {
 				default: "",
-				separator: "before:h-px before:min-w-0 before:flex-1 before:bg-border after:h-px after:min-w-0 after:flex-1 after:bg-border before:mr-1 after:ml-1",
+				separator:
+					"before:h-px before:min-w-0 before:flex-1 before:bg-border after:h-px after:min-w-0 after:flex-1 after:bg-border before:mr-1 after:ml-1",
 				border: "border-b border-border pb-2",
 			},
 		},
@@ -45,7 +49,10 @@
 {#if child}
 	{@render child({ props: mergedProps })}
 {:else}
-	<div bind:this={ref} {...mergedProps}>
+	<div
+		bind:this={ref}
+		{...mergedProps}
+	>
 		{@render mergedProps.children?.()}
 	</div>
 {/if}

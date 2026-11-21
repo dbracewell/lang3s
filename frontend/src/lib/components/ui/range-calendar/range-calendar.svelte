@@ -37,7 +37,8 @@
 		...restProps
 	}: WithoutChildrenOrChild<RangeCalendarPrimitive.RootProps> & {
 		buttonVariant?: ButtonVariant;
-		captionLayout?: "dropdown" | "dropdown-months" | "dropdown-years" | "label";
+		captionLayout?:
+			"dropdown" | "dropdown-months" | "dropdown-years" | "label";
 		months?: RangeCalendarPrimitive.MonthSelectProps["months"];
 		years?: RangeCalendarPrimitive.YearSelectProps["years"];
 		monthFormat?: RangeCalendarPrimitive.MonthSelectProps["monthFormat"];
@@ -59,8 +60,8 @@
 	{weekdayFormat}
 	{disableDaysOutsideMonth}
 	class={cn(
-		"p-2 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] group/calendar bg-background p-3 [[data-slot=card-content]_&]:bg-transparent [[data-slot=popover-content]_&]:bg-transparent",
-		className
+		"group/calendar bg-background p-2 p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] [[data-slot=card-content]_&]:bg-transparent [[data-slot=popover-content]_&]:bg-transparent",
+		className,
 	)}
 	{locale}
 	{monthFormat}
@@ -103,11 +104,17 @@
 							{#each month.weeks as weekDates (weekDates)}
 								<RangeCalendarGridRow class="mt-2 w-full">
 									{#each weekDates as date (date)}
-										<RangeCalendarCell {date} month={month.value}>
+										<RangeCalendarCell
+											{date}
+											month={month.value}
+										>
 											{#if day}
 												{@render day({
 													day: date,
-													outsideMonth: !isEqualMonth(date, month.value),
+													outsideMonth: !isEqualMonth(
+														date,
+														month.value,
+													),
 												})}
 											{:else}
 												<RangeCalendarDay />

@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { DateFormatter, getLocalTimeZone, type DateValue } from "@internationalized/date";
+	import {
+		DateFormatter,
+		getLocalTimeZone,
+		type DateValue,
+	} from "@internationalized/date";
 	import RangeCalendarMonthSelect from "./range-calendar-month-select.svelte";
 	import RangeCalendarYearSelect from "./range-calendar-year-select.svelte";
 	import type RangeCalendar from "./range-calendar.svelte";
@@ -18,9 +22,13 @@
 	}: {
 		captionLayout: ComponentProps<typeof RangeCalendar>["captionLayout"];
 		months: ComponentProps<typeof RangeCalendarMonthSelect>["months"];
-		monthFormat: ComponentProps<typeof RangeCalendarMonthSelect>["monthFormat"];
+		monthFormat: ComponentProps<
+			typeof RangeCalendarMonthSelect
+		>["monthFormat"];
 		years: ComponentProps<typeof RangeCalendarYearSelect>["years"];
-		yearFormat: ComponentProps<typeof RangeCalendarYearSelect>["yearFormat"];
+		yearFormat: ComponentProps<
+			typeof RangeCalendarYearSelect
+		>["yearFormat"];
 		month: DateValue;
 		placeholder: DateValue | undefined;
 		locale: string;
@@ -29,14 +37,18 @@
 
 	function formatYear(date: DateValue) {
 		const dateObj = date.toDate(getLocalTimeZone());
-		if (typeof yearFormat === "function") return yearFormat(dateObj.getFullYear());
+		if (typeof yearFormat === "function")
+			return yearFormat(dateObj.getFullYear());
 		return new DateFormatter(locale, { year: yearFormat }).format(dateObj);
 	}
 
 	function formatMonth(date: DateValue) {
 		const dateObj = date.toDate(getLocalTimeZone());
-		if (typeof monthFormat === "function") return monthFormat(dateObj.getMonth() + 1);
-		return new DateFormatter(locale, { month: monthFormat }).format(dateObj);
+		if (typeof monthFormat === "function")
+			return monthFormat(dateObj.getMonth() + 1);
+		return new DateFormatter(locale, { month: monthFormat }).format(
+			dateObj,
+		);
 	}
 </script>
 
@@ -55,7 +67,11 @@
 {/snippet}
 
 {#snippet YearSelect()}
-	<RangeCalendarYearSelect {years} {yearFormat} value={month.year} />
+	<RangeCalendarYearSelect
+		{years}
+		{yearFormat}
+		value={month.year}
+	/>
 {/snippet}
 
 {#if captionLayout === "dropdown"}

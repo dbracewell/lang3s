@@ -18,22 +18,28 @@ module.exports = {
 		{
 			name: "not-to-unresolvable",
 			severity: "error",
-			comment: "Every import must resolve to a file or an installed package.",
+			comment:
+				"Every import must resolve to a file or an installed package.",
 			from: {},
 			// svelte/elements ships only types (no runtime file); svelte-check covers it.
-			to: { couldNotResolve: true, pathNot: [...VIRTUAL, "^svelte/elements$"] },
+			to: {
+				couldNotResolve: true,
+				pathNot: [...VIRTUAL, "^svelte/elements$"],
+			},
 		},
 		{
 			name: "no-undeclared-dependency",
 			severity: "error",
-			comment: "Every imported package must be listed in frontend/package.json.",
+			comment:
+				"Every imported package must be listed in frontend/package.json.",
 			from: {},
 			to: { dependencyTypes: ["npm-no-pkg", "npm-unknown"] },
 		},
 		{
 			name: "no-server-code-in-client",
 			severity: "error",
-			comment: "src/lib/server holds secrets and database access. Only server-only files may import it.",
+			comment:
+				"src/lib/server holds secrets and database access. Only server-only files may import it.",
 			from: { pathNot: SERVER_ONLY },
 			// Type-only imports (for example in app.d.ts) are erased at build time.
 			to: { path: "^src/lib/server/", dependencyTypesNot: ["type-only"] },
@@ -48,27 +54,38 @@ module.exports = {
 		{
 			name: "ui-primitives-stay-generic",
 			severity: "error",
-			comment: "shadcn-svelte primitives may only use other primitives, utils, and hooks.",
+			comment:
+				"shadcn-svelte primitives may only use other primitives, utils, and hooks.",
 			from: { path: "^src/lib/components/ui/" },
 			to: {
 				path: "^src/",
-				pathNot: ["^src/lib/components/ui/", "^src/lib/utils\\.ts$", "^src/lib/hooks/"],
+				pathNot: [
+					"^src/lib/components/ui/",
+					"^src/lib/utils\\.ts$",
+					"^src/lib/hooks/",
+				],
 			},
 		},
 		{
 			name: "features-are-independent",
 			severity: "error",
-			comment: "A feature may import the shared features (common, auth) but not another feature.",
+			comment:
+				"A feature may import the shared features (common, auth) but not another feature.",
 			from: { path: "^src/lib/features/([^/]+)/" },
 			to: {
 				path: "^src/lib/features/([^/]+)/",
-				pathNot: ["^src/lib/features/$1/", "^src/lib/features/(common|auth)/"],
+				pathNot: [
+					"^src/lib/features/$1/",
+					"^src/lib/features/(common|auth)/",
+				],
 			},
 		},
 	],
 	options: {
 		doNotFollow: { path: ["node_modules"] },
-		exclude: { path: ["^\\.svelte-kit/", "^build/", "^src/lib/clients/core/"] },
+		exclude: {
+			path: ["^\\.svelte-kit/", "^build/", "^src/lib/clients/core/"],
+		},
 		tsConfig: { fileName: "tsconfig.json" },
 		tsPreCompilationDeps: true,
 		combinedDependencies: true,

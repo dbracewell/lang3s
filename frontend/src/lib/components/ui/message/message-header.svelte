@@ -13,7 +13,10 @@
 <div
 	bind:this={ref}
 	data-slot="message-header"
-	class={cn("text-xs font-medium text-muted-foreground px-3 group-has-data-[variant=ghost]/message:px-0 flex max-w-full min-w-0 items-center", className)}
+	class={cn(
+		"flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground group-has-data-[variant=ghost]/message:px-0",
+		className,
+	)}
 	{...restProps}
 >
 	{@render children?.()}

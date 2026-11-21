@@ -1233,34 +1233,14 @@ name = "lang3s-training"
 version = "0.1.0"
 source = { editable = "packages/training" }
 dependencies = [
-    { name = "lang3s-core" },
-    { name = "lang3s-nlp" },
-    { name = "more-itertools" },
     { name = "nltk" },
-    { name = "numpy" },
-    { name = "pydantic" },
-    { name = "scikit-learn" },
-    { name = "seqeval" },
     { name = "spacy" },
-    { name = "torch" },
-    { name = "tqdm" },
-    { name = "transformers" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "lang3s-core", editable = "packages/core" },
-    { name = "lang3s-nlp", editable = "packages/nlp" },
-    { name = "more-itertools", specifier = ">=11.2.1" },
     { name = "nltk", specifier = ">=3.10.4" },
-    { name = "numpy", specifier = ">=2.5.4" },
-    { name = "pydantic", specifier = ">=2.14.2" },
-    { name = "scikit-learn", specifier = ">=1.9.1" },
-    { name = "seqeval", specifier = ">=1.2.2" },
     { name = "spacy", specifier = ">=3.8.18" },
-    { name = "torch", specifier = ">=2.15.0" },
-    { name = "tqdm", specifier = ">=4.70.1" },
-    { name = "transformers", specifier = ">=5.22.1" },
 ]
 
 [[package]]
