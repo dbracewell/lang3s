@@ -24,7 +24,7 @@ class DatabaseSessionManager:
     def init(self):
         if self._engine is None:
             self._bound_loop = asyncio.get_running_loop()
-            db_url = config.database_url
+            db_url = config.require_database_url()
             if "postgresql+asyncpg:" not in db_url:
                 db_url = re.sub(r"^postgresql(\+[^:]+)?:", "postgresql+asyncpg:", db_url)
             self._engine = create_async_engine(db_url)
@@ -87,7 +87,7 @@ class SyncDatabaseSessionManager:
 
     def init(self):
         if self._engine is None:
-            db_url = config.database_url
+            db_url = config.require_database_url()
             if "postgresql+psycopg:" not in db_url:
                 db_url = re.sub(r"^postgresql(\+[^:]+)?:", "postgresql+psycopg:", db_url)
             self._engine = create_engine(db_url)

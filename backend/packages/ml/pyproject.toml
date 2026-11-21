@@ -7,10 +7,8 @@ license = { text = "GPL-3.0-or-later" }
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
-  "seqeval>=1.2.2",
   "torch>=2.8.0",
   "pydantic>=2.13.4",
-  "transformers>=4.51.3",
   "scikit-learn>=1.9.0",
   "numpy>=2.4.6",
   "joblib>=1.5.3",
@@ -18,6 +16,8 @@ dependencies = [
   "pydantic-ai>=2.67.0",
   "pydantic-ai-harness>=0.67.0",
   "umap-learn>=0.6.0",
+  "lang3s-core",
+  "scipy>=1.18.1",
 ]
 
 [build-system]
@@ -27,3 +27,6 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/lang3s"]
 dev-mode-dirs = ["src"]
+
+[tool.uv.sources]
+lang3s-core = { workspace = true }

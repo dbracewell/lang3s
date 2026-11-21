@@ -24,13 +24,10 @@ dependencies = [
   "scikit-learn>=1.9.0",
   "numpy>=2.4.6",
   "tqdm>=4.68.2",
-  "joblib>=1.5.3",
   "hnswlib>=0.8.0",
-  "sqlalchemy>=2.0.50",
-  "rapidfuzz>=3.14.5",
-  "python-dateutil>=2.9.0.post0",
   "msgpack>=1.2.4",
   "datasets>=5.2.0",
+  "pyyaml>=6.0.3",
 ]
 
 [tool.uv.sources]

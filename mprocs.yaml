@@ -8,7 +8,7 @@ procs:
          - dev
       cwd: <CONFIG_DIR>
       env:
-         DATABASE_URL: null
+         AUTH_DATABASE_URL: null
          ORIGIN: null
          ADMIN_PASSPHRASE: null
          BETTER_AUTH_SECRET: null

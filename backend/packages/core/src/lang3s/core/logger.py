@@ -70,7 +70,7 @@ _root_logger: Logger | None = None
 
 # Silence Transformers library loggers if transformers is installed
 try:
-    import transformers
+    import transformers  # tach-ignore(optional: only silenced when another package installs it)
 
     transformers.logging.set_verbosity_error()
 except ImportError:

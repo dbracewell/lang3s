@@ -1,0 +1,21 @@
+; Package layering for the backend workspace. Run with `pnpm --filter @lang3s/backend check-deps`.
+; Higher layers may import lower ones, never the reverse. services and training are peers and
+; must not import each other.
+
+[importlinter]
+root_packages =
+    lang3s.core
+    lang3s.ml
+    lang3s.nlp
+    lang3s.services
+    lang3s.training
+include_external_packages = False
+
+[importlinter:contract:layers]
+name = Backend package layering
+type = layers
+layers =
+    lang3s.services | lang3s.training
+    lang3s.nlp
+    lang3s.ml
+    lang3s.core

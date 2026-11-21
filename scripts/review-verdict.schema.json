@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Review verdict",
+  "description": "Structured result every reviewer returns. The driver writes it to reviews/<story>.<kind>.json and opens a PR only when verdict is PASS.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "findings"],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["PASS", "FAIL"],
+      "description": "FAIL if any finding has severity blocker."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Two or three sentences on what was reviewed and the outcome."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "issue"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["blocker", "major", "minor"] },
+          "criterion": { "type": "string", "description": "Acceptance criterion this relates to, quoted, if any." },
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "issue": { "type": "string", "description": "What is wrong, and the concrete input or state that shows it." },
+          "fix": { "type": "string", "description": "What the implementer should change." }
+        }
+      }
+    }
+  }
+}

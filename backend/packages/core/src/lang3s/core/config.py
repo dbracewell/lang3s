@@ -8,7 +8,7 @@ to prevent misconfigured runtimes from starting up.
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, computed_field, model_validator
+from pydantic import Field, SecretStr, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Standard directory where Docker secrets are mounted inside containers; absent in local dev.
@@ -42,6 +42,19 @@ def _file_secret(name: str) -> str:
     except FileNotFoundError:
         # Secret not mounted; fallback gracefully for local or test environments
         return ""
+
+
+def _optional_file_secret(name: str) -> SecretStr | None:
+    """Read a Docker secret as a ``SecretStr``, or ``None`` when it isn't mounted or is empty.
+
+    Args:
+        name: Name of the secret file under ``/run/secrets``.
+
+    Returns:
+        The secret wrapped in ``SecretStr`` so it's masked in reprs and logs, or ``None``.
+    """
+    value = _file_secret(name)
+    return SecretStr(value) if value else None
 
 
 class ConfigValidationError(RuntimeError):
@@ -85,6 +98,8 @@ class Config(BaseSettings):
             )
         if self.system_key and self.system_key.startswith(_PLACEHOLDER_PREFIXES):
             raise ConfigValidationError("SYSTEM_KEY contains a placeholder secret value")
+        if self.database_url and self.database_url.get_secret_value().startswith(_PLACEHOLDER_PREFIXES):
+            raise ConfigValidationError("DATABASE_URL contains a placeholder secret value")
 
     # System API key, loaded by default from Docker secret /run/secrets/SYSTEM_KEY if present.
     system_key: str = Field(default_factory=lambda: _file_secret("SYSTEM_KEY"))
@@ -161,11 +176,26 @@ class Config(BaseSettings):
     ####################################################################################
     # Database connection settings
     ####################################################################################
-    database_url: str = Field(
-        default="postgresql://admin:abba@localhost:5432/lang3s",
+    database_url: SecretStr | None = Field(
+        default_factory=lambda: _optional_file_secret("DATABASE_URL"),
         validation_alias="DATABASE_URL",
     )
-    """Database connection URL, loaded from Docker secret or environment variable."""
+    """Database connection URL (credentials included), from the DATABASE_URL environment variable
+    or the Docker secret /run/secrets/DATABASE_URL. The environment wins when both are set. There is
+    no default, so that no credentials live in code. Read it with ``require_database_url()``."""
+
+    def require_database_url(self) -> str:
+        """Return the database URL, or fail with a clear message when it isn't configured.
+
+        Raises:
+            ConfigValidationError: If neither DATABASE_URL nor its Docker secret is set.
+        """
+        if self.database_url is None:
+            raise ConfigValidationError(
+                "DATABASE_URL is not set. Set the environment variable or mount the "
+                "/run/secrets/DATABASE_URL Docker secret."
+            )
+        return self.database_url.get_secret_value()
 
     ####################################################################################
     # Agent settings

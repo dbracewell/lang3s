@@ -1,0 +1,23 @@
+# Used only for `tach check-external`: every third-party import must be declared in the
+# importing package's pyproject.toml. Package layering (core <- ml <- nlp <- services/training)
+# is enforced by import-linter in .importlinter, because tach treats the shared `lang3s`
+# namespace package as external and can't see cross-package imports.
+
+source_roots = [
+  "packages/core/src",
+  "packages/ml/src",
+  "packages/nlp/src",
+  "packages/services/src",
+  "packages/training/src",
+]
+
+exclude = ["**/tests", "**/__pycache__", "**/.venv"]
+
+[external]
+# Import names whose distribution differs from the one declared in pyproject.toml.
+#   pydantic_ai   -> provided by pydantic-ai-slim, installed through the pydantic-ai meta-package
+#   pydantic_core -> ships with pydantic
+rename = ["pydantic_ai:pydantic-ai", "pydantic_core:pydantic"]
+# Declared but never imported by name: database drivers loaded from connection URLs, and the
+# alembic migration CLI.
+exclude = ["asyncpg", "psycopg", "alembic"]
