@@ -24,13 +24,13 @@ pnpm --filter @lang3s/frontend dev            # http://localhost:5173
 
 The variables are declared in [`src/env.ts`](src/env.ts):
 
-| Variable | Purpose |
-| --- | --- |
-| `AUTH_DATABASE_URL` | SQLite file for better-auth (for example `local.db`). It's named apart from the backend's Postgres `DATABASE_URL` so a shell export can't feed one app's database to the other. |
-| `ORIGIN` | The app's public base URL |
-| `BETTER_AUTH_SECRET` | Token signing secret. Use 32+ high-entropy characters in production |
-| `ADMIN_PASSPHRASE` | Unlocks `/install`, and authorizes system publishers on `/api/stream` |
-| `PUBLIC_BACKEND_URL` | Base URL of the backend API, exposed to the browser |
+| Variable             | Purpose                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_DATABASE_URL`  | SQLite file for better-auth (for example `local.db`). It's named apart from the backend's Postgres `DATABASE_URL` so a shell export can't feed one app's database to the other. |
+| `ORIGIN`             | The app's public base URL                                                                                                                                                       |
+| `BETTER_AUTH_SECRET` | Token signing secret. Use 32+ high-entropy characters in production                                                                                                             |
+| `ADMIN_PASSPHRASE`   | Unlocks `/install`, and authorizes system publishers on `/api/stream`                                                                                                           |
+| `PUBLIC_BACKEND_URL` | Base URL of the backend API, exposed to the browser                                                                                                                             |
 
 ## How it fits together
 
@@ -71,26 +71,26 @@ This reads `http://localhost:23000/api/py/openapi.json` (configured in `openapi-
 
 ## Development
 
-| Task | Command |
-| --- | --- |
+| Task                     | Command                                             |
+| ------------------------ | --------------------------------------------------- |
 | Unit and component tests | `pnpm test:unit` (Vitest; add `--run` for one pass) |
-| All tests | `pnpm test` (Vitest, then Playwright) |
-| Lint and format check | `pnpm lint` (Prettier and ESLint) |
-| Format | `pnpm format` |
-| Type check | `pnpm check` (svelte-check) |
-| Import boundaries | `pnpm check-deps` (dependency-cruiser) |
-| Mutation testing | `pnpm test:mutation` (Stryker) |
-| Production build | `pnpm build`, then `pnpm preview` |
+| All tests                | `pnpm test` (Vitest, then Playwright)               |
+| Lint and format check    | `pnpm lint` (Prettier and ESLint)                   |
+| Format                   | `pnpm format`                                       |
+| Type check               | `pnpm check` (svelte-check)                         |
+| Import boundaries        | `pnpm check-deps` (dependency-cruiser)              |
+| Mutation testing         | `pnpm test:mutation` (Stryker)                      |
+| Production build         | `pnpm build`, then `pnpm preview`                   |
 
 Run these from this folder, or from the root with `pnpm --filter @lang3s/frontend <script>`.
 
 - **Tests sit next to the code they cover:** `*.test.ts` runs in Node, `*.svelte.test.ts` runs in a headless Chromium browser, and `*.e2e.ts` runs under Playwright against a production build.
 - **Import boundaries** are defined in [`.dependency-cruiser.cjs`](.dependency-cruiser.cjs):
-  - Client code can't import `src/lib/server`.
-  - `src/lib` can't import routes.
-  - A feature can only import itself, `common`, and `auth`.
-  - UI primitives stay generic.
-  - Every imported package must be declared.
+    - Client code can't import `src/lib/server`.
+    - `src/lib` can't import routes.
+    - A feature can only import itself, `common`, and `auth`.
+    - UI primitives stay generic.
+    - Every imported package must be declared.
 - **Mutation testing** (`stryker.config.mjs`) breaks below a 70% score. The story workflow runs it only on changed files, through `scripts/mutate.sh`.
 - **Agent skills** for Svelte, shadcn-svelte, and better-auth are in `.agents/skills/`.
 

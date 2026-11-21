@@ -12,6 +12,6 @@
 <QuestionnairePrimitive.Choices
 	bind:ref
 	data-slot="questionnaire-choices"
-	class={cn("gap-2 group/questionnaire-choices grid min-w-0", className)}
+	class={cn("group/questionnaire-choices grid min-w-0 gap-2", className)}
 	{...restProps}
 />

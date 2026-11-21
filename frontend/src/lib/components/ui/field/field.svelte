@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const fieldVariants = tv({
@@ -17,7 +20,9 @@
 		},
 	});
 
-	export type FieldOrientation = VariantProps<typeof fieldVariants>["orientation"];
+	export type FieldOrientation = VariantProps<
+		typeof fieldVariants
+	>["orientation"];
 </script>
 
 <script lang="ts">

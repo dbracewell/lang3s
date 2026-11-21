@@ -35,4 +35,3 @@ export const eventRouter = (msg: unknown, targetBus: EventBus = eventBus) => {
 
 	targetBus.emit(type, parsed.data);
 };
-

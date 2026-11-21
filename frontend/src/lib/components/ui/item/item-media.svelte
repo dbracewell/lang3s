@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const itemMediaVariants = tv({
@@ -15,7 +18,9 @@
 		},
 	});
 
-	export type ItemMediaVariant = VariantProps<typeof itemMediaVariants>["variant"];
+	export type ItemMediaVariant = VariantProps<
+		typeof itemMediaVariants
+	>["variant"];
 </script>
 
 <script lang="ts">
@@ -28,7 +33,9 @@
 		children,
 		variant = "default",
 		...restProps
-	}: WithElementRef<HTMLAttributes<HTMLDivElement>> & { variant?: ItemMediaVariant } = $props();
+	}: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
+		variant?: ItemMediaVariant;
+	} = $props();
 </script>
 
 <div

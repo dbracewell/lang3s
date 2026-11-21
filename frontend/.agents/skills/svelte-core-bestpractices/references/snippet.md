@@ -15,13 +15,23 @@ Snippets, and [render tags](https://svelte.dev/docs/svelte/@render/llms.txt), ar
 	{#if image.href}
 		<a href={image.href}>
 			<figure>
-				<img src={image.src} alt={image.caption} width={image.width} height={image.height} />
+				<img
+					src={image.src}
+					alt={image.caption}
+					width={image.width}
+					height={image.height}
+				/>
 				<figcaption>{image.caption}</figcaption>
 			</figure>
 		</a>
 	{:else}
 		<figure>
-			<img src={image.src} alt={image.caption} width={image.width} height={image.height} />
+			<img
+				src={image.src}
+				alt={image.caption}
+				width={image.width}
+				height={image.height}
+			/>
 			<figcaption>{image.caption}</figcaption>
 		</figure>
 	{/if}
@@ -33,7 +43,12 @@ Snippets, and [render tags](https://svelte.dev/docs/svelte/@render/llms.txt), ar
 ```svelte
 {#snippet figure(image)}
 	<figure>
-		<img src={image.src} alt={image.caption} width={image.width} height={image.height} />
+		<img
+			src={image.src}
+			alt={image.caption}
+			width={image.width}
+			height={image.height}
+		/>
 		<figcaption>{image.caption}</figcaption>
 	</figure>
 {/snippet}
@@ -67,8 +82,8 @@ Snippets can be declared anywhere inside your component. They can reference valu
 	<p>hello {name}! {message}!</p>
 {/snippet}
 
-{@render hello('alice')}
-{@render hello('bob')}
+{@render hello("alice")}
+{@render hello("bob")}
 ```
 
 <!-- codeblock:end -->
@@ -127,12 +142,12 @@ Within the template, snippets are values just like any other. As such, they can 
 ```svelte
 <!--- file: App.svelte --->
 <script>
-	import Table from './Table.svelte';
+	import Table from "./Table.svelte";
 
 	const fruits = [
-		{ name: 'apples', qty: 5, price: 2 },
-		{ name: 'bananas', qty: 10, price: 1 },
-		{ name: 'cherries', qty: 20, price: 0.5 }
+		{ name: "apples", qty: 5, price: 2 },
+		{ name: "bananas", qty: 10, price: 1 },
+		{ name: "cherries", qty: 20, price: 0.5 },
 	];
 </script>
 
@@ -150,7 +165,12 @@ Within the template, snippets are values just like any other. As such, they can 
 	<td>{d.qty * d.price}</td>
 {/snippet}
 
-<Table data={fruits} +++{header} {row}+++ />
+<Table
+	data={fruits}
+	+++{header}
+	{row}
+	+++
+/>
 ```
 
 ```svelte
@@ -179,11 +199,12 @@ Within the template, snippets are values just like any other. As such, they can 
 		border-spacing: 0;
 	}
 
-	tbody tr:nth-child(2n+1) {
+	tbody tr:nth-child(2n + 1) {
 		background: ButtonFace;
 	}
 
-	table :global(th), table :global(td) {
+	table :global(th),
+	table :global(td) {
 		padding: 0.5em;
 	}
 </style>
@@ -202,12 +223,12 @@ As an authoring convenience, snippets declared directly _inside_ a component imp
 ```svelte
 <!--- file: App.svelte --->
 <script>
-	import Table from './Table.svelte';
+	import Table from "./Table.svelte";
 
 	const fruits = [
-		{ name: 'apples', qty: 5, price: 2 },
-		{ name: 'bananas', qty: 10, price: 1 },
-		{ name: 'cherries', qty: 20, price: 0.5 }
+		{ name: "apples", qty: 5, price: 2 },
+		{ name: "bananas", qty: 10, price: 1 },
+		{ name: "cherries", qty: 20, price: 0.5 },
 	];
 </script>
 
@@ -254,11 +275,12 @@ As an authoring convenience, snippets declared directly _inside_ a component imp
 		border-spacing: 0;
 	}
 
-	tbody tr:nth-child(2n+1) {
+	tbody tr:nth-child(2n + 1) {
 		background: ButtonFace;
 	}
 
-	table :global(th), table :global(td) {
+	table :global(th),
+	table :global(td) {
 		padding: 0.5em;
 	}
 </style>
@@ -275,7 +297,7 @@ Any content inside the component tags that is _not_ a snippet declaration implic
 ```svelte
 <!--- file: App.svelte --->
 <script>
-	import Button from './Button.svelte';
+	import Button from "./Button.svelte";
 </script>
 
 <Button>click me</Button>
@@ -301,7 +323,7 @@ You can declare snippet props as being optional. You can either use optional cha
 
 ```svelte
 <script>
-    let { children } = $props();
+	let { children } = $props();
 </script>
 
 {@render children?.()}
@@ -311,13 +333,13 @@ You can declare snippet props as being optional. You can either use optional cha
 
 ```svelte
 <script>
-    let { children } = $props();
+	let { children } = $props();
 </script>
 
 {#if children}
-    {@render children()}
+	{@render children()}
 {:else}
-    fallback content
+	fallback content
 {/if}
 ```
 
@@ -327,7 +349,7 @@ Snippets implement the `Snippet` interface imported from `'svelte'`:
 
 ```svelte
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import type { Snippet } from "svelte";
 
 	interface Props {
 		data: any[];
@@ -344,13 +366,16 @@ With this change, red squigglies will appear if you try and use the component wi
 We can tighten things up further by declaring a generic, so that `data` and `row` refer to the same type:
 
 ```svelte
-<script lang="ts" generics="T">
-	import type { Snippet } from 'svelte';
+<script
+	lang="ts"
+	generics="T"
+>
+	import type { Snippet } from "svelte";
 
 	let {
 		data,
 		children,
-		row
+		row,
 	}: {
 		data: T[];
 		children: Snippet;
@@ -368,11 +393,10 @@ Snippets declared at the top level of a `.svelte` file can be exported from a `<
 ```svelte
 <!--- file: App.svelte --->
 <script>
-	import { add } from './snippets.svelte';
+	import { add } from "./snippets.svelte";
 </script>
 
 {@render add(1, 2)}
-
 ```
 
 ```svelte

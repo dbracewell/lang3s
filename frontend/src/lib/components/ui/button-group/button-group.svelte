@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const buttonGroupVariants = tv({
@@ -16,7 +19,9 @@
 		},
 	});
 
-	export type ButtonGroupOrientation = VariantProps<typeof buttonGroupVariants>["orientation"];
+	export type ButtonGroupOrientation = VariantProps<
+		typeof buttonGroupVariants
+	>["orientation"];
 </script>
 
 <script lang="ts">

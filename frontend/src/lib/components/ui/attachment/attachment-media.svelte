@@ -1,4 +1,7 @@
-<script lang="ts" module>
+<script
+	lang="ts"
+	module
+>
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const attachmentMediaVariants = tv({
@@ -6,8 +9,7 @@
 		variants: {
 			variant: {
 				icon: "",
-				image:
-					"opacity-60 group-data-[state=idle]/attachment:opacity-100 group-data-[state=done]/attachment:opacity-100 *:[img]:aspect-square *:[img]:w-full *:[img]:object-cover",
+				image: "opacity-60 group-data-[state=idle]/attachment:opacity-100 group-data-[state=done]/attachment:opacity-100 *:[img]:aspect-square *:[img]:w-full *:[img]:object-cover",
 			},
 		},
 		defaultVariants: {
@@ -15,7 +17,9 @@
 		},
 	});
 
-	export type AttachmentMediaVariant = VariantProps<typeof attachmentMediaVariants>["variant"];
+	export type AttachmentMediaVariant = VariantProps<
+		typeof attachmentMediaVariants
+	>["variant"];
 </script>
 
 <script lang="ts">

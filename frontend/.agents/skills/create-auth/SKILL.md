@@ -33,47 +33,47 @@ Use the `AskQuestion` tool to ask the user **all applicable questions in a singl
 **Questions to ask:**
 
 1. **Project type** (skip if detected)
-   - Prompt: "What type of project is this?"
-   - Options: New project from scratch | Adding auth to existing project | Migrating from another auth library
+    - Prompt: "What type of project is this?"
+    - Options: New project from scratch | Adding auth to existing project | Migrating from another auth library
 
 2. **Framework** (skip if detected)
-   - Prompt: "Which framework are you using?"
-   - Options: Next.js (App Router) | Next.js (Pages Router) | SvelteKit | Nuxt | Astro | Express | Hono | SolidStart | Other
+    - Prompt: "Which framework are you using?"
+    - Options: Next.js (App Router) | Next.js (Pages Router) | SvelteKit | Nuxt | Astro | Express | Hono | SolidStart | Other
 
 3. **Database & ORM** (skip if detected)
-   - Prompt: "Which database setup will you use?"
-   - Options: PostgreSQL (Prisma) | PostgreSQL (Drizzle) | PostgreSQL (pg driver) | MySQL (Prisma) | MySQL (Drizzle) | MySQL (mysql2 driver) | SQLite (Prisma) | SQLite (Drizzle) | SQLite (better-sqlite3 driver) | MongoDB (Mongoose) | MongoDB (native driver)
+    - Prompt: "Which database setup will you use?"
+    - Options: PostgreSQL (Prisma) | PostgreSQL (Drizzle) | PostgreSQL (pg driver) | MySQL (Prisma) | MySQL (Drizzle) | MySQL (mysql2 driver) | SQLite (Prisma) | SQLite (Drizzle) | SQLite (better-sqlite3 driver) | MongoDB (Mongoose) | MongoDB (native driver)
 
 4. **Authentication methods** (always ask, allow multiple)
-   - Prompt: "Which sign-in methods do you need?"
-   - Options: Email & password | Social OAuth (Google, GitHub, etc.) | Magic link (passwordless email) | Passkey (WebAuthn) | Phone number
-   - `allow_multiple: true`
+    - Prompt: "Which sign-in methods do you need?"
+    - Options: Email & password | Social OAuth (Google, GitHub, etc.) | Magic link (passwordless email) | Passkey (WebAuthn) | Phone number
+    - `allow_multiple: true`
 
 5. **Social providers** (only if they selected Social OAuth above — ask in a follow-up call)
-   - Prompt: "Which social providers do you need?"
-   - Options: Google | GitHub | Apple | Microsoft | Discord | Twitter/X
-   - `allow_multiple: true`
+    - Prompt: "Which social providers do you need?"
+    - Options: Google | GitHub | Apple | Microsoft | Discord | Twitter/X
+    - `allow_multiple: true`
 
 6. **Email verification** (only if Email & password was selected above — ask in a follow-up call)
-   - Prompt: "Do you want to require email verification?"
-   - Options: Yes | No
+    - Prompt: "Do you want to require email verification?"
+    - Options: Yes | No
 
 7. **Email provider** (only if email verification is Yes, or if Password reset is selected in features — ask in a follow-up call)
-   - Prompt: "How do you want to send emails?"
-   - Options: Resend | Mock it for now (console.log)
+    - Prompt: "How do you want to send emails?"
+    - Options: Resend | Mock it for now (console.log)
 
 8. **Features & plugins** (always ask, allow multiple)
-   - Prompt: "Which additional features do you need?"
-   - Options: Two-factor authentication (2FA) | Organizations / teams | Admin dashboard | API bearer tokens | Password reset | None of these
-   - `allow_multiple: true`
+    - Prompt: "Which additional features do you need?"
+    - Options: Two-factor authentication (2FA) | Organizations / teams | Admin dashboard | API bearer tokens | Password reset | None of these
+    - `allow_multiple: true`
 
 9. **Auth pages** (always ask, allow multiple — pre-select based on earlier answers)
-   - Prompt: "Which auth pages do you need?"
-   - Options vary based on previous answers:
-     - Always available: Sign in | Sign up
-     - If Email & password selected: Forgot password | Reset password
-     - If email verification enabled: Email verification
-   - `allow_multiple: true`
+    - Prompt: "Which auth pages do you need?"
+    - Options vary based on previous answers:
+        - Always available: Sign in | Sign up
+        - If Email & password selected: Forgot password | Reset password
+        - If email verification enabled: Email verification
+    - `allow_multiple: true`
 
 10. **Auth UI style** (always ask)
 
@@ -307,8 +307,8 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "./db";
 
 export const auth = betterAuth({
-  database: drizzleAdapter(db, { provider: "pg" }),
-  // ...
+	database: drizzleAdapter(db, { provider: "pg" }),
+	// ...
 });
 ```
 
@@ -320,12 +320,12 @@ Required for `drizzle-kit` commands to find your schema:
 import { defineConfig } from "drizzle-kit";
 
 export default defineConfig({
-  schema: "./src/db/auth-schema.ts",
-  out: "./drizzle",
-  dialect: "postgresql",
-  dbCredentials: {
-    url: process.env.DATABASE_URL!,
-  },
+	schema: "./src/db/auth-schema.ts",
+	out: "./drizzle",
+	dialect: "postgresql",
+	dbCredentials: {
+		url: process.env.DATABASE_URL!,
+	},
 });
 ```
 

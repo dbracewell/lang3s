@@ -14,7 +14,10 @@
 	bind:this={ref}
 	data-slot="input-otp-group"
 	aria-hidden="true"
-	class={cn("has-aria-invalid:ring-destructive/20 dark:has-aria-invalid:ring-destructive/40 has-aria-invalid:border-destructive rounded-lg has-aria-invalid:ring-3 flex items-center", className)}
+	class={cn(
+		"flex items-center rounded-lg has-aria-invalid:border-destructive has-aria-invalid:ring-3 has-aria-invalid:ring-destructive/20 dark:has-aria-invalid:ring-destructive/40",
+		className,
+	)}
 	{...restProps}
 >
 	{@render children?.()}

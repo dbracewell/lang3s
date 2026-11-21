@@ -23,7 +23,11 @@
 {#if child}
 	{@render child({ props: mergedProps })}
 {:else}
-	<button bind:this={ref} {type} {...mergedProps}>
+	<button
+		bind:this={ref}
+		{type}
+		{...mergedProps}
+	>
 		{@render mergedProps.children?.()}
 	</button>
 {/if}

@@ -12,6 +12,9 @@
 <QuestionnairePrimitive.Item
 	bind:ref
 	data-slot="questionnaire-item"
-	class={cn("flex flex-col gap-4 min-w-0 border-0 p-0 outline-none", className)}
+	class={cn(
+		"flex min-w-0 flex-col gap-4 border-0 p-0 outline-none",
+		className,
+	)}
 	{...restProps}
 />
