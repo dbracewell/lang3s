@@ -24,7 +24,7 @@ from lang3s.nlp.pipeline import (
     keyphrase_extraction_step,
     ner_pipeline_step,
 )
-from lang3s.nlp.pipeline.topic import TopicModel
+from lang3s.nlp.pipeline.topic import Lang3sTopicModel
 from lang3s.nlp.pipeline.topic.naming import generate_topic_keyphrase_names
 from lang3s.nlp.schema import Document
 
@@ -105,7 +105,7 @@ def nlp(batch: Event[list[File]]) -> Event[list[Document]] | None:
 
 def manager() -> None:
     """Orchestrate multiprocessing pipeline workers and print processed output."""
-    topic_model = TopicModel()
+    topic_model = Lang3sTopicModel()
     with MultiprocessingManager(workers=3) as manager:
         queue = manager.create_queue()
         manager.submit(do_stuff, queue)

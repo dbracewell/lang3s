@@ -17,7 +17,7 @@ from .typedefs import TopicCollection, TopicInfo, TopicReader, TopicWriter
 logger = get_logger("TOPIC_MODEL")
 
 
-class TopicModel:
+class Lang3sTopicModel:
     def __init__(self) -> None:
         self._batch: list[np.ndarray] = []
         self._merge_docs: int = 0

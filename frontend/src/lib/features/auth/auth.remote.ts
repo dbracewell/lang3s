@@ -8,15 +8,16 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 import {
-	UserRoles,
 	type Permission,
 	type UserRole,
 } from "#lib/features/auth/permissions.ts";
+import {
+	createUserSchema,
+	installSchema,
+	userLoginSchema,
+} from "#lib/features/auth/schemas.ts";
 import type { CurrentUser } from "#lib/features/auth/user-context.ts";
 import { PAGE_SIZE } from "#lib/features/common/constants.ts";
-
-// Keep in sync with `emailAndPassword` limits in #lib/server/auth.ts.
-const passwordSchema = z.string().min(8).max(128);
 
 let installLock: Promise<void> = Promise.resolve();
 
@@ -71,35 +72,27 @@ export const logout = command(async () => {
 	await auth.api.signOut({ headers, body: { callbackURL: ORIGIN } });
 });
 
-export const login = form(
-	z.object({ email: z.email(), password: passwordSchema }),
-	async ({ email, password }) => {
-		try {
-			await auth.api.signInEmail({
-				body: {
-					email,
-					password,
-					callbackURL: ORIGIN,
-				},
-			});
-		} catch (err) {
-			if (err instanceof APIError) {
-				invalid(err.message);
-			}
-			throw err;
+export const login = form(userLoginSchema, async ({ email, password }) => {
+	try {
+		await auth.api.signInEmail({
+			body: {
+				email,
+				password,
+				callbackURL: ORIGIN,
+			},
+		});
+	} catch (err) {
+		if (err instanceof APIError) {
+			invalid(err.message);
 		}
+		throw err;
+	}
 
-		redirect(303, "/");
-	},
-);
+	redirect(303, "/");
+});
 
 export const install = form(
-	z.object({
-		email: z.email(),
-		password: passwordSchema,
-		name: z.string().min(1),
-		passphrase: z.string().min(1),
-	}),
+	installSchema,
 	async ({ email, password, name, passphrase }, issue) => {
 		if (!verifyPassphrase(passphrase, ADMIN_PASSPHRASE)) {
 			invalid(issue.passphrase("Invalid admin passphrase"));
@@ -224,12 +217,7 @@ export const listUsers = query(
 );
 
 export const createUser = form(
-	z.object({
-		email: z.email(),
-		password: passwordSchema,
-		name: z.string().min(1),
-		role: z.enum(UserRoles),
-	}),
+	createUserSchema,
 	async ({ email, password, name, role }) => {
 		const { headers } = requirePermission("user:create");
 		try {

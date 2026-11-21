@@ -26,8 +26,6 @@
 			<PlusIcon /> Add Metadata
 		</Button>
 	</div>
-	<ScrollableBox.ScrollArea outerClass="p-0! bg-card">
-		<MetadataTable />
-	</ScrollableBox.ScrollArea>
+	<MetadataTable />
 </ScrollableBox.Container>
 <MetadataDialog />

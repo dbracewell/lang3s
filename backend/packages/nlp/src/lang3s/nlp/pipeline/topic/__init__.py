@@ -1,3 +1,3 @@
-from .model import TopicModel
+from .model import Lang3sTopicModel
 
-__all__ = ["TopicModel"]
+__all__ = ["Lang3sTopicModel"]

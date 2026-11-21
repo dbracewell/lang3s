@@ -14,17 +14,16 @@ import {
 	type EventMessage,
 } from "#lib/features/common/events/schemas.ts";
 import { ADMIN_PASSPHRASE, ORIGIN } from "$app/env/private";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "./$types";
 
-function matchesAdminPassphrase(
+function hashMatch(
 	input: string | null,
 	expected: string | undefined,
 ): boolean {
 	if (!input || !expected) return false;
-	const a = Buffer.from(input);
-	const b = Buffer.from(expected);
-	if (a.length !== b.length) return false;
+	const a = createHash("sha256").update(input).digest();
+	const b = createHash("sha256").update(expected).digest();
 	return timingSafeEqual(a, b);
 }
 
@@ -43,10 +42,8 @@ export const OPTIONS: RequestHandler = async () => {
 
 export const POST: RequestHandler = async ({ request, locals }) => {
 	const user = locals.user;
-	const systemKey =
-		request.headers.get("x-lang3s-system-key") ??
-		request.headers.get("x-asterism-system-key");
-	const isAuthorizedSystem = matchesAdminPassphrase(
+	const systemKey = request.headers.get("x-lang3s-system-key");
+	const isAuthorizedSystem = hashMatch(
 		systemKey,
 		ADMIN_PASSPHRASE,
 	);

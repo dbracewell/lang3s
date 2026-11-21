@@ -8,11 +8,11 @@
 		CardHeader,
 		CardTitle,
 	} from "#lib/components/ui/card/index.ts";
+	import * as Field from "#lib/components/ui/field/index.ts";
 	import { Input } from "#lib/components/ui/input/index.ts";
-	import { Label } from "#lib/components/ui/label/index.ts";
 	import { login } from "#lib/features/auth/auth.remote.ts";
 	import { onMount } from "svelte";
-
+	import { z } from "zod";
 	const EMPTY = { email: "", password: "" };
 
 	// Remote form state is module-level, so clear anything left over from a
@@ -38,42 +38,58 @@
 
 	<CardContent class="px-6">
 		<form
-			{...login.enhance(async ({ element, fields, submit }) => {
-				if (await submit()) {
-					fields.set(EMPTY);
-					element.reset();
-				}
-			})}
+			{...login
+				.preflight(
+					z.object({
+						email: z.email(),
+						password: z.string().min(8).max(128),
+					}),
+				)
+				.enhance(async ({ element, fields, submit }) => {
+					if (await submit()) {
+						fields.set(EMPTY);
+						element.reset();
+					}
+				})}
 			class="space-y-5"
 		>
-			<div class="space-y-2">
-				<Label
-					for="email"
-					class="text-sm font-medium">Email</Label
+			<Field.Group>
+				<Field.Field
+					data-invalid={!!login.fields.email.issues()?.length}
 				>
-				<Input
-					id="email"
-					autocomplete="email"
-					{...login.fields.email.as("email")}
-					class="border"
-				/>
-				<FieldIssues issues={login.fields.email.issues()} />
-			</div>
+					<Field.Label
+						for="email"
+						class="text-sm font-medium">Email</Field.Label
+					>
+					<Input
+						id="email"
+						autocomplete="email"
+						{...login.fields.email.as("email")}
+						class="border"
+						onblur={() => login.validate({ all: false })}
+						oninput={() => login.validate({ all: false })}
+					/>
+					<FieldIssues issues={login.fields.email.issues()} />
+				</Field.Field>
 
-			<div class="space-y-2">
-				<Label
-					for="password"
-					class="text-sm font-medium">Password</Label
+				<Field.Field
+					data-invalid={!!login.fields.password.issues()?.length}
 				>
-				<Input
-					id="password"
-					autocomplete="current-password"
-					{...login.fields.password.as("password")}
-					class="border"
-				/>
-				<FieldIssues issues={login.fields.password.issues()} />
-			</div>
-
+					<Field.Label
+						for="password"
+						class="text-sm font-medium">Password</Field.Label
+					>
+					<Input
+						id="password"
+						autocomplete="current-password"
+						{...login.fields.password.as("password")}
+						class="border"
+						onblur={() => login.validate({ all: false })}
+						oninput={() => login.validate({ all: false })}
+					/>
+					<FieldIssues issues={login.fields.password.issues()} />
+				</Field.Field>
+			</Field.Group>
 			<FieldIssues issues={login.fields.issues()} />
 
 			<Button

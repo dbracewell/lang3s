@@ -60,14 +60,17 @@
 		tabindex="0"
 		role="region"
 		aria-label="Global metadata definitions"
-		class="w-full max-w-full overflow-y-auto"
+		class="scrollable min-h-0 flex-1 overflow-auto rounded-lg border bg-card [scrollbar-gutter:stable]"
 	>
-		<Table class="w-full border-separate border-spacing-0">
+		<Table
+			containerClass="overflow-visible"
+			class="border-separate border-spacing-0"
+		>
 			<TableCaption class="sr-only"
 				>Global metadata definitions</TableCaption
 			>
-			<TableHeader class="inset-block-start-0 sticky z-1">
-				<TableRow class="bg-muted/50">
+			<TableHeader class="sticky top-0 z-10">
+				<TableRow class="bg-muted">
 					<TableHead
 						scope="col"
 						class="p-1 pl-4 text-left">Source</TableHead

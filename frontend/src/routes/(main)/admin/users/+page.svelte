@@ -204,7 +204,7 @@
 	</Dialog>
 {/snippet}
 
-<section class="mx-auto flex w-full flex-col gap-4">
+<section class="mx-auto flex min-h-0 w-full flex-1 flex-col gap-4">
 	<header class="flex flex-wrap items-center justify-between gap-2">
 		<div>
 			<h1
@@ -231,17 +231,20 @@
 
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
-		class="overflow-x-auto rounded-md border border-border bg-card"
+		class="scrollable min-h-0 flex-1 overflow-auto rounded-md border border-border bg-card [scrollbar-gutter:stable]"
 		tabindex="0"
 		role="region"
 		aria-labelledby="users-table-heading"
 	>
-		<Table>
+		<Table
+			containerClass="overflow-visible"
+			class="border-separate border-spacing-0"
+		>
 			<TableCaption class="sr-only">
 				Registered users directory
 			</TableCaption>
-			<TableHeader>
-				<TableRow class="bg-muted/50">
+			<TableHeader class="sticky top-0 z-10">
+				<TableRow class="bg-muted">
 					<TableHead scope="col">Name</TableHead>
 					<TableHead scope="col">Email</TableHead>
 					<TableHead scope="col">Role</TableHead>

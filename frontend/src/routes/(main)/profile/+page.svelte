@@ -2,6 +2,7 @@
 	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
 	import FieldIssues from "#lib/components/field-issues.svelte";
 	import OffsetPagination from "#lib/components/offset-pagination.svelte";
+	import * as ScrollableBox from "#lib/components/scrollable-box/index.ts";
 	import Button, {
 		buttonVariants,
 	} from "#lib/components/ui/button/button.svelte";
@@ -14,6 +15,7 @@
 		DialogTitle,
 		DialogTrigger,
 	} from "#lib/components/ui/dialog/index.ts";
+	import Separator from "#lib/components/ui/separator/separator.svelte";
 	import { TableCell } from "#lib/components/ui/table/index.ts";
 	import TableBody from "#lib/components/ui/table/table-body.svelte";
 	import TableHead from "#lib/components/ui/table/table-head.svelte";
@@ -202,9 +204,13 @@
 </section>
 
 {#if user.can("apiKey:create")}
-	<section class="mt-8">
-		<header class="mb-2 flex flex-1 items-center justify-between gap-3">
-			<h3 class="text-lg font-medium">API Keys</h3>
+	<Separator class="my-4" />
+	<ScrollableBox.Container>
+		<ScrollableBox.Header>
+			<h2 class="text-2xl font-semibold">API Keys</h2>
+			<p class="pageSubheading">
+				Add, edit, and delete API keys associated with your account.
+			</p>
 			<div class="flex items-center justify-end gap-2">
 				<Dialog
 					bind:open={dialogOpen}
@@ -238,14 +244,17 @@
 					{#if apiKeys.total === 0}
 						0 API keys
 					{:else}
-						Showing {rangeStart}–{rangeEnd} of {apiKeys.total} API keys
+						Showing {rangeStart}–{rangeEnd} of {apiKeys.total}
+						API keys
 					{/if}
 				</p>
 			</div>
-		</header>
-
-		<Table class="border border-border">
-			<TableHeader>
+		</ScrollableBox.Header>
+		<Table
+			containerClass="scrollable min-h-0 flex-1 overflow-auto rounded-lg border bg-card [scrollbar-gutter:stable]"
+			class="border-separate border-spacing-0"
+		>
+			<TableHeader class="sticky top-0 z-10">
 				<TableRow class="bg-muted">
 					<TableHead>API Key Name</TableHead>
 					<TableHead>Created At</TableHead>
@@ -257,17 +266,19 @@
 					{@render rowEntry(apiKey)}
 				{:else}
 					<TableRow>
-						<TableCell colspan={3}>No API keys available.</TableCell
+						<TableCell
+							colspan={3}
+							class="p-4 text-center text-sm text-muted-foreground"
+							>No API keys available.</TableCell
 						>
 					</TableRow>
 				{/each}
 			</TableBody>
 		</Table>
-
 		<OffsetPagination
 			total={apiKeys.total}
 			offset={parsed}
 			perPage={PAGE_SIZE}
 		/>
-	</section>
+	</ScrollableBox.Container>
 {/if}

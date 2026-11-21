@@ -90,11 +90,18 @@ class Config(BaseSettings):
     system_key: str = Field(default_factory=lambda: _file_secret("SYSTEM_KEY"))
 
     ####################################################################################
-    # Redis connection settings
+    # Redis connection and queue settings
     ####################################################################################
     # Infrastructure endpoints
     redis_host: str = Field(default="localhost", validation_alias="REDIS_HOST")
     """Hostname or IP address of the Redis server used for queueing, caching, and pub/sub."""
+
+    topic_model_queue_name: str = Field(default="topic_model_queue", validation_alias="TOPIC_MODEL_QUEUE_NAME")
+    """Name of the Redis queue used for topic modeling tasks."""
+
+    topic_model_finished_channel: str = Field(
+        default="topic_model_finished", validation_alias="TOPIC_MODEL_FINISHED_CHANNEL"
+    )
 
     ####################################################################################
     # Keyword extraction settings

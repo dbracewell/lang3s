@@ -49,7 +49,10 @@
 	<h1>Hello {user.current.name} ({user.current.role})</h1>
 	<div class="flex items-center gap-2">
 		<Button onclick={publishTestMessage}>Publish Test SSE Message</Button>
-		<Button variant="secondary" onclick={triggerBackendStream}>
+		<Button
+			variant="secondary"
+			onclick={triggerBackendStream}
+		>
 			Trigger Backend SSE
 		</Button>
 	</div>
