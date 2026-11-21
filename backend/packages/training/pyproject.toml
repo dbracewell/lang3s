@@ -7,24 +7,12 @@ license = { text = "GPL-3.0-or-later" }
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
-    "lang3s-core",
-    "lang3s-nlp",
-    "more-itertools>=11.2.1",
     "nltk>=3.10.4",
-    "numpy>=2.5.4",
-    "pydantic>=2.14.2",
-    "scikit-learn>=1.9.1",
-    "seqeval>=1.2.2",
     "spacy>=3.8.18",
-    "torch>=2.15.0",
-    "tqdm>=4.70.1",
-    "transformers>=5.22.1",
 ]
 
 [tool.uv.sources]
 lang3s-ml = { workspace = true }
-lang3s-core = { workspace = true }
-lang3s-nlp = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
