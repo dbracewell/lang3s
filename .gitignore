@@ -63,3 +63,7 @@ docker/default.env
 
 # Project-specific
 lang3s_backend.env
+
+# Mutation testing (Stryker)
+.stryker-tmp/
+frontend/reports/

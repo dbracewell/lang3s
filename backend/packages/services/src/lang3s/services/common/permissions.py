@@ -63,7 +63,7 @@ class MetadataPermissions(PermissionCategory):
 
 @dataclass(frozen=True)
 class OntologyPermissions(PermissionCategory):
-    edit = PermissionAction("metadata", "edit")
+    edit = PermissionAction("ontology", "edit")
 
 
 class Permissions:

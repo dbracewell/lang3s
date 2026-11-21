@@ -6,16 +6,20 @@ import {
 	modeller,
 	user,
 } from "#lib/features/auth/permissions.ts";
-import { BETTER_AUTH_SECRET, DATABASE_URL, ORIGIN } from "$app/env/private";
+import {
+	AUTH_DATABASE_URL,
+	BETTER_AUTH_SECRET,
+	ORIGIN,
+} from "$app/env/private";
 import { getRequestEvent } from "$app/server";
 import { apiKey } from "@better-auth/api-key";
 import { betterAuth } from "better-auth";
 import { admin as adminPlugin, jwt } from "better-auth/plugins";
 import { sveltekitCookies } from "better-auth/svelte-kit";
 import Database from "better-sqlite3";
-if (!DATABASE_URL) throw new Error("DATABASE_URL is not set");
+if (!AUTH_DATABASE_URL) throw new Error("AUTH_DATABASE_URL is not set");
 
-export const db = new Database(DATABASE_URL);
+export const db = new Database(AUTH_DATABASE_URL);
 
 export function hasUsers(): boolean {
 	const row = db.prepare("SELECT 1 FROM user LIMIT 1").get();

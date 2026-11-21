@@ -4,7 +4,10 @@
   "private": true,
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "check-deps": "uv run tach check-external",
+    "test": "uv run pytest packages",
+    "lint": "uv run ruff check packages",
+    "typecheck": "uv run basedpyright",
+    "check-deps": "uv run lint-imports && uv run tach check-external",
     "sync": "uv sync --all-packages",
     "uv": "uv run",
     "dev": "uv run python -m lang3s.services.main"

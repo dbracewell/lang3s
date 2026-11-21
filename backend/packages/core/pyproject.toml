@@ -11,12 +11,10 @@ dependencies = [
   "filetype>=1.2.0",
   "jsonlines>=4.0.0",
   "markdown>=3.11.2",
-  "numpy>=2.5.4",
   "psutil>=7.2.2",
   "pydantic>=2.14.2",
   "pydantic-settings>=2.16.2",
   "redis>=8.1.0",
-  "scikit-learn>=1.9.1",
   "url-normalize>=3.1.0",
 ]
 

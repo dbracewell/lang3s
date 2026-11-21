@@ -1,7 +1,10 @@
 import { defineEnvVars } from "@sveltejs/kit/env";
 
 export const variables = defineEnvVars({
-	DATABASE_URL: { description: "The database connection string." },
+	AUTH_DATABASE_URL: {
+		description:
+			"Path to the better-auth SQLite database file, e.g. `local.db`. Named apart from the backend's Postgres `DATABASE_URL` so the two never collide.",
+	},
 	ORIGIN: {
 		description: "The app origin (base URL), e.g. `http://localhost:5173`.",
 	},

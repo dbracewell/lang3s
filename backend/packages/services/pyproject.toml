@@ -15,10 +15,14 @@ dependencies = [
   "alembic>=1.18.4",
   "psycopg[binary]>=3.3.4",
   "pydantic>=2.13.4",
-  "shortuuid>=1.0.13",
   "sqlalchemy-utils>=0.42.1",
   "fastapi>=0.162.5",
   "uvicorn>=0.54.0",
+  "pyjwt>=2.15.1",
+  "requests>=2.34.2",
+  "cachetools>=8.0.0",
+  "httpx>=0.28.1",
+  "numpy>=2.5.4",
 ]
 
 [tool.uv.sources]

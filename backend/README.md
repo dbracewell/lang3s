@@ -1,0 +1,84 @@
+# Lang3s backend
+
+The Python side of Lang3s: an NLP and text-analytics library and the FastAPI service the frontend talks to. It's a [uv](https://docs.astral.sh/uv/) workspace of five packages that share the `lang3s` namespace.
+
+| Package | Import | What it does |
+| --- | --- | --- |
+| [`lang3s-core`](packages/core/README.md) | `lang3s.core` | Settings, logging, coded exceptions, text and URL normalizers, retries, Redis clients, thread, process, and async runners, file readers |
+| [`lang3s-ml`](packages/ml/README.md) | `lang3s.ml` | PyTorch building blocks: LoRA/DoRA adapters, local window attention, focal and BIO transition losses, vector math, LLM agent helpers |
+| [`lang3s-nlp`](packages/nlp/README.md) | `lang3s.nlp` | `Document` and annotation schema, ontology, spaCy preprocessing, GLiNER NER, coreference, event frames, multitask tagger, pipeline builder |
+| `lang3s-services` | `lang3s.services` | FastAPI app over Postgres + pgvector: documents, ontology, metadata, search, topics |
+| `lang3s-training` | `lang3s.training` | Scripts that build event frames and verb ontologies and train tagger heads |
+
+Packages may only import downward:
+
+```
+services ─┐
+          ├─▶ nlp ─▶ ml ─▶ core
+training ─┘
+```
+
+`pnpm --filter @lang3s/backend check-deps` enforces this.
+
+## Requirements
+
+- Python 3.12 (uv installs it from `.python-version`)
+- uv
+- PostgreSQL with the `pgvector` and `ltree` extensions, for the services package
+- Redis, for topic-model jobs and the queue-backed parallel runners
+
+## Setup
+
+From the repo root:
+
+```bash
+pnpm uv sync --all-packages              # install every package and the dev tools
+pnpm uv run python -m lang3s.nlp download  # spaCy models and the default GLiNER checkpoint
+cp backend/.env.example backend/.env       # then set DATABASE_URL and AUTH_URL
+```
+
+Run `python -m lang3s.nlp download --help` for language and model options.
+
+## Running the API
+
+```bash
+pnpm --filter @lang3s/backend dev        # or `pnpm dev` from the root to start the frontend as well
+```
+
+The service listens on `MAIN_API_PORT` (default `23000`) under `/api/py`. The interactive docs are at `/api/py/docs`, and the OpenAPI schema, which the frontend generates its client from, is at `/api/py/openapi.json`.
+
+Every route needs a bearer JWT issued by the frontend's better-auth server. The service verifies tokens against `${AUTH_URL}/api/auth/jwks` and checks per-route permissions from the token's role.
+
+## Configuration
+
+All settings live in `lang3s.core.config`. They come from environment variables, or from `backend/.env` when you run from `backend/` (as `pnpm dev` does). The ones you'll usually set:
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres connection string, including credentials. **Required** by the API, and there is no default. In containers, mount it as the Docker secret `/run/secrets/DATABASE_URL`. The environment variable wins if both are set. |
+| `AUTH_URL` | Base URL of the frontend, used to fetch the JWKS |
+| `CORS_ALLOWED_ORIGINS` | Allowed browser origins (default `http://localhost:5173`) |
+| `MAIN_API_PORT` | API port (default `23000`) |
+| `REDIS_HOST` | Redis host (default `localhost`) |
+| `AGENT_BASE_URL`, `AGENT_MODEL`, `OPENAI_API_KEY` | OpenAI-compatible endpoint and model for the chat agent |
+| `NER_MODEL`, `NER_INFERENCE_DEVICE`, `TAGGER_INFERENCE_DEVICE` | Model choice and device (`cpu`, `cuda`, `mps`) |
+
+See `packages/core/src/lang3s/core/config.py` for the full list, including the topic-model thresholds.
+
+## Development
+
+| Task | Command (from the repo root) |
+| --- | --- |
+| Tests | `pnpm --filter @lang3s/backend test`, or one package: `pnpm uv run pytest packages/nlp` |
+| Lint | `pnpm --filter @lang3s/backend lint` (ruff) |
+| Type check | `pnpm --filter @lang3s/backend typecheck` (basedpyright) |
+| Import boundaries and declared deps | `pnpm --filter @lang3s/backend check-deps` |
+
+- **Tests** sit in each package's `tests/` folder. They mock the database and heavy models, so they don't need a GPU, a network connection, or downloaded models.
+- **Dependencies:** declare every third-party import in the importing package's own `pyproject.toml`, even when another workspace package already pulls it in. `tach check-external` fails otherwise. Add one with `uv add --package lang3s-<name> <dep>`.
+- **Layering:** the rules are in [`.importlinter`](.importlinter). The external dependency check is configured in [`tach.toml`](tach.toml).
+- **Service domains** live in `packages/services/src/lang3s/services/domain/<name>/`. Each one splits into `models.py` (SQLAlchemy), `schemas.py` (Pydantic), `repository.py`, and `router.py`. Copy an existing domain when you add one.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](../LICENSE).
