@@ -22,6 +22,7 @@
 		"test:e2e": "playwright install && playwright test --pass-with-no-tests",
 		"test:mutation": "stryker run",
 		"auth:migrate": "auth migrate --config src/lib/server/auth.ts --yes",
+		"auth:nuke": "node --env-file-if-exists=../.env src/lib/server/auth-nuke.ts",
 		"codegen": "openapi-ts"
 	},
 	"devDependencies": {
