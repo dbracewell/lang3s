@@ -12,6 +12,8 @@
     "uv": "uv run",
     "dev": "LANG3S_ENV_FILE=../.env uv run python -m lang3s.services.main",
     "db:push": "LANG3S_ENV_FILE=../.env uv run python -m lang3s.services.db push",
-    "db:seed": "LANG3S_ENV_FILE=../.env uv run python -m lang3s.services.db seed-ontology"
+    "db:seed": "LANG3S_ENV_FILE=../.env uv run python -m lang3s.services.db seed-ontology",
+    "db:update": "LANG3S_ENV_FILE=../.env uv run alembic -c packages/services/alembic.ini upgrade head",
+    "db:revision": "LANG3S_ENV_FILE=../.env uv run alembic -c packages/services/alembic.ini revision --autogenerate"
   }
 }
