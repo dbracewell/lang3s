@@ -85,17 +85,10 @@ _is_initialized = False
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 os.environ["TQDM_DISABLE"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
+os.environ["TRANSFORMERS_VERBOSITY"] = "error"
 warnings.filterwarnings("ignore")
 
 _root_logger: Logger | None = None
-
-# Silence Transformers library loggers if transformers is installed
-try:
-    import transformers  # tach-ignore(optional: only silenced when another package installs it)
-
-    transformers.logging.set_verbosity_error()
-except ImportError:
-    pass
 
 # Use Uvicorn's color-coded formatter if Uvicorn is present; otherwise fallback to standard logging
 if importlib.util.find_spec("uvicorn") is not None:
