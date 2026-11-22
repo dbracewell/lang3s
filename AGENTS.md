@@ -30,6 +30,7 @@ backend/            uv workspace, Python 3.12 (packages/*)
   packages/nlp      Document/TextAnnotation schema, ontology, spaCy pipeline, GLiNER NER, coref, events, heavy tagger
   packages/services FastAPI app (lang3s.services.main), Postgres + pgvector via async SQLAlchemy
   packages/training training scripts for event frames and heavy-tagger heads
+  packages/repo     test-only: repo tooling tests (CI workflow, root package.json), no src/
 frontend/           SvelteKit app (@lang3s/frontend)
 backlog/ handoff/ reviews/ scripts/   story workflow (see PROCESS.md)
 ```

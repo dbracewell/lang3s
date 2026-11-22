@@ -14,7 +14,8 @@
     "lint:backend": "pnpm --filter @lang3s/backend lint",
     "lint:frontend": "pnpm --filter @lang3s/frontend lint",
     "check-deps": "pnpm --filter @lang3s/backend check-deps && pnpm --filter @lang3s/frontend check-deps",
-    "mutate": "scripts/mutate.sh"
+    "mutate": "scripts/mutate.sh",
+    "typecheck": "pnpm --filter @lang3s/backend typecheck && pnpm --filter @lang3s/frontend check"
   },
   "keywords": [],
   "author": "",
