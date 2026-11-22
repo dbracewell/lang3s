@@ -1,8 +1,10 @@
 """Autogenerate filters for the Alembic migrations in ``backend/packages/services/migrations``.
 
 Autogenerate compares the models with the reflected database. Two kinds of database objects have no model and must
-not show up as drops: the ``text_annotations_part_<N>`` hash partitions that ``create_schema`` makes, and relations
-owned by an extension such as ``pgroonga`` or ``vector``.
+not show up as drops: the ``text_annotations_part_<N>`` hash partitions that ``create_schema`` makes (including the
+per-partition clones Postgres makes of the self-referencing ``text_annotations.sentence_id`` foreign key, each
+referring to a ``text_annotations_part_<N>`` table), and relations owned by an extension such as ``pgroonga`` or
+``vector``.
 """
 
 import re
@@ -28,8 +30,24 @@ def extension_owned_relations(conn: Connection) -> set[str]:
     return {str(name) for name in conn.execute(EXTENSION_OWNED_RELATIONS).scalars()}
 
 
+def _referred_table_name(constraint: Any) -> str | None:
+    """The referred table of a foreign key constraint, read from its first element's target string.
+
+    ``target_fullname`` is ``[schema.]table.column`` and is available even when the referred table is not in the
+    MetaData, where ``referred_table`` would raise.
+    """
+    elements = getattr(constraint, "elements", None)
+    if not elements:
+        return None
+    target = getattr(elements[0], "target_fullname", None)
+    if not isinstance(target, str):
+        return None
+    parts = target.split(".")
+    return parts[-2] if len(parts) >= 2 else None
+
+
 def make_include_object(extension_owned: Collection[str] | Callable[[], Collection[str]]) -> IncludeObject:
-    """Build an Alembic ``include_object`` hook that skips reflected partitions and extension-owned objects.
+    """Build an Alembic ``include_object`` hook that skips reflected partitions, their FKs, and extension objects.
 
     ``extension_owned`` is either the extension-owned relation names or a zero-argument callable returning them. A
     callable is called lazily, at most once, on the first reflected object that needs it, so building the hook runs
@@ -48,6 +66,10 @@ def make_include_object(extension_owned: Collection[str] | Callable[[], Collecti
             return True
         if type_ == "table" and compare_to is None and name is not None and PARTITION_TABLE.fullmatch(name):
             return False
+        if type_ == "foreign_key_constraint":
+            referred = _referred_table_name(obj)
+            if referred is not None and PARTITION_TABLE.fullmatch(referred):
+                return False
         names = owned()
         if type_ in ("table", "index") and name in names:
             return False

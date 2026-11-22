@@ -1153,6 +1153,77 @@ def test_c5_include_object_keeps_children_of_model_tables_named_like_extension_o
     assert include(obj, owned, type_, True, None) is True
 
 
+def _reflected_annotation_fk(referred: str, name: str, *, resolvable: bool = True) -> Any:
+    """A reflected ``text_annotations.sentence_id`` foreign key referring to ``referred``.
+
+    With ``resolvable`` the referred table is in the same MetaData (``referred_table`` resolves); without it only the
+    FK element's target string names the referred table, as for a reference that cannot be resolved.
+    """
+    from sqlalchemy import ForeignKeyConstraint, String
+
+    metadata = MetaData()
+    if resolvable:
+        Table(referred, metadata, Column("id", String, primary_key=True))
+    table = Table(
+        "text_annotations",
+        metadata,
+        Column("id", String, primary_key=True),
+        Column("sentence_id", String),
+        ForeignKeyConstraint(["sentence_id"], [f"{referred}.id"], name=name, ondelete="CASCADE"),
+    )
+    return next(c for c in table.foreign_key_constraints if c.name == name)
+
+
+@pytest.mark.parametrize("remainder", ["0", "3", "9"])
+def test_c5_include_object_skips_reflected_foreign_keys_to_text_annotation_partitions(remainder: str):
+    """criterion 5 (real Postgres): Postgres clones the self-referencing sentence_id FK once per hash partition, each
+    referring to text_annotations_part_N. Those reflected clones have no model and must not show up as drops."""
+    include = _support().make_include_object(set())
+    name = f"text_annotations_sentence_id_fkey{'' if remainder == '0' else remainder}"
+    fk = _reflected_annotation_fk(f"text_annotations_part_{remainder}", name)
+    assert fk.referred_table.name == f"text_annotations_part_{remainder}"
+    assert include(fk, name, "foreign_key_constraint", True, None) is False
+
+
+def test_c5_include_object_skips_a_reflected_partition_foreign_key_whose_referred_table_is_unresolved():
+    """criterion 5 (edge): the referred partition table is not in the reflected MetaData, so only the FK element's
+    target string names it. The filter must not crash on the unresolved reference and still skips the FK."""
+    from sqlalchemy.exc import NoReferencedTableError
+
+    include = _support().make_include_object(set())
+    name = "text_annotations_sentence_id_fkey4"
+    fk = _reflected_annotation_fk("text_annotations_part_4", name, resolvable=False)
+    assert fk.elements[0].target_fullname == "text_annotations_part_4.id"
+    with pytest.raises(NoReferencedTableError):
+        _ = fk.referred_table
+    assert include(fk, name, "foreign_key_constraint", True, None) is False
+
+
+def test_c5_include_object_keeps_the_models_self_referencing_sentence_id_foreign_key():
+    """criterion 5 (guard): the model's own FK (text_annotations.sentence_id -> text_annotations.id) is compared,
+    both as a model object and as its reflected counterpart."""
+    importlib.import_module("lang3s.services.common.base")
+    include = _support().make_include_object(set())
+    model_table = Base.metadata.tables["text_annotations"]
+    model_fk = next(c for c in model_table.foreign_key_constraints if c.name == "fk_text_annotations_sentence_id")
+    assert model_fk.referred_table.name == "text_annotations"
+    assert include(model_fk, model_fk.name, "foreign_key_constraint", False, None) is True
+
+    reflected = _reflected_annotation_fk("text_annotations", "fk_text_annotations_sentence_id", resolvable=False)
+    assert include(reflected, reflected.name, "foreign_key_constraint", True, None) is True
+    assert include(reflected, reflected.name, "foreign_key_constraint", True, model_fk) is True
+
+
+@pytest.mark.parametrize("resolvable", [True, False])
+@pytest.mark.parametrize("referred", ["text_annotations_part_x", "text_annotations_partition_1", "documents"])
+def test_c5_include_object_keeps_reflected_foreign_keys_to_non_partition_tables(referred: str, resolvable: bool):
+    """criterion 5 (edge): only FKs referring to text_annotations_part_<digits> are skipped; FKs to lookalike names
+    or ordinary tables are still compared so a removed model FK shows up as a drop."""
+    include = _support().make_include_object(set())
+    fk = _reflected_annotation_fk(referred, "fk_sentence", resolvable=resolvable)
+    assert include(fk, "fk_sentence", "foreign_key_constraint", True, None) is True
+
+
 def test_c1_async_database_url_rewrites_the_scheme_even_when_the_url_contains_the_asyncpg_scheme():
     """criterion 1 (D3): the scheme is rewritten even when `postgresql+asyncpg:` appears elsewhere in the URL (here
     in the password)."""

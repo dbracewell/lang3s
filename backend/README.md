@@ -69,7 +69,7 @@ The first migration is a baseline that builds the same schema as `db:push`. It d
 
 A database built by an older `db:push`, from before the migrations existed, isn't stamped, so `db:revision` fails with "Target database is not up to date". Run `pnpm db:update` once to stamp it at the head. The baseline only creates what is missing, so it keeps your data.
 
-To write a migration, change the models, then run `pnpm db:revision -m "add widgets"` from the repo root. It runs `alembic revision --autogenerate`, which compares the models with the database and writes a new file to `packages/services/migrations/versions/`. Autogenerate ignores the `text_annotations_part_N` partitions and objects owned by extensions.
+To write a migration, change the models, then run `pnpm db:revision -m "add widgets"` from the repo root. It runs `alembic revision --autogenerate`, which compares the models with the database and writes a new file to `packages/services/migrations/versions/`. Autogenerate ignores the `text_annotations_part_N` partitions, the per-partition foreign keys that refer to them, and objects owned by extensions.
 
 Review the generated file before you commit it. Autogenerate misses some changes, such as renames (it sees a drop and an add), server defaults, and custom DDL, so edit the file by hand when it does.
 
