@@ -639,3 +639,301 @@ def test_c5_python_dash_m_without_the_push_command_exits_non_zero(args: list[str
         cwd=tmp_path,
     )
     assert result.returncode != 0, result.stdout + result.stderr
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 011-db-cli-url-redaction: no failure of the database command prints DATABASE_URL or its credentials
+# --------------------------------------------------------------------------------------------------------------------
+
+S011_USER = "s3cretuser"
+S011_PASSWORD = "hunter2pass"
+S011_HOST = "db.secret-host.example"
+S011_MALFORMED_URL = f"postgresql://{S011_USER}:{S011_PASSWORD}@{S011_HOST}:notaport/x"
+# A URL the real SQLAlchemy parser rejects with ArgumentError (one slash after the scheme).
+S011_UNPARSEABLE_URL = f"postgresql:/{S011_USER}:{S011_PASSWORD}@{S011_HOST}/x"
+S011_FRAGMENTS = (
+    S011_MALFORMED_URL,
+    S011_UNPARSEABLE_URL,
+    S011_PASSWORD,
+    S011_HOST,
+    S011_USER,
+)
+S011_SUBCOMMANDS = ("push", "seed-ontology")
+INVALID_DB_URL_MESSAGE = re.compile(r"invalid.*database[ _-]?url|database[ _-]?url.*invalid", re.IGNORECASE | re.DOTALL)
+
+
+def _s011_url_fragments(url: str) -> tuple[str, ...]:
+    """The URL as configured, the URL rewritten for the sync driver, and its secret parts."""
+    from lang3s.services.common.db import sync_database_url
+
+    return (url, sync_database_url(url), *S011_FRAGMENTS, *URL_FRAGMENTS)
+
+
+def _s011_run(env: SimpleNamespace, argv: list[str]) -> int:
+    """Run the CLI and turn an escaping exception into a test failure, so missing handling reads as such."""
+    try:
+        return env.run(argv)
+    except Exception as error:  # noqa: BLE001 - the failure being asserted
+        pytest.fail(f"main({argv!r}) raised {type(error).__name__} instead of logging an error and exiting non-zero")
+
+
+def _s011_assert_no_leak(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], fragments: tuple[str, ...]
+) -> None:
+    out = capsys.readouterr()
+    handler_text = "\n".join(logging.Formatter("%(message)s").format(r) for r in caplog.records)  # includes exc_info
+    raw_args = "\n".join(repr(r.args) + repr(r.msg) for r in caplog.records)
+    channels = {"log": caplog.text + handler_text + raw_args, "stdout": out.out, "stderr": out.err}
+    for channel, text in channels.items():
+        leaked = sorted({fragment for fragment in fragments if fragment and fragment in text})
+        assert not leaked, f"{channel} leaks database URL parts {leaked}"
+
+
+def _s011_errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.fixture
+def malformed_url_cli(cli: Any, monkeypatch: pytest.MonkeyPatch):
+    """The CLI with a malformed DATABASE_URL whose create_engine raises ArgumentError embedding the URL."""
+    from sqlalchemy.exc import ArgumentError
+
+    def setup() -> SimpleNamespace:
+        env = cli()
+        db = _db()
+        monkeypatch.setattr(db, "config", SimpleNamespace(require_database_url=lambda: S011_MALFORMED_URL))
+
+        def raising_create_engine(url: object, *args: object, **kwargs: object) -> None:
+            raise ArgumentError(f"Could not parse SQLAlchemy URL from string '{url}'")
+
+        env.create_engine.side_effect = raising_create_engine
+        return env
+
+    return setup
+
+
+# Criterion 1: a malformed DATABASE_URL -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_011_c1_malformed_url_exits_non_zero(malformed_url_cli: Any, command: str):
+    """criterion 1: create_engine raising ArgumentError makes the command exit non-zero instead of crashing."""
+    env = malformed_url_cli()
+    assert _s011_run(env, [command]) != 0
+    env.create_engine.assert_called_once()
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_011_c1_malformed_url_logs_one_invalid_database_url_error(
+    malformed_url_cli: Any, caplog: pytest.LogCaptureFixture, command: str
+):
+    """criterion 1: exactly one ERROR record is logged, saying the database URL is invalid."""
+    env = malformed_url_cli()
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, [command])
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    assert INVALID_DB_URL_MESSAGE.search(errors[0].getMessage()), errors[0].getMessage()
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_011_c1_malformed_url_never_reveals_the_url_password_or_host(
+    malformed_url_cli: Any, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], command: str
+):
+    """criterion 1: neither log records (messages, args, tracebacks) nor stdout nor stderr contain the URL, the
+    password or the host, even though the ArgumentError message embeds the whole URL."""
+    env = malformed_url_cli()
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, [command])
+    assert code != 0
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(S011_MALFORMED_URL))
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_011_c1_unparseable_url_with_the_real_create_engine_is_reported_safely(
+    cli: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+):
+    """criterion 1: with SQLAlchemy's own create_engine (which raises ArgumentError while parsing, before any
+    connection), the command exits non-zero, logs one invalid-URL error and leaks nothing."""
+    import sqlalchemy
+
+    env = cli()
+    db = _db()
+    monkeypatch.setattr(db, "create_engine", sqlalchemy.create_engine)
+    monkeypatch.setattr(db, "config", SimpleNamespace(require_database_url=lambda: S011_UNPARSEABLE_URL))
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, [command])
+    assert code != 0
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    assert INVALID_DB_URL_MESSAGE.search(errors[0].getMessage()), errors[0].getMessage()
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(S011_UNPARSEABLE_URL))
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_011_c1_bad_port_url_with_the_real_create_engine_is_reported_safely(
+    cli: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+):
+    """criterion 1: a URL with a non-numeric port makes SQLAlchemy's own create_engine raise ValueError (not
+    ArgumentError); the command still exits non-zero, logs one invalid-URL error and leaks nothing."""
+    import sqlalchemy
+
+    env = cli()
+    db = _db()
+    monkeypatch.setattr(db, "create_engine", sqlalchemy.create_engine)
+    monkeypatch.setattr(db, "config", SimpleNamespace(require_database_url=lambda: S011_MALFORMED_URL))
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, [command])
+    assert code != 0
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    assert INVALID_DB_URL_MESSAGE.search(errors[0].getMessage()), errors[0].getMessage()
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(S011_MALFORMED_URL))
+
+
+# Criterion 2: SQLAlchemyError during table or partition creation --------------------------------------------------
+
+
+def _s011_driver_error(kind: str) -> Exception:
+    """A SQLAlchemyError whose message embeds the full database URL, as a driver error might."""
+    from sqlalchemy.exc import OperationalError, SQLAlchemyError
+
+    detail = f"connection to {FAKE_DB_URL} failed: server closed the connection for {S011_USER}@{S011_HOST}"
+    if kind == "ProgrammingError":
+        return ProgrammingError(f"-- {FAKE_DB_URL}", {"url": FAKE_DB_URL}, Exception(detail))
+    if kind == "OperationalError":
+        return OperationalError(f"-- {FAKE_DB_URL}", {"url": FAKE_DB_URL}, Exception(detail))
+    return SQLAlchemyError(detail)
+
+
+S011_ERROR_KINDS = ("ProgrammingError", "OperationalError", "SQLAlchemyError")
+S011_STEPS = ("tables", "partitions")
+
+
+@pytest.fixture
+def failing_step_cli(cli: Any, monkeypatch: pytest.MonkeyPatch):
+    """The CLI whose push fails with a SQLAlchemyError at the given step, after the extensions were created."""
+
+    def setup(step: str, kind: str) -> SimpleNamespace:
+        env = cli()
+        rec: Recorder = env.rec
+        error = _s011_driver_error(kind)
+        if step == "tables":
+
+            def failing_create_all(*args: Any, **kwargs: Any) -> None:
+                rec.fake_create_all(*args, **kwargs)
+                raise error
+
+            monkeypatch.setattr(Base.metadata, "create_all", failing_create_all)
+        else:
+            record = rec.conn.execute.side_effect
+
+            def failing_execute(statement: object, *args: object, **kwargs: object) -> MagicMock:
+                result = record(statement, *args, **kwargs)
+                if PARTITION_SQL.match(_normalize(statement)):
+                    raise error
+                return result
+
+            rec.conn.execute.side_effect = failing_execute
+            rec.conn.exec_driver_sql.side_effect = failing_execute
+        env.error = error
+        return env
+
+    return setup
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("step", S011_STEPS)
+def test_011_c2_step_failure_exits_non_zero_and_rolls_back(failing_step_cli: Any, step: str, kind: str):
+    """criterion 2: a SQLAlchemyError while creating tables or partitions exits non-zero and rolls the one
+    transaction back, after every extension was created."""
+    env = failing_step_cli(step, kind)
+    code = _s011_run(env, ["push"])
+    assert code != 0
+    assert env.engine.begin.call_count == 1
+    tx = env.transactions[0]
+    assert tx.rolled_back and not tx.committed, "transaction was not rolled back"
+    for extension in EXTENSIONS:
+        env.rec.index_of_extension(extension)  # the extension step ran first
+    if step == "partitions":
+        assert len(env.rec.create_all_calls) == 1, "tables were not created before the partitions"
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("step", S011_STEPS)
+def test_011_c2_step_failure_logs_one_error_naming_the_exception_class_and_step(
+    failing_step_cli: Any, caplog: pytest.LogCaptureFixture, step: str, kind: str
+):
+    """criterion 2: exactly one ERROR record names the exception class and the step that failed."""
+    env = failing_step_cli(step, kind)
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, ["push"])
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    message = errors[0].getMessage()
+    assert type(env.error).__name__ in message, message
+    assert re.search(rf"\b{step}\b", message, re.IGNORECASE), message
+    if step == "tables":
+        assert not re.search(r"\bpartitions\b", message, re.IGNORECASE), f"tables failure names partitions: {message}"
+    else:
+        assert not re.search(r"\btables\b", message, re.IGNORECASE), f"partitions failure names tables: {message}"
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("step", S011_STEPS)
+def test_011_c2_step_failure_never_reveals_the_url_password_user_or_host(
+    failing_step_cli: Any, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], step: str, kind: str
+):
+    """criterion 2: the driver error embeds the full URL, yet neither log records (messages, args, tracebacks) nor
+    stdout nor stderr contain the URL, password, user or host."""
+    env = failing_step_cli(step, kind)
+    assert FAKE_DB_URL in str(env.error)  # sanity: the error itself does carry the URL
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, ["push"])
+    assert code != 0
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(FAKE_DB_URL))
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("step", S011_STEPS)
+def test_011_c2_step_failure_disposes_the_engine_once(failing_step_cli: Any, step: str, kind: str):
+    """criterion 2: after a step failure the engine is disposed exactly once."""
+    env = failing_step_cli(step, kind)
+    assert _s011_run(env, ["push"]) != 0
+    assert env.engine.dispose.call_count == 1, env.engine.dispose.call_args_list
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+def test_011_c2_tables_failure_runs_no_partition_ddl(failing_step_cli: Any, kind: str):
+    """criterion 2: when creating the tables fails, no ``PARTITION OF`` statement is executed."""
+    env = failing_step_cli("tables", kind)
+    assert _s011_run(env, ["push"]) != 0
+    assert env.rec.partitions() == [], env.rec.sql
+    assert not [sql for sql in env.rec.sql if "PARTITION OF" in sql.upper()], env.rec.sql
+
+
+# Criterion 4: the extension-failure behavior from 008-db-push is unchanged ------------------------------------------
+
+
+@pytest.mark.parametrize("extension", EXTENSIONS)
+def test_011_c4_extension_failure_still_logs_one_extension_error_and_no_step_error(
+    cli: Any, caplog: pytest.LogCaptureFixture, extension: str
+):
+    """criterion 4: a failing extension still logs exactly one error naming that extension, not a tables or
+    partitions step error."""
+    env = cli(fail_on_extension=extension)
+    with caplog.at_level(logging.DEBUG):
+        assert _s011_run(env, ["push"]) != 0
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    message = errors[0].getMessage()
+    assert extension in message and "extension" in message.lower(), message
+    assert not re.search(r"\b(tables|partitions)\b", message, re.IGNORECASE), message

@@ -1,9 +1,9 @@
 """Central logging configuration and security sanitization for Lang3s.
 
 Configures a unified stdout stream handler with optional Uvicorn-style color formatting,
-installs credential-redaction filters to prevent sensitive query tokens from leaking into logs,
-and silences verbose logging and progress bars from third-party libraries (Hugging Face,
-Transformers, GLiNER, httpx, Uvicorn access logs).
+installs credential-redaction filters to prevent sensitive query tokens and Postgres URL
+passwords from leaking into logs, and silences verbose logging and progress bars from
+third-party libraries (Hugging Face, Transformers, GLiNER, httpx, Uvicorn access logs).
 """
 
 import importlib.util
@@ -17,30 +17,51 @@ from logging.config import dictConfig
 
 
 class RedactTransportTokens(logging.Filter):
-    """Logging filter to redact query authentication tokens from log records.
+    """Logging filter to redact credentials from log records.
 
-    Inspects message text and arguments for patterns like `?token=...` or
-    `&access_token=...` and replaces secret values with `[redacted]`.
+    Inspects message text and arguments for query tokens like `?token=...` or
+    `&access_token=...` and for passwords in `postgresql://user:password@host` or
+    `postgresql+driver://user:password@host` URLs, and replaces the secret values with `[redacted]`.
     """
 
     # Regex targeting sensitive query parameters such as token=... or access_token=...
     _token = re.compile(r'([?&](?:token|access_token)=)[^\s&"#]+', re.IGNORECASE)
+    # Regex targeting the password in postgresql:// and postgresql+<driver>:// URLs (user:password@host).
+    # The password runs to the last ``@`` of the authority and never crosses ``/``, ``?``, ``#``, whitespace or
+    # quotes, so a passwordless ``host:port`` followed later by an ``@`` is left alone.
+    _postgres_password = re.compile(
+        r"""(\bpostgresql(?:\+\w+)?://[^:/@\s]*:)[^/?#\s'"]+(?=@)""", re.IGNORECASE
+    )
 
     @classmethod
     def redact(cls, value: object) -> object:
-        """Replace query parameters ``token=``/``access_token=`` with ``[redacted]``.
+        """Replace ``token=``/``access_token=`` values and Postgres URL passwords with ``[redacted]``.
 
         Args:
-            value: The object to inspect. If a string, query tokens are masked.
-                Non-string values are returned unchanged.
+            value: The object to inspect. If a string, query tokens and the password of every
+                ``postgresql://`` or ``postgresql+driver://`` URL are masked. URLs without a password are
+                left unchanged. Non-string values are returned unchanged.
 
         Returns:
             The sanitized string or original non-string object.
         """
-        return cls._token.sub(r"\1[redacted]", value) if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        value = cls._token.sub(r"\1[redacted]", value)
+        return cls._postgres_password.sub(r"\1[redacted]", value)
+
+    @classmethod
+    def _redact_arg(cls, value: object) -> object:
+        """Redact ``value``, first turning an exception into its ``str()`` so its message is sanitized too."""
+        if isinstance(value, BaseException):
+            return cls.redact(str(value))
+        return cls.redact(value)
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """Sanitize credential tokens in record message and arguments before emission.
+        """Sanitize credential tokens and Postgres URL passwords in record message and arguments before emission.
+
+        Exceptions in the message or arguments are replaced by their redacted ``str()``. Other non-string values
+        are kept as they are so numeric formatting such as ``%d`` still works.
 
         Args:
             record: The LogRecord instance about to be logged.
@@ -48,12 +69,12 @@ class RedactTransportTokens(logging.Filter):
         Returns:
             True, indicating the record should be processed and emitted.
         """
-        record.msg = self.redact(record.msg)
+        record.msg = self._redact_arg(record.msg)
         if isinstance(record.args, tuple):
             # Preserve the tuple structure commonly expected by standard formatting
-            record.args = tuple(self.redact(value) for value in record.args)
+            record.args = tuple(self._redact_arg(value) for value in record.args)
         elif isinstance(record.args, dict):
-            record.args = {key: self.redact(value) for key, value in record.args.items()}
+            record.args = {key: self._redact_arg(value) for key, value in record.args.items()}
         return True
 
 
