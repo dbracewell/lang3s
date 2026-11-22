@@ -11,7 +11,7 @@ Story roles are split by tool. `scripts/run-story.sh` runs them, configured in `
 ## Rules for every agent
 - Work only on the story branch the driver creates (`story/<id>`). Never commit to or merge into `main`.
 - Never merge, approve, or force-push. Humans make those decisions through pull requests.
-- Never set `status`, `approved_by`, or `approved_hash` in a story, and never edit a story once it is approved. Only a human runs `scripts/approve-story.sh`.
+- Never set `status`, `approved_by`, or `approved_hash` in a story, and never edit a story once it is approved. Only a human runs `scripts/approve-story.sh` and `scripts/finish-story.sh`.
 - Stories live in `backlog/` (copy `backlog/TEMPLATE.md`). Handoff notes go in `handoff/`. Reviewer verdicts go in `reviews/`.
 - Tests live next to the code they cover (`TEST_PATHS` in `workflow.env`):
   - backend: `backend/packages/<pkg>/tests/`
