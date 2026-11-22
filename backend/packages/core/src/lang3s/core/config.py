@@ -261,8 +261,9 @@ class Config(BaseSettings):
     # Storage path settings
     ####################################################################################
 
-    root_dir: Path = Path("/Users/david/prj/Lang3s/filestore")
-    """Root storage directory for files, artifacts, and persisted model checkpoints."""
+    root_dir: Path = Field(default_factory=lambda: Path.cwd() / "filestore", validation_alias="ROOT_DIR")
+    """Root storage directory for files, artifacts, and persisted model checkpoints. Read from ROOT_DIR;
+    defaults to ``<cwd>/filestore``, computed each time ``Config()`` is created."""
 
     @computed_field
     @property
