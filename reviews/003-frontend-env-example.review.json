@@ -1,6 +1,0 @@
-{
-  "verdict": "PASS",
-  "summary": "Reviewed all five acceptance criteria for 003-frontend-env-example against frontend/.env.example, frontend/src/env-example.test.ts, frontend/src/env.ts, frontend/vite.config.ts, git commit history, and handoff/003-frontend-env-example.md. Every criterion is proved by meaningful Vitest node tests committed in the red phase and untouched afterward, all five env.ts variables are accurately documented with expected local-dev defaults or empty secret placeholders with openssl generation instructions, scope and AGENTS.md conventions are respected, and the handoff note matches the diff.",
-  "findings": [],
-  "reviewer": "story-reviewer (agy gemini-4-neon-high)"
-}
