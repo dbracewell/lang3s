@@ -3,6 +3,7 @@
 ## Work items
 - All work starts from a user story in `backlog/`. Each story has a user-facing goal and testable acceptance criteria.
 - A story is done only when every acceptance criterion has a passing test and a human has approved the pull request.
+- After the story's pull request is merged, mark it done with `scripts/finish-story.sh <id>`. It sets `status: done` and opens a pull request with that change. Don't tick the criteria boxes: they are part of the approved text, so ticking them breaks the approval hash.
 - Scope is fixed by the story. Work outside it goes into a new story, not into the current branch.
 
 ## Story approval
