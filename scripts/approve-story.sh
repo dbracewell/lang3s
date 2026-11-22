@@ -4,9 +4,27 @@
 # Run it yourself after reading the story. Agents must never run it.
 set -euo pipefail
 
-STORY="${1:?usage: approve-story.sh <story-id>}"
+prefix="${1:?usage: finish-story.sh <story-id>}"
 cd "$(dirname "$0")/.."
 source scripts/story-lib.sh
+
+shopt -s nullglob
+matches=( "backlog/${prefix}"* )
+shopt -u nullglob
+
+# Validate the match count
+if (( ${#matches[@]} == 0 )); then
+    echo "Error: No file found in backlog/ starting with '$prefix'" >&2
+    exit 1
+elif (( ${#matches[@]} > 1 )); then
+    echo "Error: Multiple files match '$prefix':" >&2
+    printf "  %s\n" "${matches[@]}" >&2
+    exit 1
+fi
+
+STORY=`basename "${matches[0]}"`
+STORY="${STORY%.md}"
+echo "Found: $STORY"
 
 BASE="${PR_BASE:-main}"
 F="backlog/$STORY.md"
