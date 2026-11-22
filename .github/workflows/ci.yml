@@ -90,11 +90,14 @@ jobs:
         run: |
           secret=$(openssl rand -hex 32)
           passphrase=$(openssl rand -hex 16)
+          system_key=$(openssl rand -hex 32)
           echo "::add-mask::$secret"
           echo "::add-mask::$passphrase"
+          echo "::add-mask::$system_key"
           {
             echo "BETTER_AUTH_SECRET=$secret"
             echo "ADMIN_PASSPHRASE=$passphrase"
+            echo "SYSTEM_KEY=$system_key"
           } >> "$GITHUB_ENV"
 
       - name: Test
