@@ -7,7 +7,6 @@ set -euo pipefail
 STORY="${1:?usage: finish-story.sh <story-id>}"
 cd "$(dirname "$0")/.."
 source scripts/story-lib.sh
-source workflow.env 2>/dev/null || true
 
 BASE="${PR_BASE:-main}"
 F="backlog/$STORY.md"

@@ -2,7 +2,7 @@
 # Mutation gate. Mutates only the source files the current branch changed relative to the base
 # branch, so the run stays fast and scoped to the story. Exits non-zero when the mutation score
 # is below the threshold in frontend/stryker.config.mjs.
-# Usage: scripts/mutate.sh [base-branch]     (default: $PR_BASE from workflow.env, else main)
+# Usage: scripts/mutate.sh [base-branch]     (default: $PR_BASE, else main)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

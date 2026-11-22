@@ -4,22 +4,23 @@ Lang3s is a Python library for NLP and text analytics, plus a Svelte web app. Th
 
 The delivery process is in PROCESS.md. Read it before starting a story.
 
-Story roles are split by tool. `scripts/run-story.sh` runs them, configured in `workflow.env`:
-- **Claude Code writes code:** `test-writer` and `implementer`, defined in `.claude/agents/`.
-- **Antigravity (`agy`, Gemini 4 Neon) reviews:** `story-validator`, `story-reviewer`, and `security-reviewer`, defined in `.agents/agents/`. Reviewers never edit files. They return JSON matching `scripts/review-verdict.schema.json`, and the driver writes it to `reviews/`.
+Stories are implemented interactively through `/tdd <story-id>` (`.claude/commands/tdd.md`):
+- **Orchestrator (Claude Code):** drives the 5-phase workflow (`Intake -> Red -> Green -> agy Handoff Review -> Refactor & Finalize`) with human `[CHECKPOINT]` pauses.
+- **Claude Code sub-agents (`.claude/agents/`):** `test-writer` (Red phase, test files only) and `implementer` (Green & Refactor phases, production code only), both using Claude Opus.
+- **Independent review (`agy`, Gemini 4 Neon):** human-triggered in Phase 4 via `scripts/review.sh`, reading `.tdd/review-request.md` and writing `.tdd/review-feedback.md`.
 
 ## Rules for every agent
-- Work only on the story branch the driver creates (`story/<id>`). Never commit to or merge into `main`.
+- Work only on the story branch (`story/<id>`, branched from `main`). Never commit to or merge into `main`.
 - Never merge, approve, or force-push. Humans make those decisions through pull requests.
-- Never set `status`, `approved_by`, or `approved_hash` in a story, and never edit a story once it is approved. Only a human runs `scripts/approve-story.sh` and `scripts/finish-story.sh`.
+- Never set `status`, `approved_by`, or `approved_hash` in a story, and never edit a story once it is approved (do not tick acceptance criteria checkboxes). Only a human runs `scripts/approve-story.sh` and `scripts/finish-story.sh`.
 - Stories live in `backlog/` (copy `backlog/TEMPLATE.md`).
-- Tests live next to the code they cover (`TEST_PATHS` in `workflow.env`):
+- Tests live next to the code they cover:
   - backend: `backend/packages/<pkg>/tests/`
   - frontend: `*.test.ts`, `*.spec.ts`, and `*.e2e.ts` files under `frontend/`
   
-  The test-writer may change only these files. The implementer must not change them.
+  The `test-writer` may change only these files. The `implementer` must not change them.
 - Never edit test files to make them pass. If a test is wrong, say so.
-- Never change a gate (`workflow.env`, `scripts/`, lint or type config) to get past a failure.
+- Never change a gate (`scripts/`, `.importlinter`, `tach.toml`, `.dependency-cruiser.cjs`, `stryker.config.mjs`, or lint and type config) to get past a failure.
 - Follow the existing patterns in the codebase before you introduce new ones.
 
 ## Repo layout
@@ -45,8 +46,9 @@ Run everything from the repo root. The root `package.json` uses pnpm workspaces.
 | Run both apps (mprocs) | `pnpm dev` |
 | All tests (test gate) | `pnpm test` (backend pytest, then frontend Vitest and Playwright) |
 | All lint and import boundaries (lint gate) | `pnpm run lint` (ruff, Prettier, ESLint, then `check-deps`) |
+| All typechecks (typecheck gate) | `pnpm run typecheck` (backend basedpyright, then frontend svelte-check) |
 | Import boundaries and declared deps | `pnpm run check-deps` (import-linter and tach for the backend, dependency-cruiser for the frontend) |
-| Mutation testing (mutation gate) | `pnpm run mutate` (Stryker on frontend files changed since `main`) |
+| Mutation testing (mutation gate) | `pnpm run mutate` (`scripts/mutate.sh`, Stryker on frontend files changed since `main`) |
 | Backend install | `pnpm uv sync --all-packages` |
 | Backend tests for one package | `pnpm uv run pytest packages/<pkg>` |
 | Backend types | `pnpm --filter @lang3s/backend typecheck` |
@@ -56,7 +58,7 @@ Run everything from the repo root. The root `package.json` uses pnpm workspaces.
 | Frontend types | `pnpm --filter @lang3s/frontend check` |
 | Regenerate API client | `pnpm --filter @lang3s/frontend codegen` (needs the backend running on :23000) |
 
-The driver's gate commands (`TEST_CMD`, `LINT_CMD`, `MUTATE_CMD`) are set in `workflow.env`. Agents run through the driver may use `git`, `pnpm`, `uv`, `npm`, and `npx`.
+Deterministic quality gates — all must exit `0` before opening a pull request: `pnpm test`, `pnpm run lint`, `pnpm run typecheck` (`pnpm --filter @lang3s/backend typecheck` and `pnpm --filter @lang3s/frontend check`), and `pnpm run mutate` (`scripts/mutate.sh`, when frontend source files change).
 
 ## Backend conventions
 - Use ruff (line length 120, rules E, F, I) and basedpyright in standard mode. Don't import another module's private names.
