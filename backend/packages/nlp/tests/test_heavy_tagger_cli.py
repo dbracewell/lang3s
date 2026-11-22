@@ -7,8 +7,8 @@ import pytest
 import torch
 from click.testing import CliRunner
 
-from lang3s.nlp.pipeline.heavy_tagger import iob, sentenceclf, train_classifier, train_iob
 from lang3s.nlp.pipeline.heavy_tagger.typedefs import TaskType
+from lang3s.nlp.training import iob, sentenceclf, train_classifier, train_iob
 
 
 def test_train_iob_cli_help():
@@ -105,9 +105,9 @@ class _FakeEmbedder:
 
 
 def test_iob_trainer_prepare_data_handles_missing_synthesized_i_label(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("lang3s.nlp.pipeline.heavy_tagger.trainer.Embedder", lambda: _FakeEmbedder())
+    monkeypatch.setattr("lang3s.nlp.training.trainer.Embedder", lambda: _FakeEmbedder())
     monkeypatch.setattr(
-        "lang3s.nlp.pipeline.heavy_tagger.iob.TokenClassificationHead",
+        "lang3s.nlp.training.iob.TokenClassificationHead",
         lambda **kw: torch.nn.Linear(4, kw["num_labels"]),
     )
 
@@ -139,9 +139,9 @@ def test_iob_trainer_prepare_data_handles_missing_synthesized_i_label(monkeypatc
 
 
 def test_sentence_trainer_stratify_fallback_on_singleton_class(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    monkeypatch.setattr("lang3s.nlp.pipeline.heavy_tagger.trainer.Embedder", lambda: _FakeEmbedder())
+    monkeypatch.setattr("lang3s.nlp.training.trainer.Embedder", lambda: _FakeEmbedder())
     monkeypatch.setattr(
-        "lang3s.nlp.pipeline.heavy_tagger.sentenceclf.SentenceClassificationHead",
+        "lang3s.nlp.training.sentenceclf.SentenceClassificationHead",
         lambda **kw: torch.nn.Linear(4, kw["num_labels"]),
     )
 
