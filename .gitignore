@@ -57,7 +57,6 @@ filestore/
 # Environment & secrets
 .env*
 !.env.example
-!frontend/.env.example
 docker/secrets/local/
 docker/default.env
 

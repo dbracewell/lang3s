@@ -5,6 +5,9 @@ import { variables } from "./env.ts";
 // Story 004-stream-system-key, criterion 3: src/env.ts declares a private SYSTEM_KEY that
 // must equal the backend's SYSTEM_KEY, .env.example and README.md document it, and
 // ADMIN_PASSPHRASE is described as unlocking /install only.
+// Story 006-unified-env-file, criterion 1: .env.example now lives at the repo root and is
+// read by both apps, so SYSTEM_KEY="" appears once there with a comment saying both the
+// frontend and the backend read it.
 
 type EnvVar = { description?: string; public?: boolean };
 
@@ -13,6 +16,9 @@ const vars = variables as unknown as Record<string, EnvVar>;
 // "must equal (or match) the backend's SYSTEM_KEY", in any reasonable word order.
 const MUST_EQUAL_BACKEND =
 	/^(?=[\s\S]*\bmust (?:equal|match)\b)(?=[\s\S]*\bbackend)(?=[\s\S]*SYSTEM_KEY)/i;
+// The comment says both apps (the frontend and the backend) read the value.
+const BOTH_APPS_READ =
+	/^(?=[\s\S]*\bboth\b)(?=[\s\S]*\bfrontend\b)(?=[\s\S]*\bbackend\b)(?=[\s\S]*\bread)/i;
 // Wording that would tie ADMIN_PASSPHRASE to /api/stream or system publishing.
 const STREAM_WORDING =
 	/\/api\/stream|\bstream\b|system[- ]?(key|publisher|event)|x-lang3s-system-key/i;
@@ -20,12 +26,14 @@ const STREAM_WORDING =
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
 const COMMENT = /^\s*#/;
 
+const ROOT_ENV_EXAMPLE_URL = new URL("../../.env.example", import.meta.url);
+
+function envExampleLines(): string[] {
+	return readFileSync(ROOT_ENV_EXAMPLE_URL, "utf8").split(/\r?\n/);
+}
+
 function envExample(): Map<string, { value: string; comments: string }> {
-	const text = readFileSync(
-		new URL("../.env.example", import.meta.url),
-		"utf8",
-	);
-	const lines = text.split(/\r?\n/);
+	const lines = envExampleLines();
 	const out = new Map<string, { value: string; comments: string }>();
 	lines.forEach((raw, index) => {
 		const match = ASSIGNMENT.exec(raw);
@@ -79,14 +87,21 @@ describe("src/env.ts (criterion 3)", () => {
 	});
 });
 
-describe("frontend/.env.example (criterion 3)", () => {
+describe("root .env.example (story 004 criterion 3, story 006 criterion 1)", () => {
 	it('criterion 3: has SYSTEM_KEY=""', () => {
 		expect(envExample().get("SYSTEM_KEY")?.value).toBe('""');
 	});
 
-	it("criterion 3: the comment above SYSTEM_KEY says it must equal the backend's SYSTEM_KEY", () => {
+	it("story 006 criterion 1: SYSTEM_KEY is assigned exactly once", () => {
+		const assigned = envExampleLines().filter((line) =>
+			/^\s*SYSTEM_KEY\s*=/.test(line),
+		);
+		expect(assigned).toEqual(['SYSTEM_KEY=""']);
+	});
+
+	it("story 006 criterion 1: the comment above SYSTEM_KEY says both apps (frontend and backend) read it", () => {
 		expect(envExample().get("SYSTEM_KEY")?.comments ?? "").toMatch(
-			MUST_EQUAL_BACKEND,
+			BOTH_APPS_READ,
 		);
 	});
 

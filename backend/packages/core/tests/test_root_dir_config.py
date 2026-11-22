@@ -1,7 +1,8 @@
 """Story 001: Config.root_dir has no developer-specific default.
 
 It reads ROOT_DIR and, when that's unset, equals ``Path.cwd() / "filestore"``, computed each time ``Config()`` is
-created (``default_factory``). ``backend/.env.example`` documents ROOT_DIR as a commented-out line.
+created (``default_factory``). The ``.env.example`` documents ROOT_DIR as a commented-out line; story
+006-unified-env-file moved that file from ``backend/`` to the repo root.
 """
 
 import re
@@ -12,13 +13,16 @@ from pydantic_core import PydanticUndefined
 
 from lang3s.core.config import Config
 
-ENV_EXAMPLE = Path(__file__).resolve().parents[3] / ".env.example"
+# tests -> core -> packages -> backend -> repo root
+ENV_EXAMPLE = Path(__file__).resolve().parents[4] / ".env.example"
 
 
 @pytest.fixture
 def no_root_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    # Run from an empty directory so no backend/.env is picked up (env_file=".env" is cwd-relative).
+    # Config reads a dotenv file only via LANG3S_ENV_FILE, so clear it (and ROOT_DIR) to keep a developer's .env out.
+    # Run from an empty directory because the root_dir default is computed from the working directory.
     monkeypatch.delenv("ROOT_DIR", raising=False)
+    monkeypatch.delenv("LANG3S_ENV_FILE", raising=False)
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -71,7 +75,7 @@ def test_root_dir_env_var_need_not_exist(no_root_dir: Path, monkeypatch: pytest.
 
 
 def test_env_example_documents_root_dir_as_commented_out_line():
-    """backend/.env.example documents ROOT_DIR as a commented-out line."""
+    """The repo-root .env.example documents ROOT_DIR as a commented-out line (story 006 criterion 1)."""
     text = ENV_EXAMPLE.read_text(encoding="utf-8")
     lines = text.splitlines()
     assert any(re.match(r"^#\s*ROOT_DIR=", line) for line in lines), "expected a '# ROOT_DIR=...' line"

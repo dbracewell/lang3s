@@ -1,11 +1,21 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { variables } from "./env.ts";
 
-// Story 003-frontend-env-example: frontend/.env.example must document every
-// variable that src/env.ts requires.
+// Story 003-frontend-env-example: .env.example must document every variable
+// that src/env.ts requires.
+// Story 006-unified-env-file, criterion 1: the file now lives at the repo root
+// (shared with the backend), so it also assigns the backend's DATABASE_URL,
+// AUTH_URL, and CORS_ALLOWED_ORIGINS, and frontend/.env.example is deleted.
 
-const ENV_EXAMPLE_URL = new URL("../.env.example", import.meta.url);
+const ENV_EXAMPLE_URL = new URL("../../.env.example", import.meta.url);
+const OLD_FRONTEND_ENV_EXAMPLE_URL = new URL(
+	"../.env.example",
+	import.meta.url,
+);
+
+/** Backend settings the root file assigns in addition to the env.ts variables. */
+const BACKEND_KEYS = ["DATABASE_URL", "AUTH_URL", "CORS_ALLOWED_ORIGINS"];
 
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
 const COMMENT = /^\s*#/;
@@ -66,7 +76,8 @@ function find(assignments: Assignment[], name: string): Assignment {
 	return found as Assignment;
 }
 
-const EXPECTED_KEYS = Object.keys(variables);
+const FRONTEND_KEYS = Object.keys(variables);
+const EXPECTED_KEYS = [...FRONTEND_KEYS, ...BACKEND_KEYS];
 
 describe("env-example checker (criterion 5: names each missing, extra, and duplicate key)", () => {
 	it("reports each missing key by name", () => {
@@ -109,13 +120,29 @@ describe("env-example checker (criterion 5: names each missing, extra, and dupli
 	});
 });
 
-describe("frontend/.env.example", () => {
-	it("criterion 1/5: has exactly one NAME= line per key of `variables`, and no others", () => {
+describe("root .env.example (story 006, criterion 1)", () => {
+	it("story 006 criterion 1: exists at the repo root", () => {
+		expect(existsSync(ENV_EXAMPLE_URL)).toBe(true);
+	});
+
+	it("story 006 criterion 1: frontend/.env.example has been deleted", () => {
+		expect(existsSync(OLD_FRONTEND_ENV_EXAMPLE_URL)).toBe(false);
+	});
+
+	it("story 006 criterion 1: has exactly one NAME= line per key of `variables` plus DATABASE_URL, AUTH_URL, and CORS_ALLOWED_ORIGINS, and no others", () => {
 		// Guard: the story names PUBLIC_BACKEND_URL as one of the env.ts keys.
-		expect(EXPECTED_KEYS).toContain("PUBLIC_BACKEND_URL");
+		expect(FRONTEND_KEYS).toContain("PUBLIC_BACKEND_URL");
 		const problems = keyProblems(EXPECTED_KEYS, readEnvExample());
 		expect(problems, problems.join("; ")).toEqual([]);
 	});
+
+	it.each(BACKEND_KEYS)(
+		"story 006 criterion 1: assigns the backend's %s",
+		(name) => {
+			const names = readEnvExample().map((a) => a.name);
+			expect(names).toContain(name);
+		},
+	);
 
 	it("criterion 1: assigns PUBLIC_BACKEND_URL", () => {
 		const names = readEnvExample().map((a) => a.name);

@@ -12,13 +12,13 @@ Story roles are split by tool. `scripts/run-story.sh` runs them, configured in `
 - Work only on the story branch the driver creates (`story/<id>`). Never commit to or merge into `main`.
 - Never merge, approve, or force-push. Humans make those decisions through pull requests.
 - Never set `status`, `approved_by`, or `approved_hash` in a story, and never edit a story once it is approved. Only a human runs `scripts/approve-story.sh` and `scripts/finish-story.sh`.
-- Stories live in `backlog/` (copy `backlog/TEMPLATE.md`). Handoff notes go in `handoff/`. Reviewer verdicts go in `reviews/`.
+- Stories live in `backlog/` (copy `backlog/TEMPLATE.md`).
 - Tests live next to the code they cover (`TEST_PATHS` in `workflow.env`):
   - backend: `backend/packages/<pkg>/tests/`
   - frontend: `*.test.ts`, `*.spec.ts`, and `*.e2e.ts` files under `frontend/`
   
   The test-writer may change only these files. The implementer must not change them.
-- Never edit test files to make them pass. If a test is wrong, say so in the handoff note.
+- Never edit test files to make them pass. If a test is wrong, say so.
 - Never change a gate (`workflow.env`, `scripts/`, lint or type config) to get past a failure.
 - Follow the existing patterns in the codebase before you introduce new ones.
 
@@ -32,7 +32,7 @@ backend/            uv workspace, Python 3.12 (packages/*)
   packages/training training scripts for event frames and heavy-tagger heads
   packages/repo     test-only: repo tooling tests (CI workflow, root package.json), no src/
 frontend/           SvelteKit app (@lang3s/frontend)
-backlog/ handoff/ reviews/ scripts/   story workflow (see PROCESS.md)
+backlog/ scripts/   story workflow (see PROCESS.md)
 ```
 Each side has its own README: [backend/README.md](backend/README.md) and [frontend/README.md](frontend/README.md).
 Dependency direction: `core` ← `ml` ← `nlp` ← `services`. Lower packages must never import from higher ones. Every package is a namespace package under `src/lang3s/<pkg>/`.
@@ -81,7 +81,7 @@ The driver's gate commands (`TEST_CMD`, `LINT_CMD`, `MUTATE_CMD`) are set in `wo
 
 ## Auth and security
 - better-auth in the frontend (SQLite, `AUTH_DATABASE_URL`) owns users, roles, and sessions, and it issues JWTs. The backend verifies those JWTs against the frontend's JWKS (`services/common/security.py`). Permissions are checked on both sides.
-- No secrets in code or config. The required environment variables are listed in `mprocs.yaml` and `frontend/.env.example`.
+- No secrets in code or config. The required environment variables are listed in `mprocs.yaml` and the repo-root `.env.example`.
 - Validate all input at trust boundaries: zod on the frontend, Pydantic on the backend.
 - Treat document text as untrusted. Escape or sanitize it before rendering (`features/common/sanitizers.ts`). Never use `{@html}` on raw content.
 - Return generic error messages to clients.

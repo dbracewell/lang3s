@@ -34,7 +34,7 @@ From the repo root:
 ```bash
 pnpm uv sync --all-packages              # install every package and the dev tools
 pnpm uv run python -m lang3s.nlp download  # spaCy models and the default GLiNER checkpoint
-cp backend/.env.example backend/.env       # then set DATABASE_URL and AUTH_URL
+cp .env.example .env                     # one .env for both apps; set DATABASE_URL and AUTH_URL
 ```
 
 Run `python -m lang3s.nlp download --help` for language and model options.
@@ -51,11 +51,11 @@ Every route needs a bearer JWT issued by the frontend's better-auth server. The 
 
 ## Configuration
 
-All settings live in `lang3s.core.config`. They come from environment variables, or from `backend/.env` when you run from `backend/` (as `pnpm dev` does). The ones you'll usually set:
+All settings live in `lang3s.core.config`. They come from environment variables, then the dotenv file named by `LANG3S_ENV_FILE`, then Docker secrets under `/run/secrets`. When `LANG3S_ENV_FILE` is unset, no dotenv file is read, and when it names a missing file, startup fails. The `dev` script (and so `pnpm dev`) sets `LANG3S_ENV_FILE=../.env`, the repo-root `.env` the frontend also reads. The ones you'll usually set:
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Postgres connection string, including credentials. **Required** by the API, and there is no default. In containers, mount it as the Docker secret `/run/secrets/DATABASE_URL`. The environment variable wins if both are set. |
+| `DATABASE_URL` | Postgres connection string, including credentials. **Required** by the API, and there is no default. In containers, mount it as the Docker secret `/run/secrets/DATABASE_URL`. The environment variable, or the `LANG3S_ENV_FILE` file, wins over the secret. |
 | `AUTH_URL` | Base URL of the frontend, used to fetch the JWKS |
 | `CORS_ALLOWED_ORIGINS` | Allowed browser origins (default `http://localhost:5173`) |
 | `MAIN_API_PORT` | API port (default `23000`) |

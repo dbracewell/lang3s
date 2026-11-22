@@ -1,12 +1,12 @@
 """Runtime configuration management for the Lang3s framework.
 
-Loads application settings from environment variables and Docker secret mounts
-using Pydantic Settings. Validates configuration constraints at import time
-to prevent misconfigured runtimes from starting up.
+Loads application settings from environment variables, an optional dotenv file named by
+``LANG3S_ENV_FILE``, and Docker secret mounts using Pydantic Settings. Validates configuration
+constraints at import time to prevent misconfigured runtimes from starting up.
 """
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -61,19 +61,57 @@ class ConfigValidationError(RuntimeError):
     """Raised when runtime configuration validation fails or constraints are violated."""
 
 
+class _EnvFileSettings(BaseSettings):
+    """Bootstrap settings that read only ``LANG3S_ENV_FILE`` from the real environment."""
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    lang3s_env_file: str | None = None
+
+
+def _lang3s_env_file() -> Path | None:
+    """Return the dotenv path named by ``LANG3S_ENV_FILE``, or ``None`` when it is unset or empty.
+
+    Relative paths resolve from the working directory.
+
+    Raises:
+        ConfigValidationError: If ``LANG3S_ENV_FILE`` is not an existing file.
+    """
+    name = _EnvFileSettings().lang3s_env_file
+    if not name:
+        return None
+    path = Path(name)
+    if not path.is_file():
+        raise ConfigValidationError(f"LANG3S_ENV_FILE is not an existing file: {name}")
+    return path
+
+
 class Config(BaseSettings):
     """Environment-backed settings configuration for the Lang3s runtime.
 
-    Settings can be overridden via environment variables matching field names
-    (case-insensitive).
+    Each setting comes from, highest precedence first: init keyword arguments, environment
+    variables matching field names (case-insensitive), the dotenv file named by
+    ``LANG3S_ENV_FILE`` (read each time ``Config()`` is created), Docker secrets under
+    ``/run/secrets`` (for fields that read them), and finally the field default. When
+    ``LANG3S_ENV_FILE`` is unset no dotenv file is read, and ``Config(_env_file=None)`` never
+    reads one.
     """
 
     model_config = SettingsConfigDict(
         extra="ignore",  # Ignore any unrecognized environment variables
         populate_by_name=True,  # Allow population by field name or alias
-        env_file=".env",  # Load environment variables from a .env file if present
-        env_file_encoding="utf-8",  # Use UTF-8 encoding for the .env file
+        env_file_encoding="utf-8",  # Use UTF-8 encoding for the LANG3S_ENV_FILE dotenv file
     )
+
+    def __init__(self, **values: Any) -> None:
+        """Create the settings, loading the ``LANG3S_ENV_FILE`` dotenv file unless ``_env_file`` is given.
+
+        Raises:
+            ConfigValidationError: If ``LANG3S_ENV_FILE`` is not an existing file.
+        """
+        if "_env_file" not in values:
+            values["_env_file"] = _lang3s_env_file()
+        super().__init__(**values)
 
     @model_validator(mode="after")
     def finalize(self) -> "Config":
@@ -180,8 +218,8 @@ class Config(BaseSettings):
         default_factory=lambda: _optional_file_secret("DATABASE_URL"),
         validation_alias="DATABASE_URL",
     )
-    """Database connection URL (credentials included), from the DATABASE_URL environment variable
-    or the Docker secret /run/secrets/DATABASE_URL. The environment wins when both are set. There is
+    """Database connection URL (credentials included), from the DATABASE_URL environment variable, the
+    LANG3S_ENV_FILE dotenv file, or the Docker secret /run/secrets/DATABASE_URL, in that order. There is
     no default, so that no credentials live in code. Read it with ``require_database_url()``."""
 
     def require_database_url(self) -> str:
