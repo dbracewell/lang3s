@@ -1,6 +1,7 @@
 """Build the backend's Postgres schema from the current models: ``python -m lang3s.services.db push``.
 
-Meant for new or development databases. It creates what is missing and never migrates or drops anything.
+Meant for new or development databases. It creates what is missing and never migrates or drops anything, then
+stamps the database at the Alembic head so ``alembic upgrade head`` has nothing to apply.
 ``push`` also loads the default ontology; ``seed-ontology`` loads only the ontology.
 """
 
@@ -9,7 +10,11 @@ import importlib
 import importlib.util
 import pkgutil
 from collections.abc import Sequence
+from pathlib import Path
 
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -22,6 +27,7 @@ from ..domain.ontology.seed import OntologySeedError, seed_ontology
 EXTENSIONS = ("vector", "pgroonga", "ltree")
 MAX_PARTITIONS = 64
 TEXT_ANNOTATION_PARTITIONS = 10
+ALEMBIC_INI = Path(__file__).resolve().parents[4] / "alembic.ini"
 
 logger = get_logger(__name__)
 
@@ -34,7 +40,7 @@ class ExtensionError(Exception):
         self.extension = extension
 
 
-def _import_models() -> None:
+def import_models() -> None:
     """Import common.base (text models and DDL listeners) and every ``domain.<name>.models`` module."""
     importlib.import_module("lang3s.services.common.base")
     domain = importlib.import_module("lang3s.services.domain")
@@ -45,7 +51,7 @@ def _import_models() -> None:
 
 def create_hash_partitions(conn: Connection, table: str, modulus: int) -> None:
     """Create ``<table>_part_<r>`` hash partitions of a partitioned table in ``Base.metadata``, if they don't exist."""
-    _import_models()
+    import_models()
     model_table = Base.metadata.tables.get(table) if isinstance(table, str) else None
     if model_table is None:
         raise ValueError(f"{table!r} is not a table in Base.metadata")
@@ -67,8 +73,8 @@ def create_hash_partitions(conn: Connection, table: str, modulus: int) -> None:
         )
 
 
-def push(conn: Connection) -> None:
-    """Create the extensions, every missing model table and the text annotation partitions, then seed the ontology.
+def create_schema(conn: Connection) -> None:
+    """Create the extensions, every missing model table and the text annotation partitions.
 
     Runs inside the caller's transaction and never commits or rolls back itself.
     """
@@ -78,10 +84,24 @@ def push(conn: Connection) -> None:
             conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {quote(extension)}"))
         except SQLAlchemyError:
             raise ExtensionError(extension) from None
-    _import_models()
+    import_models()
     Base.metadata.create_all(conn, checkfirst=True)
     create_hash_partitions(conn, "text_annotations", TEXT_ANNOTATION_PARTITIONS)
+
+
+def push(conn: Connection) -> None:
+    """Create the schema (``create_schema``), then seed the ontology.
+
+    Runs inside the caller's transaction and never commits or rolls back itself.
+    """
+    create_schema(conn)
     seed_ontology(conn)
+
+
+def stamp_head(conn: Connection) -> None:
+    """Record the Alembic head revision on ``conn`` without running any migration, committing or rolling back."""
+    script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
+    MigrationContext.configure(conn).stamp(script, "head")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -106,6 +126,7 @@ def _run_push() -> int:
     try:
         with engine.begin() as conn:
             push(conn)
+            stamp_head(conn)
     except ExtensionError as error:
         logger.error(
             "Could not create the %s extension. It must be installed on the server and usually needs a superuser. "

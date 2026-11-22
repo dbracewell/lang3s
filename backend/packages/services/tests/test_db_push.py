@@ -118,6 +118,16 @@ def _no_ontology_seed(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return stub
 
 
+@pytest.fixture(autouse=True)
+def _no_alembic_stamp(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Story 010 makes a successful `push` CLI run also stamp the database at the Alembic head. These story 008 tests
+    use a MagicMock connection that Alembic can't stamp, so stamp_head is stubbed out here. Story 010's own tests
+    (test_alembic.py) cover the stamp and its place in the CLI."""
+    stub = MagicMock(name="stamp_head")
+    monkeypatch.setattr("lang3s.services.db.stamp_head", stub, raising=False)
+    return stub
+
+
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     rec = Recorder()

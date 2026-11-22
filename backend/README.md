@@ -52,9 +52,26 @@ The backend step runs in one transaction. It creates the `vector`, `pgroonga`, a
 
 `pgroonga` must be installed on the Postgres server before you run it, and creating it usually needs a superuser.
 
-It's meant for new or development databases. It only creates what is missing: it doesn't migrate changed tables, and it never drops anything.
+It's meant for new or development databases. It only creates what is missing: it doesn't migrate changed tables, and it never drops anything. At the end it stamps the database at the Alembic head, so a `db:update` straight after `db:push` applies nothing.
 
 `pnpm db:seed` runs only the ontology load (`python -m lang3s.services.db seed-ontology`). Nodes are matched by name. It adds missing nodes and missing mappings, and never changes or overwrites existing rows, so edits made through the API survive a re-run. It doesn't remove rows that are no longer in the JSON files.
+
+## Migrating the database
+
+```bash
+pnpm db:update                           # from the repo root: migrate existing databases
+pnpm db:revision -m "add widgets"        # generate a backend migration from model changes
+```
+
+Use `db:push` for new or development databases. Use `pnpm db:update` for existing databases that must keep their data: it runs `alembic upgrade head` (config in `packages/services/alembic.ini`) against `DATABASE_URL`, then the frontend's `auth:migrate`, and stops at the first failure.
+
+The first migration is a baseline that builds the same schema as `db:push`. It doesn't load the ontology.
+
+A database built by an older `db:push`, from before the migrations existed, isn't stamped, so `db:revision` fails with "Target database is not up to date". Run `pnpm db:update` once to stamp it at the head. The baseline only creates what is missing, so it keeps your data.
+
+To write a migration, change the models, then run `pnpm db:revision -m "add widgets"` from the repo root. It runs `alembic revision --autogenerate`, which compares the models with the database and writes a new file to `packages/services/migrations/versions/`. Autogenerate ignores the `text_annotations_part_N` partitions, the per-partition foreign keys that refer to them, and objects owned by extensions.
+
+Review the generated file before you commit it. Autogenerate misses some changes, such as renames (it sees a drop and an add), server defaults, and custom DDL, so edit the file by hand when it does.
 
 ## Running the API
 
