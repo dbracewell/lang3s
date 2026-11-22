@@ -557,42 +557,6 @@ export type OntologyNameExistsResponses = {
 export type OntologyNameExistsResponse =
 	OntologyNameExistsResponses[keyof OntologyNameExistsResponses];
 
-export type OntologyStreamData = {
-	body?: never;
-	path?: never;
-	query?: never;
-	url: "/ontology/stream";
-};
-
-export type OntologyStreamErrors = {
-	/**
-	 * Bad Request
-	 */
-	400: ErrorDetail;
-	/**
-	 * Unauthorized
-	 */
-	401: ErrorDetail;
-	/**
-	 * Forbidden
-	 */
-	403: ErrorDetail;
-	/**
-	 * Not Found
-	 */
-	404: ErrorDetail;
-};
-
-export type OntologyStreamError =
-	OntologyStreamErrors[keyof OntologyStreamErrors];
-
-export type OntologyStreamResponses = {
-	/**
-	 * Successful Response
-	 */
-	200: unknown;
-};
-
 export type OntologyGetData = {
 	body?: never;
 	path?: never;

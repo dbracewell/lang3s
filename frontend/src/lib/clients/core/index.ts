@@ -67,10 +67,6 @@ export type {
 	OntologyNameExistsResponse,
 	OntologyNameExistsResponses,
 	OntologyProperty,
-	OntologyStreamData,
-	OntologyStreamError,
-	OntologyStreamErrors,
-	OntologyStreamResponses,
 	Text,
 	TextAnnotation,
 } from "./types.gen";
