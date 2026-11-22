@@ -108,6 +108,16 @@ class Recorder:
         return [(i, m) for i, (kind, text) in enumerate(self.log) if kind == "sql" and (m := PARTITION_SQL.match(text))]
 
 
+@pytest.fixture(autouse=True)
+def _no_ontology_seed(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Story 009 makes push() also seed the ontology. These story 008 tests cover the schema steps only, and their
+    MagicMock connection can't answer the seed's selects, so the seed is stubbed out here. Story 009's own tests
+    (test_ontology_seed.py) cover the seed and its place in push()."""
+    stub = MagicMock(name="seed_ontology")
+    monkeypatch.setattr("lang3s.services.db.seed_ontology", stub, raising=False)
+    return stub
+
+
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     rec = Recorder()
@@ -178,6 +188,7 @@ def fake_create_all(*args, **kwargs):
     seen["tables"] = sorted(Base.metadata.tables)
 
 Base.metadata.create_all = fake_create_all
+db.seed_ontology = lambda conn: None  # story 009: the ontology seed is not what this probe checks
 conn = MagicMock()
 conn.dialect = postgresql.dialect()
 db.push(conn)

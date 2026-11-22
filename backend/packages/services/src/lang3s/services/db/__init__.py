@@ -1,6 +1,7 @@
 """Build the backend's Postgres schema from the current models: ``python -m lang3s.services.db push``.
 
 Meant for new or development databases. It creates what is missing and never migrates or drops anything.
+``push`` also loads the default ontology; ``seed-ontology`` loads only the ontology.
 """
 
 import argparse
@@ -16,6 +17,7 @@ from lang3s.core import config, get_logger
 
 from ..common.base_model import Base
 from ..common.db import sync_database_url
+from ..domain.ontology.seed import OntologySeedError, seed_ontology
 
 EXTENSIONS = ("vector", "pgroonga", "ltree")
 MAX_PARTITIONS = 64
@@ -66,7 +68,7 @@ def create_hash_partitions(conn: Connection, table: str, modulus: int) -> None:
 
 
 def push(conn: Connection) -> None:
-    """Create the extensions, every missing model table and the text annotation partitions.
+    """Create the extensions, every missing model table and the text annotation partitions, then seed the ontology.
 
     Runs inside the caller's transaction and never commits or rolls back itself.
     """
@@ -79,16 +81,24 @@ def push(conn: Connection) -> None:
     _import_models()
     Base.metadata.create_all(conn, checkfirst=True)
     create_hash_partitions(conn, "text_annotations", TEXT_ANNOTATION_PARTITIONS)
+    seed_ontology(conn)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lang3s.services.db")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("push", help="create the extensions, tables and partitions for the current models")
+    commands.add_parser("push", help="create the extensions, tables and partitions, then load the ontology")
+    commands.add_parser("seed-ontology", help="load the missing default ontology nodes and mappings")
     args = parser.parse_args(argv)
-    if args.command != "push":  # pragma: no cover - argparse rejects unknown subcommands first
-        parser.error(f"unknown command {args.command!r}")
-    return _run_push()
+    if args.command == "push":
+        return _run_push()
+    if args.command == "seed-ontology":
+        return _run_seed()
+    parser.error(f"unknown command {args.command!r}")  # pragma: no cover - argparse rejects unknown subcommands first
+
+
+def _log_seed_error(error: OntologySeedError) -> None:
+    logger.error("Could not load the ontology: %s. Nothing was loaded.", error)
 
 
 def _run_push() -> int:
@@ -103,7 +113,26 @@ def _run_push() -> int:
             error.extension,
         )
         return 1
+    except OntologySeedError as error:
+        _log_seed_error(error)
+        return 1
     finally:
         engine.dispose()
     logger.info("Database schema is up to date")
+    return 0
+
+
+def _run_seed() -> int:
+    engine = create_engine(sync_database_url(config.require_database_url()))
+    try:
+        with engine.begin() as conn:
+            result = seed_ontology(conn)
+    except OntologySeedError as error:
+        _log_seed_error(error)
+        return 1
+    finally:
+        engine.dispose()
+    logger.info(
+        "Ontology loaded: %d nodes and %d mappings added", result.nodes_inserted, result.mappings_inserted
+    )
     return 0

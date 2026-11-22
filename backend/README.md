@@ -43,15 +43,18 @@ Run `python -m lang3s.nlp download --help` for language and model options.
 
 ```bash
 pnpm db:push                             # from the repo root
+pnpm db:seed                             # load only the ontology
 ```
 
 `pnpm db:push` builds both databases from the current models. It first runs `python -m lang3s.services.db push` against `DATABASE_URL`, then the frontend's `auth:migrate` for the better-auth tables, and stops at the first failure.
 
-The backend step runs in one transaction. It creates the `vector`, `pgroonga`, and `ltree` extensions, then every table that doesn't exist yet, then the ten hash partitions of `text_annotations`. If anything fails, nothing is created.
+The backend step runs in one transaction. It creates the `vector`, `pgroonga`, and `ltree` extensions, then every table that doesn't exist yet, then the ten hash partitions of `text_annotations`, and finally loads the default entity and verb ontology into the `ontology` tables. If anything fails, nothing is created.
 
 `pgroonga` must be installed on the Postgres server before you run it, and creating it usually needs a superuser.
 
 It's meant for new or development databases. It only creates what is missing: it doesn't migrate changed tables, and it never drops anything.
+
+`pnpm db:seed` runs only the ontology load (`python -m lang3s.services.db seed-ontology`). Nodes are matched by name. It adds missing nodes and missing mappings, and never changes or overwrites existing rows, so edits made through the API survive a re-run. It doesn't remove rows that are no longer in the JSON files.
 
 ## Running the API
 
