@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 5cffb20715ce0073e66fb540888edec1292dff8932a052fd853c771309dd9f86
 
 # 009-ontology-seed db:push loads the entity and verb ontologies into Postgres
 Depends on: 008-db-push
