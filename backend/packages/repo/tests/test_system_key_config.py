@@ -1,7 +1,8 @@
-"""Story 004-stream-system-key, criteria 5 and 6.
+"""Story 004-stream-system-key, criteria 5 and 6, as amended by story 006-unified-env-file, criterion 1.
 
-Criterion 5: ``backend/.env.example`` documents ``SYSTEM_KEY`` as a commented-out line that says it must match the
-frontend's ``SYSTEM_KEY``, and ``mprocs.yaml`` lists ``SYSTEM_KEY: null`` under the frontend's ``env``.
+Criterion 5 (story 004): ``.env.example`` documents ``SYSTEM_KEY``, and ``mprocs.yaml`` lists ``SYSTEM_KEY: null``
+under the frontend's ``env``. Story 006 replaces ``backend/.env.example`` with one repo-root ``.env.example`` that
+both apps read, so it now has exactly one active ``SYSTEM_KEY=""`` line, with a comment saying both apps read it.
 
 Criterion 6: the CI workflow's throwaway-values step also generates and masks a random ``SYSTEM_KEY``. The step's real
 script is run here with the shell flags GitHub Actions uses, against a temporary ``GITHUB_ENV`` file.
@@ -17,6 +18,7 @@ import yaml
 
 # tests -> repo -> packages -> backend -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[4]
+ROOT_ENV_EXAMPLE = REPO_ROOT / ".env.example"
 BACKEND_ENV_EXAMPLE = REPO_ROOT / "backend" / ".env.example"
 MPROCS_PATH = REPO_ROOT / "mprocs.yaml"
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -27,44 +29,50 @@ COMMENT = re.compile(r"^\s*#")
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Criterion 5: backend/.env.example and mprocs.yaml
+# Criterion 5 (story 004) / criterion 1 (story 006): the root .env.example and mprocs.yaml
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def _backend_env_lines() -> list[str]:
-    return BACKEND_ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+def _root_env_lines() -> list[str]:
+    return ROOT_ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
 
 
 def _system_key_comment_block(lines: list[str]) -> str:
-    """The commented-out ``# SYSTEM_KEY=`` line plus the contiguous ``#`` lines directly above it."""
-    indices = [i for i, line in enumerate(lines) if COMMENTED_ASSIGNMENT.match(line)]
-    assert len(indices) == 1, f"expected exactly one commented-out `# SYSTEM_KEY=` line, found {len(indices)}"
+    """The contiguous ``#`` lines directly above the single active ``SYSTEM_KEY=`` line."""
+    indices = [i for i, line in enumerate(lines) if ACTIVE_ASSIGNMENT.match(line)]
+    assert len(indices) == 1, f"expected exactly one active `SYSTEM_KEY=` line, found {len(indices)}"
     start = indices[0]
     while start > 0 and COMMENT.match(lines[start - 1]):
         start -= 1
-    return "\n".join(lines[start : indices[0] + 1])
+    return "\n".join(lines[start : indices[0]])
 
 
-def test_c5_backend_env_example_has_a_commented_out_system_key_line():
-    """criterion 5: backend/.env.example documents SYSTEM_KEY as a commented-out line."""
-    lines = _backend_env_lines()
-    assert any(COMMENTED_ASSIGNMENT.match(line) for line in lines), "no `# SYSTEM_KEY=` line"
+def test_s006_c1_backend_env_example_is_deleted():
+    """story 006 criterion 1: backend/.env.example is replaced by the root .env.example."""
+    assert not BACKEND_ENV_EXAMPLE.exists(), "backend/.env.example should be deleted"
 
 
-def test_c5_backend_env_example_does_not_assign_system_key():
-    """criterion 5: SYSTEM_KEY is commented out, never an active assignment (no shared default secret)."""
-    active = [line for line in _backend_env_lines() if ACTIVE_ASSIGNMENT.match(line)]
-    assert active == [], f"SYSTEM_KEY must be commented out, found active assignment(s): {active}"
+def test_s006_c1_root_env_example_assigns_system_key_once_with_an_empty_value():
+    """story 006 criterion 1: `SYSTEM_KEY=""` appears exactly once, as an active assignment with an empty value."""
+    active = [line for line in _root_env_lines() if ACTIVE_ASSIGNMENT.match(line)]
+    assert active == ['SYSTEM_KEY=""'], f'expected one `SYSTEM_KEY=""` line, found {active}'
 
 
-def test_c5_backend_env_example_says_system_key_must_match_the_frontend():
-    """criterion 5: the SYSTEM_KEY comment says it must match the frontend's SYSTEM_KEY."""
-    block = _system_key_comment_block(_backend_env_lines())
+def test_s006_c1_root_env_example_has_no_commented_out_system_key_line():
+    """story 006 criterion 1: SYSTEM_KEY appears once, so there is no leftover `# SYSTEM_KEY=` line."""
+    commented = [line for line in _root_env_lines() if COMMENTED_ASSIGNMENT.match(line)]
+    assert commented == [], f"unexpected commented-out SYSTEM_KEY line(s): {commented}"
+
+
+def test_s006_c1_system_key_comment_says_both_apps_read_it():
+    """story 006 criterion 1: the comment above SYSTEM_KEY says both apps (frontend and backend) read it."""
+    block = _system_key_comment_block(_root_env_lines())
     lowered = block.lower()
-    assert "must match" in lowered, f"SYSTEM_KEY comment does not say it must match: {block!r}"
+    assert block.strip(), "no comment directly above `SYSTEM_KEY=`"
+    assert re.search(r"\bboth\b", lowered), f"SYSTEM_KEY comment does not say both apps read it: {block!r}"
     assert "frontend" in lowered, f"SYSTEM_KEY comment does not mention the frontend: {block!r}"
-    # The block names SYSTEM_KEY in its prose, not only in the `# SYSTEM_KEY=` line itself.
-    assert block.count("SYSTEM_KEY") >= 2, f"SYSTEM_KEY comment does not name the frontend's SYSTEM_KEY: {block!r}"
+    assert "backend" in lowered, f"SYSTEM_KEY comment does not mention the backend: {block!r}"
+    assert re.search(r"\bread", lowered), f"SYSTEM_KEY comment does not say the apps read it: {block!r}"
 
 
 @pytest.fixture(scope="module")

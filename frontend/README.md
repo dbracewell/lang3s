@@ -11,8 +11,10 @@ It's built with SvelteKit (Svelte 5 runes, with experimental async and remote fu
 
 ## Setup
 
+Run these from the repo root. The frontend and backend share one `.env` there in development (`vite.config.ts` sets SvelteKit's `env.dir` to the repo root):
+
 ```bash
-pnpm install                                  # from the repo root or this folder
+pnpm install
 cp .env.example .env                          # then fill in the values below
 pnpm --filter @lang3s/frontend auth:migrate   # create the better-auth tables in SQLite
 pnpm --filter @lang3s/frontend dev            # http://localhost:5173

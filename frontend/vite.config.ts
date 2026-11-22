@@ -22,6 +22,8 @@ export default defineConfig({
 			// See https://svelte.dev/docs/kit/adapters for more information about adapters.
 			adapter: adapter(),
 			experimental: { remoteFunctions: true },
+			// Load .env from the repo root, the one file the frontend and backend share in development.
+			env: { dir: ".." },
 		}),
 	],
 	test: {

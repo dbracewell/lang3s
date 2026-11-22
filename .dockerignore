@@ -1,0 +1,13 @@
+# Never send local env files or secrets into a build context.
+.env
+**/.env
+# Vite also loads .env.local, .env.<mode> and .env.<mode>.local.
+.env.*
+**/.env.*
+docker/secrets/local/
+
+# Dependencies and build artifacts are rebuilt inside the image.
+.git
+**/node_modules
+**/.venv
+**/__pycache__
