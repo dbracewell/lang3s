@@ -27,10 +27,10 @@ Story: [backlog/004-stream-system-key.md](../backlog/004-stream-system-key.md)
 ## Gate results
 
 - `pnpm test`: **pass**. Backend: 265 passed. Frontend: 48 Vitest tests passed. The Playwright build succeeds, and there are no e2e specs.
-- `pnpm run lint`: **fails only on a generated file, and only after a mutation run.** In round 2, ruff, ESLint, import-linter, tach, and dependency-cruiser all pass. Prettier warns on `frontend/reports/mutation/index.html`, which is the Stryker report written by `scripts/mutate.sh`. See risk 4. No source file on this branch has a Prettier issue.
-- `pnpm audit --audit-level high`: **pass** for both the root and the frontend. The frontend has 7 moderate findings, which are below the threshold.
+- `pnpm run lint`: **fails only on a generated file, and only after a mutation run.** In round 3, ruff, ESLint, import-linter, tach, and dependency-cruiser all pass. Prettier warns only on `frontend/reports/mutation/index.html`, which is the Stryker report written by `scripts/mutate.sh`. Running Prettier on every frontend path except `reports/` prints "All matched files use Prettier code style!". See risk 4. In round 3 I was again not permitted to delete `frontend/reports/` (the `rm` needed approval that was not given), so the directory is still there.
+- `pnpm audit --audit-level high`: **pass** for both the root and the frontend (round 3). The frontend has 7 moderate findings, which are below the threshold.
 - Type checks: `svelte-check` reported 0 errors and basedpyright reported 0 errors.
-- `scripts/mutate.sh`: **fail** in round 1, with a mutation score of 23.65% against a break threshold of 70%. See risk 2. I was not permitted to re-run it in round 2, and no source file changed since round 1.
+- `scripts/mutate.sh`: **fail**, with a mutation score of 23.65% against a break threshold of 70%. I re-ran it in round 3 and got the same score as round 1 (`+server.ts` 22.90%, `env.ts` 29.41%; 96 mutants with no coverage). See risk 2. No source file changed after round 1.
 
 ## Open questions and risks
 
@@ -39,7 +39,7 @@ Story: [backlog/004-stream-system-key.md](../backlog/004-stream-system-key.md)
 3. **Operators must set the key on both sides.** Until `SYSTEM_KEY` is set to the same value in the frontend and backend environments, `GET /ontology/stream` gets 401 from the frontend. This is intended (fail closed), but it changes behavior for anyone relying on `"changeme"` or the admin passphrase.
 4. **The mutation gate breaks the lint gate. This is a pre-existing config gap, not something this story caused.** Stryker writes `frontend/reports/mutation/index.html`. That path is ignored only by the root `.gitignore` (`frontend/reports/`). The frontend `lint` script runs `prettier --check .` from `frontend/`, and Prettier reads only `frontend/.gitignore` and `frontend/.prettierignore`. Neither of those lists `reports/`. As a result, any lint run after a mutation run fails with `[warn] reports/mutation/index.html`. The file is untracked and is not part of the diff. I was not permitted to delete it in round 2, and I may not change ignore or Prettier config. Two ways to fix it:
    - Short term: run `rm -rf frontend/reports` before the lint gate.
-   - Permanent: add `/reports/` to `frontend/.prettierignore` in a gate-change PR.
+   - Permanent (recommended): add `reports/` to `frontend/.prettierignore`. This is a lint-config change, so a human should decide on it and make it in a separate gate-change PR. Until then, every lint run after a mutation run fails the same way.
 5. **A Prettier "SyntaxError" in the lint log is noise, not a failure.** `frontend/.agents/skills/svelte-core-bestpractices/references/inspect.md` has a code block with `+++` diff-highlight markers. Prettier logs a Babel `Invalid left-hand side in prefix operation` error for that block, but it still exits 0 and prints "All matched files use Prettier code style!" when checking that file alone. The file is unchanged on this branch (last touched on `main` in `fbb0c87`).
 6. I don't think any test is wrong.
 
