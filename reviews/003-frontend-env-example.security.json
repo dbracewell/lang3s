@@ -1,0 +1,15 @@
+{
+  "verdict": "PASS",
+  "summary": "Reviewed the changes to frontend/.env.example and frontend/src/env-example.test.ts alongside env variable declarations and consumers in frontend/src/, and verified all 16 tests in src/env-example.test.ts pass. No secrets are committed, both secret variables remain empty with 256-bit generation instructions enforced by tests, only PUBLIC_BACKEND_URL is exposed publicly, and no routes, dependencies, or trust boundaries were altered. One minor documentation finding is noted regarding the pre-existing dual use of ADMIN_PASSPHRASE.",
+  "findings": [
+    {
+      "severity": "minor",
+      "criterion": "Each assignment line is directly preceded by one or more `#` comment lines that say what the variable is for.",
+      "file": "frontend/.env.example",
+      "line": 13,
+      "issue": "The new comment for ADMIN_PASSPHRASE describes it only as the one-time /install admin creation passphrase (matching the pre-existing description in frontend/src/env.ts), but frontend/src/routes/api/stream/+server.ts (line 46) also accepts ADMIN_PASSPHRASE as the `x-lang3s-system-key` header to publish cross-user/broadcast SSE events. Operators reading only this comment could underestimate its ongoing sensitivity after initial installation.",
+      "fix": "Mention in the ADMIN_PASSPHRASE comment (and ideally in frontend/src/env.ts in a follow-up) that it is also used as the `x-lang3s-system-key` secret for system SSE publishes to /api/stream, so it must stay high-entropy and confidential after setup."
+    }
+  ],
+  "reviewer": "security-reviewer (agy gemini-4-neon-high)"
+}
