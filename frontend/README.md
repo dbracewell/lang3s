@@ -29,14 +29,15 @@ The variables are declared in [`src/env.ts`](src/env.ts):
 | `AUTH_DATABASE_URL`  | SQLite file for better-auth (for example `local.db`). It's named apart from the backend's Postgres `DATABASE_URL` so a shell export can't feed one app's database to the other. |
 | `ORIGIN`             | The app's public base URL                                                                                                                                                       |
 | `BETTER_AUTH_SECRET` | Token signing secret. Use 32+ high-entropy characters in production                                                                                                             |
-| `ADMIN_PASSPHRASE`   | Unlocks `/install`, and authorizes system publishers on `/api/stream`                                                                                                           |
+| `ADMIN_PASSPHRASE`   | Unlocks `/install`                                                                                                                                                              |
+| `SYSTEM_KEY`         | Authorizes system publishers on `/api/stream` (the `x-lang3s-system-key` header). Must equal the backend's `SYSTEM_KEY`                                                         |
 | `PUBLIC_BACKEND_URL` | Base URL of the backend API, exposed to the browser                                                                                                                             |
 
 ## How it fits together
 
 - **Auth:** better-auth (`src/lib/server/auth.ts`) stores users, roles, and sessions in SQLite. It issues JWTs through its `jwt` plugin and serves them at `/api/auth/jwks`, where the backend verifies them. It also accepts API keys in the `lang3s-api-key` header. Role permissions live in `src/lib/server/role-permissions.ts` and `src/lib/features/auth/permissions.ts`.
 - **Backend calls:** `src/lib/api.ts` configures the generated client in `src/lib/clients/core/` and attaches the user's JWT to every request.
-- **Live events:** `/api/stream` is a server-sent events endpoint. Signed-in browsers subscribe with `GET`. Backend jobs publish with `POST` and the `x-lang3s-system-key` header. A shared worker (`src/lib/workers/`) keeps one connection per browser.
+- **Live events:** `/api/stream` is a server-sent events endpoint. Signed-in browsers subscribe with `GET`. Backend jobs publish with `POST` and the `x-lang3s-system-key` header, which must equal `SYSTEM_KEY`. A shared worker (`src/lib/workers/`) keeps one connection per browser.
 
 ## Project layout
 

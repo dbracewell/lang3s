@@ -11,6 +11,7 @@ procs:
          AUTH_DATABASE_URL: null
          ORIGIN: null
          ADMIN_PASSPHRASE: null
+         SYSTEM_KEY: null
          BETTER_AUTH_SECRET: null
          PUBLIC_BACKEND_URL: null
       stop: SIGTERM

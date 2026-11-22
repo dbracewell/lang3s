@@ -5,6 +5,7 @@ from lang3s.services.common.deps import DBSessionDep
 from lang3s.services.common.exceptions import ErrorDetail
 from lang3s.services.common.security import AuthenticatedUserDep
 
+from lang3s.core import config
 from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 
 from .repository import OntologyRepository
@@ -78,7 +79,7 @@ async def stream():
             "http://localhost:5173/api/stream",
             headers={
                 "Content-Type": "application/json",
-                "x-lang3s-system-key": "changeme",
+                "x-lang3s-system-key": config.system_key,
             },
             json={
                 "type": "chat-session:update",

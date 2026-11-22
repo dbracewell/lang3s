@@ -16,6 +16,12 @@ export const variables = defineEnvVars({
 		description:
 			"Passphrase required on the /install page to authorize creating the initial admin account.",
 	},
+	SYSTEM_KEY: {
+		description:
+			"Key backend jobs send in the `x-lang3s-system-key` header to publish events on `/api/stream`. Must equal the backend's `SYSTEM_KEY`. When empty or unset, all system publishers are rejected.",
+		// Optional: an unset key falls back to "", which fails closed in /api/stream.
+		schema: (value: string | undefined) => value ?? "",
+	},
 	PUBLIC_BACKEND_URL: {
 		description: "The base URL of the backend API.",
 		public: true,
