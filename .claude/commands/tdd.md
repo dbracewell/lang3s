@@ -1,52 +1,54 @@
 ---
 name: tdd
-description: Run an interactive Agentic Agile TDD cycle (Intake -> Red -> Green -> Neon Review -> Refactor & Close) for a specific User Story ID (e.g., /tdd US-104).
+description: Run an interactive Agentic Agile TDD cycle (Intake -> Red -> Green -> agy Handoff Review -> Refactor & Finalize) for a specific User Story ID (e.g., /tdd 007-env-test-hardening).
 ---
 
 We are executing an interactive **Agentic Agile TDD** cycle for User Story: **$ARGUMENTS**
 
-Read `AGENTS.md` first to load project conventions and deterministic quality gate commands (linter, type-checker, test runner). Follow these 5 phases strictly and **pause for my explicit approval at every [CHECKPOINT]**.
+Read `AGENTS.md` and `PROCESS.md` first to load project conventions and deterministic quality gate commands (tests, linting, type checking, mutation testing). Follow these 5 phases strictly and **pause for my explicit approval at every `[CHECKPOINT]`**.
+
+**Hard rule:** Never edit `backlog/$ARGUMENTS.md` or tick its acceptance criteria checkboxes. Ticking boxes breaks `approved_hash`; the story is marked `done` only after the pull request merges via `scripts/finish-story.sh $ARGUMENTS`.
 
 ### Phase 1: Story Intake & Planning
 
-1. Locate `$ARGUMENTS` in backlog/.
-2. Extract the parent **Epic**, **User Story**, **Acceptance Criteria**, and **Tasks**.
+1. Locate `backlog/$ARGUMENTS.md`. Verify that `status: approved`, that `approved_hash` matches `story_hash` in `scripts/story-lib.sh`, and that `check_structure` passes. If the story is missing, unapproved, or edited after approval, stop and ask me to run `scripts/approve-story.sh $ARGUMENTS`.
+2. Extract the **User Story**, **Acceptance Criteria**, and **Out of scope** (and any tasks).
 3. Briefly inspect relevant codebase files to understand existing patterns and interfaces.
-4. If tasks are missing or too coarse, propose a concrete task breakdown mapped to the Acceptance Criteria and list the target test and source files.
-5. **[CHECKPOINT]** Wait for me to confirm or adjust the scope and task list. Once approved, mark `$ARGUMENTS` as `In Progress` in `todo.md`.
+4. Propose a concrete task breakdown mapped to the Acceptance Criteria and list the target test and source files.
+5. **`[CHECKPOINT]`** Wait for me to confirm or adjust the scope and task list before branching or writing any code. Once approved, create or switch to branch `story/$ARGUMENTS` from `main`.
 
 ### Phase 2: Red (Failing Tests)
 
-1. Delegate to `test-writer` with the User Story ID, Acceptance Criteria, and target files.
-2. Present the summary of tests added (mapped to Acceptance Criteria) and confirm they failed for the expected reason.
-3. **[CHECKPOINT]** Wait for me to review the tests and approve moving to implementation.
+1. Delegate to `test-writer` with the User Story ID, Acceptance Criteria, and target test files.
+2. Present the summary of tests added (mapped to Acceptance Criteria) and confirm they failed for the expected reason (missing behavior, not syntax or setup errors).
+3. **`[CHECKPOINT]`** Wait for me to review the tests and approve moving to implementation.
 
 ### Phase 3: Green (Minimal Implementation + Quality Gates)
 
 1. Delegate to `implementer` with the User Story ID, tasks, and failing test summary.
-2. Confirm all deterministic quality gates from `AGENTS.md` (tests, linting, type checking) exit `0`.
-3. Check off completed tasks in `todo.md`.
+2. Confirm all deterministic quality gates from `AGENTS.md` (`pnpm test`, `pnpm run lint`, `pnpm run typecheck`, and `pnpm run mutate` when frontend source files changed) exit `0`.
 
 ### Phase 4: Independent Review (Handoff to `agy`)
 
 1. Ensure `.tdd/` exists and write `.tdd/review-request.md` containing:
    - **User Story ID & Title**
-   - **Acceptance Criteria** (verbatim from `todo.md`)
+   - **Acceptance Criteria** (verbatim from `backlog/$ARGUMENTS.md`)
    - **Modified Source & Test Files** (list of file paths)
-   - **Review Instructions** telling `agy` to run `git diff`, inspect the listed files, and write its structured review to `.tdd/review-feedback.md` using these exact sections:
-      - `## Acceptance Criteria Check`
-      - `## Critical / Must Fix`
-      - `## Test Quality & Missing Edge Cases`
-      - `## Design & Refactoring Suggestions`
-      - `## Verdict` (`APPROVE`, `APPROVE WITH MINOR CHANGES`, or `REQUEST CHANGES`)
-2. **[CHECKPOINT]** Pause and tell me the handoff is ready. Wait for me to run the review in `agy` and confirm `.tdd/review-feedback.md` is ready.
+   - **Review Instructions** telling `agy` to run `git diff main`, inspect the listed files (checking tests against acceptance criteria, correctness, scope, `AGENTS.md` conventions, and security), and write its structured review to `.tdd/review-feedback.md` using these exact sections:
+     - `## Acceptance Criteria Check`
+     - `## Critical / Must Fix`
+     - `## Test Quality & Missing Edge Cases`
+     - `## Design & Refactoring Suggestions`
+     - `## Verdict` (`APPROVE`, `APPROVE WITH MINOR CHANGES`, or `REQUEST CHANGES`)
+2. **`[CHECKPOINT]`** Pause and tell me the handoff is ready (`scripts/review.sh` can be run in another terminal). Wait for me to confirm `.tdd/review-feedback.md` is ready.
 3. Once I confirm, read `.tdd/review-feedback.md` and present a concise summary of the findings.
-4. **[CHECKPOINT]** Ask me which feedback items to apply now, which to defer (as new follow-up tasks in `todo.md`), and whether any additional edge-case tests should be added.
+4. **`[CHECKPOINT]`** Ask me which feedback items to apply now, which to defer (as new follow-up stories in `backlog/`), and whether any additional edge-case tests should be added.
 
-### Phase 5: Refactor & Story Closure
+### Phase 5: Refactor & Finalize
 
-1. If I requested new edge-case tests, delegate to `tdd-tester` first (verify Red).
-2. Delegate approved refactorings and fixes to `tdd-implementer` (verify Green and all `AGENTS.md` quality gates).
-3. Check off all completed Acceptance Criteria and Tasks in `todo.md` and mark `$ARGUMENTS` as `Done`.
-4. Delete `.tdd/review-request.md` and `.tdd/review-feedback.md`.
-5. Propose a concise conventional commit message referencing `$ARGUMENTS` (e.g., `feat(scope): short description [US-104]`).
+1. If I requested new edge-case tests, delegate to `test-writer` first (verify Red).
+2. If I approved refactorings or fixes, delegate to `implementer` (verify Green).
+3. Confirm `backlog/$ARGUMENTS.md` was **not** modified and no acceptance criteria checkboxes were ticked (preserving `approved_hash`).
+4. Delete `.tdd/review-request.md` and `.tdd/review-feedback.md` (and remove `.tdd/` if empty).
+5. Re-run all deterministic quality gates from `AGENTS.md` (`pnpm test`, `pnpm run lint`, `pnpm run typecheck`, and `pnpm run mutate` when frontend files changed) and verify every gate exits `0`.
+6. Propose a concise commit message referencing `$ARGUMENTS` (e.g., `feat(scope): short description [$ARGUMENTS]`), commit on `story/$ARGUMENTS`, and draft or open a pull request against `main` using `.github/pull_request_template.md`. Remind me to run `scripts/finish-story.sh $ARGUMENTS` after merging the PR.

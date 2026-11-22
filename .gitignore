@@ -67,4 +67,5 @@ lang3s_backend.env
 .stryker-tmp/
 frontend/reports/
 
-.tdd
+# Ephemeral TDD review handoff files
+.tdd/

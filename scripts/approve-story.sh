@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Human-only step. Approves a story so the driver will run it, and opens a PR with the approval.
+# Human-only step. Approves a story so it can be implemented with /tdd, and opens a PR with the approval.
 # Usage: scripts/approve-story.sh <story-id>
 # Run it yourself after reading the story. Agents must never run it.
 set -euo pipefail
@@ -7,7 +7,6 @@ set -euo pipefail
 STORY="${1:?usage: approve-story.sh <story-id>}"
 cd "$(dirname "$0")/.."
 source scripts/story-lib.sh
-source workflow.env 2>/dev/null || true
 
 BASE="${PR_BASE:-main}"
 F="backlog/$STORY.md"
@@ -53,8 +52,8 @@ git push -q -u origin "$APPROVE_BRANCH"
 
 URL=$(gh pr create --base "$BASE" --head "$APPROVE_BRANCH" \
   --title "Approve story $STORY" \
-  --body "Approves [$F]($F) (hash \`$HASH\`, by $BY). The driver branches from \`$BASE\`, so merge this before running \`scripts/run-story.sh $STORY\`.")
+  --body "Approves [$F]($F) (hash \`$HASH\`, by $BY). Merge this into \`$BASE\` before starting work with \`/tdd $STORY\`.")
 
 git checkout -q "$BASE"
 echo "Opened $URL"
-echo "Merge it, then run: git checkout $BASE && git pull && scripts/run-story.sh $STORY"
+echo "Merge it, then run: git checkout $BASE && git pull && claude (then /tdd $STORY)"
