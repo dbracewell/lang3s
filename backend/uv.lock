@@ -12,6 +12,7 @@ members = [
     "lang3s-core",
     "lang3s-ml",
     "lang3s-nlp",
+    "lang3s-repo",
     "lang3s-services",
     "lang3s-training",
     "lang3s-workspace",
@@ -1192,6 +1193,17 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.2" },
     { name = "transformers", specifier = ">=4.51.3" },
 ]
+
+[[package]]
+name = "lang3s-repo"
+version = "0.1.0"
+source = { virtual = "packages/repo" }
+dependencies = [
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pyyaml", specifier = ">=6.0.3" }]
 
 [[package]]
 name = "lang3s-services"

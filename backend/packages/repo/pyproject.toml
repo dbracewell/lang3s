@@ -1,0 +1,13 @@
+[project]
+name = "lang3s-repo"
+version = "0.1.0"
+description = "Lang3s repo tooling tests (test-only, not an installable package)"
+authors = [{ name = "David Bracewell" }]
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pyyaml>=6.0.3",
+]
+
+[tool.uv]
+package = false
