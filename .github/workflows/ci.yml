@@ -56,8 +56,22 @@ jobs:
         run: pnpm exec playwright install --with-deps
         working-directory: frontend
 
+      # The Playwright web server builds the app, and SvelteKit's env validation
+      # (frontend/src/env.ts) requires these. Random per-run values, so no secret lives in the repo.
+      - name: Generate throwaway auth values for the test build
+        run: |
+          secret=$(openssl rand -hex 32)
+          passphrase=$(openssl rand -hex 16)
+          echo "::add-mask::$secret"
+          echo "::add-mask::$passphrase"
+          {
+            echo "BETTER_AUTH_SECRET=$secret"
+            echo "ADMIN_PASSPHRASE=$passphrase"
+          } >> "$GITHUB_ENV"
+
       - name: Test
         run: pnpm test
         env:
-          # Public, non-secret value that SvelteKit's env validation (frontend/src/env.ts) requires.
+          AUTH_DATABASE_URL: ci.db
+          ORIGIN: http://localhost:4173
           PUBLIC_BACKEND_URL: http://localhost:23000
