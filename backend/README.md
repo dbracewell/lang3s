@@ -24,7 +24,7 @@ training ─┘
 
 - Python 3.12 (uv installs it from `.python-version`)
 - uv
-- PostgreSQL with the `pgvector` and `ltree` extensions, for the services package
+- PostgreSQL with the `pgvector`, `pgroonga`, and `ltree` extensions, for the services package
 - Redis, for topic-model jobs and the queue-backed parallel runners
 
 ## Setup
@@ -38,6 +38,20 @@ cp .env.example .env                     # one .env for both apps; set DATABASE_
 ```
 
 Run `python -m lang3s.nlp download --help` for language and model options.
+
+## Creating the database
+
+```bash
+pnpm db:push                             # from the repo root
+```
+
+`pnpm db:push` builds both databases from the current models. It first runs `python -m lang3s.services.db push` against `DATABASE_URL`, then the frontend's `auth:migrate` for the better-auth tables, and stops at the first failure.
+
+The backend step runs in one transaction. It creates the `vector`, `pgroonga`, and `ltree` extensions, then every table that doesn't exist yet, then the ten hash partitions of `text_annotations`. If anything fails, nothing is created.
+
+`pgroonga` must be installed on the Postgres server before you run it, and creating it usually needs a superuser.
+
+It's meant for new or development databases. It only creates what is missing: it doesn't migrate changed tables, and it never drops anything.
 
 ## Running the API
 

@@ -23,7 +23,8 @@ PACKAGE_JSON_PATH = REPO_ROOT / "package.json"
 REPO_PKG_DIR = BACKEND_DIR / "packages" / "repo"
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
 
-# Root package.json scripts as they were when the story was approved. None of them may change.
+# Root package.json scripts as they were when the story was approved. Later stories may add scripts, but none of these
+# entries may change or be removed.
 EXISTING_ROOT_SCRIPTS = {
     "dev": "dekit mprocs --config mprocs.yaml",
     "uv": "uv --directory backend",
@@ -423,11 +424,17 @@ def test_c4_root_typecheck_script_runs_backend_then_frontend(package_json: dict[
 
 
 def test_c4_no_existing_root_script_changes(package_json: dict[str, Any]):
-    """AC4: no existing script changes; typecheck is the only addition."""
-    scripts = dict(package_json["scripts"])
+    """AC4: no existing script changes. typecheck must be present; other additions are allowed, but every script in
+    EXISTING_ROOT_SCRIPTS must still exist with exactly the same command."""
+    scripts = package_json["scripts"]
     assert "typecheck" in scripts, "root package.json has no typecheck script"
-    scripts.pop("typecheck")
-    assert scripts == EXISTING_ROOT_SCRIPTS
+    missing = sorted(name for name in EXISTING_ROOT_SCRIPTS if name not in scripts)
+    changed = {
+        name: {"expected": expected, "actual": scripts[name]}
+        for name, expected in EXISTING_ROOT_SCRIPTS.items()
+        if name in scripts and scripts[name] != expected
+    }
+    assert not missing and not changed, f"existing root scripts were altered; missing: {missing}, changed: {changed}"
 
 
 # AC4's "exits 0" and AC5's "check-deps succeeds" are not re-run here: CI's Typecheck step and the
