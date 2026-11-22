@@ -410,7 +410,7 @@ def test_c3_no_commands_swallow_failures(workflow: dict[str, Any]):
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Criterion 4: root typecheck script, exits 0, no existing script changes.
+# Criterion 4: root typecheck script, no existing script changes.
 # --------------------------------------------------------------------------------------------------------------------
 
 
@@ -430,14 +430,9 @@ def test_c4_no_existing_root_script_changes(package_json: dict[str, Any]):
     assert scripts == EXISTING_ROOT_SCRIPTS
 
 
-@pytest.mark.skipif(shutil.which("pnpm") is None, reason="pnpm is not on PATH")
-def test_c4_root_typecheck_exits_zero(package_json: dict[str, Any]):
-    """AC4: on main, pnpm run typecheck exits 0."""
-    assert "typecheck" in package_json["scripts"], "root package.json has no typecheck script"
-    result = subprocess.run(
-        ["pnpm", "run", "typecheck"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=600, check=False
-    )
-    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+# AC4's "exits 0" and AC5's "check-deps succeeds" are not re-run here: CI's Typecheck step and the
+# check-deps call inside `pnpm run lint` already run those commands, so running them from pytest
+# only duplicated minutes of work on every CI run.
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -495,16 +490,6 @@ def test_c5_uv_lock_is_up_to_date():
         text=True,
         timeout=300,
         check=False,
-    )
-    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
-
-
-@pytest.mark.skipif(shutil.which("pnpm") is None, reason="pnpm is not on PATH")
-def test_c5_check_deps_succeeds():
-    """AC5: pnpm run check-deps succeeds with the new workspace member."""
-    assert (REPO_PKG_DIR / "pyproject.toml").is_file(), "lang3s-repo is not a workspace member yet"
-    result = subprocess.run(
-        ["pnpm", "run", "check-deps"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=600, check=False
     )
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
 
