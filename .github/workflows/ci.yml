@@ -21,44 +21,72 @@ jobs:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Depth 2 includes the merge commit's parents, so the next step can diff against the base.
+          fetch-depth: 2
           persist-credentials: false
 
+      # Story approvals and done-markers (scripts/approve-story.sh, finish-story.sh) change only
+      # backlog/. Those PRs skip the remaining steps, and the job still reports success, so a
+      # required check passes in seconds. Any other changed file runs everything.
+      - name: Detect story-only changes
+        id: changes
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          printf 'Changed files:\n%s\n' "$changed"
+          # A here-string, not a pipe: under pipefail an early-exiting grep -q could break the pipe.
+          if grep -qvE '^backlog/' <<<"$changed"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only backlog/ changed, so lint, typecheck, and tests are skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Node
+        if: steps.changes.outputs.code == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
 
       - name: Set up pnpm (version from packageManager)
+        if: steps.changes.outputs.code == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up uv and Python
+        if: steps.changes.outputs.code == 'true'
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: "3.12"
 
       - name: Install root dependencies
+        if: steps.changes.outputs.code == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Install frontend dependencies
+        if: steps.changes.outputs.code == 'true'
         run: pnpm install --frozen-lockfile
         working-directory: frontend
 
       - name: Install backend dependencies
+        if: steps.changes.outputs.code == 'true'
         run: pnpm uv sync --all-packages --locked
 
       - name: Lint
+        if: steps.changes.outputs.code == 'true'
         run: pnpm run lint
 
       - name: Typecheck
+        if: steps.changes.outputs.code == 'true'
         run: pnpm run typecheck
 
       - name: Install Playwright browsers
+        if: steps.changes.outputs.code == 'true'
         run: pnpm exec playwright install --with-deps
         working-directory: frontend
 
       # The Playwright web server builds the app, and SvelteKit's env validation
       # (frontend/src/env.ts) requires these. Random per-run values, so no secret lives in the repo.
       - name: Generate throwaway auth values for the test build
+        if: steps.changes.outputs.code == 'true'
         run: |
           secret=$(openssl rand -hex 32)
           passphrase=$(openssl rand -hex 16)
@@ -70,6 +98,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Test
+        if: steps.changes.outputs.code == 'true'
         run: pnpm test
         env:
           AUTH_DATABASE_URL: ci.db
