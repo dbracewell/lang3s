@@ -5,7 +5,6 @@ from lang3s.services.common.deps import DBSessionDep
 from lang3s.services.common.exceptions import ErrorDetail
 from lang3s.services.common.security import AuthenticatedUserDep
 
-from lang3s.core import config
 from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 
 from .repository import OntologyRepository
@@ -58,40 +57,6 @@ async def name_exists(
     """
     exists = await repository.name_exists(name)
     return OntologyNameExists(exists=exists)
-
-
-@ontology_router.get(
-    "/stream",
-    operation_id="ontologyStream",
-    responses={
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
-        404: {"model": ErrorDetail},
-    },
-)
-async def stream():
-    import uuid
-
-    import httpx
-
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            "http://localhost:5173/api/stream",
-            headers={
-                "Content-Type": "application/json",
-                "x-lang3s-system-key": config.system_key,
-            },
-            json={
-                "type": "chat-session:update",
-                "payload": {
-                    "session_id": str(uuid.uuid4()),
-                    "title": "Ontology stream request received from FastAPI.",
-                    "project_id": None,
-                },
-            },
-        )
-        response.raise_for_status()
-        return response.json()
 
 
 @ontology_router.get(

@@ -37,8 +37,6 @@ import type {
 	OntologyNameExistsData,
 	OntologyNameExistsError,
 	OntologyNameExistsResponse,
-	OntologyStreamData,
-	OntologyStreamError,
 } from "../types.gen";
 
 export type QueryKey<TOptions extends Options> = [
@@ -119,31 +117,6 @@ export const ontologyNameExistsOptions = (
 			return data;
 		},
 		queryKey: ontologyNameExistsQueryKey(options),
-	});
-
-export const ontologyStreamQueryKey = (options?: Options<OntologyStreamData>) =>
-	createQueryKey("ontologyStream", options);
-
-/**
- * Stream
- */
-export const ontologyStreamOptions = (options?: Options<OntologyStreamData>) =>
-	queryOptions<
-		unknown,
-		OntologyStreamError,
-		unknown,
-		ReturnType<typeof ontologyStreamQueryKey>
-	>({
-		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await ApiClient.__registry.get().ontologyStream({
-				...options,
-				...queryKey[0],
-				signal,
-				throwOnError: true,
-			});
-			return data;
-		},
-		queryKey: ontologyStreamQueryKey(options),
 	});
 
 export const ontologyGetQueryKey = (options?: Options<OntologyGetData>) =>

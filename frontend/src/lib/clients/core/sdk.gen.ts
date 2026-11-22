@@ -38,9 +38,6 @@ import type {
 	OntologyNameExistsData,
 	OntologyNameExistsErrors,
 	OntologyNameExistsResponses,
-	OntologyStreamData,
-	OntologyStreamErrors,
-	OntologyStreamResponses,
 } from "./types.gen";
 import {
 	zDocumentsGetAllQuery,
@@ -155,34 +152,6 @@ export class ApiClient extends HeyApiClient {
 				await zOntologyNameExistsResponse.parseAsync(data),
 			security: [{ scheme: "bearer", type: "http" }],
 			url: "/ontology/exists/{name}",
-			...options,
-		});
-	}
-
-	/**
-	 * Stream
-	 */
-	public ontologyStream<ThrowOnError extends boolean = false>(
-		options?: Options<OntologyStreamData, ThrowOnError>,
-	): RequestResult<
-		OntologyStreamResponses,
-		OntologyStreamErrors,
-		ThrowOnError
-	> {
-		return (options?.client ?? this.client).get<
-			OntologyStreamResponses,
-			OntologyStreamErrors,
-			ThrowOnError
-		>({
-			requestValidator: async (data) =>
-				await z
-					.object({
-						body: z.never().optional(),
-						path: z.never().optional(),
-						query: z.never().optional(),
-					})
-					.parseAsync(data),
-			url: "/ontology/stream",
 			...options,
 		});
 	}

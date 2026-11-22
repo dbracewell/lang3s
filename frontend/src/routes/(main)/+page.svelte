@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { client } from "#lib/api.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
 	import { useSubscribeEvent } from "#lib/features/common/events/index.ts";
@@ -37,23 +36,11 @@
 			toast.error("Failed to publish SSE event");
 		}
 	}
-	async function triggerBackendStream() {
-		const response = await client.get({ url: "/ontology/stream" });
-		if (response.error) {
-			toast.error("Failed to trigger backend SSE event");
-		}
-	}
 </script>
 
 <div class="flex items-center justify-between gap-4 pb-4">
 	<h1>Hello {user.current.name} ({user.current.role})</h1>
 	<div class="flex items-center gap-2">
 		<Button onclick={publishTestMessage}>Publish Test SSE Message</Button>
-		<Button
-			variant="secondary"
-			onclick={triggerBackendStream}
-		>
-			Trigger Backend SSE
-		</Button>
 	</div>
 </div>
