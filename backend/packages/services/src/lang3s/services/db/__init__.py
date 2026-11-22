@@ -150,14 +150,34 @@ def _create_engine() -> Engine | None:
         return None
 
 
+_STEP_ACTIONS = {
+    "connect": "connect to the database",
+    "ontology": "load the ontology",
+    "stamp": "stamp the database at the Alembic head",
+    "commit": "commit the changes",
+}
+
+
+def _log_step_error(step: str, error: SQLAlchemyError) -> None:
+    """Log that ``step`` failed, naming only the step and the error's class.
+
+    The error itself is never logged, since its message may hold the database URL.
+    """
+    logger.error("Could not %s: %s. Nothing was changed.", _STEP_ACTIONS[step], type(error).__name__)
+
+
 def _run_push() -> int:
     engine = _create_engine()
     if engine is None:
         return 1
+    step = "connect"
     try:
         with engine.begin() as conn:
+            step = "ontology"
             push(conn)
+            step = "stamp"
             stamp_head(conn)
+            step = "commit"
     except ExtensionError as error:
         logger.error(
             "Could not create the %s extension. It must be installed on the server and usually needs a superuser. "
@@ -171,6 +191,9 @@ def _run_push() -> int:
     except OntologySeedError as error:
         _log_seed_error(error)
         return 1
+    except SQLAlchemyError as error:
+        _log_step_error(step, error)
+        return 1
     finally:
         engine.dispose()
     logger.info("Database schema is up to date")
@@ -181,11 +204,17 @@ def _run_seed() -> int:
     engine = _create_engine()
     if engine is None:
         return 1
+    step = "connect"
     try:
         with engine.begin() as conn:
+            step = "ontology"
             result = seed_ontology(conn)
+            step = "commit"
     except OntologySeedError as error:
         _log_seed_error(error)
+        return 1
+    except SQLAlchemyError as error:
+        _log_step_error(step, error)
         return 1
     finally:
         engine.dispose()

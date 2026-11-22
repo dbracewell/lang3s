@@ -22,6 +22,7 @@ class RedactTransportTokens(logging.Filter):
     Inspects message text and arguments for query tokens like `?token=...` or
     `&access_token=...` and for passwords in `postgresql://user:password@host` or
     `postgresql+driver://user:password@host` URLs, and replaces the secret values with `[redacted]`.
+    Formatted tracebacks (``exc_info``) and stack info are redacted the same way.
     """
 
     # Regex targeting sensitive query parameters such as token=... or access_token=...
@@ -32,6 +33,8 @@ class RedactTransportTokens(logging.Filter):
     _postgres_password = re.compile(
         r"""(\bpostgresql(?:\+\w+)?://[^:/@\s]*:)[^/?#\s'"]+(?=@)""", re.IGNORECASE
     )
+    # Stateless formatter reused to render tracebacks before they are redacted.
+    _exc_formatter = logging.Formatter()
 
     @classmethod
     def redact(cls, value: object) -> object:
@@ -61,7 +64,13 @@ class RedactTransportTokens(logging.Filter):
         """Sanitize credential tokens and Postgres URL passwords in record message and arguments before emission.
 
         Exceptions in the message or arguments are replaced by their redacted ``str()``. Other non-string values
-        are kept as they are so numeric formatting such as ``%d`` still works.
+        are kept as they are so numeric formatting such as ``%d`` still works. When the record carries
+        ``exc_info``, its traceback is formatted once and the redacted text is cached in ``exc_text``, which
+        ``Formatter.format`` uses instead of formatting the traceback again. ``stack_info`` is redacted too.
+
+        Limitation: because ``exc_text`` is pre-filled, a formatter that overrides ``formatException`` is
+        bypassed, and handlers that read ``record.exc_info`` directly (for example structured JSON or
+        error-tracking handlers) still see the unredacted exception object.
 
         Args:
             record: The LogRecord instance about to be logged.
@@ -75,6 +84,12 @@ class RedactTransportTokens(logging.Filter):
             record.args = tuple(self._redact_arg(value) for value in record.args)
         elif isinstance(record.args, dict):
             record.args = {key: self._redact_arg(value) for key, value in record.args.items()}
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self._exc_formatter.formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = str(self.redact(record.exc_text))
+        if isinstance(record.stack_info, str):
+            record.stack_info = str(self.redact(record.stack_info))
         return True
 
 

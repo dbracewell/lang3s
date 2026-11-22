@@ -6,7 +6,10 @@ stay. URLs without a password and messages without a URL are left unchanged, and
 still works.
 """
 
+import io
 import logging
+import sys
+from typing import Any
 
 import pytest
 
@@ -238,3 +241,155 @@ def test_011_c3_filter_keeps_non_string_non_exception_args_for_formatting():
     assert isinstance(record.args, tuple)
     assert record.args[0] == 3 and record.args[1] is None
     assert record.getMessage() == "attempt 3 of None, url postgresql+psycopg://user:[redacted]@host:5432/db"
+
+
+# Story 013-db-cli-connection-failure-redaction, criterion 4: tracebacks are redacted too -------------------------
+
+S013_URL = "postgresql://user:secret@host/db"
+
+
+@pytest.fixture
+def s013_logger(request: pytest.FixtureRequest):
+    """A uniquely named, non-propagating logger whose one StreamHandler has a plain Formatter and the filter."""
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    handler.addFilter(RedactTransportTokens())
+    logger = logging.getLogger(f"lang3s.test.s013.{request.node.name}")
+    logger.propagate = False
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    try:
+        yield logger, stream
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+
+
+def _s013_assert_redacted_traceback(output: str) -> None:
+    assert "Traceback" in output, f"traceback missing from handler output: {output!r}"
+    assert "secret" not in output, f"handler output leaks the URL password: {output!r}"
+    assert "[redacted]" in output, f"handler output has no redaction marker: {output!r}"
+    assert "postgresql://user:[redacted]@host/db" in output, output
+
+
+def test_013_c4_logger_exception_redacts_the_url_password_in_the_traceback(s013_logger: Any):
+    """criterion 4: ``logger.exception`` on an error whose message holds a Postgres URL prints no password."""
+    logger, stream = s013_logger
+    try:
+        raise RuntimeError(f"connection to {S013_URL} failed")
+    except RuntimeError:
+        logger.exception("push failed")
+    _s013_assert_redacted_traceback(stream.getvalue())
+    assert "push failed" in stream.getvalue()
+
+
+def test_013_c4_exc_info_true_redacts_the_url_password_in_the_traceback(s013_logger: Any):
+    """criterion 4: ``logger.error(..., exc_info=True)`` is redacted the same way."""
+    logger, stream = s013_logger
+    try:
+        raise ValueError(f"bad url {S013_URL}")
+    except ValueError:
+        logger.error("push failed", exc_info=True)
+    _s013_assert_redacted_traceback(stream.getvalue())
+
+
+@pytest.mark.parametrize("form", ("instance", "sys.exc_info"))
+def test_013_c4_explicit_exc_info_redacts_the_url_password_in_the_traceback(s013_logger: Any, form: str):
+    """criterion 4: an explicit ``exc_info``, given as the exception instance or as a ``sys.exc_info()`` 3-tuple,
+    is redacted too."""
+    logger, stream = s013_logger
+    try:
+        raise RuntimeError(f"connection to {S013_URL} failed")
+    except RuntimeError as error:
+        exc_info = error if form == "instance" else sys.exc_info()
+        if form == "sys.exc_info":
+            assert isinstance(exc_info, tuple) and len(exc_info) == 3 and exc_info[1] is error
+        logger.warning("push failed", exc_info=exc_info)
+    _s013_assert_redacted_traceback(stream.getvalue())
+
+
+def test_013_c4_chained_cause_with_a_url_is_redacted_in_the_traceback(s013_logger: Any):
+    """criterion 4: a URL in a chained cause's message is redacted in the formatted traceback."""
+    logger, stream = s013_logger
+    try:
+        try:
+            raise ConnectionError(f"refused: {S013_URL}")
+        except ConnectionError as cause:
+            raise RuntimeError("could not connect") from cause
+    except RuntimeError:
+        logger.exception("push failed")
+    output = stream.getvalue()
+    _s013_assert_redacted_traceback(output)
+    assert "could not connect" in output and "ConnectionError" in output, output
+
+
+def test_013_c4_traceback_without_a_url_is_unchanged(s013_logger: Any):
+    """criterion 4: a traceback with nothing to redact keeps its text."""
+    logger, stream = s013_logger
+    try:
+        raise RuntimeError("plain failure")
+    except RuntimeError:
+        logger.exception("push failed")
+    output = stream.getvalue()
+    assert "Traceback" in output and "RuntimeError: plain failure" in output, output
+    assert "[redacted]" not in output, output
+
+
+def test_013_c4_stack_info_with_a_url_on_the_call_site_line_is_redacted(s013_logger: Any):
+    """criterion 4: with ``stack_info=True`` the stack text quotes the call site's source line; a Postgres URL on that
+    line is redacted in the handler output."""
+    logger, stream = s013_logger
+    logger.warning("connecting", stack_info=True, extra={"url": "postgresql://user:secret@host/db"})
+    output = stream.getvalue()
+    assert "Stack (most recent call last)" in output, output
+    assert "postgresql://user:" in output, f"sanity: the stack text should quote the call-site line: {output!r}"
+    assert "secret" not in output, f"stack info leaks the URL password: {output!r}"
+    assert "[redacted]" in output, output
+
+
+def test_013_c4_filter_redacts_a_url_in_a_stack_info_string():
+    """criterion 4: a record whose ``stack_info`` string holds a Postgres URL is redacted by the filter."""
+    record = _record("connecting")
+    record.stack_info = f'Stack (most recent call last):\n  File "x.py", line 1, in <module>\n    connect("{S013_URL}")'
+    assert RedactTransportTokens().filter(record) is True
+    assert record.stack_info is not None
+    assert "secret" not in record.stack_info, record.stack_info
+    assert "postgresql://user:[redacted]@host/db" in record.stack_info, record.stack_info
+
+
+def test_013_c4_filter_redacts_a_url_in_an_already_cached_exc_text():
+    """criterion 4: a record whose ``exc_text`` was cached (with a URL) before the filter ran is still redacted, both
+    on the record and in the formatted output."""
+    record = logging.LogRecord("lang3s.test", logging.ERROR, __file__, 1, "push failed", None, None)
+    record.exc_text = f"Traceback (most recent call last):\nRuntimeError: connection to {S013_URL} failed"
+    assert RedactTransportTokens().filter(record) is True
+    assert record.exc_text is not None
+    assert "secret" not in record.exc_text, record.exc_text
+    assert "postgresql://user:[redacted]@host/db" in record.exc_text, record.exc_text
+    output = logging.Formatter("%(levelname)s %(message)s").format(record)
+    assert "secret" not in output and "[redacted]" in output, output
+
+
+@pytest.mark.parametrize(
+    ("leaky_value", "expected"),
+    (
+        ("postgresql+psycopg://user:secret@host/db", "postgresql+psycopg://user:[redacted]@host/db"),
+        ("https://api.example.com/v1?token=abc123", "https://api.example.com/v1?token=[redacted]"),
+    ),
+    ids=("driver-url", "query-token"),
+)
+def test_013_c4_traceback_with_a_driver_url_or_a_query_token_is_redacted(
+    s013_logger: Any, leaky_value: str, expected: str
+):
+    """criterion 4: a ``postgresql+driver://`` URL password and a ``?token=`` value in a traceback are redacted."""
+    logger, stream = s013_logger
+    hidden = "secret" if "secret" in leaky_value else "abc123"
+    try:
+        raise RuntimeError(f"request to {leaky_value} failed")
+    except RuntimeError:
+        logger.exception("push failed")
+    output = stream.getvalue()
+    assert "Traceback" in output, output
+    assert hidden not in output, f"handler output leaks {hidden!r}: {output!r}"
+    assert expected in output, output

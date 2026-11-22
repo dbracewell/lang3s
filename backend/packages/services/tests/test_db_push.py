@@ -937,3 +937,383 @@ def test_011_c4_extension_failure_still_logs_one_extension_error_and_no_step_err
     message = errors[0].getMessage()
     assert extension in message and "extension" in message.lower(), message
     assert not re.search(r"\b(tables|partitions)\b", message, re.IGNORECASE), message
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 013-db-cli-connection-failure-redaction: connect, ontology, stamp and commit failures are one safe error
+# --------------------------------------------------------------------------------------------------------------------
+
+S013_STEPS = ("connect", "ontology", "stamp", "commit")
+# How opening the connection can fail: engine.begin() itself raises, or entering its context raises.
+S013_CONNECT_MODES = ("begin", "enter")
+
+
+class _S013FailingEnterTransaction(FakeTransaction):
+    """A ``engine.begin()`` context whose ``__enter__`` raises, as when the connection is refused."""
+
+    def __init__(self, conn: MagicMock, error: Exception) -> None:
+        super().__init__(conn)
+        self.error = error
+
+    def __enter__(self) -> MagicMock:
+        raise self.error
+
+
+class _S013FailingCommitTransaction(FakeTransaction):
+    """A ``engine.begin()`` context whose commit (``__exit__`` without an exception) raises."""
+
+    def __init__(self, conn: MagicMock, error: Exception) -> None:
+        super().__init__(conn)
+        self.error = error
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
+        if exc_type is None:
+            raise self.error
+        return super().__exit__(exc_type, exc, tb)
+
+
+@pytest.fixture
+def s013_cli(cli: Any, monkeypatch: pytest.MonkeyPatch):
+    """The CLI whose run fails with a URL-bearing SQLAlchemyError at ``step`` (connect, ontology, stamp or commit).
+
+    The ontology and stamp patches are applied in the test, after the autouse stubs, so they win.
+    """
+
+    def setup(step: str, kind: str, connect_mode: str = "enter") -> SimpleNamespace:
+        env = cli()
+        db = _db()
+        rec: Recorder = env.rec
+        error = _s011_driver_error(kind)
+        transactions: list[FakeTransaction] = env.transactions
+
+        if step == "connect" and connect_mode == "begin":
+            env.engine.begin.side_effect = error
+        elif step == "connect":
+
+            def begin_failing_enter() -> FakeTransaction:
+                tx = _S013FailingEnterTransaction(rec.conn, error)
+                transactions.append(tx)
+                return tx
+
+            env.engine.begin.side_effect = begin_failing_enter
+        elif step == "commit":
+
+            def begin_failing_commit() -> FakeTransaction:
+                tx = _S013FailingCommitTransaction(rec.conn, error)
+                transactions.append(tx)
+                return tx
+
+            env.engine.begin.side_effect = begin_failing_commit
+        elif step in ("ontology", "stamp"):
+            target = "seed_ontology" if step == "ontology" else "stamp_head"
+            monkeypatch.setattr(db, target, MagicMock(name=target, side_effect=error))
+        else:  # pragma: no cover - guards the parametrization
+            raise AssertionError(f"unknown step {step!r}")
+        env.error = error
+        return env
+
+    return setup
+
+
+def _s013_assert_names_only(message: str, step: str, error_class: str) -> None:
+    assert error_class in message, f"error does not name {error_class}: {message}"
+    assert re.search(rf"\b{step}\b", message, re.IGNORECASE), f"error does not name the step {step}: {message}"
+    others = [other for other in S013_STEPS if other != step and re.search(rf"\b{other}\b", message, re.IGNORECASE)]
+    assert not others, f"{step} failure also names {others}: {message}"
+
+
+# Criterion 1: opening the connection fails ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("connect_mode", S013_CONNECT_MODES)
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c1_connect_failure_exits_non_zero(s013_cli: Any, command: str, kind: str, connect_mode: str):
+    """criterion 1: a SQLAlchemyError while opening the connection makes the command exit non-zero, not crash."""
+    env = s013_cli("connect", kind, connect_mode)
+    assert _s011_run(env, [command]) != 0
+    assert env.engine.begin.call_count == 1
+
+
+@pytest.mark.parametrize("connect_mode", S013_CONNECT_MODES)
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c1_connect_failure_logs_one_error_naming_the_class_and_connect(
+    s013_cli: Any, caplog: pytest.LogCaptureFixture, command: str, kind: str, connect_mode: str
+):
+    """criterion 1: exactly one ERROR record names the exception class and the step ``connect``, and no other step."""
+    env = s013_cli("connect", kind, connect_mode)
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, [command])
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    _s013_assert_names_only(errors[0].getMessage(), "connect", type(env.error).__name__)
+
+
+@pytest.mark.parametrize("connect_mode", S013_CONNECT_MODES)
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c1_connect_failure_never_reveals_the_url_password_user_or_host(
+    s013_cli: Any,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    kind: str,
+    connect_mode: str,
+):
+    """criterion 1: the driver error embeds the full URL, yet neither log records (messages, args, tracebacks) nor
+    stdout nor stderr contain the URL, password, user or host."""
+    env = s013_cli("connect", kind, connect_mode)
+    assert FAKE_DB_URL in str(env.error)  # sanity: the error itself does carry the URL
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, [command])
+    assert code != 0
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(FAKE_DB_URL))
+
+
+@pytest.mark.parametrize("connect_mode", S013_CONNECT_MODES)
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c1_connect_failure_disposes_the_engine_once_and_runs_no_sql(
+    s013_cli: Any, command: str, connect_mode: str
+):
+    """criterion 1: after a connect failure the engine is disposed exactly once and no statement ran."""
+    env = s013_cli("connect", "OperationalError", connect_mode)
+    assert _s011_run(env, [command]) != 0
+    assert env.engine.dispose.call_count == 1, env.engine.dispose.call_args_list
+    assert env.rec.sql == [], env.rec.sql
+
+
+# Criterion 2: seed_ontology raises a SQLAlchemyError -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c2_ontology_failure_exits_non_zero_and_rolls_back(s013_cli: Any, command: str, kind: str):
+    """criterion 2: a SQLAlchemyError from seed_ontology exits non-zero and rolls the one transaction back."""
+    env = s013_cli("ontology", kind)
+    assert _s011_run(env, [command]) != 0
+    assert env.engine.begin.call_count == 1
+    tx = env.transactions[0]
+    assert tx.rolled_back and not tx.committed, "transaction was not rolled back"
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c2_ontology_failure_logs_one_error_naming_the_class_and_ontology(
+    s013_cli: Any, caplog: pytest.LogCaptureFixture, command: str, kind: str
+):
+    """criterion 2: exactly one ERROR record names the exception class and the step ``ontology``, and no other."""
+    env = s013_cli("ontology", kind)
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, [command])
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    _s013_assert_names_only(errors[0].getMessage(), "ontology", type(env.error).__name__)
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c2_ontology_failure_never_reveals_the_url_password_user_or_host(
+    s013_cli: Any, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], command: str, kind: str
+):
+    """criterion 2: same leak assertions as criterion 1 for a URL-bearing error from seed_ontology."""
+    env = s013_cli("ontology", kind)
+    assert FAKE_DB_URL in str(env.error)  # sanity: the error itself does carry the URL
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, [command])
+    assert code != 0
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(FAKE_DB_URL))
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c2_ontology_failure_disposes_the_engine_once(s013_cli: Any, command: str):
+    """criterion 2: after an ontology failure the engine is disposed exactly once."""
+    env = s013_cli("ontology", "OperationalError")
+    assert _s011_run(env, [command]) != 0
+    assert env.engine.dispose.call_count == 1, env.engine.dispose.call_args_list
+
+
+def test_013_c2_ontology_failure_in_push_does_not_stamp(s013_cli: Any, _no_alembic_stamp: MagicMock):
+    """criterion 2: when seeding fails inside ``push`` the database is not stamped at the Alembic head."""
+    env = s013_cli("ontology", "OperationalError")
+    assert _s011_run(env, ["push"]) != 0
+    _no_alembic_stamp.assert_not_called()
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c2_ontology_seed_error_still_logs_the_existing_seed_message(
+    cli: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, command: str
+):
+    """criteria 2 and 5: an ``OntologySeedError`` (not a SQLAlchemyError) keeps its existing message and rollback."""
+    from lang3s.services.domain.ontology.seed import OntologySeedError
+
+    env = cli()
+    error = OntologySeedError("node 'person' has no label")
+    monkeypatch.setattr(_db(), "seed_ontology", MagicMock(name="seed_ontology", side_effect=error))
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, [command])
+    assert code != 0
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    assert errors[0].getMessage() == f"Could not load the ontology: {error}. Nothing was loaded."
+    tx = env.transactions[0]
+    assert tx.rolled_back and not tx.committed
+    assert env.engine.dispose.call_count == 1
+
+
+# Criterion 3: stamp_head or the final commit raises a SQLAlchemyError ------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("step", ("stamp", "commit"))
+def test_013_c3_stamp_or_commit_failure_exits_non_zero(s013_cli: Any, step: str, kind: str):
+    """criterion 3: a SQLAlchemyError from stamp_head or the commit makes ``push`` exit non-zero, not crash."""
+    env = s013_cli(step, kind)
+    assert _s011_run(env, ["push"]) != 0
+    assert env.engine.begin.call_count == 1
+    if step == "stamp":
+        tx = env.transactions[0]
+        assert tx.rolled_back and not tx.committed, "transaction was not rolled back"
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("step", ("stamp", "commit"))
+def test_013_c3_stamp_or_commit_failure_logs_one_error_naming_the_class_and_step(
+    s013_cli: Any, caplog: pytest.LogCaptureFixture, step: str, kind: str
+):
+    """criterion 3: exactly one ERROR record names the exception class and the step, and no other step."""
+    env = s013_cli(step, kind)
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, ["push"])
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    _s013_assert_names_only(errors[0].getMessage(), step, type(env.error).__name__)
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+@pytest.mark.parametrize("step", ("stamp", "commit"))
+def test_013_c3_stamp_or_commit_failure_never_reveals_the_url_password_user_or_host(
+    s013_cli: Any, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], step: str, kind: str
+):
+    """criterion 3: same leak assertions as criterion 1 for a URL-bearing error from stamp_head or the commit."""
+    env = s013_cli(step, kind)
+    assert FAKE_DB_URL in str(env.error)  # sanity: the error itself does carry the URL
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, ["push"])
+    assert code != 0
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(FAKE_DB_URL))
+
+
+@pytest.mark.parametrize("step", ("stamp", "commit"))
+def test_013_c3_stamp_or_commit_failure_disposes_the_engine_once(s013_cli: Any, step: str):
+    """criterion 3: after a stamp or commit failure the engine is disposed exactly once."""
+    env = s013_cli(step, "OperationalError")
+    assert _s011_run(env, ["push"]) != 0
+    assert env.engine.dispose.call_count == 1, env.engine.dispose.call_args_list
+
+
+def test_013_c3_commit_failure_does_not_log_success(s013_cli: Any, caplog: pytest.LogCaptureFixture):
+    """criterion 3: when the commit fails, the success message is not logged."""
+    env = s013_cli("commit", "OperationalError")
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, ["push"])
+    assert not [r for r in caplog.records if "up to date" in r.getMessage()], caplog.text
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+def test_013_c3_seed_commit_failure_exits_non_zero(s013_cli: Any, kind: str):
+    """criterion 3: a SQLAlchemyError from the commit makes ``seed-ontology`` exit non-zero, not crash."""
+    env = s013_cli("commit", kind)
+    assert _s011_run(env, ["seed-ontology"]) != 0
+    assert env.engine.begin.call_count == 1
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+def test_013_c3_seed_commit_failure_logs_one_error_naming_the_class_and_commit(
+    s013_cli: Any, caplog: pytest.LogCaptureFixture, kind: str
+):
+    """criterion 3: a ``seed-ontology`` commit failure logs exactly one ERROR record naming the exception class and
+    the step ``commit``, not ``ontology``: the seed itself succeeded, only the commit failed."""
+    env = s013_cli("commit", kind)
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, ["seed-ontology"])
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    _s013_assert_names_only(errors[0].getMessage(), "commit", type(env.error).__name__)
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+def test_013_c3_seed_commit_failure_does_not_log_success(s013_cli: Any, caplog: pytest.LogCaptureFixture, kind: str):
+    """criterion 3: when the ``seed-ontology`` commit fails, the "Ontology loaded" message is not logged."""
+    env = s013_cli("commit", kind)
+    with caplog.at_level(logging.DEBUG):
+        _s011_run(env, ["seed-ontology"])
+    assert not [r for r in caplog.records if "Ontology loaded" in r.getMessage()], caplog.text
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+def test_013_c3_seed_commit_failure_never_reveals_the_url_password_user_or_host(
+    s013_cli: Any, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], kind: str
+):
+    """criterion 3: same leak assertions as criterion 1 for a URL-bearing error from the ``seed-ontology`` commit."""
+    env = s013_cli("commit", kind)
+    assert FAKE_DB_URL in str(env.error)  # sanity: the error itself does carry the URL
+    with caplog.at_level(logging.DEBUG):
+        code = _s011_run(env, ["seed-ontology"])
+    assert code != 0
+    _s011_assert_no_leak(caplog, capsys, _s011_url_fragments(FAKE_DB_URL))
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+def test_013_c3_seed_commit_failure_disposes_the_engine_once(s013_cli: Any, kind: str):
+    """criterion 3: after a ``seed-ontology`` commit failure the engine is disposed exactly once."""
+    env = s013_cli("commit", kind)
+    assert _s011_run(env, ["seed-ontology"]) != 0
+    assert env.engine.dispose.call_count == 1, env.engine.dispose.call_args_list
+
+
+# Criterion 5: behavior from 008-db-push and 011-db-cli-url-redaction is unchanged ------------------------------------
+
+
+@pytest.mark.parametrize("extension", EXTENSIONS)
+def test_013_c5_extension_failure_logs_one_error_without_a_connect_or_commit_step(
+    cli: Any, caplog: pytest.LogCaptureFixture, extension: str
+):
+    """criterion 5: a failing extension still logs exactly one extension error, not a connect or commit error."""
+    env = cli(fail_on_extension=extension)
+    with caplog.at_level(logging.DEBUG):
+        assert _s011_run(env, ["push"]) != 0
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    message = errors[0].getMessage()
+    assert extension in message and "extension" in message.lower(), message
+    assert not re.search(r"\b(connect|commit)\b", message, re.IGNORECASE), message
+
+
+@pytest.mark.parametrize("kind", S011_ERROR_KINDS)
+def test_013_c5_tables_failure_logs_one_tables_error_without_a_connect_or_commit_step(
+    failing_step_cli: Any, caplog: pytest.LogCaptureFixture, kind: str
+):
+    """criterion 5: a tables SchemaStepError still logs exactly one tables error, not a connect or commit error."""
+    env = failing_step_cli("tables", kind)
+    with caplog.at_level(logging.DEBUG):
+        assert _s011_run(env, ["push"]) != 0
+    errors = _s011_errors(caplog)
+    assert len(errors) == 1, [r.getMessage() for r in errors]
+    message = errors[0].getMessage()
+    assert re.search(r"\btables\b", message, re.IGNORECASE), message
+    assert not re.search(r"\b(connect|commit)\b", message, re.IGNORECASE), message
+
+
+@pytest.mark.parametrize("command", S011_SUBCOMMANDS)
+def test_013_c5_successful_run_still_commits_and_logs_no_error(
+    cli: Any, caplog: pytest.LogCaptureFixture, command: str
+):
+    """criterion 5: a run with no failure still exits 0, commits its one transaction and logs no error."""
+    env = cli()
+    with caplog.at_level(logging.DEBUG):
+        assert _s011_run(env, [command]) == 0
+    assert _s011_errors(caplog) == []
+    tx = env.transactions[0]
+    assert tx.committed and not tx.rolled_back
+    assert env.engine.dispose.call_count == 1
