@@ -21,7 +21,7 @@ async def topic_model_worker():
     the retrieval and processing of data related to topic modeling.
     """
     topic_model = Lang3sTopicModel()
-    async with async_db_session() as session:
+    async with async_db_session():
         await topic_model.read_topics(reader=None)
 
     while True:

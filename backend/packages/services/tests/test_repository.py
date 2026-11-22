@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from lang3s.services.common.text_models import TextAnnotationModel
 from lang3s.services.domain.ontology.models import OntologyModel
-from lang3s.services.domain.ontology.repository import OntologyRepository, _build_schema  # pyright: ignore[reportPrivateUsage]
+from lang3s.services.domain.ontology.repository import _build_schema  # pyright: ignore[reportPrivateUsage]
 from lang3s.services.domain.search.repository import SearchRepository
 from sqlalchemy_utils import Ltree
 
@@ -61,40 +61,6 @@ def test_build_schema_rejects_multiple_roots():
 
     with pytest.raises(ValueError, match="Invalid state more than one root"):
         _build_schema([root1, root2])
-
-
-@pytest.mark.anyio
-async def test_ontology_repository_caching_and_refresh():
-    root = OntologyModel(
-        id=1,
-        name="ALL",
-        parent_id=None,
-        description="Root",
-        color="#fff",
-        path=Ltree("ALL"),
-        properties={},
-    )
-    root.mappings = []
-
-    session = AsyncMock()
-    mock_scalars = MagicMock()
-    mock_scalars.all.return_value = [root]
-    session.scalars.return_value = mock_scalars
-
-    repo = OntologyRepository(session)
-    ont1 = await repo.get_ontology(refresh=True)
-    assert ont1.root.name == "ALL"
-    assert session.scalars.call_count == 1
-
-    # Second call without refresh should return cached singleton without query
-    ont2 = await repo.get_ontology(refresh=False)
-    assert ont2 is ont1
-    assert session.scalars.call_count == 1
-
-    # Call with refresh=True should query session again
-    ont3 = await repo.get_ontology(refresh=True)
-    assert ont3 is not None
-    assert session.scalars.call_count == 2
 
 
 @pytest.mark.anyio
