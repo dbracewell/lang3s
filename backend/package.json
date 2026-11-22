@@ -10,6 +10,7 @@
     "check-deps": "uv run lint-imports && uv run tach check-external",
     "sync": "uv sync --all-packages",
     "uv": "uv run",
-    "dev": "LANG3S_ENV_FILE=../.env uv run python -m lang3s.services.main"
+    "dev": "LANG3S_ENV_FILE=../.env uv run python -m lang3s.services.main",
+    "db:push": "LANG3S_ENV_FILE=../.env uv run python -m lang3s.services.db push"
   }
 }

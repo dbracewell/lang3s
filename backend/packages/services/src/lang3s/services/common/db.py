@@ -15,6 +15,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from lang3s.core import config
 
 
+def sync_database_url(db_url: str) -> str:
+    """Rewrite a ``postgresql`` URL to use the sync psycopg driver."""
+    if "postgresql+psycopg:" not in db_url:
+        db_url = re.sub(r"^postgresql(\+[^:]+)?:", "postgresql+psycopg:", db_url)
+    return db_url
+
+
 class DatabaseSessionManager:
     def __init__(self) -> None:
         self._engine: Optional[AsyncEngine] = None
@@ -87,10 +94,7 @@ class SyncDatabaseSessionManager:
 
     def init(self):
         if self._engine is None:
-            db_url = config.require_database_url()
-            if "postgresql+psycopg:" not in db_url:
-                db_url = re.sub(r"^postgresql(\+[^:]+)?:", "postgresql+psycopg:", db_url)
-            self._engine = create_engine(db_url)
+            self._engine = create_engine(sync_database_url(config.require_database_url()))
         if self._session_maker is None:
             self._session_maker = sessionmaker(
                 expire_on_commit=False,
