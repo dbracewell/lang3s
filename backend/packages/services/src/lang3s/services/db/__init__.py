@@ -15,8 +15,8 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Connection, create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from lang3s.core import config, get_logger
 
@@ -38,6 +38,15 @@ class ExtensionError(Exception):
     def __init__(self, extension: str) -> None:
         super().__init__(f"could not create extension {extension}")
         self.extension = extension
+
+
+class SchemaStepError(Exception):
+    """A schema step (``tables`` or ``partitions``) failed. Carries only the step and the error's class name."""
+
+    def __init__(self, step: str, error_class: str) -> None:
+        super().__init__(f"{error_class} while creating {step}")
+        self.step = step
+        self.error_class = error_class
 
 
 def import_models() -> None:
@@ -85,8 +94,14 @@ def create_schema(conn: Connection) -> None:
         except SQLAlchemyError:
             raise ExtensionError(extension) from None
     import_models()
-    Base.metadata.create_all(conn, checkfirst=True)
-    create_hash_partitions(conn, "text_annotations", TEXT_ANNOTATION_PARTITIONS)
+    try:
+        Base.metadata.create_all(conn, checkfirst=True)
+    except SQLAlchemyError as error:
+        raise SchemaStepError("tables", type(error).__name__) from None
+    try:
+        create_hash_partitions(conn, "text_annotations", TEXT_ANNOTATION_PARTITIONS)
+    except SQLAlchemyError as error:
+        raise SchemaStepError("partitions", type(error).__name__) from None
 
 
 def push(conn: Connection) -> None:
@@ -121,8 +136,24 @@ def _log_seed_error(error: OntologySeedError) -> None:
     logger.error("Could not load the ontology: %s. Nothing was loaded.", error)
 
 
+def _create_engine() -> Engine | None:
+    """Build the sync engine, or log that the database URL is invalid and return ``None``.
+
+    The URL and the parser's message are never logged, since either may contain credentials. SQLAlchemy raises
+    ``ArgumentError`` for an unparseable URL and ``ValueError`` for some malformed parts, such as a non-numeric port.
+    """
+    url = sync_database_url(config.require_database_url())
+    try:
+        return create_engine(url)
+    except (ArgumentError, ValueError):
+        logger.error("The database URL is invalid. Check DATABASE_URL. Nothing was changed.")
+        return None
+
+
 def _run_push() -> int:
-    engine = create_engine(sync_database_url(config.require_database_url()))
+    engine = _create_engine()
+    if engine is None:
+        return 1
     try:
         with engine.begin() as conn:
             push(conn)
@@ -134,6 +165,9 @@ def _run_push() -> int:
             error.extension,
         )
         return 1
+    except SchemaStepError as error:
+        logger.error("Could not create the %s: %s. Nothing was created.", error.step, error.error_class)
+        return 1
     except OntologySeedError as error:
         _log_seed_error(error)
         return 1
@@ -144,7 +178,9 @@ def _run_push() -> int:
 
 
 def _run_seed() -> int:
-    engine = create_engine(sync_database_url(config.require_database_url()))
+    engine = _create_engine()
+    if engine is None:
+        return 1
     try:
         with engine.begin() as conn:
             result = seed_ontology(conn)
