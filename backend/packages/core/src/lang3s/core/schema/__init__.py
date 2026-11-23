@@ -5,7 +5,16 @@ used throughout text ingestion, parsing, embedding, and downstream NLP pipelines
 """
 
 from ._file import File, FileKind
-from ._job import Job, JobAnnotateRequest, JobCreateRequest, JobMessage, JobUpdateRequest
+from ._job import (
+    Job,
+    JobAnnotateRequest,
+    JobCreateRequest,
+    JobListResponse,
+    JobMessage,
+    JobStatus,
+    JobType,
+    JobUpdateRequest,
+)
 
 __all__ = [
     "File",
@@ -15,4 +24,7 @@ __all__ = [
     "JobCreateRequest",
     "JobMessage",
     "JobUpdateRequest",
+    "JobStatus",
+    "JobType",
+    "JobListResponse",
 ]

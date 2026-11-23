@@ -1,7 +1,6 @@
 import asyncio
 import re
 from contextlib import asynccontextmanager, contextmanager
-from typing import Optional, Type
 
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.ext.asyncio import (
@@ -29,8 +28,8 @@ def async_database_url(db_url: str) -> str:
 
 class DatabaseSessionManager:
     def __init__(self) -> None:
-        self._engine: Optional[AsyncEngine] = None
-        self._session_maker: Optional[async_sessionmaker[AsyncSession]] = None
+        self._engine: AsyncEngine | None = None
+        self._session_maker: async_sessionmaker[AsyncSession] | None = None
         self._bound_loop = None
 
     def init(self):
@@ -91,8 +90,8 @@ class DatabaseSessionManager:
 
 class SyncDatabaseSessionManager:
     def __init__(self) -> None:
-        self._engine: Optional[Engine] = None
-        self._session_maker: Optional[sessionmaker[Session]] = None
+        self._engine: Engine | None = None
+        self._session_maker: sessionmaker[Session] | None = None
 
     def init(self):
         if self._engine is None:
@@ -174,9 +173,9 @@ async def async_db_session(autocommit: bool = False):
 
 
 async def drop_indexes[T](
-    table: Type[T],
+    table: type[T],
     indexes: list[str],
-):
+) -> None:
     async with async_db_session() as session:
         indexes_set = set(indexes)
         conn = await session.connection()
@@ -187,9 +186,9 @@ async def drop_indexes[T](
 
 
 async def create_indexes[T](
-    table: Type[T],
+    table: type[T],
     indexes: list[str],
-):
+) -> None:
     async with async_db_session() as session:
         indexes_set = set(indexes)
         conn = await session.connection()

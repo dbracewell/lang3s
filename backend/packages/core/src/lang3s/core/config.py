@@ -155,6 +155,15 @@ class Config(BaseSettings):
     topic_model_finished_channel: str = Field(
         default="topic_model_finished", validation_alias="TOPIC_MODEL_FINISHED_CHANNEL"
     )
+    """Name of the Redis pub/sub channel used to signal completion of topic modeling tasks."""
+
+    annotation_queue_name: str = Field(default="annotation_queue", validation_alias="ANNOTATION_QUEUE_NAME")
+    """Name of the Redis queue used for text annotation tasks."""
+
+    analytics_update_queue_name: str = Field(
+        default="analytics_update_queue", validation_alias="ANALYTICS_UPDATE_QUEUE_NAME"
+    )
+    """Name of the Redis queue used for analytics update tasks."""
 
     ####################################################################################
     # Keyword extraction settings

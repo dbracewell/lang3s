@@ -13,6 +13,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from lang3s.services.common.db import session_manager
 from lang3s.services.common.exceptions import CodedException, ErrorDetail
+from lang3s.services.domain.job.router import jobs_router
 from lang3s.services.domain.metadata.router import metadata_router
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.ontology.router import ontology_router
@@ -129,7 +130,7 @@ async def validation_exception_handler(
 app.include_router(ontology_router)
 app.include_router(metadata_router)
 app.include_router(document_router)
-
+app.include_router(jobs_router)
 if __name__ == "__main__":
     uvicorn.run(
         app,
