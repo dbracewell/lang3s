@@ -3,6 +3,7 @@
 Meant for new or development databases. It creates what is missing and never migrates or drops anything, then
 stamps the database at the Alembic head so ``alembic upgrade head`` has nothing to apply.
 ``push`` also loads the default ontology; ``seed-ontology`` loads only the ontology.
+``nuke --yes`` drops and recreates the ``public`` schema, deleting every table and row in it.
 """
 
 import argparse
@@ -27,6 +28,12 @@ from ..domain.ontology.seed import OntologySeedError, seed_ontology
 EXTENSIONS = ("vector", "pgroonga", "ltree")
 MAX_PARTITIONS = 64
 TEXT_ANNOTATION_PARTITIONS = 10
+NUKE_STATEMENTS = (
+    "DROP SCHEMA public CASCADE",
+    "CREATE SCHEMA public",
+    "GRANT ALL ON SCHEMA public TO CURRENT_USER",
+    "GRANT ALL ON SCHEMA public TO PUBLIC",
+)
 ALEMBIC_INI = Path(__file__).resolve().parents[4] / "alembic.ini"
 
 logger = get_logger(__name__)
@@ -119,16 +126,32 @@ def stamp_head(conn: Connection) -> None:
     MigrationContext.configure(conn).stamp(script, "head")
 
 
+def nuke(conn: Connection) -> None:
+    """Drop the ``public`` schema with everything in it, then recreate it with the default grants.
+
+    Runs inside the caller's transaction and never commits or rolls back itself.
+    """
+    for statement in NUKE_STATEMENTS:
+        conn.execute(text(statement))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lang3s.services.db")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("push", help="create the extensions, tables and partitions, then load the ontology")
     commands.add_parser("seed-ontology", help="load the missing default ontology nodes and mappings")
+    nuke_parser = commands.add_parser("nuke", help="drop and recreate the public schema, deleting all data")
+    nuke_parser.add_argument("--yes", action="store_true", help="confirm that every table and row may be deleted")
     args = parser.parse_args(argv)
     if args.command == "push":
         return _run_push()
     if args.command == "seed-ontology":
         return _run_seed()
+    if args.command == "nuke":
+        if not args.yes:
+            logger.error("nuke deletes every table and row in the public schema. Pass --yes to confirm.")
+            return 1
+        return _run_nuke()
     parser.error(f"unknown command {args.command!r}")  # pragma: no cover - argparse rejects unknown subcommands first
 
 
@@ -152,6 +175,7 @@ def _create_engine() -> Engine | None:
 
 _STEP_ACTIONS = {
     "connect": "connect to the database",
+    "wipe": "wipe the public schema",
     "ontology": "load the ontology",
     "stamp": "stamp the database at the Alembic head",
     "commit": "commit the changes",
@@ -221,4 +245,23 @@ def _run_seed() -> int:
     logger.info(
         "Ontology loaded: %d nodes and %d mappings added", result.nodes_inserted, result.mappings_inserted
     )
+    return 0
+
+
+def _run_nuke() -> int:
+    engine = _create_engine()
+    if engine is None:
+        return 1
+    step = "connect"
+    try:
+        with engine.begin() as conn:
+            step = "wipe"
+            nuke(conn)
+            step = "commit"
+    except SQLAlchemyError as error:
+        _log_step_error(step, error)
+        return 1
+    finally:
+        engine.dispose()
+    logger.info("Database public schema wiped")
     return 0

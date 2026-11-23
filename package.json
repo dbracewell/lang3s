@@ -19,6 +19,7 @@
     "db:push": "pnpm --filter @lang3s/backend db:push && pnpm --filter @lang3s/frontend auth:migrate",
     "db:seed": "pnpm --filter @lang3s/backend db:seed",
     "db:update": "pnpm --filter @lang3s/backend db:update && pnpm --filter @lang3s/frontend auth:migrate",
+    "db:nuke": "sh -c 'pnpm --filter @lang3s/backend db:nuke \"$@\" && pnpm --filter @lang3s/frontend auth:nuke \"$@\"' --",
     "db:revision": "pnpm --filter @lang3s/backend db:revision"
   },
   "keywords": [],
