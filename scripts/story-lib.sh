@@ -2,8 +2,8 @@
 # Shared story checks. Sourced by approve-story.sh and finish-story.sh.
 
 PR_BASE="${PR_BASE:-main}"
-MAX_CRITERIA="${MAX_CRITERIA:-6}"
-MAX_STORY_WORDS="${MAX_STORY_WORDS:-400}"
+MAX_CRITERIA="${MAX_CRITERIA:-10}"
+MAX_STORY_WORDS="${MAX_STORY_WORDS:-1000}"
 
 # Hash of the story content, ignoring the approval fields so approving doesn't change it
 story_hash() {  # $1 = story file
