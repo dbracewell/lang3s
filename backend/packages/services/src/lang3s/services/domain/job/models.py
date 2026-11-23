@@ -1,8 +1,8 @@
 import datetime
-from typing import Any, Optional
+from typing import Any
 
-from lang3s.services.common.base import Base
-from sqlalchemy import DateTime, Enum, Integer, String, func
+from lang3s.services.common.base_model import Base
+from sqlalchemy import DateTime, Enum, Index, Integer, String, and_, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
@@ -60,12 +60,12 @@ class JobModel(Base):
         nullable=False,
         server_default="{}",
     )
-    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+    started_at: Mapped[datetime.datetime | None] = mapped_column(
         "started_at",
         DateTime(timezone=True),
         nullable=True,
     )
-    completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+    completed_at: Mapped[datetime.datetime | None] = mapped_column(
         "completed_at",
         DateTime(timezone=True),
         nullable=True,
@@ -81,3 +81,18 @@ class JobModel(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+    __table_args__ = (
+        Index(
+            "uq_jobs_single_running_annotation",
+            "type",
+            unique=True,
+            postgresql_where=and_(
+                type_ == JobType.Annotation,
+                status == JobStatus.Running,
+            ),
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return f"<{self.__class__.__name__} id={self.id}>"

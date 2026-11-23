@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
@@ -165,6 +166,36 @@ class RedisAsyncClient:
         """
         return await self._client.rpush(queue_name, _create_json_payload(item))
 
+    async def enqueue_many(self, queue_name: str, items: Sequence[Any]) -> int:
+        """Push multiple JSON-encoded items onto the tail of a named queue (RPUSH).
+
+        Args:
+            queue_name: Target Redis list key name.
+            items: Sequence of data items or Pydantic models to enqueue.
+
+        Returns:
+            The integer length of the queue after the push operation, or 0 if `items` is empty.
+        """
+        if not items:
+            return 0
+        payloads = [_create_json_payload(item) for item in items]
+        return await self._client.rpush(queue_name, *payloads)
+
+    async def requeue_front(self, queue_name: str, items: Sequence[Any]) -> int:
+        """Push JSON-encoded items back onto the head of a named queue preserving FIFO order (LPUSH).
+
+        Args:
+            queue_name: Target Redis list key name.
+            items: Sequence of data items or Pydantic models to prepend in order.
+
+        Returns:
+            The integer length of the queue after the push operation, or 0 if `items` is empty.
+        """
+        if not items:
+            return 0
+        payloads = [_create_json_payload(item) for item in reversed(items)]
+        return await self._client.lpush(queue_name, *payloads)
+
     async def queue_length(self, queue_name: str) -> int:
         """Return the current number of elements in the specified queue (LLEN).
 
@@ -279,6 +310,36 @@ class RedisClient:
             The integer length of the queue after the push operation.
         """
         return self._client.rpush(queue_name, _create_json_payload(item))
+
+    def enqueue_many(self, queue_name: str, items: Sequence[Any]) -> int:
+        """Push multiple JSON-encoded items onto the tail of a named queue (RPUSH).
+
+        Args:
+            queue_name: Target Redis list key name.
+            items: Sequence of data items or Pydantic models to enqueue.
+
+        Returns:
+            The integer length of the queue after the push operation, or 0 if `items` is empty.
+        """
+        if not items:
+            return 0
+        payloads = [_create_json_payload(item) for item in items]
+        return self._client.rpush(queue_name, *payloads)
+
+    def requeue_front(self, queue_name: str, items: Sequence[Any]) -> int:
+        """Push JSON-encoded items back onto the head of a named queue preserving FIFO order (LPUSH).
+
+        Args:
+            queue_name: Target Redis list key name.
+            items: Sequence of data items or Pydantic models to prepend in order.
+
+        Returns:
+            The integer length of the queue after the push operation, or 0 if `items` is empty.
+        """
+        if not items:
+            return 0
+        payloads = [_create_json_payload(item) for item in reversed(items)]
+        return self._client.lpush(queue_name, *payloads)
 
     def queue_length(self, queue_name: str) -> int:
         """Return the current number of elements in the specified queue (LLEN).

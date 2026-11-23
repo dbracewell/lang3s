@@ -165,6 +165,15 @@ class Config(BaseSettings):
     )
     """Name of the Redis queue used for analytics update tasks."""
 
+    events_channel: str = Field(default="lang3s-events", validation_alias="EVENTS_CHANNEL")
+    """Name of the Redis pub/sub channel used to publish application events."""
+
+    ontology_update_channel: str = Field(default="ontology_update", validation_alias="ONTOLOGY_UPDATE_CHANNEL")
+    """Name of the Redis pub/sub channel used to broadcast ontology refresh notifications."""
+
+    topic_model_finalize_timeout: float = Field(default=300.0, validation_alias="TOPIC_MODEL_FINALIZE_TIMEOUT")
+    """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
+
     ####################################################################################
     # Keyword extraction settings
     ####################################################################################

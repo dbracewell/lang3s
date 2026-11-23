@@ -1,41 +1,51 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
-from lang3s.services.common.deps import DBSessionDep
+from fastapi import APIRouter, Depends, Query, status
+from lang3s.services.common.deps import DBSessionDep, RedisDep
 from lang3s.services.common.event import EventType, publish_event
-from lang3s.services.common.exceptions import ErrorDetail, NotFoundException, UnauthorizedException
-from lang3s.services.common.permissions import Permissions
-from lang3s.services.common.security import (
-    AuthenticatedUserDep,
-)
+from lang3s.services.common.exceptions import ErrorDetail, ForbiddenException
+from lang3s.services.common.permissions import PermissionAction, Permissions
+from lang3s.services.common.security import AuthedUser, AuthenticatedUserDep
 
-from lang3s.core.config import config
-from lang3s.core.logger import get_logger
 from lang3s.core.schema import (
     Job,
     JobAnnotateRequest,
     JobCreateRequest,
     JobListResponse,
+    JobStatus,
     JobType,
     JobUpdateRequest,
 )
 
 from .repository import JobRepository
 
-logger = get_logger(__name__)
-
 jobs_router = APIRouter(
     prefix="/job",
     tags=["Jobs"],
-    responses={404: {"description": "Not found"}},
+    responses={
+        400: {"model": ErrorDetail, "description": "Bad Request"},
+        401: {"model": ErrorDetail, "description": "Unauthorized"},
+        403: {"model": ErrorDetail, "description": "Forbidden"},
+        404: {"model": ErrorDetail, "description": "Not found"},
+    },
 )
 
 
-def get_jobs_repository(session: DBSessionDep):
+def get_jobs_repository(session: DBSessionDep) -> JobRepository:
     return JobRepository(session)
 
 
 type JobRepositoryDep = Annotated[JobRepository, Depends(get_jobs_repository)]
+
+
+def _require_permission(user: AuthedUser, action: PermissionAction) -> None:
+    if not user.has_permission(action):
+        raise ForbiddenException()
+
+
+def _require_job_access(user: AuthedUser, job: Job) -> None:
+    if user.role != "admin" and job.user_id != user.user_id:
+        raise ForbiddenException()
 
 
 @jobs_router.get(
@@ -43,43 +53,31 @@ type JobRepositoryDep = Annotated[JobRepository, Depends(get_jobs_repository)]
     response_model=Job,
     status_code=status.HTTP_200_OK,
     operation_id="jobsGetJob",
-    responses={
-        200: {"model": Job},
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
-        404: {"model": ErrorDetail},
-    },
+    responses={200: {"model": Job}},
 )
 async def get_job(
     job_id: int,
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-):
-    if not user.has_permission(Permissions.job.get):
-        raise UnauthorizedException()
-    return await repository.get(job_id)
+) -> Job:
+    _require_permission(user, Permissions.job.get)
+    job = await repository.get(job_id)
+    _require_job_access(user, job)
+    return job
 
 
 @jobs_router.get(
     "/running/{job_type}",
     response_model=int,
     operation_id="jobsGetRunningCount",
-    responses={
-        200: {"model": int},
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
-        404: {"model": ErrorDetail},
-    },
+    responses={200: {"model": int}},
 )
 async def get_running_count(
     job_type: JobType,
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-):
-    if user is None:
-        raise UnauthorizedException()
-    if not user.has_permission(Permissions.ontology.edit):
-        raise UnauthorizedException()
+) -> int:
+    _require_permission(user, Permissions.job.list)
     return await repository.get_running_count(job_type)
 
 
@@ -88,26 +86,24 @@ async def get_running_count(
     response_model=Job,
     status_code=status.HTTP_200_OK,
     operation_id="jobsDeleteJob",
-    responses={
-        200: {"model": Job},
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
-        404: {"model": ErrorDetail},
-    },
+    responses={200: {"model": Job}},
 )
 async def delete_job(
     job_id: int,
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-):
-    if user is None or not user.has_permission(Permissions.job.delete):
-        raise UnauthorizedException()
+    redis: RedisDep,
+) -> Job:
+    _require_permission(user, Permissions.job.delete)
+    existing = await repository.get(job_id)
+    _require_job_access(user, existing)
     job = await repository.delete(job_id)
     job.deleting = True
     await publish_event(
         event_type=EventType.JOB_UPDATE,
-        user_id=user.user_id,
+        user_id=job.user_id,
         payload=job.model_dump(mode="json"),
+        client=redis,
     )
     return job
 
@@ -117,29 +113,26 @@ async def delete_job(
     response_model=JobListResponse,
     status_code=status.HTTP_200_OK,
     operation_id="jobsListJobs",
-    responses={
-        200: {"model": JobListResponse},
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
-    },
+    responses={200: {"model": JobListResponse}},
 )
 async def list_jobs(
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-):
-    if not user.has_permission(Permissions.job.list):
-        raise UnauthorizedException()
-    return await repository.list_jobs()
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> JobListResponse:
+    _require_permission(user, Permissions.job.list)
+    owner_id = None if user.role == "admin" else user.user_id
+    return await repository.list_jobs(limit=limit, offset=offset, user_id=owner_id)
 
 
 @jobs_router.post(
     "",
     response_model=Job,
+    status_code=status.HTTP_201_CREATED,
     operation_id="jobsCreateJob",
     responses={
         201: {"model": Job},
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
         422: {"model": ErrorDetail},
     },
 )
@@ -147,14 +140,15 @@ async def create_job(
     payload: JobCreateRequest,
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-):
-    if user is None or not user.has_permission(Permissions.job.create):
-        raise UnauthorizedException()
+    redis: RedisDep,
+) -> Job:
+    _require_permission(user, Permissions.job.create)
     new_job = await repository.create(payload, user.user_id)
     await publish_event(
         event_type=EventType.JOB_UPDATE,
-        user_id=user.user_id,
+        user_id=new_job.user_id,
         payload=new_job.model_dump(mode="json"),
+        client=redis,
     )
     return new_job
 
@@ -165,29 +159,32 @@ async def create_job(
     operation_id="jobsUpdateJob",
     responses={
         200: {"model": Job},
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
-        404: {"model": ErrorDetail},
+        429: {"model": ErrorDetail},
     },
 )
 async def update_job(
     payload: JobUpdateRequest,
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-):
-    if user is None or not user.has_permission(Permissions.job.create):
-        raise UnauthorizedException()
+    redis: RedisDep,
+) -> Job:
+    _require_permission(user, Permissions.job.create)
     job = await repository.get(payload.id)
-    if job is None:
-        raise NotFoundException()
-    if user.role != "admin" and user.role != config.system_key:
-        if job.user_id != user.user_id:
-            raise UnauthorizedException()
+    _require_job_access(user, job)
+    if user.role != "admin" and job.type_ == JobType.Annotation:
+        if (
+            payload.total > 0
+            or payload.completed > 0
+            or payload.failed > 0
+            or (payload.status is not None and payload.status != JobStatus.Cancelled)
+        ):
+            raise ForbiddenException()
     updated_job = await repository.update(payload)
     await publish_event(
         event_type=EventType.JOB_UPDATE,
-        user_id=user.user_id,
+        user_id=updated_job.user_id,
         payload=updated_job.model_dump(mode="json"),
+        client=redis,
     )
     return updated_job
 
@@ -198,29 +195,23 @@ async def update_job(
     operation_id="jobsAnnotate",
     responses={
         200: {"model": Job},
-        401: {"model": ErrorDetail},
-        400: {"model": ErrorDetail},
-        404: {"model": ErrorDetail},
+        429: {"model": ErrorDetail},
     },
 )
 async def annotate(
     payload: JobAnnotateRequest,
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-):
-    if user is None or not user.has_permission(Permissions.job.create):
-        raise UnauthorizedException()
+    redis: RedisDep,
+) -> Job:
+    _require_permission(user, Permissions.job.create)
     job = await repository.get(payload.id)
-    if job is None:
-        raise NotFoundException()
-    if user.role != "admin" and user.role != config.system_key:
-        if job.user_id != user.user_id:
-            raise UnauthorizedException()
-
-    updated_job = await repository.annotate(payload)
+    _require_job_access(user, job)
+    updated_job = await repository.annotate(payload, redis_client=redis)
     await publish_event(
         event_type=EventType.JOB_UPDATE,
-        user_id=user.user_id,
+        user_id=updated_job.user_id,
         payload=updated_job.model_dump(mode="json"),
+        client=redis,
     )
     return updated_job

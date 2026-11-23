@@ -103,8 +103,8 @@ class ErrorDetail(BaseModel):
     reason: str | None = None
 
 
-class TooManyRequests(CodedException):
+class TooManyRequestsException(CodedException):
     """Exception raised when a client exceeds the allowed request rate (HTTP 429)."""
 
-    def __init__(self, message: str = "Too Many Requests"):
+    def __init__(self, message: str = "Too Many Requests") -> None:
         super().__init__(429, message)

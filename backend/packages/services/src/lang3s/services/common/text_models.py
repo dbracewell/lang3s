@@ -27,6 +27,11 @@ from lang3s.core import config
 
 from .base_model import Base
 
+ANNOTATION_HNSW_INDEXES: tuple[str, ...] = (
+    "idx_text_annotations_embedding_hnsw",
+    "ix_text_annotations_sentence_non_stopword_hnsw",
+)
+
 
 class TextAnnotationModel(Base):
     __tablename__ = "text_annotations"

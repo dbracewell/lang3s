@@ -1,9 +1,14 @@
 import datetime
+from typing import Any
 
-from lang3s.services.common.db import drop_indexes
-from lang3s.services.common.exceptions import BadDataException, NotFoundException, TooManyRequests
-from lang3s.services.common.text_models import TextAnnotationModel
+from lang3s.services.common.exceptions import (
+    BadDataException,
+    NotFoundException,
+    TooManyRequestsException,
+)
 from sqlalchemy import func, select
+from sqlalchemy import update as sa_update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.core import config
@@ -23,7 +28,7 @@ from .models import JobModel
 
 
 class JobRepository:
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def get(self, job_id: int) -> Job:
@@ -43,121 +48,147 @@ class JobRepository:
         job = await self._session.get(JobModel, job_id)
         if job is None:
             raise NotFoundException()
+        snapshot = Job.model_validate(job)
         await self._session.delete(job)
         await self._session.commit()
-        return Job.model_validate(job)
+        return snapshot
 
-    async def list_jobs(self) -> JobListResponse:
-        result = await self._session.scalars(select(JobModel))
+    async def list_jobs(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        user_id: str | None = None,
+    ) -> JobListResponse:
+        stmt = select(JobModel).order_by(JobModel.created_at.desc(), JobModel.id.desc()).offset(offset).limit(limit)
+        if user_id is not None:
+            stmt = stmt.where(JobModel.user_id == user_id)
+        result = await self._session.scalars(stmt)
         return JobListResponse.model_validate([Job.model_validate(job) for job in result.all()])
 
     async def create(self, create_request: JobCreateRequest, user_id: str) -> Job:
         job = JobModel(
             name=create_request.name,
             type_=create_request.type_,
-            total=create_request.total or 0,
+            total=0,
+            completed=0,
+            failed=0,
             user_id=user_id,
-            metadata_json=create_request.metadata_json,
-            status=create_request.status or JobStatus.Waiting,
-            started_at=datetime.datetime.now(tz=datetime.timezone.utc)
-            if create_request.status == JobStatus.Running
-            else None,
+            metadata_json=dict(create_request.metadata_json),
+            status=JobStatus.Waiting,
+            started_at=None,
         )
         self._session.add(job)
         await self._session.commit()
+        await self._session.refresh(job)
         return Job.model_validate(job)
 
-    async def update(
-        self,
-        job_update: JobUpdateRequest,
-        existing_job: JobModel | None = None,
-    ) -> Job:
+    async def update(self, job_update: JobUpdateRequest) -> Job:
+        existing_job = await self._session.scalar(
+            select(JobModel).where(JobModel.id == job_update.id).with_for_update()
+        )
         if existing_job is None:
-            existing_job = await self._session.get(JobModel, job_update.id)
-
-        if not existing_job:
             raise NotFoundException()
 
-        if job_update.total:
-            existing_job.total += job_update.total
-        if job_update.completed:
-            existing_job.completed += job_update.completed
-        if job_update.failed:
-            existing_job.failed += job_update.failed
-        if job_update.status:
-            if existing_job.status != JobStatus.Running and job_update.status == JobStatus.Running:
-                existing_job.started_at = datetime.datetime.now(tz=datetime.timezone.utc)
+        if (
+            job_update.status is not None
+            and existing_job.status.is_completed()
+            and job_update.status != existing_job.status
+        ):
+            raise BadDataException("Cannot change status of a completed job")
 
-            if job_update.status in [
-                JobStatus.Failed,
-                JobStatus.Completed,
-                JobStatus.Cancelled,
-            ]:
-                existing_job.completed_at = datetime.datetime.now(tz=datetime.timezone.utc)
+        values: dict[str, Any] = {}
+        if job_update.total > 0:
+            values["total"] = JobModel.total + job_update.total
+        if job_update.completed > 0:
+            values["completed"] = JobModel.completed + job_update.completed
+        if job_update.failed > 0:
+            values["failed"] = JobModel.failed + job_update.failed
+        if job_update.status is not None:
+            now = datetime.datetime.now(tz=datetime.timezone.utc)
+            values["status"] = job_update.status
+            if (
+                existing_job.status != JobStatus.Running
+                and job_update.status == JobStatus.Running
+                and existing_job.started_at is None
+            ):
+                values["started_at"] = now
+            if job_update.status.is_completed() and existing_job.completed_at is None:
+                values["completed_at"] = now
+        if job_update.metadata_json is not None:
+            values["metadata_json"] = {**(existing_job.metadata_json or {}), **job_update.metadata_json}
 
-            existing_job.status = job_update.status
+        if values:
+            try:
+                await self._session.execute(
+                    sa_update(JobModel).where(JobModel.id == job_update.id).values(**values)
+                )
+                await self._session.commit()
+            except IntegrityError:
+                await self._session.rollback()
+                raise TooManyRequestsException() from None
+            await self._session.refresh(existing_job)
 
-        if job_update.metadata_json:
-            existing_job.metadata_json.update(job_update.metadata_json)  # type:ignore
-
-        await self._session.merge(existing_job)
-        await self._session.refresh(existing_job)
-        await self._session.commit()
         return Job.model_validate(existing_job)
 
     async def annotate(
         self,
         payload: JobAnnotateRequest,
+        redis_client: RedisAsyncClient | None = None,
     ) -> Job:
-        job = await self._session.get(JobModel, payload.id)
+        job = await self._session.scalar(
+            select(JobModel).where(JobModel.id == payload.id).with_for_update()
+        )
         if job is None:
             raise NotFoundException()
+        if job.type_ != JobType.Annotation:
+            raise BadDataException("Job is not an annotation job")
+        if job.status not in (JobStatus.Waiting, JobStatus.Running):
+            raise BadDataException("Job is not accepting annotation files")
 
-        r = await self._session.scalars(
-            select(JobModel).where(
+        running_id = await self._session.scalar(
+            select(JobModel.id)
+            .where(
                 JobModel.type_ == JobType.Annotation,
                 JobModel.status == JobStatus.Running,
                 JobModel.id != payload.id,
             )
+            .limit(1)
         )
-        running_jobs = r.all()
-        if len(running_jobs) > 0:
-            raise TooManyRequests()
+        if running_id is not None:
+            raise TooManyRequestsException()
 
-        if job.status not in [JobStatus.Waiting, JobStatus.Running]:
-            raise BadDataException()
+        values: dict[str, Any] = {"status": JobStatus.Running}
+        if len(payload.files) > 0:
+            values["total"] = JobModel.total + len(payload.files)
+        if job.status != JobStatus.Running and job.started_at is None:
+            values["started_at"] = datetime.datetime.now(tz=datetime.timezone.utc)
 
-        if job.status == JobStatus.Waiting:
-            await drop_indexes(
-                TextAnnotationModel,
-                [
-                    "idx_text_annotations_embedding_hnsw",
-                    "ix_text_annotations_sentence_non_stopword_hnsw",
-                ],
+        try:
+            await self._session.execute(
+                sa_update(JobModel).where(JobModel.id == payload.id).values(**values)
             )
+            await self._session.flush()
+        except IntegrityError:
+            await self._session.rollback()
+            raise TooManyRequestsException() from None
 
-        total_files = 0
-        async with RedisAsyncClient() as client:
-            for file in payload.files:
-                await client.enqueue(
-                    config.annotation_queue_name,
-                    JobMessage(job_id=payload.id, content=file.model_dump()),
-                )
-                total_files += 1
+        messages: list[JobMessage] = [
+            JobMessage(job_id=payload.id, content=file.model_dump()) for file in payload.files
+        ]
+        if payload.complete:
+            messages.append(JobMessage(job_id=payload.id, status=JobStatus.Completed))
 
-            if payload.complete:
-                await client.enqueue(
-                    config.annotation_queue_name,
-                    JobMessage(job_id=payload.id, status=JobStatus.Completed),
-                )
+        try:
+            if redis_client is not None:
+                await redis_client.enqueue_many(config.annotation_queue_name, messages)
+            else:
+                async with RedisAsyncClient() as client:
+                    await client.enqueue_many(config.annotation_queue_name, messages)
+        except Exception:
+            await self._session.rollback()
+            raise
 
-        updated_job = await self.update(
-            JobUpdateRequest(
-                status=JobStatus.Running,
-                total=total_files,
-                id=payload.id,
-            ),
-            existing_job=job,  # type: ignore
-        )
-
-        return updated_job
+        await self._session.commit()
+        await self._session.refresh(job)
+        return Job.model_validate(job)

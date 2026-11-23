@@ -29,7 +29,7 @@ backend/            uv workspace, Python 3.12 (packages/*)
   packages/core     config, logging, exceptions, normalizers, retries, Redis, parallel runners, file readers
   packages/ml       PyTorch layers (LoRA/DoRA adapters, local attention), losses, math
   packages/nlp      Document/TextAnnotation schema, ontology, spaCy pipeline, GLiNER NER, coref, events, heavy tagger
-  packages/services FastAPI app (lang3s.services.main), Postgres + pgvector via async SQLAlchemy
+  packages/services FastAPI app (lang3s.services.apps.main), Postgres + pgvector via async SQLAlchemy
   packages/training training scripts for event frames and heavy-tagger heads
   packages/repo     test-only: repo tooling tests (CI workflow, root package.json), no src/
 frontend/           SvelteKit app (@lang3s/frontend)

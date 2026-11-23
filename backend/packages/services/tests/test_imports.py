@@ -15,7 +15,8 @@ PKG = "services"
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "lang3s" / PKG
 # Sanity check on discovery: modules that must be found, including ones in folders without __init__.py.
 EXPECTED_MODULES = [
-    "lang3s.services.main",
+    "lang3s.services.apps.main",
+    "lang3s.services.apps.annotation",
     "lang3s.services.domain.topic.worker",
     "lang3s.services.domain.ontology.repository",
 ]

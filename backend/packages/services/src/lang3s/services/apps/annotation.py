@@ -1,28 +1,32 @@
 import argparse
+import asyncio
 import base64
 import io
+import json
 import os
-import sys
 import time
-import traceback
+import uuid
 from dataclasses import dataclass, field
 from functools import partial
 from threading import Thread
+from typing import Any
 
 import numpy as np
-import shortuuid
 from lang3s.services.common.adapters import document_to_db
-from lang3s.services.common.db import async_db_session, create_indexes
+from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.exceptions import NotFoundException
-from lang3s.services.common.text_models import TextAnnotationModel
+from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
-from lang3s.services.domain.topic.schemas import Task
-from pydantic import BaseModel
+from lang3s.services.domain.ontology.repository import db_ontology_provider
+from lang3s.services.domain.topic.schemas import Task, TaskMethod
+from pydantic import BaseModel, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.core import config
+from lang3s.core.extra.asyncio import run_sync
 from lang3s.core.extra.typing import ShutdownEvent
 from lang3s.core.formatters import format_duration
 from lang3s.core.logger import get_logger
@@ -32,9 +36,9 @@ from lang3s.core.parallel import (
     QueueSource,
 )
 from lang3s.core.parallel.core import JobCompleteEvent
-from lang3s.core.redis import RedisClient
+from lang3s.core.redis import RedisAsyncClient, RedisClient
 from lang3s.core.schema import File, Job, JobMessage, JobStatus, JobUpdateRequest
-from lang3s.nlp.ontology import get_ontology
+from lang3s.nlp.ontology import get_ontology, register_ontology_provider
 from lang3s.nlp.pipeline import (
     Pipeline,
     build_pipeline,
@@ -59,12 +63,12 @@ class AnnotationTask(BaseModel):
 
 @dataclass
 class WorkerResult:
-    """
-    Represents the result state of a worker's processing tasks.
+    """Result summary for a worker's processed annotation batch.
 
-    This class is a dataclass that encapsulates information about the number of
-    completed and failed tasks, the currently active job ID (if any), and whether
-    the most recent job has been completed.
+    Attributes:
+        completed: Number of files successfully processed.
+        failed: Number of files that failed processing.
+        time_taken: Elapsed wall-clock seconds spent on the batch.
     """
 
     completed: int = field(default=0)
@@ -72,10 +76,10 @@ class WorkerResult:
     time_taken: float = field(default=0.0)
 
     @property
-    def processed(self):
+    def processed(self) -> int:
         return self.completed + self.failed
 
-    def __iadd__(self, other):
+    def __iadd__(self, other: object) -> "WorkerResult":
         if isinstance(other, WorkerResult):
             self.completed += other.completed
             self.failed += other.failed
@@ -84,33 +88,57 @@ class WorkerResult:
         return NotImplemented
 
 
-def ontology_listener():
+def _log_error(logger: Any, context: str, exc: Exception) -> None:
+    if isinstance(exc, SQLAlchemyError):
+        logger.error("%s: %s", context, type(exc).__name__)
+    else:
+        logger.exception("%s", context)
+
+
+def _decode_pubsub_data(raw: Any) -> Any:
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", errors="replace")
+    elif isinstance(raw, str):
+        text = raw
+    else:
+        return raw
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def ontology_listener() -> None:
     logger = get_local_logger()
     while True:
         try:
             with RedisClient() as client:
-                p = client.subscribe("")
-                for message in p.listen():
-                    if message["type"] == "message":
-                        if message["data"] == "update":
-                            logger.info("🛜 Updating ontology")
+                pubsub = client.subscribe(config.ontology_update_channel)
+                try:
+                    for message in pubsub.listen():
+                        if message.get("type") == "message" and _decode_pubsub_data(message.get("data")) == "update":
+                            logger.info("Updating ontology")
                             get_ontology(refresh=True)
                             get_ner_model().refresh()
-        except Exception as e:
-            logger.error(f"Redis link dropped: {e}")
+                finally:
+                    pubsub.close()
+        except Exception as exc:
+            logger.error("Redis ontology listener error: %s", type(exc).__name__)
             time.sleep(5)
 
 
 pipeline: Pipeline | None = None
 
 
-def init_annotation_worker():
+def init_annotation_worker() -> None:
     global pipeline
     logger = get_local_logger()
     pid = os.getpid()
-    logger.info(f"👷🏻 Worker {pid} Started.")
+    logger.info("Worker %d started.", pid)
+    register_ontology_provider(db_ontology_provider)
+    get_ontology(refresh=True)
     if pipeline is None:
-        logger.info(f"🛜 Initializing NLP Pipeline (WORKER {pid})")
+        logger.info("Initializing NLP Pipeline (WORKER %d)", pid)
         pipeline = build_pipeline(
             steps=[
                 heavy_tagger_step,
@@ -122,55 +150,33 @@ def init_annotation_worker():
             task_runner="process",
             warmup=True,
         )
-        logger.info(f"✅ NLP Pipeline Initialized (WORKER {pid})")
+        logger.info("NLP Pipeline initialized (WORKER %d)", pid)
     thread = Thread(target=ontology_listener, daemon=True)
     thread.start()
 
 
-def send_annotations_to_analytics_dob(job_id: int, docs: list[Document]) -> None:
-    with RedisClient() as redis_client:
-        for doc in docs:
-            payload: list[dict] = []
-            for annotation in doc.text.annotations:
-                payload.append(
-                    {
-                        "id": annotation.id,
-                        "content": annotation.coref.content,
-                        "normalized": annotation.coref.normalized,
-                        "type": annotation.type_,
-                        "mapping": annotation.mapping,
-                        "value": annotation.value,
-                        "sentence_id": annotation.sentence.id,
-                        "document_id": annotation.document_id,
-                        "metadata_json": annotation.metadata_json,
-                    }
-                )
-            redis_client.enqueue(
-                config.analytics_update_queue_name,
-                JobMessage(
-                    job_id=job_id,
-                    content={"payload": payload},
-                ),
-            )
+async def send_annotations_to_analytics_db(job_id: int, docs: list[Document]) -> None:
+    messages: list[JobMessage] = []
+    for doc in docs:
+        payload: list[dict[str, Any]] = [
+            {
+                "id": annotation.id,
+                "content": annotation.coref.content,
+                "normalized": annotation.coref.normalized,
+                "type": annotation.type_,
+                "mapping": annotation.mapping,
+                "value": annotation.value,
+                "sentence_id": annotation.sentence.id,
+                "document_id": annotation.document_id,
+                "metadata_json": annotation.metadata_json,
+            }
+            for annotation in doc.text.annotations
+        ]
+        messages.append(JobMessage(job_id=job_id, content={"payload": payload}))
 
-
-# def send_to_claim_processor(docs: list[Document]) -> None:
-#     logger = get_local_logger()
-#     with RedisClient() as redis_client:
-#         for doc in docs:
-#             try:
-#                 claims = DocumentClaimRequest.create(doc)
-#                 redis_client.enqueue(
-#                     CLAIM_EXTRACT_QUEUE_NAME,
-#                     claims.model_dump(),
-#                 )
-#                 for sentence in doc.text.sentences:
-#                     if "claims" in sentence.metadata_json:
-#                         sentence.metadata_json.pop("claims")
-#             except Exception as e:
-#                 logger.error(e, exc_info=True)
-
-#         logger.info(f"Sent {len(docs)} documents to the claims queue.")
+    if messages:
+        async with RedisAsyncClient() as redis_client:
+            await redis_client.enqueue_many(config.analytics_update_queue_name, messages)
 
 
 async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> None:
@@ -180,55 +186,59 @@ async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> None:
         session.add(document_to_db(doc))
     await session.commit()
     logger.info(
-        f"Wrote {len(docs)} documents to the database: "
-        f"{format_duration(start_time, time.perf_counter())} "
-        f"(WORKER {os.getpid()})"
+        "Wrote %d documents to the database: %s (WORKER %d)",
+        len(docs),
+        format_duration(start_time, time.perf_counter()),
+        os.getpid(),
     )
 
 
-# def save_documents_to_disk(job_id, docs: list[Document]) -> None:
-#     def _write_doc_to_disk(doc: Document, redis_client: RedisClient) -> None:
-#         doc_id = filestore.write_document(doc)
-#         redis_client.enqueue(
-#             DUCKDB_QUEUE_NAME,
-#             JobMessage(
-#                 job_id=job_id,
-#                 content={"doc_id": doc_id},
-#             ),
-#         )
-
-#     with ThreadPoolExecutor(max_workers=20) as executor:
-#         with RedisClient() as client:
-#             executor.map(partial(_write_doc_to_disk, redis_client=client), docs)
-
-
-def send_to_topic_model(docs: list[Document]) -> None:
-    with RedisClient() as client:
-        for doc in docs:
-            current_batch = [s.embedding for s in doc.text.sentences if not s.is_stopword and s.embedding is not None]
-            embeddings = np.stack(current_batch)
-            with io.BytesIO() as buf:
-                np.save(buf, embeddings)
-                buf.seek(0)
-                client.enqueue(
-                    config.topic_model_queue_name,
-                    Task(
-                        method="add",
-                        data=base64.b64encode(buf.read()).decode("utf-8"),
-                        id=doc.id,
-                    ),
+async def send_to_topic_model(docs: list[Document]) -> None:
+    tasks: list[Task] = []
+    for doc in docs:
+        current_batch = [s.embedding for s in doc.text.sentences if not s.is_stopword and s.embedding is not None]
+        if not current_batch:
+            continue
+        embeddings = np.stack(current_batch)
+        with io.BytesIO() as buf:
+            np.save(buf, embeddings)
+            buf.seek(0)
+            tasks.append(
+                Task(
+                    method=TaskMethod.ADD,
+                    data=base64.b64encode(buf.read()).decode("utf-8"),
+                    id=doc.id,
                 )
+            )
+    if tasks:
+        async with RedisAsyncClient() as client:
+            await client.enqueue_many(config.topic_model_queue_name, tasks)
+
+
+def _run_pipeline(files: list[File], tasks: set[str] | None) -> list[Document]:
+    if pipeline is None:
+        raise RuntimeError("Pipeline is not initialized")
+    return [
+        doc
+        for batch in pipeline(
+            files,
+            batch_size=len(files),
+            max_workers=1,
+            tasks=tasks,
+        )
+        for doc in batch
+    ]
 
 
 async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]:
-    if not event.payload:
+    if not event.payload or not event.payload.files:
         return Event(payload=WorkerResult())
 
     pid = os.getpid()
     logger = get_local_logger()
     task = event.payload
 
-    logger.info(f"Began processing {len(task.files)} files (WORKER {pid})")
+    logger.info("Began processing %d files (WORKER %d)", len(task.files), pid)
 
     async with async_db_session() as session:
         global_start_time = time.perf_counter()
@@ -240,54 +250,46 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
             try:
                 job = await job_repository.get(task.job_id)
             except NotFoundException:
-                logger.error(f"Error getting Job: {task.job_id} (WORKER {pid})")
+                logger.error("Error getting Job: %s (WORKER %d)", task.job_id, pid)
                 return Event(payload=WorkerResult())
 
-            tasks = job.metadata_json.get("tasks", None)
-            if tasks:
-                tasks = set(tasks)  # type: ignore
+            raw_tasks = job.metadata_json.get("tasks")
+            tasks: set[str] | None = (
+                {str(t) for t in raw_tasks} if isinstance(raw_tasks, (list, tuple, set)) else None
+            )
 
             global_start_time = time.perf_counter()
             if pipeline is None:
-                logger.error(f"Pipeline is not initialized (WORKER {pid})")
+                logger.error("Pipeline is not initialized (WORKER %d)", pid)
                 return Event(payload=WorkerResult())
 
-            docs = list(
-                pipeline(
-                    task.files,
-                    batch_size=len(task.files),
-                    max_workers=1,
-                    tasks=tasks,
-                )
-            )
+            docs = await asyncio.to_thread(_run_pipeline, task.files, tasks)
 
             logger.info(
-                f"Annotated {len(docs)} documents: "
-                f"{format_duration(global_start_time, time.perf_counter())} "
-                f"(WORKER {pid})"
+                "Annotated %d documents: %s (WORKER %d)",
+                len(docs),
+                format_duration(global_start_time, time.perf_counter()),
+                pid,
             )
 
             await save_docs_to_db(docs, session)
-            # send_to_claim_processor(docs)
-            send_annotations_to_analytics_dob(job.id, docs)
-            send_to_topic_model(docs)
+            await send_annotations_to_analytics_db(job.id, docs)
+            await send_to_topic_model(docs)
 
-            # Ensure memory gets cleaned up
-            # for doc in docs or []:
-            #     doc.detach()
+            for doc in docs:
+                doc.detach()
 
-            await job_repository.update(
+            updated_job = await job_repository.update(
                 JobUpdateRequest(
                     id=job.id,
                     completed=len(task.files),
                 ),
             )
-            job.completed += len(task.files)
 
             await publish_event(
                 event_type=EventType.JOB_UPDATE,
-                user_id=job.user_id,
-                payload=job.model_dump(mode="json"),
+                user_id=updated_job.user_id,
+                payload=updated_job.model_dump(mode="json"),
             )
 
             return Event(
@@ -298,186 +300,181 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
                 )
             )
         except KeyboardInterrupt:
-            print("KeyboardInterrupt at process_batch")
+            logger.info("KeyboardInterrupt in annotation_worker (WORKER %d)", pid)
             return Event(payload=WorkerResult())
-        except Exception as e:
-            logger.info(
-                f"❌ Exception {str(e)} {format_duration(global_start_time, time.perf_counter())} (WORKER {pid})"
+        except Exception as exc:
+            _log_error(logger, f"Annotation batch failed (WORKER {pid})", exc)
+            await session.rollback()
+            if job_repository is not None and job is not None:
+                try:
+                    updated_job = await job_repository.update(
+                        JobUpdateRequest(
+                            id=job.id,
+                            failed=len(task.files),
+                        ),
+                    )
+                    await publish_event(
+                        event_type=EventType.JOB_UPDATE,
+                        user_id=updated_job.user_id,
+                        payload=updated_job.model_dump(mode="json"),
+                    )
+                except Exception as update_exc:
+                    _log_error(
+                        logger,
+                        f"Failed to record batch failure for job {job.id} (WORKER {pid})",
+                        update_exc,
+                    )
+
+            return Event(
+                payload=WorkerResult(
+                    failed=len(task.files),
+                    time_taken=time.perf_counter() - global_start_time,
+                )
             )
-            import traceback
-
-            traceback.print_exc(file=sys.stdout)
-            if job_repository:
-                await job_repository.update(
-                    JobUpdateRequest(
-                        id=job.id,
-                        failed=len(task.files),
-                    ),
-                )
-
-            if job:
-                job.failed += len(task.files)
-                await publish_event(
-                    event_type=EventType.JOB_UPDATE,
-                    user_id=job.user_id,
-                    payload=job.model_dump(mode="json"),
-                )
-
-            return Event(payload=WorkerResult(failed=len(task.files)))
 
 
 def poll_redis(
     shutdown_event: ShutdownEvent,
-    queue: QueueSource[Event[AnnotationTask]],
+    queue: QueueSource[AnnotationTask],
     batch_size: int,
-):
+) -> None:
+    logger = get_local_logger()
+    active_jobs: set[int] = set()
     try:
         while not shutdown_event.is_set():
-            batch, completed_message = redis_get_message_batch(
-                config.annotation_queue_name,
-                batch_size=batch_size,
-                batch_timeout=10,
-                shutdown_event=shutdown_event,
-            )
-            if batch:
-                job_id = batch[0].job_id
-                task = AnnotationTask(
-                    job_id=job_id,
-                    files=[File.model_validate(msg.content) for msg in batch],
-                )
-                queue.put(Event(payload=task))
+            try:
+                with RedisClient() as client:
+                    while not shutdown_event.is_set():
+                        batch, completed_message = redis_get_message_batch(
+                            config.annotation_queue_name,
+                            batch_size=batch_size,
+                            batch_timeout=10,
+                            shutdown_event=shutdown_event,
+                            redis_client=client,
+                        )
+                        if batch:
+                            job_id = batch[0].job_id
+                            files: list[File] = []
+                            for msg in batch:
+                                try:
+                                    files.append(File.model_validate(msg.content))
+                                except ValidationError:
+                                    logger.warning("Skipping invalid file payload for job_id=%s", job_id)
+                            if files:
+                                if job_id not in active_jobs:
+                                    try:
+                                        run_sync(drop_indexes(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES)))
+                                    except Exception as exc:
+                                        _log_error(logger, f"Index drop failed for job {job_id}", exc)
+                                    active_jobs.add(job_id)
+                                task = AnnotationTask(job_id=job_id, files=files)
+                                queue.put(Event(payload=task))
 
-            if completed_message:
-                queue.job_complete(completed_message.job_id)
-                continue
+                        if completed_message is not None:
+                            active_jobs.discard(completed_message.job_id)
+                            queue.job_complete(completed_message.job_id)
+                            continue
 
-            time.sleep(1)
+                        if not batch:
+                            time.sleep(1)
+            except KeyboardInterrupt:
+                return
+            except Exception as exc:
+                _log_error(logger, "Redis poll error", exc)
+                if not shutdown_event.is_set():
+                    time.sleep(5)
     except KeyboardInterrupt:
         return
 
 
-async def on_annotation_job_complete(event: JobCompleteEvent):
+async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
     logger = get_local_logger()
-
-    async with async_db_session(autocommit=True) as session:
-        job_repository = JobRepository(session)
-        while True:
-            job = await job_repository.get(event.job_id)
-            if (job.completed + job.failed) >= job.total:
-                break
-            time.sleep(5)
-
-        await job_repository.update(JobUpdateRequest(id=event.job_id, total=20))
 
     logger.info("Constructing Indexes")
     try:
         await create_indexes(
             TextAnnotationModel,
-            [
-                "idx_text_annotations_embedding_hnsw",
-                "ix_text_annotations_sentence_non_stopword_hnsw",
-            ],
+            list(ANNOTATION_HNSW_INDEXES),
         )
         logger.info("Indexes created")
-    except Exception as e:
-        logger.error(f"Index creation failed ({e})")
-        traceback.print_exc(file=sys.stdout)
+    except Exception as exc:
+        _log_error(logger, f"Index creation failed for job {event.job_id}", exc)
 
-    logger.info("Sending JobComplete message to analytics and claims server")
+    logger.info("Sending JobComplete message to analytics server")
     try:
-        with RedisClient() as redis_client:
-            redis_client.enqueue(
+        async with RedisAsyncClient() as redis_client:
+            await redis_client.enqueue(
                 config.analytics_update_queue_name,
                 JobMessage(
                     job_id=event.job_id,
                     status=JobStatus.Completed,
                 ),
             )
-            # redis_client.enqueue(
-            #     CLAIM_EXTRACT_QUEUE_NAME,
-            #     DocumentClaimRequest(
-            #         documentId="job:complete",
-            #         sentences=[],
-            #     ).model_dump(),
-            # )
-        logger.info("Sent JobComplete message to analytics and claims server")
-    except Exception as e:
-        logger.error(f"Failed to send JobComplete message to analytics server ({e})")
-        traceback.print_exc(file=sys.stdout)
+        logger.info("Sent JobComplete message to analytics server")
+    except Exception as exc:
+        _log_error(logger, f"Failed to send JobComplete message to analytics server (job_id={event.job_id})", exc)
 
     logger.info("Finalizing Topics")
     try:
-        with RedisClient() as redis_client:
-            uid = shortuuid.uuid()
-            redis_client.enqueue(
-                config.topic_model_queue_name,
-                Task(
-                    method="finalize",
-                    data=None,
-                    id=uid,
-                ),
-            )
-            p = redis_client.subscribe(config.topic_model_finished_channel)
-            for msg in p.listen():
-                if msg.get("type") == "message":
-                    data = msg.get("data").decode("utf-8")
-                    if data == uid:
+        async with RedisAsyncClient() as redis_client:
+            uid = uuid.uuid4().hex
+            pubsub = await redis_client.subscribe(config.topic_model_finished_channel)
+            try:
+                await redis_client.enqueue(
+                    config.topic_model_queue_name,
+                    Task(
+                        method=TaskMethod.FINALIZE,
+                        data=None,
+                        id=uid,
+                    ),
+                )
+                deadline = time.monotonic() + config.topic_model_finalize_timeout
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        logger.warning(
+                            "Timed out waiting for topic model finalization (job_id=%s, uid=%s)",
+                            event.job_id,
+                            uid,
+                        )
                         break
+                    msg = await pubsub.get_message(
+                        ignore_subscribe_messages=True,
+                        timeout=min(1.0, remaining),
+                    )
+                    if msg is None:
+                        await asyncio.sleep(0.05)
+                        continue
+                    if msg.get("type") == "message" and _decode_pubsub_data(msg.get("data")) == uid:
+                        break
+            finally:
+                await pubsub.unsubscribe(config.topic_model_finished_channel)
+                await pubsub.aclose()
         logger.info("Topics finalized")
-    except Exception as e:
-        logger.error(f"Topic finalization failed ({e})")
-        traceback.print_exc(file=sys.stdout)
-
-    # logger.info("Generating corpus summary")
-    # try:
-    #     await corpus_summarization()
-    #     logger.info("Corpus summary generated")
-    # except Exception as e:
-    #     logger.error(f"Corpus summary failed ({e})")
-    #     traceback.print_exc(file=sys.stdout)
-
-    # logger.info("Probing metadata")
-    # try:
-    #     await probe_metadata()
-    #     logger.info("Probe metadata completed")
-    # except Exception as e:
-    #     logger.error(f"Probing metadata failed ({e})")
-    #     traceback.print_exc(file=sys.stdout)
+    except Exception as exc:
+        _log_error(logger, f"Topic finalization failed (job_id={event.job_id})", exc)
 
     try:
         async with async_db_session() as session:
             repository = JobRepository(session)
-            await repository.update(
+            updated_job = await repository.update(
                 JobUpdateRequest(
                     id=event.job_id,
                     status=JobStatus.Completed,
                 ),
             )
-            job = await repository.get(event.job_id)
             await publish_event(
                 event_type=EventType.JOB_UPDATE,
-                user_id=job.user_id,
-                payload=job.model_dump(mode="json"),
+                user_id=updated_job.user_id,
+                payload=updated_job.model_dump(mode="json"),
             )
+    except Exception as exc:
+        _log_error(logger, f"Updating Job Status failed (job_id={event.job_id})", exc)
 
-    except Exception as e:
-        logger.error(f"Updating Job Status failed ({e})")
-        traceback.print_exc(file=sys.stdout)
-
-    async with async_db_session(autocommit=True) as session:
-        job_repository = JobRepository(session)
-        await job_repository.update(
-            JobUpdateRequest(
-                id=event.job_id,
-                completed=20,
-                status=JobStatus.Completed,
-            )
-        )
-
-    logger.info(f"🏁 Job completed {event.job_id}")
+    logger.info("Job completed %s", event.job_id)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--num-workers",
@@ -509,11 +506,16 @@ def main():
         ):
             if r and r.payload:
                 running_total += r.payload
-                docs_per_minute = running_total.processed / running_total.time_taken * 60
+                docs_per_minute = (
+                    (running_total.processed / running_total.time_taken * 60)
+                    if running_total.time_taken > 0
+                    else 0.0
+                )
                 logger.info(
-                    f"💬 Processed {running_total.processed} documents "
-                    f"(failed={running_total.failed}), "
-                    f"{docs_per_minute:.2f} docs/minute)"
+                    "Processed %d documents (failed=%d, %.2f docs/minute)",
+                    running_total.processed,
+                    running_total.failed,
+                    docs_per_minute,
                 )
 
 
