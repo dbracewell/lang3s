@@ -104,8 +104,8 @@ def test_c5_mprocs_keeps_admin_passphrase_for_install(mprocs: dict[str, Any]):
 @pytest.fixture(scope="module")
 def job_steps() -> list[dict[str, Any]]:
     workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    (job,) = workflow["jobs"].values()
-    return job["steps"]
+    # Only the Test job generates the throwaway auth values (story 019).
+    return workflow["jobs"]["test"]["steps"]
 
 
 def _throwaway_index(job_steps: list[dict[str, Any]]) -> int:
