@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Mutation gate. Mutates only the source files the current branch changed relative to the base
 # branch, so the run stays fast and scoped to the story. Exits non-zero when the mutation score
-# is below the threshold in frontend/stryker.config.mjs.
+# is below the threshold in frontend/stryker.config.mjs. Untracked (new, unstaged) files count as
+# changed too, unless gitignored.
 # Usage: scripts/mutate.sh [base-branch]     (default: $PR_BASE, else main)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 BASE="${1:-${PR_BASE:-main}}"
 
-changed() {  # committed changes on this branch plus uncommitted ones, existing files only
-  { git diff --name-only --diff-filter=d "$BASE"...HEAD; git diff --name-only --diff-filter=d HEAD; } \
+changed() {  # committed, uncommitted, and untracked changes on this branch, existing files only
+  { git diff --name-only --diff-filter=d "$BASE"...HEAD
+    git diff --name-only --diff-filter=d HEAD
+    git ls-files --others --exclude-standard --full-name; } \
     | sort -u
 }
 
@@ -23,6 +26,9 @@ frontend_files=$(changed \
 
 if [ -n "$frontend_files" ]; then
   echo "Frontend mutation testing: $frontend_files"
+  # Stryker runs Vite from a sandbox under frontend/.stryker-tmp/, where vite.config.ts's relative
+  # env.dir ("..") no longer points at the repo root. Point it at the repo-root .env explicitly.
+  export LANG3S_ENV_DIR="$PWD"
   pnpm --filter @lang3s/frontend exec stryker run --mutate "$frontend_files"
 else
   echo "Frontend: no mutable source files changed. Skipping."
