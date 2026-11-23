@@ -3,8 +3,10 @@
 # branch, so the run stays fast and scoped to the story. Exits non-zero when the mutation score
 # is below the threshold in frontend/stryker.config.mjs. Untracked (new, unstaged) files count as
 # changed too, unless gitignored. Only regular files present in the working tree are kept (deleted files,
-# directories, and submodules are skipped), and git runs with core.quotePath=false so non-ASCII
-# paths come through unescaped.
+# directories, and submodules are skipped). Git output is read NUL-delimited (-z) with
+# core.quotePath=false, so names with non-ASCII characters, quotes, or backslashes come through
+# unescaped. Stryker reads each --mutate entry as a glob, so glob characters (* ? [ ] { } ( )) are
+# wrapped in bracket classes (e.g. [id] becomes [[]id[]]) to match the file name literally.
 # Usage: scripts/mutate.sh [base-branch]     (default: $PR_BASE, else main)
 set -euo pipefail
 
@@ -12,11 +14,11 @@ cd "$(dirname "$0")/.."
 BASE="${1:-${PR_BASE:-main}}"
 
 changed() {  # committed, uncommitted, and untracked changes on this branch, existing files only
-  { git -c core.quotePath=false diff --name-only --diff-filter=d "$BASE"...HEAD
-    git -c core.quotePath=false diff --name-only --diff-filter=d HEAD
-    git -c core.quotePath=false ls-files --others --exclude-standard --full-name; } \
-    | sort -u \
-    | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done
+  { git -c core.quotePath=false diff -z --name-only --diff-filter=d "$BASE"...HEAD
+    git -c core.quotePath=false diff -z --name-only --diff-filter=d HEAD
+    git -c core.quotePath=false ls-files -z --others --exclude-standard --full-name; } \
+    | LC_ALL=C sort -zu \
+    | while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done
 }
 
 # Frontend: TypeScript sources Stryker can mutate. Tests, generated code, and shadcn
@@ -25,6 +27,7 @@ frontend_files=$(changed \
   | grep -E '^frontend/src/.+\.(ts|js)$' \
   | grep -vE '\.(test|spec|e2e)\.(ts|js)$|\.d\.ts$|^frontend/src/lib/clients/|^frontend/src/lib/components/ui/' \
   | sed 's|^frontend/||' \
+  | sed 's/[][*?{}()]/[&]/g' \
   | paste -sd, - || true)
 
 if [ -n "$frontend_files" ]; then

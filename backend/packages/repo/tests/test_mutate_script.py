@@ -20,10 +20,26 @@ Criteria 4 and 5: `scripts/mutate.sh` passes a frontend source file whose name c
 `--mutate` unescaped (no surrounding quotes, no octal escapes), whether it is untracked, committed on the branch, or an
 uncommitted change to a file committed on `main`, even under `LC_ALL=C`. Non-ASCII test files stay excluded.
 
+Story 018-mutate-gate-special-paths:
+
+Criteria 1 and 4: `scripts/mutate.sh` passes a frontend source file whose name (or directory name) contains a double
+quote or a backslash to `--mutate` with its name unchanged, whether it is untracked, committed on the branch, staged, or
+an uncommitted change to a file committed on `main`. Test files with such names stay excluded. A file with such a name
+that was committed on the branch and then deleted in the work tree (unstaged, or staged with `git rm`) is not passed.
+
+Criteria 2 and 3: the `--mutate` entries mutate.sh produces for files under SvelteKit route directories such as `[id]`
+and `(main)` match those files when evaluated by Stryker's own `FileMatcher` (run in node from the installed
+`@stryker-mutator/core`), and do not match sibling decoy paths, whether the file is untracked or committed. The same
+holds for the other glob characters in file and directory names: `*`, `?`, `{`, `}`, `!`, and the extglob forms
+`+(..)`, `@(..)`, `!(..)`, `?(..)`, `*(..)`. Commas are a known, accepted limitation (Stryker splits `--mutate` on
+commas) and are not covered. These tests skip only when node or the installed `@stryker-mutator/core` package is
+missing; if the package is installed but its FileMatcher module has moved, they fail rather than skip.
+
 The script runs in a temporary git work tree with a copy of `scripts/mutate.sh` and a stub `pnpm` that logs
 `$LANG3S_ENV_DIR` and its arguments. Stryker never runs.
 """
 
+import json
 import os
 import re
 import shutil
@@ -601,3 +617,316 @@ def test_017_c4_non_ascii_file_is_passed_unescaped_under_any_locale(repo: Repo, 
     mutated = _mutated(repo)
     _assert_unescaped(mutated)
     assert mutated == {"src/lib/café.ts"}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 018, criteria 1 and 4: names with a double quote or a backslash reach --mutate unchanged
+# --------------------------------------------------------------------------------------------------------------------
+
+QUOTE_BACKSLASH = [
+    pytest.param('frontend/src/lib/a"b.ts', id="quote"),
+    pytest.param("frontend/src/lib/a\\b.ts", id="backslash"),
+    pytest.param('frontend/src/lib/q"dir/x.ts', id="quote-in-dir"),
+    pytest.param("frontend/src/lib/b\\dir/y.ts", id="backslash-in-dir"),
+    pytest.param('frontend/src/lib/features/de"mo/my \\ file.ts', id="both-and-space"),
+]
+
+
+def _change(repo: Repo, rel: str, how: str) -> None:
+    """Make ``rel`` a changed file on the story branch, the way ``how`` names."""
+    if how == "untracked":
+        repo.write(rel)
+    elif how == "committed":
+        _commit_on_branch(repo, rel)
+    elif how == "staged":
+        repo.write(rel)
+        repo.git("add", "--", rel)
+    elif how == "modified-from-main":
+        _commit_on_main(repo, rel)
+        assert _stryker_calls(repo.run()[1]) == [], "the file should not count as changed before it is modified"
+        repo.log.unlink(missing_ok=True)
+        repo.write(rel, "export const x = 2;\n")
+    else:  # pragma: no cover
+        raise AssertionError(how)
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["untracked", "committed", "staged", "modified-from-main"])
+@pytest.mark.parametrize("rel", QUOTE_BACKSLASH)
+def test_018_c1_c4_quote_or_backslash_name_is_passed_unchanged(repo: Repo, rel: str, how: str):
+    """story 018 criteria 1 and 4: a source file whose name contains `"` or `\\` (untracked, committed on the branch,
+    staged, or modified from `main`) is passed to `--mutate` with its name unchanged, even under `LC_ALL=C`."""
+    assert repo.env["LC_ALL"] == "C"
+    _change(repo, rel, how)
+    assert _mutated(repo) == {rel.removeprefix("frontend/")}
+
+
+@posix_only
+def test_018_c1_c4_quote_and_backslash_files_mixed_with_ordinary_files(repo: Repo):
+    """story 018 criteria 1 and 4: quote and backslash names from every source arrive together with ordinary names."""
+    _commit_on_branch(repo, 'frontend/src/lib/a"b.ts')
+    _commit_on_branch(repo, "frontend/src/lib/plain.ts")
+    repo.write("frontend/src/lib/existing.ts", "export const a = 2;\n")
+    repo.write("frontend/src/lib/a\\b.ts")
+    repo.write("frontend/src/lib/new.ts")
+    assert _mutated(repo) == {
+        'src/lib/a"b.ts',
+        "src/lib/a\\b.ts",
+        "src/lib/existing.ts",
+        "src/lib/plain.ts",
+        "src/lib/new.ts",
+    }
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "excluded",
+    [
+        'frontend/src/lib/a"b.test.ts',
+        "frontend/src/lib/a\\b.spec.ts",
+        'frontend/src/lib/a"b.e2e.ts',
+        "frontend/src/lib/components/ui/a\\b.ts",
+        'frontend/src/lib/clients/a"b.ts',
+        'frontend/src/a"b.d.ts',
+        "frontend/src/lib/a\\b.svelte",
+        'frontend/scripts/a"b.ts',
+    ],
+)
+@pytest.mark.parametrize("how", ["untracked", "committed"])
+def test_018_c1_c4_quote_or_backslash_excluded_files_stay_excluded(repo: Repo, excluded: str, how: str):
+    """story 018 criteria 1 and 4: tests, declarations, generated clients, shadcn primitives, and non-source files
+    with `"` or `\\` in their names are still excluded, while a quoted source file next to them is passed."""
+    if how == "committed":
+        _commit_on_branch(repo, excluded)
+    else:
+        repo.write(excluded)
+    repo.write('frontend/src/lib/k"eep.ts')
+    assert _mutated(repo) == {'src/lib/k"eep.ts'}
+
+
+QUOTE_BACKSLASH_NAMES = [
+    pytest.param('frontend/src/lib/g"one.ts', id="quote"),
+    pytest.param("frontend/src/lib/g\\one.ts", id="backslash"),
+    pytest.param('frontend/src/lib/q"dir/b\\dir/gone.ts', id="both-in-dirs"),
+]
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["unstaged", "staged"])
+@pytest.mark.parametrize("rel", QUOTE_BACKSLASH_NAMES)
+def test_018_c1_c4_quote_or_backslash_committed_then_deleted_is_not_mutated(repo: Repo, rel: str, how: str):
+    """story 018 criteria 1 and 4: a file whose name contains `"` or `\\`, committed on the branch and then deleted in
+    the work tree (unstaged, or staged via `git rm`), is not passed to `--mutate`, while another changed file is."""
+    _commit_on_branch(repo, rel)
+    if how == "staged":
+        repo.git("rm", "-q", "--", rel)
+    else:
+        (repo.root / rel).unlink()
+    repo.write("frontend/src/lib/new.ts")
+    assert _mutated(repo) == {"src/lib/new.ts"}
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["unstaged", "staged"])
+@pytest.mark.parametrize("rel", QUOTE_BACKSLASH_NAMES)
+def test_018_c1_c4_only_change_quote_or_backslash_deleted_skips_stryker(repo: Repo, rel: str, how: str):
+    """story 018 criteria 1 and 4: when the only branch change is a committed file with `"` or `\\` in its name that
+    is now deleted in the work tree (unstaged or staged), Stryker does not run."""
+    _commit_on_branch(repo, rel)
+    if how == "staged":
+        repo.git("rm", "-q", "--", rel)
+    else:
+        (repo.root / rel).unlink()
+    result, calls = repo.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _stryker_calls(calls) == [], calls
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 018, criteria 2 and 3: --mutate entries for `[id]` and `(main)` paths match those files in Stryker
+# --------------------------------------------------------------------------------------------------------------------
+
+STRYKER_CORE = REPO_ROOT / "frontend" / "node_modules" / "@stryker-mutator" / "core"
+STRYKER_FILE_MATCHER = STRYKER_CORE / "dist" / "src" / "config" / "file-matcher.js"
+
+needs_stryker = pytest.mark.skipif(
+    NODE is None or not STRYKER_CORE.is_dir(),
+    reason="needs node and frontend/node_modules/@stryker-mutator/core (run pnpm install)",
+)
+
+# Reads the FileMatcher module URL, the --mutate entries, and the candidate files from argv (never interpolated into
+# the script) and prints, for each file, whether any entry matches it the way Stryker matches `--mutate` patterns.
+_MATCH_JS = """
+const [moduleUrl, entriesJson, filesJson] = process.argv.slice(1);
+const { FileMatcher } = await import(moduleUrl);
+const matchers = JSON.parse(entriesJson).map((entry) => new FileMatcher(entry, false));
+const files = JSON.parse(filesJson);
+process.stdout.write(JSON.stringify(Object.fromEntries(files.map((f) => [f, matchers.some((m) => m.matches(f))]))));
+"""
+
+
+def _stryker_matches(cwd: Path, entries: set[str], files: list[str]) -> dict[str, bool]:
+    """For each of ``files`` (relative to ``cwd``), whether Stryker's FileMatcher matches it against any entry."""
+    assert NODE, "node is required"
+    # Only a missing node or Stryker install skips these tests. An installed Stryker whose FileMatcher has moved must
+    # fail loudly, or the glob-matching checks would silently stop guarding anything.
+    assert STRYKER_FILE_MATCHER.is_file(), (
+        f"@stryker-mutator/core is installed at {STRYKER_CORE} but {STRYKER_FILE_MATCHER} is missing; "
+        "update STRYKER_FILE_MATCHER to the FileMatcher module of the installed Stryker version"
+    )
+    result = subprocess.run(
+        [
+            NODE,
+            "--input-type=module",
+            "-e",
+            _MATCH_JS,
+            STRYKER_FILE_MATCHER.as_uri(),
+            json.dumps(sorted(entries)),
+            json.dumps(files),
+        ],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return json.loads(result.stdout)
+
+
+ROUTE_FILES = [
+    pytest.param(
+        "frontend/src/routes/(main)/documents/[id]/+page.server.ts",
+        [
+            "src/routes/(main)/documents/i/+page.server.ts",
+            "src/routes/(main)/documents/d/+page.server.ts",
+            "src/routes/main/documents/id/+page.server.ts",
+            "src/routes/(main)/documents/[id]/+page.ts",
+            "src/routes/(main)/documents/[id]/x/+page.server.ts",
+        ],
+        id="main-and-id",
+    ),
+    pytest.param(
+        "frontend/src/routes/documents/[id]/+page.ts",
+        [
+            "src/routes/documents/i/+page.ts",
+            "src/routes/documents/d/+page.ts",
+            "src/routes/documents/id/+page.ts",
+            "src/routes/documents/[ix]/+page.ts",
+        ],
+        id="id-only",
+    ),
+    pytest.param(
+        "frontend/src/routes/(main)/+layout.ts",
+        [
+            "src/routes/main/+layout.ts",
+            "src/routes/(main)/+layout.server.ts",
+            "src/routes/(other)/+layout.ts",
+            "src/routes/(main)/nested/+layout.ts",
+        ],
+        id="main-only",
+    ),
+    pytest.param(
+        "frontend/src/routes/[[lang]]/+page.ts",
+        ["src/routes/lang/+page.ts", "src/routes/l/+page.ts", "src/routes/[lang]/+page.ts"],
+        id="optional-param",
+    ),
+    pytest.param(
+        "frontend/src/routes/[...rest]/+page.ts",
+        ["src/routes/rest/+page.ts", "src/routes/r/+page.ts", "src/routes/.../+page.ts"],
+        id="rest-param",
+    ),
+    pytest.param(
+        "frontend/src/routes/(app)/items/[id=integer]/+page.server.ts",
+        ["src/routes/(app)/items/i/+page.server.ts", "src/routes/app/items/id=integer/+page.server.ts"],
+        id="param-matcher",
+    ),
+]
+
+
+# Names using the remaining glob characters (no commas: Stryker splits --mutate on commas, an accepted limitation).
+GLOB_FILES = [
+    pytest.param("frontend/src/lib/a*b.ts", ["src/lib/axb.ts", "src/lib/ab.ts", "src/lib/axyb.ts"], id="star"),
+    pytest.param("frontend/src/lib/a?b.ts", ["src/lib/axb.ts", "src/lib/a.b.ts"], id="question"),
+    pytest.param("frontend/src/lib/{ab}.ts", ["src/lib/ab.ts", "src/lib/a.ts", "src/lib/b.ts"], id="braces"),
+    pytest.param("frontend/src/lib/{a..c}.ts", ["src/lib/a.ts", "src/lib/b.ts", "src/lib/c.ts"], id="brace-range"),
+    pytest.param("frontend/src/lib/a!b.ts", ["src/lib/ab.ts", "src/lib/axb.ts"], id="bang"),
+    pytest.param("frontend/src/lib/[!a].ts", ["src/lib/b.ts", "src/lib/!.ts"], id="negated-class"),
+    pytest.param("frontend/src/lib/**/x.ts", ["src/lib/x.ts", "src/lib/deep/x.ts", "src/lib/a/b/x.ts"], id="globstar"),
+    pytest.param(
+        "frontend/src/routes/+(main)/x.ts",
+        ["src/routes/main/x.ts", "src/routes/mainmain/x.ts"],
+        id="extglob-plus",
+    ),
+    pytest.param("frontend/src/routes/@(main)/x.ts", ["src/routes/main/x.ts"], id="extglob-at"),
+    pytest.param(
+        "frontend/src/routes/!(main)/x.ts",
+        ["src/routes/other/x.ts", "src/routes/main/x.ts"],
+        id="extglob-bang",
+    ),
+    pytest.param("frontend/src/routes/?(main)/x.ts", ["src/routes/main/x.ts"], id="extglob-question"),
+    pytest.param(
+        "frontend/src/routes/*(main)/x.ts",
+        ["src/routes/main/x.ts", "src/routes/mainmain/x.ts"],
+        id="extglob-star",
+    ),
+]
+
+
+@posix_only
+@needs_stryker
+@pytest.mark.parametrize("how", ["untracked", "committed"])
+@pytest.mark.parametrize(("rel", "decoys"), [*ROUTE_FILES, *GLOB_FILES])
+def test_018_c2_c3_special_path_file_matches_in_stryker_and_decoys_do_not(
+    repo: Repo, rel: str, decoys: list[str], how: str
+):
+    """story 018 criteria 2 and 3: the `--mutate` entries for a changed file (untracked or committed) whose path has
+    `[id]`, `(main)`, or another glob character (`*`, `?`, `{`, `}`, `!`, extglob) make Stryker's FileMatcher match
+    that file, and not sibling paths that a glob character class, group, or over-broad pattern would also match."""
+    if how == "committed":
+        _commit_on_branch(repo, rel)
+    else:
+        repo.write(rel)
+    entries = _mutated(repo)
+    target = rel.removeprefix("frontend/")
+    assert len(entries) == 1, entries
+    matches = _stryker_matches(repo.root / "frontend", entries, [target, *decoys])
+    assert matches[target], f"Stryker would not mutate {target!r}: --mutate entries {sorted(entries)!r}"
+    wrongly = [d for d in decoys if matches[d]]
+    assert wrongly == [], f"--mutate entries {sorted(entries)!r} also match {wrongly!r}"
+
+
+@posix_only
+@needs_stryker
+def test_018_c2_c3_several_route_files_all_match_in_stryker(repo: Repo):
+    """story 018 criteria 2 and 3: with several special-path files changed at once (plus an ordinary file), every one
+    of them is matched by the comma-separated `--mutate` entries, and no decoy is."""
+    targets = [
+        "src/routes/(main)/documents/[id]/+page.server.ts",
+        "src/routes/(main)/+layout.ts",
+        "src/routes/documents/[id]/+page.ts",
+        "src/lib/plain.ts",
+    ]
+    _commit_on_branch(repo, f"frontend/{targets[0]}")
+    for t in targets[1:]:
+        repo.write(f"frontend/{t}")
+    entries = _mutated(repo)
+    decoys = ["src/routes/(main)/documents/i/+page.server.ts", "src/routes/main/+layout.ts", "src/lib/other.ts"]
+    matches = _stryker_matches(repo.root / "frontend", entries, [*targets, *decoys])
+    assert [t for t in targets if not matches[t]] == [], f"--mutate entries {sorted(entries)!r}"
+    assert [d for d in decoys if matches[d]] == [], f"--mutate entries {sorted(entries)!r}"
+
+
+@posix_only
+@needs_stryker
+@pytest.mark.parametrize(
+    "rel",
+    ['frontend/src/lib/a"b.ts', "frontend/src/lib/a\\b.ts", 'frontend/src/routes/(main)/q"dir/[id]/+page.ts'],
+)
+def test_018_c1_c2_quote_or_backslash_file_matches_in_stryker(repo: Repo, rel: str):
+    """story 018 criteria 1, 2 and 3: Stryker's FileMatcher matches the `--mutate` entry for a file whose name contains
+    `"` or `\\` (also combined with `[id]` and `(main)`)."""
+    repo.write(rel)
+    entries = _mutated(repo)
+    target = rel.removeprefix("frontend/")
+    matches = _stryker_matches(repo.root / "frontend", entries, [target])
+    assert matches[target], f"Stryker would not mutate {target!r}: --mutate entries {sorted(entries)!r}"
