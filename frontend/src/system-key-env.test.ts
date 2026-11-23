@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { variables } from "./env.ts";
 
@@ -26,7 +28,13 @@ const STREAM_WORDING =
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
 const COMMENT = /^\s*#/;
 
-const ROOT_ENV_EXAMPLE_URL = new URL("../../.env.example", import.meta.url);
+// Story 017-mutate-gate-edge-cases, criterion 1: inside Stryker's sandbox (frontend/.stryker-tmp/sandbox-*/),
+// "../.." from this file is frontend/.stryker-tmp/, not the repo root. scripts/mutate.sh exports the absolute
+// repo root as LANG3S_ENV_DIR before it runs Stryker, so prefer it when set and non-empty.
+const REPO_ROOT_URL = process.env.LANG3S_ENV_DIR
+	? pathToFileURL(path.resolve(process.env.LANG3S_ENV_DIR) + path.sep)
+	: new URL("../..", import.meta.url);
+const ROOT_ENV_EXAMPLE_URL = new URL(".env.example", REPO_ROOT_URL);
 
 function envExampleLines(): string[] {
 	return readFileSync(ROOT_ENV_EXAMPLE_URL, "utf8").split(/\r?\n/);
@@ -136,4 +144,34 @@ describe("frontend/README.md configuration table (criterion 3)", () => {
 		expect(row).toContain("/install");
 		expect(row).not.toMatch(STREAM_WORDING);
 	});
+});
+
+// Story 017-mutate-gate-edge-cases, criterion 1 and user story: the mutation gate passes on a branch that
+// changes src/env.ts, so every declaration in it is pinned here.
+const PUBLIC_VARS = ["PUBLIC_BACKEND_URL"];
+
+describe("src/env.ts declarations (story 017, criterion 1)", () => {
+	it("story 017 criterion 1: declares at least one variable", () => {
+		expect(Object.keys(vars).length).toBeGreaterThan(0);
+	});
+
+	it.each(Object.keys(vars))(
+		"story 017 criterion 1: %s has a non-empty string description",
+		(name) => {
+			const description = vars[name]?.description;
+			expect(typeof description).toBe("string");
+			expect((description ?? "").trim().length).toBeGreaterThan(0);
+		},
+	);
+
+	it.each(PUBLIC_VARS)("story 017 criterion 1: %s is public", (name) => {
+		expect(vars[name]?.public).toBe(true);
+	});
+
+	it.each(Object.keys(vars).filter((name) => !PUBLIC_VARS.includes(name)))(
+		"story 017 criterion 1: %s is private (not public)",
+		(name) => {
+			expect(vars[name]?.public ?? false).toBe(false);
+		},
+	);
 });

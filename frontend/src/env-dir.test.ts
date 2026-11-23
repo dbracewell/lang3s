@@ -17,7 +17,13 @@ import { variables } from "./env.ts";
 // No Vite hooks run, so no dev server starts and nothing is written to disk.
 
 const FRONTEND_DIR = fileURLToPath(new URL("..", import.meta.url));
-const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+// Story 017-mutate-gate-edge-cases, criterion 1: inside Stryker's sandbox (frontend/.stryker-tmp/sandbox-*/),
+// "../.." from this file is frontend/.stryker-tmp/, not the repo root. scripts/mutate.sh exports the absolute
+// repo root as LANG3S_ENV_DIR before it runs Stryker, so prefer it when set and non-empty. FRONTEND_DIR stays
+// relative: in the sandbox, the sandbox root is the Vite root.
+const REPO_ROOT = process.env.LANG3S_ENV_DIR
+	? path.resolve(process.env.LANG3S_ENV_DIR)
+	: fileURLToPath(new URL("../..", import.meta.url));
 
 const SETUP_PLUGIN = "vite-plugin-sveltekit-setup";
 const ENV_VARS_PLUGIN = "vite-plugin-sveltekit-env-vars";

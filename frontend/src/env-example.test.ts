@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { variables } from "./env.ts";
 
@@ -8,7 +10,13 @@ import { variables } from "./env.ts";
 // (shared with the backend), so it also assigns the backend's DATABASE_URL,
 // AUTH_URL, and CORS_ALLOWED_ORIGINS, and frontend/.env.example is deleted.
 
-const ENV_EXAMPLE_URL = new URL("../../.env.example", import.meta.url);
+// Story 017-mutate-gate-edge-cases, criterion 1: inside Stryker's sandbox (frontend/.stryker-tmp/sandbox-*/),
+// "../.." from this file is frontend/.stryker-tmp/, not the repo root. scripts/mutate.sh exports the absolute
+// repo root as LANG3S_ENV_DIR before it runs Stryker, so prefer it when set and non-empty.
+const REPO_ROOT_URL = process.env.LANG3S_ENV_DIR
+	? pathToFileURL(path.resolve(process.env.LANG3S_ENV_DIR) + path.sep)
+	: new URL("../..", import.meta.url);
+const ENV_EXAMPLE_URL = new URL(".env.example", REPO_ROOT_URL);
 const OLD_FRONTEND_ENV_EXAMPLE_URL = new URL(
 	"../.env.example",
 	import.meta.url,

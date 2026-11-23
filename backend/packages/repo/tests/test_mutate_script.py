@@ -11,6 +11,15 @@ set it, or set it empty) load the repo-root `.env` from `..` exactly as before. 
 Criteria 2 and 3: `scripts/mutate.sh` passes untracked frontend source files to `--mutate`, with the same exclusions it
 applies to changed files (tests, `.d.ts`, generated clients, shadcn primitives, gitignored files).
 
+Story 017-mutate-gate-edge-cases:
+
+Criteria 3 and 5: `scripts/mutate.sh` does not pass a file to `--mutate` when it was committed on the branch and then
+deleted in the work tree (staged or not) without committing the deletion.
+
+Criteria 4 and 5: `scripts/mutate.sh` passes a frontend source file whose name contains non-ASCII characters to
+`--mutate` unescaped (no surrounding quotes, no octal escapes), whether it is untracked, committed on the branch, or an
+uncommitted change to a file committed on `main`, even under `LC_ALL=C`. Non-ASCII test files stay excluded.
+
 The script runs in a temporary git work tree with a copy of `scripts/mutate.sh` and a stub `pnpm` that logs
 `$LANG3S_ENV_DIR` and its arguments. Stryker never runs.
 """
@@ -339,3 +348,256 @@ def test_c1_c4_vite_env_dir_evaluates_lang3s_env_dir(env_dir: str | None, expect
     """criteria 1 and 4: `env.dir` is LANG3S_ENV_DIR when set (as mutate.sh does), else `..` (dev, test, check),
     including when LANG3S_ENV_DIR is set but empty."""
     assert _eval_env_dir(env_dir) == expected
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 017, criteria 3 and 5: files committed on the branch and then deleted in the work tree are not mutated
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _commit_on_branch(repo: Repo, rel: str) -> None:
+    repo.write(rel)
+    repo.git("add", "-A")
+    repo.git("commit", "-q", "-m", f"add {rel}")
+
+
+def _commit_on_main(repo: Repo, rel: str) -> None:
+    """Commit ``rel`` on `main` and fast-forward the story branch to it, so it is unchanged on the branch."""
+    repo.git("checkout", "-q", "main")
+    _commit_on_branch(repo, rel)
+    repo.git("checkout", "-q", "story/test")
+    repo.git("merge", "-q", "--ff-only", "main")
+
+
+@posix_only
+def test_017_c3_committed_on_branch_then_deleted_is_not_mutated(repo: Repo):
+    """story 017 criteria 3 and 5: a file committed on the branch and deleted (unstaged) in the work tree is not passed
+    to `--mutate`, while another changed file still is."""
+    _commit_on_branch(repo, "frontend/src/lib/gone.ts")
+    (repo.root / "frontend/src/lib/gone.ts").unlink()
+    repo.write("frontend/src/lib/new.ts")
+    assert _mutated(repo) == {"src/lib/new.ts"}
+
+
+@posix_only
+def test_017_c3_committed_on_branch_then_deleted_and_staged_is_not_mutated(repo: Repo):
+    """story 017 criteria 3 and 5: a file committed on the branch whose deletion is staged (`git rm`) but not committed
+    is not passed to `--mutate`."""
+    _commit_on_branch(repo, "frontend/src/lib/gone.ts")
+    repo.git("rm", "-q", "frontend/src/lib/gone.ts")
+    repo.write("frontend/src/lib/new.ts")
+    assert _mutated(repo) == {"src/lib/new.ts"}
+
+
+@posix_only
+def test_017_c3_committed_on_branch_then_deleted_alongside_committed_change(repo: Repo):
+    """story 017 criteria 3 and 5: the deleted file is dropped while other files committed on the branch are kept."""
+    _commit_on_branch(repo, "frontend/src/lib/gone.ts")
+    _commit_on_branch(repo, "frontend/src/lib/kept.ts")
+    (repo.root / "frontend/src/lib/gone.ts").unlink()
+    assert _mutated(repo) == {"src/lib/kept.ts"}
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["unstaged", "staged"])
+def test_017_c3_only_change_deleted_skips_stryker(repo: Repo, how: str):
+    """story 017 criteria 3 and 5: when the only branch change is a committed file now deleted in the work tree,
+    Stryker does not run."""
+    _commit_on_branch(repo, "frontend/src/lib/gone.ts")
+    if how == "staged":
+        repo.git("rm", "-q", "frontend/src/lib/gone.ts")
+    else:
+        (repo.root / "frontend/src/lib/gone.ts").unlink()
+    result, calls = repo.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _stryker_calls(calls) == [], calls
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 017, criteria 4 and 5: non-ASCII file names reach --mutate unescaped
+# --------------------------------------------------------------------------------------------------------------------
+
+NON_ASCII = ["frontend/src/lib/café.ts", "frontend/src/lib/日本.ts", "frontend/src/lib/features/naïve/über file.ts"]
+
+
+def _assert_unescaped(mutated: set[str]) -> None:
+    for name in mutated:
+        assert '"' not in name and "\\" not in name, f"escaped path passed to --mutate: {name!r}"
+
+
+@posix_only
+@pytest.mark.parametrize("rel", NON_ASCII)
+def test_017_c4_untracked_non_ascii_file_is_passed_unescaped(repo: Repo, rel: str):
+    """story 017 criteria 4 and 5: an untracked file with a non-ASCII name is passed to `--mutate` as is."""
+    assert repo.env["LC_ALL"] == "C"
+    repo.write(rel)
+    mutated = _mutated(repo)
+    _assert_unescaped(mutated)
+    assert mutated == {rel.removeprefix("frontend/")}
+
+
+@posix_only
+@pytest.mark.parametrize("rel", NON_ASCII)
+def test_017_c4_committed_non_ascii_file_is_passed_unescaped(repo: Repo, rel: str):
+    """story 017 criteria 4 and 5: a non-ASCII file committed on the branch is passed to `--mutate` as is."""
+    _commit_on_branch(repo, rel)
+    mutated = _mutated(repo)
+    _assert_unescaped(mutated)
+    assert mutated == {rel.removeprefix("frontend/")}
+
+
+@posix_only
+@pytest.mark.parametrize("rel", NON_ASCII)
+def test_017_c4_staged_non_ascii_file_is_passed_unescaped(repo: Repo, rel: str):
+    """story 017 criteria 4 and 5: a new non-ASCII file that is staged but not committed is passed as is."""
+    repo.write(rel)
+    repo.git("add", "-A")
+    mutated = _mutated(repo)
+    _assert_unescaped(mutated)
+    assert mutated == {rel.removeprefix("frontend/")}
+
+
+@posix_only
+@pytest.mark.parametrize("rel", NON_ASCII)
+def test_017_c4_modified_non_ascii_file_from_main_is_passed_unescaped(repo: Repo, rel: str):
+    """story 017 criteria 4 and 5: an uncommitted change to a non-ASCII file committed on `main` is passed as is."""
+    _commit_on_main(repo, rel)
+    assert _stryker_calls(repo.run()[1]) == [], "the file should not count as changed before it is modified"
+    repo.log.unlink(missing_ok=True)
+    repo.write(rel, "export const x = 2;\n")
+    mutated = _mutated(repo)
+    _assert_unescaped(mutated)
+    assert mutated == {rel.removeprefix("frontend/")}
+
+
+@posix_only
+def test_017_c4_non_ascii_files_mixed_with_ascii_files(repo: Repo):
+    """story 017 criteria 4 and 5: non-ASCII and ASCII files from every source arrive together, unescaped."""
+    _commit_on_branch(repo, "frontend/src/lib/café.ts")
+    repo.write("frontend/src/lib/existing.ts", "export const a = 2;\n")
+    repo.write("frontend/src/lib/日本.ts")
+    mutated = _mutated(repo)
+    _assert_unescaped(mutated)
+    assert mutated == {"src/lib/café.ts", "src/lib/existing.ts", "src/lib/日本.ts"}
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "excluded",
+    [
+        "frontend/src/lib/café.test.ts",
+        "frontend/src/lib/日本.spec.ts",
+        "frontend/src/lib/café.e2e.ts",
+        "frontend/src/lib/components/ui/café.ts",
+        "frontend/src/lib/clients/日本.ts",
+        "frontend/src/café.d.ts",
+        "frontend/src/lib/café.svelte",
+    ],
+)
+@pytest.mark.parametrize("how", ["untracked", "committed"])
+def test_017_c4_non_ascii_excluded_files_stay_excluded(repo: Repo, excluded: str, how: str):
+    """story 017 criteria 4 and 5: non-ASCII tests, declarations, generated clients, and shadcn primitives are still
+    excluded, while a non-ASCII source file next to them is passed."""
+    if how == "committed":
+        _commit_on_branch(repo, excluded)
+    else:
+        repo.write(excluded)
+    repo.write("frontend/src/lib/naïve.ts")
+    mutated = _mutated(repo)
+    _assert_unescaped(mutated)
+    assert mutated == {"src/lib/naïve.ts"}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 017, criteria 3 and 5 (review follow-ups): renames and deletions of files from main
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["committed", "staged", "unstaged"])
+def test_017_c3_renamed_file_passes_only_the_new_name(repo: Repo, how: str):
+    """story 017 criteria 3 and 5: after a rename of a file from `main` (committed or staged `git mv`, or a plain
+    unstaged `mv`), only the new name is passed to `--mutate`, never the old one."""
+    _commit_on_main(repo, "frontend/src/lib/old.ts")
+    if how == "unstaged":
+        (repo.root / "frontend/src/lib/old.ts").rename(repo.root / "frontend/src/lib/renamed.ts")
+    else:
+        repo.git("mv", "frontend/src/lib/old.ts", "frontend/src/lib/renamed.ts")
+        if how == "committed":
+            repo.git("commit", "-q", "-m", "rename")
+    mutated = _mutated(repo)
+    assert "src/lib/old.ts" not in mutated, mutated
+    assert mutated == {"src/lib/renamed.ts"}
+
+
+@posix_only
+def test_017_c3_file_from_main_deleted_in_a_branch_commit_is_not_mutated(repo: Repo):
+    """story 017 criteria 3 and 5: a file present on `main` and deleted in a committed `git rm` is not passed."""
+    _commit_on_main(repo, "frontend/src/lib/gone.ts")
+    repo.git("rm", "-q", "frontend/src/lib/gone.ts")
+    repo.git("commit", "-q", "-m", "delete")
+    repo.write("frontend/src/lib/new.ts")
+    assert _mutated(repo) == {"src/lib/new.ts"}
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["unstaged", "staged"])
+def test_017_c3_file_from_main_modified_on_branch_then_deleted_is_not_mutated(repo: Repo, how: str):
+    """story 017 criteria 3 and 5: a file present on `main`, modified in a branch commit, then deleted in the work tree
+    (staged or not) is not passed to `--mutate`."""
+    _commit_on_main(repo, "frontend/src/lib/gone.ts")
+    repo.write("frontend/src/lib/gone.ts", "export const x = 2;\n")
+    repo.git("commit", "-q", "-am", "modify")
+    if how == "staged":
+        repo.git("rm", "-q", "frontend/src/lib/gone.ts")
+    else:
+        (repo.root / "frontend/src/lib/gone.ts").unlink()
+    repo.write("frontend/src/lib/new.ts")
+    assert _mutated(repo) == {"src/lib/new.ts"}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 017, criteria 4 and 5 (review follow-up): non-ASCII names are unescaped under a UTF-8 locale too
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _utf8_locale() -> str | None:
+    """A UTF-8 locale available on this machine (C.UTF-8 or en_US.UTF-8), or None."""
+    try:
+        listed = subprocess.run(["locale", "-a"], check=True, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    available = {line.strip().lower().replace("-", "") for line in listed.splitlines()}
+    for name in ("C.UTF-8", "en_US.UTF-8"):
+        if name.lower().replace("-", "") in available:
+            return name
+    return None
+
+
+UTF8_LOCALE = _utf8_locale()
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "lc_all",
+    [
+        pytest.param("C", id="C"),
+        pytest.param(
+            UTF8_LOCALE or "unavailable",
+            id="utf8",
+            marks=pytest.mark.skipif(UTF8_LOCALE is None, reason="no UTF-8 locale (C.UTF-8 or en_US.UTF-8)"),
+        ),
+    ],
+)
+@pytest.mark.parametrize("how", ["untracked", "committed"])
+def test_017_c4_non_ascii_file_is_passed_unescaped_under_any_locale(repo: Repo, lc_all: str, how: str):
+    """story 017 criteria 4 and 5: `café.ts` (untracked or committed on the branch) reaches `--mutate` unescaped
+    under both `LC_ALL=C` and a UTF-8 locale."""
+    repo.env["LC_ALL"] = lc_all
+    if how == "committed":
+        _commit_on_branch(repo, "frontend/src/lib/café.ts")
+    else:
+        repo.write("frontend/src/lib/café.ts")
+    mutated = _mutated(repo)
+    _assert_unescaped(mutated)
+    assert mutated == {"src/lib/café.ts"}
