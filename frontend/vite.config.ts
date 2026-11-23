@@ -23,7 +23,8 @@ export default defineConfig({
 			adapter: adapter(),
 			experimental: { remoteFunctions: true },
 			// Load .env from the repo root, the one file the frontend and backend share in development.
-			env: { dir: ".." },
+			// scripts/mutate.sh sets LANG3S_ENV_DIR because Stryker's sandbox breaks the relative "..".
+			env: { dir: process.env.LANG3S_ENV_DIR || ".." },
 		}),
 	],
 	test: {
