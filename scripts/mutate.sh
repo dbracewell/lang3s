@@ -2,7 +2,9 @@
 # Mutation gate. Mutates only the source files the current branch changed relative to the base
 # branch, so the run stays fast and scoped to the story. Exits non-zero when the mutation score
 # is below the threshold in frontend/stryker.config.mjs. Untracked (new, unstaged) files count as
-# changed too, unless gitignored.
+# changed too, unless gitignored. Only regular files present in the working tree are kept (deleted files,
+# directories, and submodules are skipped), and git runs with core.quotePath=false so non-ASCII
+# paths come through unescaped.
 # Usage: scripts/mutate.sh [base-branch]     (default: $PR_BASE, else main)
 set -euo pipefail
 
@@ -10,10 +12,11 @@ cd "$(dirname "$0")/.."
 BASE="${1:-${PR_BASE:-main}}"
 
 changed() {  # committed, uncommitted, and untracked changes on this branch, existing files only
-  { git diff --name-only --diff-filter=d "$BASE"...HEAD
-    git diff --name-only --diff-filter=d HEAD
-    git ls-files --others --exclude-standard --full-name; } \
-    | sort -u
+  { git -c core.quotePath=false diff --name-only --diff-filter=d "$BASE"...HEAD
+    git -c core.quotePath=false diff --name-only --diff-filter=d HEAD
+    git -c core.quotePath=false ls-files --others --exclude-standard --full-name; } \
+    | sort -u \
+    | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done
 }
 
 # Frontend: TypeScript sources Stryker can mutate. Tests, generated code, and shadcn
