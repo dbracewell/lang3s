@@ -16,7 +16,7 @@ class Metadata(StrEnum):
     """
 
     LANGUAGE = "language"
-    KIND = "kind"
+    MIME_TYPE = "mime_type"
     PATH = "path"
     LEMMA = "lemma"
     GENDER = "gender"

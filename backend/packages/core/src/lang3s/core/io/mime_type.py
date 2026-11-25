@@ -112,6 +112,17 @@ common_mime_types: dict[str, str] = {
 }
 
 
+def normalize_mime_type(mime_type: str) -> str:
+    """Strip optional MIME parameters (e.g. '; charset=utf-8') and lowercase the media type."""
+    return mime_type.split(";", 1)[0].strip().lower()
+
+
+def is_text_mime_type(mime_type: str) -> bool:
+    """Return True if `mime_type` represents a text-based media type."""
+    base_mime = normalize_mime_type(mime_type)
+    return base_mime == "text" or base_mime.startswith("text/")
+
+
 def detect_mime_type(
     *,
     extension: str,

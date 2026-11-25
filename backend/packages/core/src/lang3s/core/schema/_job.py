@@ -2,9 +2,12 @@ import datetime
 import enum
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, WithJsonSchema
+from pydantic import BaseModel, ConfigDict, Field, RootModel, WithJsonSchema, model_validator
 
 from ._file import File
+
+MAX_ANNOTATE_FILES_PER_REQUEST = 500
+MAX_ANNOTATE_TOTAL_CHARS = 50_000_000
 
 
 class JobStatus(enum.StrEnum):
@@ -55,10 +58,8 @@ class Job(BaseModel):
 
 
 class JobCreateRequest(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=255)
     type_: JobType
-    total: int = 0
-    status: JobStatus | None = None
     metadata_json: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -66,17 +67,26 @@ class JobUpdateRequest(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     status: JobStatus | None = None
-    total: int = 0
-    completed: int = 0
-    failed: int = 0
+    total: int = Field(default=0, ge=0)
+    completed: int = Field(default=0, ge=0)
+    failed: int = Field(default=0, ge=0)
     metadata_json: dict[str, Any] | None = None
 
 
 class JobAnnotateRequest(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
-    files: list[File]
+    files: list[File] = Field(default_factory=list, max_length=MAX_ANNOTATE_FILES_PER_REQUEST)
     complete: bool = False
+
+    @model_validator(mode="after")
+    def validate_batch(self) -> "JobAnnotateRequest":
+        if not self.files and not self.complete:
+            raise ValueError("Either files or complete=True must be provided")
+        total_chars = sum(len(f.content) for f in self.files)
+        if total_chars > MAX_ANNOTATE_TOTAL_CHARS:
+            raise ValueError(f"Total file content exceeds maximum of {MAX_ANNOTATE_TOTAL_CHARS} characters")
+        return self
 
 
 class JobMessage(BaseModel):

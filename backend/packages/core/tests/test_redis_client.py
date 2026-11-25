@@ -31,6 +31,31 @@ def test_sync_client_serializes_and_validates_without_server():
     client._client.close.assert_called_once()
 
 
+def test_sync_client_enqueue_many_and_requeue_front():
+    client = RedisClient.__new__(RedisClient)
+    client._client = MagicMock()
+    client._client.rpush.return_value = 2
+    client._client.lpush.return_value = 2
+
+    assert client.enqueue_many("jobs", []) == 0
+    client._client.rpush.assert_not_called()
+
+    assert client.enqueue_many("jobs", [Payload(value=1), Payload(value=2)]) == 2
+    queue, p1, p2 = client._client.rpush.call_args.args
+    assert queue == "jobs"
+    assert json.loads(p1) == {"value": 1}
+    assert json.loads(p2) == {"value": 2}
+
+    assert client.requeue_front("jobs", []) == 0
+    client._client.lpush.assert_not_called()
+
+    assert client.requeue_front("jobs", [Payload(value=1), Payload(value=2)]) == 2
+    queue, r1, r2 = client._client.lpush.call_args.args
+    assert queue == "jobs"
+    assert json.loads(r1) == {"value": 2}
+    assert json.loads(r2) == {"value": 1}
+
+
 @pytest.mark.anyio
 async def test_async_client_serializes_and_validates_without_server():
     client = RedisAsyncClient.__new__(RedisAsyncClient)
@@ -45,3 +70,29 @@ async def test_async_client_serializes_and_validates_without_server():
     assert await client.dequeue("jobs", timeout=1) is None
     await client.close()
     client._client.aclose.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_async_client_enqueue_many_and_requeue_front():
+    client = RedisAsyncClient.__new__(RedisAsyncClient)
+    client._client = MagicMock()
+    client._client.rpush = AsyncMock(return_value=2)
+    client._client.lpush = AsyncMock(return_value=2)
+
+    assert await client.enqueue_many("jobs", []) == 0
+    client._client.rpush.assert_not_awaited()
+
+    assert await client.enqueue_many("jobs", [Payload(value=10), Payload(value=20)]) == 2
+    queue, p1, p2 = client._client.rpush.call_args.args
+    assert queue == "jobs"
+    assert json.loads(p1) == {"value": 10}
+    assert json.loads(p2) == {"value": 20}
+
+    assert await client.requeue_front("jobs", []) == 0
+    client._client.lpush.assert_not_awaited()
+
+    assert await client.requeue_front("jobs", [Payload(value=10), Payload(value=20)]) == 2
+    queue, r1, r2 = client._client.lpush.call_args.args
+    assert queue == "jobs"
+    assert json.loads(r1) == {"value": 20}
+    assert json.loads(r2) == {"value": 10}

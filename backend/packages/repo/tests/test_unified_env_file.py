@@ -95,7 +95,7 @@ def test_c5_backend_dev_script_points_lang3s_env_file_at_the_root_dotenv():
 def test_c5_backend_dev_script_still_starts_the_api():
     """criterion 5 (guard): the dev script still runs the FastAPI service."""
     script = _backend_dev_script()
-    assert re.search(r"\buv run python -m lang3s\.services\.main\b", script), script
+    assert re.search(r"\buv run python -m lang3s\.services\.apps\.main\b", script), script
 
 
 @pytest.fixture(scope="module")

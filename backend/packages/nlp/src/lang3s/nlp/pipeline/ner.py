@@ -80,6 +80,7 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
                     f"NER model '{config.ner_model}' could not be loaded. "
                     "Run 'python -m lang3s.nlp download' to download it beforehand."
                 ) from e
+        self._label_lock = threading.Lock()
         self._labels: list[str] = []
         self._label_embeddings = []
         self._prepare_labels()
@@ -87,12 +88,13 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
 
     def _prepare_labels(self) -> None:
         """Query the ontology for leaf entity labels and compute their GLiNER embeddings."""
-        ontology = get_ontology()
-        self._labels = [o.name for o in ontology["ALL.Entity"].ancestors if _is_valid_label(o)]
-        self._label_embeddings = self._ner_model.encode_labels(  # type: ignore
-            self._labels,
-            batch_size=len(self._labels),
-        )
+        with self._label_lock:
+            ontology = get_ontology()
+            self._labels = [o.name for o in ontology["ALL.Entity"].ancestors if _is_valid_label(o)]
+            self._label_embeddings = self._ner_model.encode_labels(  # type: ignore
+                self._labels,
+                batch_size=len(self._labels),
+            )
 
     def refresh(self) -> None:
         """Rebuild label embeddings from the current ontology."""
@@ -150,31 +152,35 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
             List of detected entity dictionaries per document, each with keys
             'id', 'text', 'label', 'start', 'end', and 'score'.
         """
-        if not docs or self._label_embeddings is None:
+        if not docs:
             return []
 
         chunks, chunk_map = self._chunk_documents(docs)
 
         raw_ner_results = []
-        if chunks:
-            CHUNK_BATCH_SIZE = 32
+        with self._label_lock:
+            if self._label_embeddings is None or not self._labels:
+                return []
 
-            for i in range(0, len(chunks), CHUNK_BATCH_SIZE):
-                sub_chunks = chunks[i : i + CHUNK_BATCH_SIZE]
-                try:
-                    batch_res = self._ner_model.batch_predict_with_embeds(  # type: ignore
-                        sub_chunks,
-                        self._label_embeddings,
-                        self._labels,
-                        threshold=config.ner_confidence_threshold,
-                    )
-                    raw_ner_results.extend(batch_res)
-                except IndexError:
-                    # Handle empty label crash if it occurs
-                    raw_ner_results.extend([[] for _ in sub_chunks])
-                except Exception as e:
-                    print(f"GLiNER Batch Error: {e}")
-                    raw_ner_results.extend([[] for _ in sub_chunks])
+            if chunks:
+                CHUNK_BATCH_SIZE = 32
+
+                for i in range(0, len(chunks), CHUNK_BATCH_SIZE):
+                    sub_chunks = chunks[i : i + CHUNK_BATCH_SIZE]
+                    try:
+                        batch_res = self._ner_model.batch_predict_with_embeds(  # type: ignore
+                            sub_chunks,
+                            self._label_embeddings,
+                            self._labels,
+                            threshold=config.ner_confidence_threshold,
+                        )
+                        raw_ner_results.extend(batch_res)
+                    except IndexError:
+                        # Handle empty label crash if it occurs
+                        raw_ner_results.extend([[] for _ in sub_chunks])
+                    except Exception as e:
+                        print(f"GLiNER Batch Error: {e}")
+                        raw_ner_results.extend([[] for _ in sub_chunks])
 
         doc_entities = defaultdict(list)
         seen_spans = defaultdict(set)  # (doc_idx) -> set of (start, end, label)

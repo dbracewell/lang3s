@@ -4,6 +4,9 @@ Directs incoming documents to appropriate parsers based on their MIME type
 (e.g., plain text, markdown, HTML).
 """
 
+from lang3s.core.config import config
+from lang3s.core.io.mime_type import normalize_mime_type
+
 from .typedefs import ParseResult
 
 
@@ -15,10 +18,13 @@ def parse[T](
 ) -> ParseResult[T]:
     """Parse text or binary document content using the parser mapped to its MIME type.
 
-    Dispatches to:
-    - `text/plain`, `text`: `plain_text_parser`
-    - `text/markdown`, `text/x-markdown`: `markdown_parser`
-    - `text/html`, `text/x-html`: `html_parser`
+    Strips optional MIME parameters (such as ``; charset=utf-8``) before dispatching:
+    - ``text/plain``, ``text``: ``plain_text_parser``
+    - ``text/markdown``, ``text/x-markdown``: ``markdown_parser``
+    - ``text/html``, ``text/x-html``: ``html_parser``
+    - Other ``text/*`` subtypes: ``plain_text_parser`` when
+      ``config.fallback_unknown_text_mime_to_plain`` is True; otherwise raises
+      ``NotImplementedError``.
 
     Args:
         mime_type: MIME media type string identifying the document format.
@@ -31,18 +37,22 @@ def parse[T](
     Raises:
         NotImplementedError: If no parser is registered for the specified MIME type.
     """
-    mime_type = mime_type.lower()
-    if mime_type in ("text/plain", "text"):
+    base_mime = normalize_mime_type(mime_type)
+    if base_mime in ("text/plain", "text"):
         from .text.plain_text_parser import plain_text_parser
 
         return plain_text_parser(text, encoding=encoding)  # type: ignore
-    elif mime_type in ("text/markdown", "text/x-markdown"):
+    elif base_mime in ("text/markdown", "text/x-markdown"):
         from .text.markdown_parser import markdown_parser
 
         return markdown_parser(text, encoding=encoding)  # type: ignore
-    elif mime_type in ("text/html", "text/x-html"):
+    elif base_mime in ("text/html", "text/x-html"):
         from .text.html_parser import html_parser
 
         return html_parser(text, encoding=encoding)  # type: ignore
+    elif base_mime.startswith("text/") and config.fallback_unknown_text_mime_to_plain:
+        from .text.plain_text_parser import plain_text_parser
+
+        return plain_text_parser(text, encoding=encoding)  # type: ignore
     else:
-        raise NotImplementedError(f"Parser for mimetype '{mime_type}' is not implemented.")
+        raise NotImplementedError(f"Parser for mimetype '{base_mime}' is not implemented.")

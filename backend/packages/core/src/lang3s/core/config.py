@@ -155,6 +155,34 @@ class Config(BaseSettings):
     topic_model_finished_channel: str = Field(
         default="topic_model_finished", validation_alias="TOPIC_MODEL_FINISHED_CHANNEL"
     )
+    """Name of the Redis pub/sub channel used to signal completion of topic modeling tasks."""
+
+    annotation_queue_name: str = Field(default="annotation_queue", validation_alias="ANNOTATION_QUEUE_NAME")
+    """Name of the Redis queue used for text annotation tasks."""
+
+    analytics_update_queue_name: str = Field(
+        default="analytics_update_queue", validation_alias="ANALYTICS_UPDATE_QUEUE_NAME"
+    )
+    """Name of the Redis queue used for analytics update tasks."""
+
+    events_channel: str = Field(default="lang3s-events", validation_alias="EVENTS_CHANNEL")
+    """Name of the Redis pub/sub channel used to publish application events."""
+
+    ontology_update_channel: str = Field(default="ontology_update", validation_alias="ONTOLOGY_UPDATE_CHANNEL")
+    """Name of the Redis pub/sub channel used to broadcast ontology refresh notifications."""
+
+    topic_model_finalize_timeout: float = Field(default=300.0, validation_alias="TOPIC_MODEL_FINALIZE_TIMEOUT")
+    """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
+
+    ####################################################################################
+    # Document ingestion / parser settings
+    ####################################################################################
+    fallback_unknown_text_mime_to_plain: bool = Field(
+        default=True,
+        validation_alias="FALLBACK_UNKNOWN_TEXT_MIME_TO_PLAIN",
+    )
+    """When True, unrecognized text/* MIME types fall back to the plain text parser;
+    when False, they are rejected/skipped."""
 
     ####################################################################################
     # Keyword extraction settings

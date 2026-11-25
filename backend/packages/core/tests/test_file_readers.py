@@ -1,10 +1,16 @@
+import base64
 import json
 
 import pytest
 
+import lang3s.core.schema as core_schema
+from lang3s.core.config import config
 from lang3s.core.io.format import FileFormat
 from lang3s.core.io.format.core import FileParameters
-from lang3s.core.io.format.parser import parse
+from lang3s.core.io.format.jsonr import JsonReader
+from lang3s.core.io.format.text import TextReader
+from lang3s.core.io.parser import parse
+from lang3s.core.schema import File
 
 
 def test_json_reader_yields_a_document(tmp_path):
@@ -12,7 +18,9 @@ def test_json_reader_yields_a_document(tmp_path):
     path.write_text(json.dumps({"body": "  Hello &amp; goodbye  ", "headline": "News"}))
     result = list(FileFormat.JSON.reader()(path, FileParameters(content="body", title="headline")))
     assert len(result) == 1
-    assert result[0].content == "Hello & goodbye"
+    assert result[0].content == "  Hello &amp; goodbye  "
+    assert result[0].mime_type == "text/plain"
+    assert result[0].is_text is True
     assert result[0].metadata["title"] == "News"
     assert result[0].doc_id == str(path.absolute())
 
@@ -28,7 +36,8 @@ def test_json_lines_reader_processes_each_record(tmp_path):
     path = tmp_path / "records.jsonl"
     path.write_text('{"content":" First "}\n{"content":"Second &amp; third"}\n')
     result = list(FileFormat.JSON_LINES.reader()(path))
-    assert [item.content for item in result] == ["First", "Second & third"]
+    assert [item.content for item in result] == [" First ", "Second &amp; third"]
+    assert [item.mime_type for item in result] == ["text/plain", "text/plain"]
     assert [item.doc_id for item in result] == [f"{path.absolute()}-0", f"{path.absolute()}-1"]
 
 
@@ -62,7 +71,8 @@ def test_tsv_reader_and_markdown_file(tmp_path):
     markdown = tmp_path / "note.md"
     markdown.write_text("# Heading\n\n**Important**")
     item = list(FileFormat.MARKDOWN.reader()(markdown))[0]
-    assert item.content == "Heading Important"
+    assert item.content == "# Heading\n\n**Important**"
+    assert item.mime_type == "text/markdown"
     assert item.metadata["title"] == "note"
 
 
@@ -73,3 +83,73 @@ def test_saved_file_lines_and_invalid_record(tmp_path):
     path.write_text('{"doc_id":"missing content"}\n')
     with pytest.raises(ValueError):
         list(FileFormat.FILE_LINES.reader()(path))
+
+
+def test_file_schema_defaults_and_no_file_kind():
+    assert not hasattr(core_schema, "FileKind")
+    text_file = File(content="hello")
+    assert text_file.mime_type == "text/plain"
+    assert text_file.is_text is True
+
+    param_html = File(content="<p>hi</p>", mime_type="TEXT/HTML; charset=utf-8")
+    assert param_html.is_text is True
+
+    binary_file = File(content="AAAA", mime_type="image/png")
+    assert binary_file.is_text is False
+
+
+def test_text_reader_base64_encodes_binary_files(tmp_path):
+    raw_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe"
+    png_path = tmp_path / "sample.png"
+    png_path.write_bytes(raw_png)
+
+    files = list(TextReader(extensions=[".png"])(png_path))
+    assert len(files) == 1
+    assert files[0].mime_type == "image/png"
+    assert files[0].is_text is False
+    assert files[0].content == base64.b64encode(raw_png).decode("ascii")
+
+
+def test_structured_reader_preserves_mime_type_and_encodes_binary_bytes(tmp_path):
+    path = tmp_path / "html.json"
+    path.write_text(json.dumps({"body": "<b>hi</b>", "ct": "text/html"}))
+    files = list(JsonReader()(path, FileParameters(content="body", mime_type="ct")))
+    assert len(files) == 1
+    assert files[0].mime_type == "text/html"
+    assert files[0].content == "<b>hi</b>"
+
+    reader = JsonReader()
+    raw_bytes = b"\x00\x01\xff\xfe"
+    binary_file = reader._create_file(
+        doc={"content": raw_bytes, "ct": "application/octet-stream"},
+        parameters=FileParameters(mime_type="ct"),
+        path="bin.dat",
+        doc_id="bin-1",
+    )
+    assert binary_file.mime_type == "application/octet-stream"
+    assert binary_file.content == base64.b64encode(raw_bytes).decode("ascii")
+
+    text_bytes_file = reader._create_file(
+        doc={"content": "café".encode("utf-8"), "ct": "text/plain"},
+        parameters=FileParameters(mime_type="ct"),
+        path="txt.txt",
+        doc_id="txt-1",
+    )
+    assert text_bytes_file.content == "café"
+
+
+def test_parse_parameterized_and_unknown_text_mime_types(monkeypatch):
+    html_result = parse(mime_type="text/html; charset=utf-8", text="<p>Hello</p>")
+    assert html_result.content == "Hello"
+
+    monkeypatch.setattr(config, "fallback_unknown_text_mime_to_plain", True)
+    yaml_result = parse(mime_type="text/yaml", text="  key: &amp;val  ")
+    assert yaml_result.content == "key: &val"
+
+    monkeypatch.setattr(config, "fallback_unknown_text_mime_to_plain", False)
+    with pytest.raises(NotImplementedError, match="text/yaml"):
+        parse(mime_type="text/yaml", text="key: val")
+
+    monkeypatch.setattr(config, "fallback_unknown_text_mime_to_plain", True)
+    with pytest.raises(NotImplementedError, match="application/pdf"):
+        parse(mime_type="application/pdf", text="data")
