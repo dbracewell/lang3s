@@ -7,8 +7,9 @@ Create Date: 2026-11-22
 
 from collections.abc import Sequence
 
-import lang3s.services.db as services_db
 from alembic import op
+
+import lang3s.services.db as services_db
 from lang3s.services.common.base_model import Base
 
 revision: str = "0001_baseline"

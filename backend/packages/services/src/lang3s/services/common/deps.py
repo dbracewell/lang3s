@@ -1,10 +1,10 @@
 from typing import Annotated
 
 from fastapi import Depends
-from lang3s.services.common.db import get_db_session
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.core.redis import RedisAsyncClient
+from lang3s.services.common.db import get_db_session
 
 
 async def get_redis_client():

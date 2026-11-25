@@ -7,12 +7,12 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
 from sqlalchemy import Connection, insert, select
 from sqlalchemy_utils import Ltree
 
 from lang3s.nlp.ontology.core import Ontology, OntologyEntry
 from lang3s.nlp.ontology.json_provider import json_ontology_provider
+from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
 
 
 class OntologySeedError(ValueError):

@@ -7,11 +7,12 @@ Create Date: 2026-11-23
 
 from collections.abc import Sequence
 
-import lang3s.services.db as services_db
 import sqlalchemy as sa
 from alembic import context, op
-from lang3s.services.common.base_model import Base
 from sqlalchemy.dialects import postgresql
+
+import lang3s.services.db as services_db
+from lang3s.services.common.base_model import Base
 
 revision: str = "0002_add_jobs_table"
 down_revision: str | Sequence[str] | None = "0001_baseline"

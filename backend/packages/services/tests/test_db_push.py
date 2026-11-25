@@ -31,10 +31,11 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from lang3s.services.common.base_model import Base
 from sqlalchemy import Column, Integer, Table
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import ProgrammingError
+
+from lang3s.services.common.base_model import Base
 
 EXTENSIONS = ("vector", "pgroonga", "ltree")
 DOMAIN_DIR = Path(__file__).resolve().parents[1] / "src" / "lang3s" / "services" / "domain"

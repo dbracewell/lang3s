@@ -1,5 +1,6 @@
-from lang3s.services.common.schemas import PaginatedResponse
 from pydantic import BaseModel
+
+from lang3s.services.common.schemas import PaginatedResponse
 
 
 class DocumentInfo(BaseModel):

@@ -1,11 +1,11 @@
 from typing import Literal
 
 import numpy as np
-from lang3s.services.common.text_models import TextAnnotationModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.nlp.schema.search import AnnotationSearch, SearchResult
+from lang3s.services.common.text_models import TextAnnotationModel
 
 
 class SearchRepository(AnnotationSearch):

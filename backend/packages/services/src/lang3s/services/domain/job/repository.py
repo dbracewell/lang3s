@@ -1,11 +1,6 @@
 import datetime
 from typing import Any
 
-from lang3s.services.common.exceptions import (
-    BadDataException,
-    NotFoundException,
-    TooManyRequestsException,
-)
 from sqlalchemy import func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +17,11 @@ from lang3s.core.schema import (
     JobStatus,
     JobType,
     JobUpdateRequest,
+)
+from lang3s.services.common.exceptions import (
+    BadDataException,
+    NotFoundException,
+    TooManyRequestsException,
 )
 
 from .models import JobModel
@@ -120,9 +120,7 @@ class JobRepository:
 
         if values:
             try:
-                await self._session.execute(
-                    sa_update(JobModel).where(JobModel.id == job_update.id).values(**values)
-                )
+                await self._session.execute(sa_update(JobModel).where(JobModel.id == job_update.id).values(**values))
                 await self._session.commit()
             except IntegrityError:
                 await self._session.rollback()
@@ -136,9 +134,7 @@ class JobRepository:
         payload: JobAnnotateRequest,
         redis_client: RedisAsyncClient | None = None,
     ) -> Job:
-        job = await self._session.scalar(
-            select(JobModel).where(JobModel.id == payload.id).with_for_update()
-        )
+        job = await self._session.scalar(select(JobModel).where(JobModel.id == payload.id).with_for_update())
         if job is None:
             raise NotFoundException()
         if job.type_ != JobType.Annotation:
@@ -165,9 +161,7 @@ class JobRepository:
             values["started_at"] = datetime.datetime.now(tz=datetime.timezone.utc)
 
         try:
-            await self._session.execute(
-                sa_update(JobModel).where(JobModel.id == payload.id).values(**values)
-            )
+            await self._session.execute(sa_update(JobModel).where(JobModel.id == payload.id).values(**values))
             await self._session.flush()
         except IntegrityError:
             await self._session.rollback()

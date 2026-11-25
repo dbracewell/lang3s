@@ -37,10 +37,11 @@ import pytest
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from lang3s.services.common.base_model import Base
 from sqlalchemy import Column, Index, Integer, MetaData, Table
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine.result import IteratorResult, SimpleResultMetaData
+
+from lang3s.services.common.base_model import Base
 
 SERVICES_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_INI = SERVICES_DIR / "alembic.ini"

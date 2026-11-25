@@ -3,12 +3,13 @@ import base64
 import io
 
 import numpy as np
-from lang3s.services.common.db import async_db_session
 
 from lang3s.core import config, get_logger
 from lang3s.core.redis import RedisAsyncClient
 from lang3s.nlp.pipeline.topic import Lang3sTopicModel
+from lang3s.services.common.db import async_db_session
 
+from .repository import TopicRepository
 from .schemas import Task, TaskMethod
 
 logger = get_logger(__name__)
@@ -21,8 +22,8 @@ async def topic_model_worker():
     the retrieval and processing of data related to topic modeling.
     """
     topic_model = Lang3sTopicModel()
-    async with async_db_session():
-        await topic_model.read_topics(reader=None)
+    async with async_db_session() as session:
+        await topic_model.read_topics(reader=TopicRepository(session).read_topics)
 
     while True:
         try:
@@ -51,7 +52,6 @@ async def topic_model_worker():
                                 task.id,
                             )
 
-                    await asyncio.sleep(1)
                     continue
         except Exception as e:
             print(f"Error in topic_model_worker: {e}")

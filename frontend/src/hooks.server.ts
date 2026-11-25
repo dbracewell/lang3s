@@ -4,8 +4,14 @@ import { redirect } from "@sveltejs/kit";
 import type { Handle, HandleServerError } from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 
-const PUBLIC_PATHS = ["/auth", "/api/auth", "/api/stream", "/demo"];
-const EXEMPT_PATHS = ["/api/auth", "/api/stream", "/demo"];
+const PUBLIC_PATHS = [
+	"/auth",
+	"/api/auth",
+	"/api/stream",
+	"/api/verify",
+	"/demo",
+];
+const EXEMPT_PATHS = ["/api/auth", "/api/stream", "/api/verify", "/demo"];
 
 function matchesPath(pathname: string, paths: string[]): boolean {
 	return paths.some(

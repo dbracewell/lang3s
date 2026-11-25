@@ -34,9 +34,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from lang3s.services.common.base_model import Base
-from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
-from lang3s.services.domain.ontology.repository import _build_schema  # pyright: ignore[reportPrivateUsage]
 from sqlalchemy import BindParameter, Column, insert
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine.result import IteratorResult, SimpleResultMetaData
@@ -47,6 +44,9 @@ from sqlalchemy_utils import Ltree
 
 from lang3s.nlp.ontology.core import Ontology, OntologyEntry, OntologyMapping, OntologyProperty
 from lang3s.nlp.ontology.json_provider import json_ontology_provider
+from lang3s.services.common.base_model import Base
+from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
+from lang3s.services.domain.ontology.repository import _build_schema  # pyright: ignore[reportPrivateUsage]
 
 ONTOLOGY = "ontology"
 MAPPINGS = "annotation_ontology_mappings"

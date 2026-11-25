@@ -1,13 +1,13 @@
 from collections.abc import Sequence
 
-from lang3s.services.common.db import sync_db_session
-from lang3s.services.domain.ontology.models import OntologyModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from lang3s.nlp.ontology import Ontology, OntologyEntry
 from lang3s.nlp.ontology.core import IsolatedOntologyEntry
+from lang3s.services.common.db import sync_db_session
+from lang3s.services.domain.ontology.models import OntologyModel
 
 
 def _build_schema(models: Sequence[OntologyModel]) -> Ontology:

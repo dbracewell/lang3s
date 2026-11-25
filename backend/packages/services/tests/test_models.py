@@ -1,10 +1,11 @@
+from sqlalchemy_utils import Ltree
+
 from lang3s.services.common.text_models import (
     DocumentModel,
     TextAnnotationModel,
     TextModel,
 )
 from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
-from sqlalchemy_utils import Ltree
 
 
 def test_ontology_models_instantiation_and_repr():

@@ -1,10 +1,11 @@
 import uuid
 
-from lang3s.services.common.exceptions import BadDataException, NotFoundException
-from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
 from sqlalchemy import func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+
+from lang3s.services.common.exceptions import BadDataException, NotFoundException
+from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
 
 from .models import GlobalMetadataModel, MetadataSource
 from .schemas import (
@@ -167,4 +168,3 @@ class MetadataRepository:
             if f"{source}-{key}" not in existing
         ]
         return GlobalMetadataAvailableList.model_validate(filtered)
-

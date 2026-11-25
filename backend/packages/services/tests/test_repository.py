@@ -1,11 +1,12 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy_utils import Ltree
+
 from lang3s.services.common.text_models import TextAnnotationModel
 from lang3s.services.domain.ontology.models import OntologyModel
 from lang3s.services.domain.ontology.repository import _build_schema  # pyright: ignore[reportPrivateUsage]
 from lang3s.services.domain.search.repository import SearchRepository
-from sqlalchemy_utils import Ltree
 
 
 def test_build_schema_single_root_and_hierarchy():
