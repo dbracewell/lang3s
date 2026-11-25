@@ -167,4 +167,3 @@ class MetadataRepository:
             if f"{source}-{key}" not in existing
         ]
         return GlobalMetadataAvailableList.model_validate(filtered)
-

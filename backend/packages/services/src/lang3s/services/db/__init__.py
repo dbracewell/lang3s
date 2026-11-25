@@ -242,9 +242,7 @@ def _run_seed() -> int:
         return 1
     finally:
         engine.dispose()
-    logger.info(
-        "Ontology loaded: %d nodes and %d mappings added", result.nodes_inserted, result.mappings_inserted
-    )
+    logger.info("Ontology loaded: %d nodes and %d mappings added", result.nodes_inserted, result.mappings_inserted)
     return 0
 
 

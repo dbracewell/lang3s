@@ -668,8 +668,8 @@ async def test_annotation_worker_error_handler_rolls_back_and_redacts_sqlalchemy
 
     repo_mock = AsyncMock()
     repo_mock.get.return_value = _make_job(job_id=12, user_id="u-1")
-    repo_mock.update.side_effect = lambda req: events.append("update") or _make_job(
-        job_id=12, user_id="u-1", failed=req.failed
+    repo_mock.update.side_effect = lambda req: (
+        events.append("update") or _make_job(job_id=12, user_id="u-1", failed=req.failed)
     )
     monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
 

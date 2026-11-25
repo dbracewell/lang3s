@@ -254,9 +254,7 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
                 return Event(payload=WorkerResult())
 
             raw_tasks = job.metadata_json.get("tasks")
-            tasks: set[str] | None = (
-                {str(t) for t in raw_tasks} if isinstance(raw_tasks, (list, tuple, set)) else None
-            )
+            tasks: set[str] | None = {str(t) for t in raw_tasks} if isinstance(raw_tasks, (list, tuple, set)) else None
 
             global_start_time = time.perf_counter()
             if pipeline is None:
@@ -507,9 +505,7 @@ def main() -> None:
             if r and r.payload:
                 running_total += r.payload
                 docs_per_minute = (
-                    (running_total.processed / running_total.time_taken * 60)
-                    if running_total.time_taken > 0
-                    else 0.0
+                    (running_total.processed / running_total.time_taken * 60) if running_total.time_taken > 0 else 0.0
                 )
                 logger.info(
                     "Processed %d documents (failed=%d, %.2f docs/minute)",

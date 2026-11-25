@@ -139,14 +139,10 @@ def _apply_nominal_sieve(
             c_is_acronym = len(c_text_clean) >= 2 and c_text_clean.isupper()
             if m_is_acronym ^ c_is_acronym:
                 clean_m = (
-                    m_text_clean
-                    if m_is_acronym
-                    else "".join([c[0] for c in m_text_clean.split() if c[0].isupper()])
+                    m_text_clean if m_is_acronym else "".join([c[0] for c in m_text_clean.split() if c[0].isupper()])
                 )
                 clean_c = (
-                    c_text_clean
-                    if c_is_acronym
-                    else "".join([c[0] for c in c_text_clean.split() if c[0].isupper()])
+                    c_text_clean if c_is_acronym else "".join([c[0] for c in c_text_clean.split() if c[0].isupper()])
                 )
                 if clean_c == clean_m and len(clean_m) >= 2:
                     return i + 1

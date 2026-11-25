@@ -8,7 +8,6 @@ third-party libraries (Hugging Face, Transformers, GLiNER, httpx, Uvicorn access
 
 import importlib.util
 import logging
-import logging.config
 import os
 import re
 import warnings
@@ -30,9 +29,7 @@ class RedactTransportTokens(logging.Filter):
     # Regex targeting the password in postgresql:// and postgresql+<driver>:// URLs (user:password@host).
     # The password runs to the last ``@`` of the authority and never crosses ``/``, ``?``, ``#``, whitespace or
     # quotes, so a passwordless ``host:port`` followed later by an ``@`` is left alone.
-    _postgres_password = re.compile(
-        r"""(\bpostgresql(?:\+\w+)?://[^:/@\s]*:)[^/?#\s'"]+(?=@)""", re.IGNORECASE
-    )
+    _postgres_password = re.compile(r"""(\bpostgresql(?:\+\w+)?://[^:/@\s]*:)[^/?#\s'"]+(?=@)""", re.IGNORECASE)
     # Stateless formatter reused to render tracebacks before they are redacted.
     _exc_formatter = logging.Formatter()
 

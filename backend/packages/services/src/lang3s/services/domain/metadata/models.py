@@ -111,4 +111,3 @@ class GlobalMetadataModel(Base):
 
     def __repr__(self) -> str:
         return f"<GlobalMetadataModel id={self.id} source={self.source} name={self.name}>"
-

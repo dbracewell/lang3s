@@ -105,4 +105,3 @@ async def metadata_update(
     if not user.has_permission(Permissions.metadata.edit):
         raise ForbiddenException()
     return await repository.update(metadata_id, update)
-
