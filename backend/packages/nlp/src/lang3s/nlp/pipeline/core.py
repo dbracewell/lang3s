@@ -10,13 +10,15 @@ Constructs and coordinates the multi-stage document processing pipeline:
 
 import os
 from collections.abc import Generator, Iterable
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import shortuuid
 
 from lang3s.core.extra.itertools import batch_iterable
-from lang3s.core.normalizers import normalize_text
+from lang3s.core.io.mime_type import is_text_mime_type
+from lang3s.core.io.parser import parse
+from lang3s.core.logger import get_logger
 from lang3s.core.parallel import multiprocessing_task_runner, threaded_task_runner
 from lang3s.core.schema import File
 from lang3s.ml.extra.math import normalize
@@ -28,6 +30,8 @@ from .spacy import CoreLanguageProcessor, core_nlp
 from .typedefs import Pipeline, PipelineDocument, PipelineStep, Warmupable
 
 __all__ = ["build_pipeline"]
+
+logger = get_logger(__name__)
 
 
 def _assign_document_embeddings(doc: Document, result: EmbeddingResult) -> None:
@@ -150,54 +154,82 @@ def _get_or_create_doc_id(file: File) -> str:
     return file.doc_id if file.doc_id is not None else shortuuid.uuid()
 
 
-def _build_base_metadata(file: File, doc_id: str) -> tuple[dict[str, str], str]:
-    """Extract metadata dictionary and resolve document title from a File object.
+def _build_base_metadata(
+    file: File,
+    doc_id: str,
+    parsed_metadata: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Extract metadata dictionary and resolve document title from a File object and parsed metadata.
 
     Args:
         file: Source `File` object.
         doc_id: Unique document identifier.
+        parsed_metadata: Optional metadata dictionary extracted during parsing.
 
     Returns:
         Tuple of `(metadata_dict, resolved_title)`.
     """
-    metadata: dict[str, str] = {
-        Metadata.KIND.value: file.kind.value,
+    metadata: dict[str, Any] = {
+        Metadata.MIME_TYPE.value: file.mime_type,
     }
 
     if file.path is not None:
-        metadata["path"] = file.path
+        metadata[Metadata.PATH.value] = file.path
 
-    file_meta = dict(file.metadata)
-    title = file_meta.pop("title", None)
+    merged_meta = dict(file.metadata)
+    if parsed_metadata:
+        merged_meta.update(parsed_metadata)
+
+    title = merged_meta.pop("title", None)
     if title is None:
         title = os.path.basename(file.path) if file.path is not None else doc_id
 
-    metadata.update(file_meta)
-    return metadata, title
+    metadata.update(merged_meta)
+    return metadata, str(title)
 
 
-def _doc_builder(file: File) -> Document:
-    """Instantiate a Document domain model from an ingested File object, normalizing text.
+def _doc_builder(file: File) -> Document | None:
+    """Parse an ingested `File` and instantiate a normalized `Document`, skipping non-textual inputs.
 
     Args:
         file: Raw input `File` record.
 
     Returns:
-        Constructed `Document` instance.
+        Constructed `Document` instance, or None when the input is non-textual or unsupported.
     """
+    if not is_text_mime_type(file.mime_type):
+        logger.warning(
+            "Ignoring non-textual file (doc_id=%s, path=%s, mime_type=%s)",
+            file.doc_id,
+            file.path,
+            file.mime_type,
+        )
+        return None
+
+    try:
+        parsed = parse(mime_type=file.mime_type, text=file.content)
+    except NotImplementedError:
+        logger.warning(
+            "Ignoring unsupported file MIME type (doc_id=%s, path=%s, mime_type=%s)",
+            file.doc_id,
+            file.path,
+            file.mime_type,
+        )
+        return None
+
     doc_id = _get_or_create_doc_id(file)
-    base_metadata, title = _build_base_metadata(file, doc_id)
+    base_metadata, title = _build_base_metadata(file, doc_id, parsed_metadata=parsed.metadata)
 
     language = base_metadata.pop("language", None)
     if language is None:
-        language = detect_language(file.content)
+        language = detect_language(parsed.content)
     base_metadata[Metadata.LANGUAGE.value] = language
 
     return Document.create_text_document(
         document_id=doc_id,
         document_title=title,
         document_metadata=base_metadata,
-        text_content=normalize_text(file.content),
+        text_content=parsed.content,
     )
 
 
@@ -262,7 +294,7 @@ def build_pipeline(
         #     docs.append(_doc_builder(file))
 
         batch_generator = batch_iterable(
-            (_doc_builder(file) for file in files),
+            (doc for file in files if (doc := _doc_builder(file)) is not None),
             batch_size,
         )
 

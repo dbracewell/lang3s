@@ -15,7 +15,7 @@ def remap(
     new_min: float,
     new_max: float,
 ) -> float:
-    """Linearly project a scalar value from an original interval to a new interval.
+    r"""Linearly project a scalar value from an original interval to a new interval.
 
     Formula:
         $$v' = \text{new\_min} + \Delta v \times \text{scale}$$
@@ -43,7 +43,7 @@ def cosine(
     n1: np.ndarray,
     n2: np.ndarray,
 ) -> float:
-    """Compute the cosine similarity between two flattened arrays, clipped to [-1.0, 1.0].
+    r"""Compute the cosine similarity between two flattened arrays, clipped to [-1.0, 1.0].
 
     Flattens the inputs using `.ravel()` and evaluates:
         $$\text{similarity} = 1.0 - \text{cosine\_distance}(n_1, n_2)$$
@@ -67,8 +67,7 @@ def normalize(v: np.ndarray, eps: float = 1e-12) -> np.ndarray:
     """Normalize vectors to unit length (L2 norm = 1.0) along their last axis.
 
     Adds a small epsilon to the Euclidean norm denominator to ensure numerical
-    stability and prevent division by zero for zero-magnitude vectors:
-        $$v_{\text{norm}} = \frac{v}{\|v\|_2 + \epsilon}$$
+    stability and prevent division by zero for zero-magnitude vectors.
 
     Args:
         v: Input NumPy array of arbitrary shape with vectors along axis -1.

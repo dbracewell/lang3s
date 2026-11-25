@@ -2,12 +2,13 @@
 
 Defines `FileParameters` for configuring field mappings and encoding when reading
 structured or unstructured files, and abstract base classes `FileReader` and
-`StructuredFileReader` for producing standardized `File` domain models.
+`StructuredFileReader` for producing unparsed `File` domain models with `mime_type`.
 """
 
 from __future__ import annotations
 
 import abc
+import base64
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -15,9 +16,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from lang3s.core.schema import File, FileKind
+from lang3s.core.schema import File
 
-from .parser import parse
+from ..mime_type import is_text_mime_type
 
 
 class FileParameters(BaseModel):
@@ -83,7 +84,7 @@ class FileParameters(BaseModel):
 class FileReader(abc.ABC):
     """Abstract base class for reading files from disk and generating `File` objects.
 
-    Subclasses implement format-specific decoding (CSV, JSON, Plain text, etc.).
+    Subclasses implement format-specific reading (CSV, JSON, Plain text, etc.).
     Supports reading individual files directly or recursively walking directories.
     """
 
@@ -108,7 +109,7 @@ class FileReader(abc.ABC):
             parameters: Extraction and encoding configuration settings.
 
         Returns:
-            Iterable of parsed `File` objects.
+            Iterable of unparsed `File` objects.
         """
         ...
 
@@ -143,8 +144,8 @@ class FileReader(abc.ABC):
 class StructuredFileReader(FileReader):
     """Abstract base class for structured record readers (e.g. JSON, JSON Lines, CSV).
 
-    Provides the common `_create_file` helper to extract content, resolve MIME types,
-    parse text, and aggregate metadata from record dictionaries.
+    Provides the common `_create_file` helper to extract raw content, resolve MIME types,
+    and aggregate metadata from record dictionaries without parsing markup.
     """
 
     def _create_file(
@@ -155,10 +156,10 @@ class StructuredFileReader(FileReader):
         path: str,
         doc_id: str,
     ) -> File:
-        """Construct a validated `File` instance from a structured dictionary record.
+        """Construct an unparsed `File` instance from a structured dictionary record.
 
-        Extracts text content using `parameters.content`, determines MIME type,
-        parses and normalizes text, extracts title and metadata keys, and builds a `File`.
+        Extracts content using `parameters.content`, determines MIME type, Base64-encodes
+        binary byte payloads if needed, extracts title and metadata keys, and builds a `File`.
 
         Args:
             doc: Dictionary representing a single record or row.
@@ -167,16 +168,23 @@ class StructuredFileReader(FileReader):
             doc_id: Unique identifier for the document.
 
         Returns:
-            A populated and normalized `File` instance.
+            A populated unparsed `File` instance.
         """
         # Retrieve MIME type from document field or fallback to parameter default
-        mime_type = doc.get(parameters.mime_type) or parameters.mime_type
+        mime_type = str(doc.get(parameters.mime_type) or parameters.mime_type)
 
-        # Parse text content using the appropriate MIME parser
-        result = parse(
-            text=doc.get(parameters.content, ""),
-            mime_type=mime_type,
-        )
+        raw_content = doc.get(parameters.content, "")
+        if raw_content is None:
+            content = ""
+        elif isinstance(raw_content, bytes):
+            if is_text_mime_type(mime_type):
+                content = raw_content.decode(parameters.encoding)
+            else:
+                content = base64.b64encode(raw_content).decode("ascii")
+        elif isinstance(raw_content, str):
+            content = raw_content
+        else:
+            content = str(raw_content)
 
         metadata: dict[str, Any] = {}
         if parameters.title:
@@ -186,12 +194,10 @@ class StructuredFileReader(FileReader):
             if isinstance(doc_metadata, dict):
                 metadata.update(doc_metadata)
 
-        # Merge parser-extracted metadata (e.g. URLs, meta tags)
-        metadata.update(result.metadata)
         return File(
             path=path,
-            content=result.content,
-            kind=FileKind.Text,
+            content=content,
+            mime_type=mime_type,
             doc_id=doc_id,
             metadata=metadata,
         )

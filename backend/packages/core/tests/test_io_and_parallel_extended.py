@@ -3,8 +3,8 @@ import queue
 import pytest
 
 from lang3s.core.formatters import format_duration, format_seconds
-from lang3s.core.io.format.parser.text.plain_text_parser import plain_text_parser
 from lang3s.core.io.mime_type import detect_mime_type
+from lang3s.core.io.parser.text.plain_text_parser import plain_text_parser
 from lang3s.core.parallel.asyncm import AsyncManager, AsyncQueueSource
 from lang3s.core.parallel.core import Event
 from lang3s.core.parallel.thread import BasicQueueSource

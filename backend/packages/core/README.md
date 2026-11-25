@@ -73,7 +73,7 @@ packages/core/src/lang3s/core/
 │   └── thread.py         # ThreadingManager and BasicQueueSource
 │
 └── schema/               # Core data models
-    └── __init__.py       # File and FileKind models
+    └── __init__.py       # File and Job schema models
 ```
 
 ---

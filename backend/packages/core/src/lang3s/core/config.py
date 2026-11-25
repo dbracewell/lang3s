@@ -175,6 +175,16 @@ class Config(BaseSettings):
     """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
 
     ####################################################################################
+    # Document ingestion / parser settings
+    ####################################################################################
+    fallback_unknown_text_mime_to_plain: bool = Field(
+        default=True,
+        validation_alias="FALLBACK_UNKNOWN_TEXT_MIME_TO_PLAIN",
+    )
+    """When True, unrecognized text/* MIME types fall back to the plain text parser;
+    when False, they are rejected/skipped."""
+
+    ####################################################################################
     # Keyword extraction settings
     ####################################################################################
     keyword_extraction_keyword_count: int = Field(default=5, validation_alias="KEYWORD_EXTRACTION_KEYWORD_COUNT")

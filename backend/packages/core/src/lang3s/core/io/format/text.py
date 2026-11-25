@@ -1,26 +1,25 @@
-"""Plain text and markup document reader.
+"""Raw file reader for text and binary documents.
 
-Reads individual text files (e.g. `.txt`, `.md`, `.html`), automatically detects
-their MIME type, parses structured elements via `io.format.parser.parse`, and constructs
-a normalized `File` object.
+Reads files from disk, detects their MIME type, decodes text-based files using the
+configured character encoding, and Base64-encodes binary files without parsing.
 """
 
+import base64
 from collections.abc import Iterable
 from pathlib import Path
 from typing import override
 
-from lang3s.core.schema import File, FileKind
+from lang3s.core.schema import File
 
-from ..mime_type import detect_mime_type
+from ..mime_type import detect_mime_type, is_text_mime_type
 from .core import FileParameters, FileReader
-from .parser import parse
 
 
 class TextReader(FileReader):
-    """File reader for unstructured text files including Plain Text, Markdown, and HTML.
+    """File reader that produces unparsed `File` objects with detected `mime_type`.
 
-    Detects the document MIME type from file extension and content, parses and normalizes
-    text, extracts hyperlinks and titles, and produces a `File` object.
+    Detects the document MIME type from file extension and content magic bytes,
+    preserves plain text for text-based files, and Base64-encodes binary files.
     """
 
     @override
@@ -29,45 +28,32 @@ class TextReader(FileReader):
         file_path: Path,
         parameters: FileParameters,
     ) -> Iterable[File]:
-        """Read a single text file and return a single-element list with a `File` instance.
+        """Read a single file and return a single-element list with an unparsed `File` instance.
 
         Args:
-            file_path: Path to the text, markdown, or HTML file.
+            file_path: Path to the target file.
             parameters: Extraction parameters providing character encoding.
 
         Returns:
-            A list containing the parsed and normalized `File` instance.
+            A list containing the unparsed `File` instance.
         """
-        # Read the file content with the configured character encoding
-        with file_path.open("r", encoding=parameters.encoding) as f:
-            content = f.read()
-
-        # Infer MIME type based on file extension and content sniff
+        raw_bytes = file_path.read_bytes()
         mime_type = detect_mime_type(
             extension=file_path.suffix,
-            content=content,
+            content=raw_bytes,
             default="text/plain",
         )
-        metadata = {"title": file_path.stem}
-
-        # Parse text if a parser is available for this MIME type (e.g. Markdown, HTML)
-        try:
-            result = parse(
-                text=content,
-                mime_type=mime_type,
-            )
-            content = result.content
-            metadata.update(result.metadata)
-        except NotImplementedError:
-            # Fall back to unparsed raw content if no specific MIME parser is implemented
-            pass
+        if is_text_mime_type(mime_type):
+            content = raw_bytes.decode(parameters.encoding)
+        else:
+            content = base64.b64encode(raw_bytes).decode("ascii")
 
         return [
             File(
                 path=str(file_path),
                 content=content,
-                kind=FileKind.Text,
+                mime_type=mime_type,
                 doc_id=str(file_path.absolute()),
-                metadata=metadata,
+                metadata={"title": file_path.stem},
             )
         ]

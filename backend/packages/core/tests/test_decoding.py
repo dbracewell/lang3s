@@ -3,8 +3,8 @@ import base64
 import pytest
 
 from lang3s.core.io.decoders import base64_decoder
-from lang3s.core.io.format.parser import parse
 from lang3s.core.io.mime_type import detect_mime_type
+from lang3s.core.io.parser import parse
 
 
 def test_decode_base64_text_and_binary():

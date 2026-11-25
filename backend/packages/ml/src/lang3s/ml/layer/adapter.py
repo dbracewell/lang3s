@@ -15,7 +15,7 @@ import torch.nn.functional as F
 
 
 class LoRAActivationAdapter(nn.Module):
-    """Low-Rank Adaptation (LoRA) applied directly in activation space.
+    r"""Low-Rank Adaptation (LoRA) applied directly in activation space.
 
     Applies a residual low-rank bottleneck transformation to hidden activation vectors
     without modifying the underlying frozen encoder weights:
@@ -37,7 +37,7 @@ class LoRAActivationAdapter(nn.Module):
         dropout: float = 0.1,
         alpha: int = 8,
     ) -> None:
-        """Initialize the activation-space LoRA adapter.
+        r"""Initialize the activation-space LoRA adapter.
 
         Args:
             hidden_size: Hidden representation dimensionality $d$.
@@ -78,7 +78,7 @@ class LoRAActivationAdapter(nn.Module):
 
 
 class DoRAActivationAdapter(nn.Module):
-    """Weight-Decomposed Low-Rank Adaptation (DoRA) applied to activation vectors.
+    r"""Weight-Decomposed Low-Rank Adaptation (DoRA) applied to activation vectors.
 
     Decomposes the adapted activation into a normalized direction vector and a
     learnable scalar magnitude:
@@ -155,7 +155,7 @@ class DoRAActivationAdapter(nn.Module):
 
 
 class DoRAActivationAdapterForSequence(nn.Module):
-    """DoRA activation adapter tailored for sequence labeling (NER, chunking, POS).
+    r"""DoRA activation adapter tailored for sequence labeling (NER, chunking, POS).
 
     Operates on 3D token sequences `(batch, seq_len, hidden_size)`. Unlike standard DoRA
     which uses a single scalar magnitude, this layer learns a per-feature magnitude vector
@@ -231,7 +231,7 @@ class DoRAActivationAdapterForSequence(nn.Module):
 
 
 class ParallelLoRAAndDoRAActivationAdapterForSequence(nn.Module):
-    """Hybrid parallel LoRA and DoRA activation adapter with learned softmax gating.
+    r"""Hybrid parallel LoRA and DoRA activation adapter with learned softmax gating.
 
     Simultaneously computes two distinct adaptation paths:
     1. A classic directional LoRA branch:
@@ -338,7 +338,7 @@ class ParallelLoRAAndDoRAActivationAdapterForSequence(nn.Module):
 
 
 class LoRA(nn.Module):
-    """Linear layer augmentation module implementing Low-Rank Adaptation (LoRA).
+    r"""Linear layer augmentation module implementing Low-Rank Adaptation (LoRA).
 
     Augments a pre-trained `nn.Linear` layer by freezing its weights and injecting
     trainable rank decomposition matrices:
@@ -414,7 +414,7 @@ class LoRA(nn.Module):
 
 
 class DoRA(nn.Module):
-    """Weight-Decomposed Low-Rank Adaptation (DoRA) for linear layers.
+    r"""Weight-Decomposed Low-Rank Adaptation (DoRA) for linear layers.
 
     Decomposes the adapted weight matrix into magnitude $m$ and directional components:
         $$W_{\text{dir}} = W_0 + \frac{\alpha}{r} (B A)$$
@@ -431,7 +431,7 @@ class DoRA(nn.Module):
         alpha: int = 8,
         eps: float = 1e-8,
     ) -> None:
-        """Wrap and augment an existing `nn.Linear` layer with DoRA parameters.
+        r"""Wrap and augment an existing `nn.Linear` layer with DoRA parameters.
 
         Args:
             original_layer: The pre-trained linear layer to adapt.
