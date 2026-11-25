@@ -1,13 +1,13 @@
 import datetime
 from typing import Any
 
-from lang3s.services.common.base_model import Base
 from sqlalchemy import DateTime, Enum, Index, Integer, String, and_, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lang3s.core.schema import JobStatus, JobType
+from lang3s.services.common.base_model import Base
 
 
 class JobModel(Base):

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from contextlib import asynccontextmanager
 
@@ -11,6 +12,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+
+from lang3s.core import config
+from lang3s.nlp.ontology import get_ontology, register_ontology_provider
 from lang3s.services.common.db import session_manager
 from lang3s.services.common.exceptions import CodedException, ErrorDetail
 from lang3s.services.domain.job.router import jobs_router
@@ -18,9 +22,7 @@ from lang3s.services.domain.metadata.router import metadata_router
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.ontology.router import ontology_router
 from lang3s.services.domain.text.router import document_router
-
-from lang3s.core import config
-from lang3s.nlp.ontology import get_ontology, register_ontology_provider
+from lang3s.services.domain.topic.worker import topic_model_worker
 
 
 @asynccontextmanager
@@ -28,6 +30,7 @@ async def lifespan(app: FastAPI):
     session_manager.init()
     register_ontology_provider(db_ontology_provider)
     get_ontology(refresh=True)
+    asyncio.create_task(topic_model_worker())
     yield
     if session_manager.is_initialized:
         await session_manager.close()

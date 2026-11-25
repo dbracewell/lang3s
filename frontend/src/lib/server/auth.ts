@@ -82,6 +82,9 @@ export const auth = betterAuth({
 			},
 		}),
 		apiKey({
+			requireName: true,
+			minimumNameLength: 1,
+			maximumNameLength: 64,
 			enableSessionForAPIKeys: true,
 			apiKeyHeaders: ["lang3s-api-key"],
 			defaultPrefix: "lang3s-api-key-",

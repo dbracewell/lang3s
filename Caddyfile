@@ -1,0 +1,23 @@
+:8003 {
+
+    @options {
+        method OPTIONS
+    }
+    respond @options 204
+
+    handle /v1/* {
+        reverse_proxy localhost:23002
+    }
+
+    handle /analytics* {
+        reverse_proxy localhost:23001
+    }
+
+    handle /charts* {
+        reverse_proxy localhost:23001
+    }
+
+    handle {
+        reverse_proxy localhost:23000
+    }
+}

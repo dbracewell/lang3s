@@ -170,7 +170,7 @@
 			<input
 				{...createApiKey.fields.name.as(
 					"text",
-					`${user.current.email}-${Date.now()}`,
+					`${user.current.email}-${Date.now()}`.substring(0, 64),
 				)}
 				class="p-1"
 			/>
