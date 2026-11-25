@@ -1,11 +1,11 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+
+from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 from lang3s.services.common.deps import DBSessionDep
 from lang3s.services.common.exceptions import ErrorDetail
 from lang3s.services.common.security import AuthenticatedUserDep
-
-from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 
 from .repository import OntologyRepository
 from .schemas import OntologyFrontEnd, OntologyNameExists

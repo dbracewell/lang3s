@@ -15,22 +15,6 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from lang3s.services.apps import annotation as annotation_app
-from lang3s.services.apps.main import global_coded_exception_handler
-from lang3s.services.common.base_model import Base as CommonBase
-from lang3s.services.common.deps import get_redis_client
-from lang3s.services.common.event import EventType, publish_event
-from lang3s.services.common.exceptions import (
-    BadDataException,
-    CodedException,
-    TooManyRequestsException,
-)
-from lang3s.services.common.security import AuthedUser, require_auth
-from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
-from lang3s.services.domain.job.models import JobModel
-from lang3s.services.domain.job.queue import redis_get_message_batch
-from lang3s.services.domain.job.repository import JobRepository
-from lang3s.services.domain.job.router import get_jobs_repository, jobs_router
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -53,6 +37,22 @@ from lang3s.core.schema._job import MAX_ANNOTATE_FILES_PER_REQUEST, MAX_ANNOTATE
 from lang3s.nlp.ontology.core import Ontology, OntologyEntry
 from lang3s.nlp.pipeline.ner import NamedEntityRecognition
 from lang3s.nlp.schema import Document
+from lang3s.services.apps import annotation as annotation_app
+from lang3s.services.apps.main import global_coded_exception_handler
+from lang3s.services.common.base_model import Base as CommonBase
+from lang3s.services.common.deps import get_redis_client
+from lang3s.services.common.event import EventType, publish_event
+from lang3s.services.common.exceptions import (
+    BadDataException,
+    CodedException,
+    TooManyRequestsException,
+)
+from lang3s.services.common.security import AuthedUser, require_auth
+from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
+from lang3s.services.domain.job.models import JobModel
+from lang3s.services.domain.job.queue import redis_get_message_batch
+from lang3s.services.domain.job.repository import JobRepository
+from lang3s.services.domain.job.router import get_jobs_repository, jobs_router
 
 SERVICES_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_INI = SERVICES_DIR / "alembic.ini"

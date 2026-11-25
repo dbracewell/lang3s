@@ -2,6 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
+
 from lang3s.services.common.deps import DBSessionDep
 from lang3s.services.common.exceptions import ErrorDetail, ForbiddenException
 from lang3s.services.common.permissions import Permissions

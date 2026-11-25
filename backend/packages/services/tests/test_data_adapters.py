@@ -1,8 +1,8 @@
 import numpy as np
-from lang3s.services.common.adapters import db_to_document, document_to_db
 from pgvector import HalfVector
 
 from lang3s.nlp.schema import Document
+from lang3s.services.common.adapters import db_to_document, document_to_db
 
 
 def test_document_adapters_roundtrip():

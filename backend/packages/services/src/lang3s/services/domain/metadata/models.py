@@ -3,7 +3,6 @@ from __future__ import annotations
 import enum
 import uuid
 
-from lang3s.services.common.base_model import Base
 from sqlalchemy import (
     UUID,
     Boolean,
@@ -14,6 +13,8 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from lang3s.services.common.base_model import Base
 
 
 class DataCategory(enum.StrEnum):

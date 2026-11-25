@@ -1,13 +1,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+
+from lang3s.core.logger import get_logger
+from lang3s.nlp.schema import Document
 from lang3s.services.common.deps import DBSessionDep
 from lang3s.services.common.exceptions import ErrorDetail
 from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.security import AuthenticatedUserDep
-
-from lang3s.core.logger import get_logger
-from lang3s.nlp.schema import Document
 
 from .repository import TextRepository
 from .schemas import DocumentListResponse

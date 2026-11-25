@@ -1,13 +1,13 @@
 import numpy as np
-from lang3s.services.common.adapters import db_to_document
-from lang3s.services.common.exceptions import NotFoundException
-from lang3s.services.common.schemas import PaginatedQuery
-from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel, TextModel
 from sqlalchemy import Boolean, cast, func, not_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.nlp.schema import Document as DocumentSchema
 from lang3s.nlp.schema import TextAnnotation as TextAnnotationSchema
+from lang3s.services.common.adapters import db_to_document
+from lang3s.services.common.exceptions import NotFoundException
+from lang3s.services.common.schemas import PaginatedQuery
+from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel, TextModel
 
 from .schemas import DocumentInfo, DocumentListResponse
 

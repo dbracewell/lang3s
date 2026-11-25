@@ -8,14 +8,14 @@ extension-owned objects (see ``lang3s.services.db.migrations_support``). Logging
 import asyncio
 
 from alembic import context
-from lang3s.services.common.base_model import Base
-from lang3s.services.common.db import async_database_url
-from lang3s.services.db import import_models
-from lang3s.services.db.migrations_support import extension_owned_relations, make_include_object
 from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from lang3s.core import config as settings
+from lang3s.services.common.base_model import Base
+from lang3s.services.common.db import async_database_url
+from lang3s.services.db import import_models
+from lang3s.services.db.migrations_support import extension_owned_relations, make_include_object
 
 import_models()
 target_metadata = Base.metadata

@@ -12,15 +12,6 @@ from threading import Thread
 from typing import Any
 
 import numpy as np
-from lang3s.services.common.adapters import document_to_db
-from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes
-from lang3s.services.common.event import EventType, publish_event
-from lang3s.services.common.exceptions import NotFoundException
-from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
-from lang3s.services.domain.job.queue import redis_get_message_batch
-from lang3s.services.domain.job.repository import JobRepository
-from lang3s.services.domain.ontology.repository import db_ontology_provider
-from lang3s.services.domain.topic.schemas import Task, TaskMethod
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +41,15 @@ from lang3s.nlp.pipeline import (
 )
 from lang3s.nlp.pipeline.ner import get_ner_model
 from lang3s.nlp.schema import Document
+from lang3s.services.common.adapters import document_to_db
+from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes
+from lang3s.services.common.event import EventType, publish_event
+from lang3s.services.common.exceptions import NotFoundException
+from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
+from lang3s.services.domain.job.queue import redis_get_message_batch
+from lang3s.services.domain.job.repository import JobRepository
+from lang3s.services.domain.ontology.repository import db_ontology_provider
+from lang3s.services.domain.topic.schemas import Task, TaskMethod
 
 
 def get_local_logger():

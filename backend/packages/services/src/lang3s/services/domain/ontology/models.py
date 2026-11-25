@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from lang3s.services.common.base_model import Base
 from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy_utils import Ltree, LtreeType
+
+from lang3s.services.common.base_model import Base
 
 
 class OntologyModel(Base):
