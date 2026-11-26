@@ -42,6 +42,7 @@ export const Permissions = [
 	"metadata:edit",
 	"ontology:edit",
 	"apiKey:create",
+	"apiKey:update",
 	"apiKey:delete",
 ] as const;
 
@@ -51,7 +52,7 @@ export type Permission = (typeof Permissions)[number];
 const permissionsByAsset = {
 	...defaultStatements,
 	project: ["create", "share", "update", "delete"],
-	apiKey: ["create", "delete"],
+	apiKey: ["create", "update", "delete"],
 	job: ["list", "get", "delete", "create"],
 	metadata: ["edit"],
 	ontology: ["edit"],
@@ -65,7 +66,7 @@ export const user = ac.newRole({
 
 export const admin = ac.newRole({
 	project: ["create", "share", "update", "delete"],
-	apiKey: ["create", "delete"],
+	apiKey: ["create", "update", "delete"],
 	job: ["list", "get", "delete", "create"],
 	metadata: ["edit"],
 	ontology: ["edit"],
@@ -79,7 +80,7 @@ export const analyst = ac.newRole({
 
 export const modeller = ac.newRole({
 	project: ["create", "share", "update", "delete"],
-	apiKey: ["create", "delete"],
+	apiKey: ["create", "update", "delete"],
 	job: ["list", "get", "delete", "create"],
 	metadata: ["edit"],
 	ontology: ["edit"],
@@ -88,7 +89,7 @@ export const modeller = ac.newRole({
 
 export const dataLoader = ac.newRole({
 	project: ["create", "share", "update", "delete"],
-	apiKey: ["create", "delete"],
+	apiKey: ["create", "update", "delete"],
 	job: ["list", "get", "delete", "create"],
 	...userAc.statements,
 });

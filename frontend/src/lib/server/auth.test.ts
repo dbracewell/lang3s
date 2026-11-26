@@ -169,6 +169,25 @@ describe("getPermissionsForRole", () => {
 		},
 	);
 
+	// Story 021-api-key-permission-enforcement: apiKey:update is granted with create and delete.
+	it.each(["admin", "modeller", "dataLoader"] as const)(
+		"grants %s apiKey create, update and delete",
+		(role) => {
+			expect(getPermissionsForRole(role).apiKey).toEqual([
+				"create",
+				"update",
+				"delete",
+			]);
+		},
+	);
+
+	it.each(["user", "analyst"] as const)(
+		"grants %s no apiKey permissions",
+		(role) => {
+			expect(getPermissionsForRole(role).apiKey).toBeUndefined();
+		},
+	);
+
 	it("gives each role a distinct set of statements", () => {
 		const all = [
 			admin.statements,
@@ -202,6 +221,51 @@ describe("JWT issued by /api/auth/token", () => {
 			expect(payload.id).toBe(id);
 			expect(payload.role).toBe(role);
 			expect(payload.permissions).toEqual(getPermissionsForRole(role));
+		},
+	);
+
+	// Story 021-api-key-permission-enforcement: the apiKey:update permission reaches the backend in the JWT.
+	it.each(["admin", "modeller", "dataLoader"] as const)(
+		"carries apiKey create, update and delete for a %s",
+		async (role) => {
+			const email = `${role.toLowerCase()}@example.com`;
+			const password = `${role}-password-1`;
+			await seedUser({ name: role, email, password }, role);
+			const headers = await sessionHeaders(email, password);
+
+			const res = await auth.handler(
+				request("GET", "/token", undefined, headers),
+			);
+
+			expect(res.status).toBe(200);
+			const { token } = (await res.json()) as { token: string };
+			const permissions = decodeJwt(token).payload.permissions as Record<
+				string,
+				string[]
+			>;
+			expect(permissions.apiKey).toEqual(["create", "update", "delete"]);
+		},
+	);
+
+	it.each(["user", "analyst"] as const)(
+		"carries no apiKey permissions for a %s",
+		async (role) => {
+			const email = `${role.toLowerCase()}@example.com`;
+			const password = `${role}-password-1`;
+			await seedUser({ name: role, email, password }, role);
+			const headers = await sessionHeaders(email, password);
+
+			const res = await auth.handler(
+				request("GET", "/token", undefined, headers),
+			);
+
+			expect(res.status).toBe(200);
+			const { token } = (await res.json()) as { token: string };
+			const permissions = decodeJwt(token).payload.permissions as Record<
+				string,
+				string[]
+			>;
+			expect(permissions.apiKey).toBeUndefined();
 		},
 	);
 

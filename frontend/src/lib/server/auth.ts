@@ -4,8 +4,10 @@ import {
 	analyst,
 	dataLoader,
 	modeller,
+	type Permission,
 	user,
 } from "#lib/features/auth/permissions.ts";
+import { roleHasPermissions } from "#lib/server/role-permissions.ts";
 import {
 	AUTH_DATABASE_URL,
 	BETTER_AUTH_SECRET,
@@ -14,6 +16,7 @@ import {
 import { getRequestEvent } from "$app/server";
 import { apiKey } from "@better-auth/api-key";
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { admin as adminPlugin, jwt } from "better-auth/plugins";
 import { sveltekitCookies } from "better-auth/svelte-kit";
 import Database from "better-sqlite3";
@@ -42,6 +45,13 @@ export const getPermissionsForRole = (
 	return user.statements;
 };
 
+/** api-key plugin routes that change keys, and the permission each one requires. */
+const apiKeyRoutePermissions = new Map<string | undefined, Permission>([
+	["/api-key/create", "apiKey:create"],
+	["/api-key/update", "apiKey:update"],
+	["/api-key/delete", "apiKey:delete"],
+]);
+
 export const auth = betterAuth({
 	baseURL: ORIGIN,
 	secret: BETTER_AUTH_SECRET,
@@ -61,6 +71,25 @@ export const auth = betterAuth({
 		disableSignUp: true,
 		minPasswordLength: 8,
 		maxPasswordLength: 128,
+	},
+	hooks: {
+		// Refuses api-key create, update and delete for roles without the matching permission, using the same
+		// `roleHasPermissions` as `requirePermission` in `auth.remote.ts`. Top-level hooks run before plugin hooks,
+		// so the session is resolved through `auth.api.getSession`, which also runs the api-key plugin's hook and
+		// so covers sessions authenticated by the `lang3s-api-key` header. With no session the plugin responds.
+		before: createAuthMiddleware(async (ctx): Promise<void> => {
+			const permission = apiKeyRoutePermissions.get(ctx.path);
+			if (!permission || !ctx.headers) return;
+			const session = await auth.api.getSession({
+				headers: ctx.headers,
+				query: { disableCookieCache: true, disableRefresh: true },
+			});
+			if (!session) return;
+			const role = session.user.role;
+			if (!roleHasPermissions({ role, permissions: [permission] })) {
+				throw new APIError("FORBIDDEN", { message: "Forbidden" });
+			}
+		}),
 	},
 	plugins: [
 		jwt({
