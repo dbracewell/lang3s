@@ -4,7 +4,7 @@
 # Run it yourself after reading the story. Agents must never run it.
 set -euo pipefail
 
-prefix="${1:?usage: finish-story.sh <story-id>}"
+prefix="${1:?usage: approve-story.sh <story-id>}"
 cd "$(dirname "$0")/.."
 source scripts/story-lib.sh
 
@@ -40,38 +40,44 @@ if ! problems=$(check_structure "$F"); then
   exit 1
 fi
 
-# The story file may be new or edited (drafts usually start uncommitted). Nothing else may be.
-others=$(git status --porcelain --untracked-files=all | awk '{print $NF}' | grep -vxF "$F" || true)
-[ -z "$others" ] || { echo "Uncommitted changes besides $F. Commit or stash them first:"; echo "$others"; exit 1; }
-
 git show-ref --verify --quiet "refs/heads/$APPROVE_BRANCH" \
   && { echo "Branch $APPROVE_BRANCH already exists. Delete it or open its PR."; exit 1; }
 
-# Branch from an up-to-date base. Checkout and pull carry the uncommitted story file along.
+# Build the approval commit in a throwaway worktree on an up-to-date base, so other drafts and
+# uncommitted work in your checkout are left alone and only this story goes into the PR.
 echo "Updating $BASE..."
-git checkout -q "$BASE"
-git pull -q --ff-only
+git fetch -q origin "$BASE"
 
-HASH=$(story_hash "$F")
+WT=$(mktemp -d "${TMPDIR:-/tmp}/approve-$STORY.XXXXXX")
+cleanup() { git worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"; }
+trap cleanup EXIT
+git worktree add -q -b "$APPROVE_BRANCH" "$WT" "origin/$BASE"
+
+cp "$F" "$WT/$F"
+HASH=$(story_hash "$WT/$F")
 BY=$(git config user.name 2>/dev/null || echo "unknown")
 
 sed -i.bak \
   -e "s|^status:.*|status: approved|" \
   -e "s|^approved_by:.*|approved_by: $BY|" \
-  -e "s|^approved_hash:.*|approved_hash: $HASH|" "$F"
-rm -f "$F.bak"
+  -e "s|^approved_hash:.*|approved_hash: $HASH|" "$WT/$F"
+rm -f "$WT/$F.bak"
 
 echo "Approved $F by $BY. Any later edit to the story will require re-approval."
 
-git checkout -q -b "$APPROVE_BRANCH"
-git add "$F"
-git commit -q -m "Approve story $STORY"
-git push -q -u origin "$APPROVE_BRANCH"
+git -C "$WT" add "$F"
+git -C "$WT" commit -q -m "Approve story $STORY"
+git -C "$WT" push -q -u origin "$APPROVE_BRANCH"
 
 URL=$(gh pr create --base "$BASE" --head "$APPROVE_BRANCH" \
   --title "Approve story $STORY" \
   --body "Approves [$F]($F) (hash \`$HASH\`, by $BY). Merge this into \`$BASE\` before starting work with \`/tdd $STORY\`.")
 
-git checkout -q "$BASE"
+# An untracked draft would block the later pull of the approved file. It now lives on $APPROVE_BRANCH.
+if [ -z "$(git ls-files -- "$F")" ]; then
+  rm -f "$F"
+  echo "Removed the local draft $F; the approved copy is on $APPROVE_BRANCH."
+fi
+
 echo "Opened $URL"
 echo "Merge it, then run: git checkout $BASE && git pull && claude (then /tdd $STORY)"

@@ -9,7 +9,7 @@
 
 ## Story approval
 
-- A story must be approved by a human before any agent works on it. Approve with `scripts/approve-story.sh <id>` after reading the story. It records the approval on a `chore/story-<id>-approved` branch and opens a pull request. Merge it before running the story, because work branches from `main`.
+- A story must be approved by a human before any agent works on it. Approve with `scripts/approve-story.sh <id>` after reading the story. It records the approval on a `chore/story-<id>-approved` branch (built in a temporary worktree, so other drafts and uncommitted changes in your checkout are left alone) and opens a pull request. Merge it before running the story, because work branches from `main`.
 - Approval covers the exact story text. Any later edit requires re-approval.
 - Stories are rejected if they have placeholders, more than the configured number of criteria, more than the configured word limit, or criteria that a validator finds vague or untestable.
 - Stories are sized to one user-facing behavior. If a story can't be done within the diff limit, split it into smaller stories and approve each one.
