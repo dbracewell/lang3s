@@ -14,6 +14,8 @@ from lang3s.core.schema import (
     JobType,
 )
 
+REQUEST_TIMEOUT_SECONDS = 30
+
 
 class JobService:
     def __init__(self, api_host: str, api_key: str):
@@ -21,10 +23,10 @@ class JobService:
         self.api_key: str = api_key
 
     def list_jobs(self) -> list[Job]:
-        print(self.api_key)
         response = requests.get(
             self._base_url,
             headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         return JobListResponse.model_validate(response.json()).root
@@ -33,6 +35,7 @@ class JobService:
         response = requests.post(
             self._base_url,
             headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=REQUEST_TIMEOUT_SECONDS,
             json=request.model_dump(mode="json"),
         )
         response.raise_for_status()
@@ -50,6 +53,7 @@ class JobService:
         response = requests.delete(
             f"{self._base_url}/id/{job_id}",
             headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         return Job.model_validate(response.json())
@@ -58,6 +62,7 @@ class JobService:
         response = requests.get(
             f"{self._base_url}/id/{job_id}",
             headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         return Job.model_validate(response.json())
@@ -73,6 +78,7 @@ class JobService:
             response = requests.post(
                 f"{self._base_url}/annotate",
                 headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=REQUEST_TIMEOUT_SECONDS,
                 json=JobAnnotateRequest(
                     id=job.id,
                     files=list(batch),
@@ -82,6 +88,7 @@ class JobService:
         response = requests.post(
             f"{self._base_url}/annotate",
             headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=REQUEST_TIMEOUT_SECONDS,
             json=JobAnnotateRequest(
                 id=job.id,
                 files=[],
