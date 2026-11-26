@@ -1,15 +1,19 @@
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Annotated
 
 import jwt
 import requests
-from cachetools import TTLCache, cached
+from cachetools import TTLCache
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from lang3s.core import config
+from lang3s.core import config, get_logger
 
 from .permissions import PermissionAction
+
+logger = get_logger(__name__)
 
 jwks_client = jwt.PyJWKClient(
     config.jwks_url,
@@ -39,24 +43,68 @@ class AuthTokenError(Exception):
 SYSTEM_USER = AuthedUser(user_id="SYSTEM", role=config.system_key)
 
 
-@cached(TTLCache(maxsize=1024, ttl=3600))
-def _check_api_key(api_key: str):
+API_KEY_CACHE_TTL_SECONDS = 60
+# (connect, read) timeouts, so the whole verify request stays within 5 seconds.
+API_KEY_VERIFY_TIMEOUT_SECONDS: tuple[float, float] = (2, 3)
+
+# Only successful checks are cached, so a revoked key stops working once its entry expires and a failed check
+# (auth server error, timeout, or an invalid key) is retried on the next request. The timer looks up
+# time.monotonic at call time so the clock can be controlled in tests.
+_api_key_cache: TTLCache[str, AuthedUser] = TTLCache(
+    maxsize=1024,
+    ttl=API_KEY_CACHE_TTL_SECONDS,
+    timer=lambda: time.monotonic(),
+)
+_api_key_cache_lock = threading.Lock()
+
+
+def _verify_api_key(api_key: str) -> AuthedUser | None:
+    # Never log the API key: log only the status code or the exception type, and never a traceback.
     try:
         r = requests.get(
             f"{config.auth_url}/api/verify",
             headers={"lang3s-api-key": api_key},
+            timeout=API_KEY_VERIFY_TIMEOUT_SECONDS,
+            allow_redirects=False,
         )
-        if r.ok:
-            payload = r.json()
-            if payload.get("valid", False):
-                return AuthedUser(
-                    user_id=payload.get("id"),
-                    role=payload.get("role"),
-                    permissions=payload.get("permissions"),
-                )
+    except requests.RequestException as exc:
+        logger.warning("API key verification request failed: %s", type(exc).__name__)
         return None
-    except Exception:
+
+    if r.status_code != 200:
+        logger.warning("API key verification returned HTTP %d", r.status_code)
         return None
+
+    try:
+        payload = r.json()
+    except ValueError:
+        logger.warning("API key verification returned an invalid JSON body")
+        return None
+
+    if not isinstance(payload, dict) or not payload.get("valid", False):
+        return None
+
+    user_id = payload.get("id")
+    if not user_id:
+        return None
+
+    return AuthedUser(
+        user_id=str(user_id),
+        role=payload.get("role"),
+        permissions=payload.get("permissions") or {},
+    )
+
+
+def _check_api_key(api_key: str) -> AuthedUser | None:
+    with _api_key_cache_lock:
+        cached_user = _api_key_cache.get(api_key)
+    if cached_user is not None:
+        return cached_user
+    user = _verify_api_key(api_key)
+    if user is not None:
+        with _api_key_cache_lock:
+            _api_key_cache[api_key] = user
+    return user
 
 
 security = HTTPBearer(auto_error=False)

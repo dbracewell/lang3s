@@ -7,6 +7,16 @@
 - After the story's pull request is merged, mark it done with `scripts/finish-story.sh <id>`. It sets `status: done` and opens a pull request with that change. Don't tick the criteria boxes: they are part of the approved text, so ticking them breaks the approval hash.
 - Scope is fixed by the story. Work outside it goes into a new story, unless it naturally fits within the current story.
 
+## Triaging gaps and review findings
+
+Sort every gap or review finding that comes up during a story into one of three outcomes:
+
+1. **Fix now:** it matters for this story's goal or acceptance criteria. Do it in this story.
+2. **Follow-up story:** it matters, but it is outside this story's goal (for example a real security, correctness or user-facing issue elsewhere). Draft a new story in `backlog/`.
+3. **Drop:** it is a nice-to-have, a style preference, or already acceptable. Don't do it. If a reviewer should know about it, note it under "Open questions and risks" or "Out of scope" in the pull request.
+
+Follow-up stories are allowed but must be meaningful. Don't let every story spawn a follow-up. When in doubt, choose fix now or drop.
+
 ## Story approval
 
 - A story must be approved by a human before any agent works on it. Approve with `scripts/approve-story.sh <id>` after reading the story. It records the approval on a `chore/story-<id>-approved` branch (built in a temporary worktree, so other drafts and uncommitted changes in your checkout are left alone) and opens a pull request. Merge it before running the story, because work branches from `main`.
@@ -23,7 +33,7 @@ Stories are implemented interactively in Claude Code using `/tdd <story-id>`, co
 2. **Red (`test-writer` sub-agent, Claude Opus):** Write failing unit and integration tests mapped directly to the story's acceptance criteria before any implementation exists. Confirm new tests fail for the right reason (missing behavior, not syntax or setup errors). Pause for human review of the tests.
 3. **Green (`implementer` sub-agent, Claude Opus):** Write the minimal production code required to make the tests pass and run all deterministic quality gates in `AGENTS.md` (tests, linting, type checking, mutation testing). Never edit, weaken, or delete tests to make them pass; if a test contradicts the story, stop and report the discrepancy to the human.
 4. **Independent Review (`agy` / Gemini Neon):** Claude Code writes `.tdd/review-request.md` with the story ID, acceptance criteria, and modified file paths, then pauses. The human runs `scripts/review.sh` (or `agy`) in a separate terminal to inspect `git diff` and write a structured review to `.tdd/review-feedback.md` (covering Acceptance Criteria Check, Critical/Must Fix, Test Quality, Refactoring Suggestions, and Verdict).
-5. **Refactor & Finalize:** Claude Code reads `.tdd/review-feedback.md` and presents the findings. The human decides which items to apply now, which to defer into new backlog stories, and whether to add edge-case tests (via `test-writer` Red -> `implementer` Green). Re-run all `AGENTS.md` quality gates until they exit `0`, and delete `.tdd/review-request.md` and `.tdd/review-feedback.md` before opening the PR.
+5. **Refactor & Finalize:** Claude Code reads `.tdd/review-feedback.md` and presents the findings. Claude Code recommends fix now, follow-up story, or drop for each item (see "Triaging gaps and review findings"). The human decides which items to apply now, which meaningful ones become follow-up stories, which to drop, and whether to add edge-case tests (via `test-writer` Red -> `implementer` Green). Re-run all `AGENTS.md` quality gates until they exit `0`, and delete `.tdd/review-request.md` and `.tdd/review-feedback.md` before opening the PR.
 
 - Keep test coverage on new behavior, including failure cases and security-relevant paths.
 - Keep `.tdd/` in `.gitignore` so ephemeral review handoff files are never committed.

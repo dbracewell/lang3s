@@ -42,7 +42,7 @@ Read `AGENTS.md` and `PROCESS.md` first to load project conventions and determin
      - `## Verdict` (`APPROVE`, `APPROVE WITH MINOR CHANGES`, or `REQUEST CHANGES`)
 2. **`[CHECKPOINT]`** Pause and tell me the handoff is ready (`scripts/review.sh` can be run in another terminal). Wait for me to confirm `.tdd/review-feedback.md` is ready.
 3. Once I confirm, read `.tdd/review-feedback.md` and present a concise summary of the findings.
-4. **`[CHECKPOINT]`** Ask me which feedback items to apply now, which to defer (as new follow-up stories in `backlog/`), and whether any additional edge-case tests should be added.
+4. **`[CHECKPOINT]`** Recommend fix now, follow-up story, or drop for each feedback item, following "Triaging gaps and review findings" in `PROCESS.md`. Follow-up stories in `backlog/` are only for meaningful items. Ask me to confirm the triage and whether any additional edge-case tests should be added.
 
 ### Phase 5: Refactor & Finalize
 
