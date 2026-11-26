@@ -1,6 +1,6 @@
 status: approved
 approved_by: David Bracewell
-approved_hash: 59ee9353b4d5da8a9ecad301e2a403133d94caa042d885065af8cefd265b15ec
+approved_hash: 8a8fa62a1d76a070c2fab1f4ed5faafb4edb738ea092cebac699447ee4b0c9d8
 
 # 023-auth-claims-hardening The backend rejects tokens without an expiry and never 500s on missing claims
 
