@@ -1,10 +1,10 @@
-import { auth, db, hasUsers } from "#lib/server/auth.ts";
+import { auth } from "#lib/server/auth.ts";
+import { installAdmin } from "#lib/server/install.ts";
 import { roleHasPermissions } from "#lib/server/role-permissions.ts";
-import { ADMIN_PASSPHRASE, ORIGIN } from "$app/env/private";
+import { ORIGIN } from "$app/env/private";
 import { command, form, getRequestEvent, query } from "$app/server";
 import { error, invalid, redirect } from "@sveltejs/kit";
 import { APIError } from "better-auth";
-import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 import {
@@ -18,8 +18,6 @@ import {
 } from "#lib/features/auth/schemas.ts";
 import type { CurrentUser } from "#lib/features/auth/user-context.ts";
 import { PAGE_SIZE } from "#lib/features/common/constants.ts";
-
-let installLock: Promise<void> = Promise.resolve();
 
 function requireUser() {
 	const event = getRequestEvent();
@@ -43,28 +41,6 @@ function requirePermission(permission: Permission) {
 		error(403, "Forbidden");
 	}
 	return ctx;
-}
-
-async function withInstallLock<T>(fn: () => Promise<T>): Promise<T> {
-	const previous = installLock;
-	let release!: () => void;
-	installLock = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	await previous;
-	try {
-		return await fn();
-	} finally {
-		release();
-	}
-}
-
-function verifyPassphrase(input: string, expected: string): boolean {
-	if (!expected) return false;
-	const a = Buffer.from(input);
-	const b = Buffer.from(expected);
-	if (a.length !== b.length) return false;
-	return timingSafeEqual(a, b);
 }
 
 export const logout = command(async () => {
@@ -91,42 +67,16 @@ export const login = form(userLoginSchema, async ({ email, password }) => {
 	redirect(303, "/");
 });
 
-export const install = form(
-	installSchema,
-	async ({ email, password, name, passphrase }, issue) => {
-		if (!verifyPassphrase(passphrase, ADMIN_PASSPHRASE)) {
-			invalid(issue.passphrase("Invalid admin passphrase"));
+export const install = form(installSchema, async (input, issue) => {
+	const result = await installAdmin(input);
+	if (!result.ok) {
+		if (result.field === "passphrase") {
+			invalid(issue.passphrase(result.message));
 		}
-
-		await withInstallLock(async () => {
-			if (hasUsers()) {
-				invalid("Already installed");
-			}
-
-			try {
-				const result = await auth.api.signUpEmail({
-					body: {
-						email,
-						password,
-						name,
-						callbackURL: ORIGIN,
-					},
-				});
-
-				db.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(
-					result.user.id,
-				);
-			} catch (err) {
-				if (err instanceof APIError) {
-					invalid(err.message);
-				}
-				throw err;
-			}
-		});
-
-		redirect(303, "/");
-	},
-);
+		invalid(result.message);
+	}
+	redirect(303, "/");
+});
 
 export const getApiKeys = query(
 	z.object({ offset: z.number().optional() }),

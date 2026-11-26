@@ -58,7 +58,7 @@ export const auth = betterAuth({
 	},
 	emailAndPassword: {
 		enabled: true,
-		autoSignIn: true,
+		disableSignUp: true,
 		minPasswordLength: 8,
 		maxPasswordLength: 128,
 	},
