@@ -1,4 +1,3 @@
-import type { UserRole } from "#lib/features/auth/permissions.ts";
 import { getNavigationLinks } from "#lib/server/navigation.ts";
 import { permissionsForRole } from "#lib/server/role-permissions.ts";
 import { redirect } from "@sveltejs/kit";
@@ -9,11 +8,9 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		redirect(302, "/auth");
 	}
 
-	const role = locals.user.role as UserRole | undefined;
-
 	return {
 		user: locals.user,
 		permissions: permissionsForRole(locals.user.role),
-		navigation: getNavigationLinks(role),
+		navigation: getNavigationLinks(locals.user.role),
 	};
 };

@@ -32,3 +32,14 @@ def test_api_key_create_and_delete_claims_do_not_grant_update():
     user = AuthedUser(user_id="u4", role="legacy", permissions={"apiKey": ["create", "delete"]})
     assert not user.has_permission(Permissions.apiKey.update)
     assert user.has_permission(Permissions.apiKey.create)
+
+
+# Story 024-single-role-permissions: backend action names match better-auth's statement names.
+def test_impersonate_admin_uses_better_auths_impersonate_admins_action():
+    assert Permissions.user.impersonate_admin.value == "impersonate-admins"
+    assert Permissions.user.impersonate_admin == PermissionAction("user", "impersonate-admins")
+
+
+def test_impersonate_admins_claim_grants_impersonate_admin():
+    user = AuthedUser(user_id="u5", role="admin", permissions={"user": ["impersonate-admins"]})
+    assert user.has_permission(Permissions.user.impersonate_admin)

@@ -1,11 +1,8 @@
 import {
 	ac,
-	admin,
-	analyst,
-	dataLoader,
-	modeller,
 	type Permission,
-	user,
+	resolveRole,
+	RoleObjects,
 } from "#lib/features/auth/permissions.ts";
 import { roleHasPermissions } from "#lib/server/role-permissions.ts";
 import {
@@ -32,17 +29,7 @@ export function hasUsers(): boolean {
 export const getPermissionsForRole = (
 	userRole: string | null | undefined,
 ): Record<string, readonly string[]> => {
-	const role = userRole ?? "user";
-	if (role === "admin") {
-		return admin.statements;
-	} else if (role === "modeller") {
-		return modeller.statements;
-	} else if (role === "analyst") {
-		return analyst.statements;
-	} else if (role === "dataLoader") {
-		return dataLoader.statements;
-	}
-	return user.statements;
+	return RoleObjects[resolveRole(userRole)].statements;
 };
 
 /** api-key plugin routes that change keys, and the permission each one requires. */
@@ -125,13 +112,7 @@ export const auth = betterAuth({
 		}),
 		adminPlugin({
 			ac: ac,
-			roles: {
-				admin: admin,
-				user: user,
-				analyst: analyst,
-				modeller: modeller,
-				dataLoader: dataLoader,
-			},
+			roles: RoleObjects,
 			defaultRole: "user",
 			adminRoles: ["admin"],
 		}),

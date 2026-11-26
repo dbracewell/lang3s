@@ -34,7 +34,7 @@ class UserPermissions(PermissionCategory):
     set_role = PermissionAction("user", "set-role")
     ban = PermissionAction("user", "ban")
     impersonate = PermissionAction("user", "impersonate")
-    impersonate_admin = PermissionAction("user", "impersonate-admin")
+    impersonate_admin = PermissionAction("user", "impersonate-admins")
     delete = PermissionAction("user", "delete")
     set_password = PermissionAction("user", "set-password")
     set_email = PermissionAction("user", "set-email")

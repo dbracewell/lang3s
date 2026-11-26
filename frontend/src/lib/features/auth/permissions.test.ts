@@ -67,6 +67,9 @@ describe("UserRoles", () => {
 	});
 });
 
+// Story 024-single-role-permissions: `Permissions` is derived from the access-control statements as
+// `${asset}:${action}`, so it uses the JWT names and has no UI-only names (`jobs:view`, `data:*`, `model:*`,
+// `project:view`).
 describe("Permissions", () => {
 	it("lists exactly the known permissions in order", () => {
 		expect(Permissions).toEqual([
@@ -75,8 +78,11 @@ describe("Permissions", () => {
 			"user:set-role",
 			"user:ban",
 			"user:impersonate",
+			"user:impersonate-admins",
 			"user:delete",
 			"user:set-password",
+			"user:set-email",
+			"user:set-phone",
 			"user:get",
 			"user:update",
 			"session:list",
@@ -86,20 +92,15 @@ describe("Permissions", () => {
 			"project:share",
 			"project:update",
 			"project:delete",
-			"project:view",
-			"data:load",
-			"data:update",
-			"model:create",
-			"model:delete",
-			"model:export",
-			"jobs:view",
-			"jobs:delete",
-			"jobs:create",
-			"metadata:edit",
-			"ontology:edit",
 			"apiKey:create",
 			"apiKey:update",
 			"apiKey:delete",
+			"job:list",
+			"job:get",
+			"job:delete",
+			"job:create",
+			"metadata:edit",
+			"ontology:edit",
 		]);
 	});
 });

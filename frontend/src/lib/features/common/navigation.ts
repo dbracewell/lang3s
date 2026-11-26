@@ -71,20 +71,14 @@ export const NAVIGATION_LINKS: NavigationGroup[] = [
 	{
 		title: "Build",
 		icon: "HammerIcon",
-		permissions: [
-			"data:load",
-			"data:update",
-			"model:create",
-			"model:delete",
-			"model:export",
-		],
+		permissions: ["job:list", "metadata:edit", "ontology:edit"],
 		links: [
 			{
 				href: "/system/jobs",
 				title: "Jobs",
 				exact: false,
 				icon: "HardHatIcon",
-				permissions: ["jobs:view"],
+				permissions: ["job:list"],
 			},
 			{ separator: true },
 			{

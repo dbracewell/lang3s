@@ -1,6 +1,5 @@
 import {
 	type Permission,
-	Permissions,
 	type UserRole,
 	UserRoles,
 } from "#lib/features/auth/permissions.ts";
@@ -14,7 +13,8 @@ import { load } from "./+layout.server.ts";
 
 // Story 021-api-key-permission-enforcement, review D5 (human-approved): the (main) layout maps the signed-in
 // user's stored role to its permissions through the safe `permissionsForRole` lookup, so an untrusted role such as
-// "__proto__" or "constructor" yields no permissions instead of an Object.prototype value or a function.
+// "__proto__" or "constructor" yields no permissions instead of an Object.prototype value or a function. Story 024
+// review T1: such a role, and a missing or unknown one, falls back to "user" for permissions and navigation.
 //
 // This file must not import src/lib/server at runtime (dependency-cruiser `no-server-code-in-client`), so the
 // expected values are written out here. role-permissions.test.ts pins the same table.
@@ -26,51 +26,58 @@ type LayoutData = {
 	navigation: unknown;
 };
 
+// Story 024-single-role-permissions: the table is the flattened better-auth role statements (the JWT names), with
+// no UI-only names, and dataLoader has neither metadata:edit nor ontology:edit. Order is not pinned, only the set.
+const PROJECT_ALL: Permission[] = [
+	"project:create",
+	"project:share",
+	"project:update",
+	"project:delete",
+];
+const API_KEY_ALL: Permission[] = [
+	"apiKey:create",
+	"apiKey:update",
+	"apiKey:delete",
+];
+const JOB_ALL: Permission[] = [
+	"job:list",
+	"job:get",
+	"job:delete",
+	"job:create",
+];
+
 const EXPECTED_PERMISSIONS: Record<UserRole, Permission[]> = {
-	admin: [...Permissions],
-	user: ["project:view"],
-	analyst: [
-		"project:create",
-		"project:share",
-		"project:update",
-		"project:delete",
-		"project:view",
+	admin: [
+		...PROJECT_ALL,
+		...API_KEY_ALL,
+		...JOB_ALL,
+		"metadata:edit",
+		"ontology:edit",
+		"user:create",
+		"user:list",
+		"user:set-role",
+		"user:ban",
+		"user:impersonate",
+		"user:delete",
+		"user:set-password",
+		"user:set-email",
+		"user:set-phone",
+		"user:get",
+		"user:update",
+		"session:list",
+		"session:revoke",
+		"session:delete",
 	],
+	user: [],
+	analyst: [...PROJECT_ALL],
 	modeller: [
-		"project:create",
-		"project:share",
-		"project:update",
-		"project:delete",
-		"project:view",
-		"model:create",
-		"model:delete",
-		"model:export",
-		"apiKey:create",
-		"apiKey:update",
-		"apiKey:delete",
-		"jobs:view",
-		"jobs:create",
-		"jobs:delete",
-		"ontology:edit",
+		...PROJECT_ALL,
+		...API_KEY_ALL,
+		...JOB_ALL,
 		"metadata:edit",
-	],
-	dataLoader: [
-		"project:create",
-		"project:share",
-		"project:update",
-		"project:delete",
-		"project:view",
-		"data:load",
-		"data:update",
-		"jobs:view",
-		"jobs:create",
-		"jobs:delete",
 		"ontology:edit",
-		"metadata:edit",
-		"apiKey:create",
-		"apiKey:update",
-		"apiKey:delete",
 	],
+	dataLoader: [...PROJECT_ALL, ...API_KEY_ALL, ...JOB_ALL],
 };
 
 function userWithRole(role: unknown) {
@@ -106,7 +113,10 @@ describe("(main) layout load", () => {
 		"returns the permissions of the %s role",
 		async (role) => {
 			const data = await runLoad({ user: userWithRole(role) });
-			expect(data.permissions).toEqual(EXPECTED_PERMISSIONS[role]);
+			expect(Array.isArray(data.permissions)).toBe(true);
+			expect([...(data.permissions as string[])].sort()).toEqual(
+				[...EXPECTED_PERMISSIONS[role]].sort(),
+			);
 		},
 	);
 
@@ -142,34 +152,33 @@ describe("(main) layout load", () => {
 		}
 		expect(error).toBeUndefined();
 		expect(Array.isArray(data?.permissions)).toBe(true);
-		expect(data?.permissions).toEqual([]);
+		expect(data?.permissions).toEqual(EXPECTED_PERMISSIONS.user);
 		expect(data?.permissions).not.toBe(Object.prototype);
 		expect(typeof data?.permissions).not.toBe("function");
 		return data as LayoutData;
 	}
 
-	it.each([null, "", undefined])(
-		"returns no permissions and no navigation for the stored role %j",
+	// Story 024 review T1 (human-approved): a missing, unknown or prototype-key stored role falls back to "user" on
+	// the UI side, navigation included, so it gets exactly what a signed-in user with role "user" gets.
+	it.each([
+		null,
+		undefined,
+		"",
+		"superuser",
+		"constructor",
+		"__proto__",
+		"toString",
+		"hasOwnProperty",
+		"valueOf",
+	])(
+		"gives the stored role %j the same permissions and navigation as user",
 		async (role) => {
 			const data = await loadWithoutThrowing(role);
-			expect(data.navigation).toEqual([]);
-		},
-	);
-
-	// A non-empty unknown role still sees the navigation groups that need no permission; a prototype-key role must
-	// get exactly what an ordinary unknown role such as "superuser" gets.
-	it.each(["constructor", "__proto__", "toString", "superuser"])(
-		"returns no permissions and unknown-role navigation for the stored role %s",
-		async (role) => {
-			const data = await loadWithoutThrowing(role);
-			const unknown = await runLoad({ user: userWithRole("superuser") });
+			const asUser = await runLoad({ user: userWithRole("user") });
+			expect(data.permissions).toEqual(asUser.permissions);
 			expect(Array.isArray(data.navigation)).toBe(true);
-			expect(data.navigation).toEqual(unknown.navigation);
-			expect(groupTitles(data.navigation)).toEqual(
-				NAVIGATION_LINKS.filter(
-					(group) => group.permissions == null,
-				).map((group) => group.title),
-			);
+			expect(data.navigation).toEqual(asUser.navigation);
+			expect(data.navigation).not.toEqual([]);
 		},
 	);
 });
