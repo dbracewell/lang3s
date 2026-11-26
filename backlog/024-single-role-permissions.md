@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: a02c6dbdcea7e2bf3450ffc55d388c20eb1a6b1b25a9c378547074ed9d54b869
 
 # 024-single-role-permissions The UI and the backend agree on what each role can do
 Depends on: none
