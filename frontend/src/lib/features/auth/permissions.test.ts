@@ -1,0 +1,249 @@
+import {
+	ac,
+	admin,
+	analyst,
+	dataLoader,
+	modeller,
+	Permissions,
+	user,
+	UserRoles,
+} from "#lib/features/auth/permissions.ts";
+import {
+	adminAc,
+	defaultStatements,
+	userAc,
+} from "better-auth/plugins/admin/access";
+import { describe, expect, it } from "vitest";
+
+// Story 021-api-key-permission-enforcement (human-approved scope extension): better-auth access-control roles
+// gain `apiKey:update` alongside create and delete. These statements become the `permissions` claim in the JWT
+// that the backend checks.
+
+describe("apiKey access-control statements", () => {
+	it("lists apiKey:update as a permission", () => {
+		expect(Permissions).toContain("apiKey:update");
+	});
+
+	it.each([
+		["admin", admin],
+		["modeller", modeller],
+		["dataLoader", dataLoader],
+	] as const)("%s can create, update and delete api keys", (_role, role) => {
+		const statements = role.statements as Record<string, readonly string[]>;
+		expect(statements.apiKey).toEqual(["create", "update", "delete"]);
+		expect(
+			role.authorize({ apiKey: ["create", "update", "delete"] }).success,
+		).toBe(true);
+	});
+
+	it.each([
+		["user", user],
+		["analyst", analyst],
+	] as const)("%s has no apiKey statements", (_role, role) => {
+		const statements = role.statements as Record<string, readonly string[]>;
+		expect(statements.apiKey).toBeUndefined();
+		expect(role.authorize({ apiKey: ["update"] }).success).toBe(false);
+	});
+});
+
+// Exact shapes of the exported constants and access-control roles. These pin every statement literal so that a
+// changed or dropped action is caught (the JWT `permissions` claim is built from `role.statements`).
+
+const PROJECT = ["create", "share", "update", "delete"];
+const API_KEY = ["create", "update", "delete"];
+const JOB = ["list", "get", "delete", "create"];
+const METADATA = ["edit"];
+const ONTOLOGY = ["edit"];
+
+describe("UserRoles", () => {
+	it("lists exactly the five roles in order", () => {
+		expect(UserRoles).toEqual([
+			"admin",
+			"user",
+			"analyst",
+			"modeller",
+			"dataLoader",
+		]);
+	});
+});
+
+describe("Permissions", () => {
+	it("lists exactly the known permissions in order", () => {
+		expect(Permissions).toEqual([
+			"user:create",
+			"user:list",
+			"user:set-role",
+			"user:ban",
+			"user:impersonate",
+			"user:delete",
+			"user:set-password",
+			"user:get",
+			"user:update",
+			"session:list",
+			"session:revoke",
+			"session:delete",
+			"project:create",
+			"project:share",
+			"project:update",
+			"project:delete",
+			"project:view",
+			"data:load",
+			"data:update",
+			"model:create",
+			"model:delete",
+			"model:export",
+			"jobs:view",
+			"jobs:delete",
+			"jobs:create",
+			"metadata:edit",
+			"ontology:edit",
+			"apiKey:create",
+			"apiKey:update",
+			"apiKey:delete",
+		]);
+	});
+});
+
+describe("access control statements by asset", () => {
+	it("ac.statements is exactly the default statements plus the lang3s assets", () => {
+		expect(ac.statements).toEqual({
+			...defaultStatements,
+			project: PROJECT,
+			apiKey: API_KEY,
+			job: JOB,
+			metadata: METADATA,
+			ontology: ONTOLOGY,
+		});
+	});
+
+	it("keeps better-auth's default user and session statements", () => {
+		const statements = ac.statements as Record<string, readonly string[]>;
+		expect(statements.user).toEqual(defaultStatements.user);
+		expect(statements.session).toEqual(defaultStatements.session);
+		expect(statements.user.length).toBeGreaterThan(0);
+		expect(statements.session).toEqual(["list", "revoke", "delete"]);
+	});
+});
+
+describe("role statements", () => {
+	it("admin has every lang3s asset plus better-auth's admin statements", () => {
+		expect(admin.statements).toEqual({
+			project: PROJECT,
+			apiKey: API_KEY,
+			job: JOB,
+			metadata: METADATA,
+			ontology: ONTOLOGY,
+			...adminAc.statements,
+		});
+		expect(Object.keys(admin.statements).sort()).toEqual(
+			[
+				"apiKey",
+				"job",
+				"metadata",
+				"ontology",
+				"project",
+				"session",
+				"user",
+			].sort(),
+		);
+	});
+
+	it("user has only better-auth's user statements", () => {
+		expect(user.statements).toEqual({ ...userAc.statements });
+		expect(user.statements).toEqual({ user: [], session: [] });
+	});
+
+	it("analyst has project plus better-auth's user statements", () => {
+		expect(analyst.statements).toEqual({
+			project: PROJECT,
+			...userAc.statements,
+		});
+	});
+
+	it("modeller has project, apiKey, job, metadata and ontology plus user statements", () => {
+		expect(modeller.statements).toEqual({
+			project: PROJECT,
+			apiKey: API_KEY,
+			job: JOB,
+			metadata: METADATA,
+			ontology: ONTOLOGY,
+			...userAc.statements,
+		});
+	});
+
+	it("dataLoader has project, apiKey and job plus user statements", () => {
+		expect(dataLoader.statements).toEqual({
+			project: PROJECT,
+			apiKey: API_KEY,
+			job: JOB,
+			...userAc.statements,
+		});
+	});
+});
+
+// Each role's `authorize` is typed against its own statements; widen it so roles can be checked generically.
+type Role = { authorize: (request: never) => { success: boolean } };
+
+function authorized(role: Role, asset: string, actions: readonly string[]) {
+	return role.authorize({ [asset]: actions } as never).success;
+}
+
+const ROLES: Record<string, Role> = {
+	admin,
+	user,
+	analyst,
+	modeller,
+	dataLoader,
+};
+
+// [asset, actions, roles that are authorized for every listed action]
+const ASSET_GRANTS: [string, readonly string[], string[]][] = [
+	["project", PROJECT, ["admin", "analyst", "modeller", "dataLoader"]],
+	["apiKey", API_KEY, ["admin", "modeller", "dataLoader"]],
+	["job", JOB, ["admin", "modeller", "dataLoader"]],
+	["metadata", METADATA, ["admin", "modeller"]],
+	["ontology", ONTOLOGY, ["admin", "modeller"]],
+	["user", adminAc.statements.user, ["admin"]],
+	["session", ["list", "revoke", "delete"], ["admin"]],
+];
+
+describe("authorize per asset", () => {
+	for (const [asset, actions, granted] of ASSET_GRANTS) {
+		for (const [name, role] of Object.entries(ROLES)) {
+			const allowed = granted.includes(name);
+			it(`${name} ${allowed ? "is" : "is not"} authorized for ${asset}:${actions.join(",")}`, () => {
+				expect(authorized(role, asset, actions)).toBe(allowed);
+			});
+
+			if (allowed) {
+				it.each(actions)(
+					`${name} is authorized for ${asset}:%s on its own`,
+					(action) => {
+						expect(authorized(role, asset, [action])).toBe(true);
+					},
+				);
+			} else {
+				it.each(actions)(
+					`${name} is not authorized for ${asset}:%s on its own`,
+					(action) => {
+						expect(authorized(role, asset, [action])).toBe(false);
+					},
+				);
+			}
+		}
+	}
+
+	it.each(Object.entries(ROLES))(
+		"%s is not authorized for an unknown action on a known asset",
+		(_name, role) => {
+			expect(authorized(role, "project", ["view"])).toBe(false);
+			expect(authorized(role, "job", ["view"])).toBe(false);
+		},
+	);
+
+	it("admin is not authorized for impersonate-admins, which adminAc does not grant", () => {
+		expect(admin.authorize({ user: ["impersonate-admins"] }).success).toBe(
+			false,
+		);
+	});
+});

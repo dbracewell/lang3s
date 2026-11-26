@@ -23,6 +23,7 @@ class JobPermissions(PermissionCategory):
 @dataclass(frozen=True)
 class ApiKeyPermissions(PermissionCategory):
     create = PermissionAction("apiKey", "create")
+    update = PermissionAction("apiKey", "update")
     delete = PermissionAction("apiKey", "delete")
 
 
