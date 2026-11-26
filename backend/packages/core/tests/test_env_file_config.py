@@ -14,6 +14,7 @@ import importlib
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from lang3s.core.config import Config, ConfigValidationError
 
@@ -108,14 +109,14 @@ def test_c3_system_key_uses_the_secret_when_neither_env_nor_file_sets_it(
     """criterion 3: the /run/secrets value is used only when neither the environment nor the file sets SYSTEM_KEY."""
     ws.secret("SYSTEM_KEY", "from-secret")
     monkeypatch.setenv("LANG3S_ENV_FILE", str(ws.env_file("REDIS_HOST=from-file\n")))
-    assert Config().system_key == "from-secret"
+    assert Config().system_key.get_secret_value() == "from-secret"
 
 
 def test_c3_system_key_file_beats_the_secret(ws: Workspace, monkeypatch: pytest.MonkeyPatch):
     """criterion 3: SYSTEM_KEY in the LANG3S_ENV_FILE file beats the /run/secrets value."""
     ws.secret("SYSTEM_KEY", "from-secret")
     monkeypatch.setenv("LANG3S_ENV_FILE", str(ws.env_file("SYSTEM_KEY=from-file\n")))
-    assert Config().system_key == "from-file"
+    assert Config().system_key.get_secret_value() == "from-file"
 
 
 def test_c3_system_key_environment_beats_the_file_and_the_secret(ws: Workspace, monkeypatch: pytest.MonkeyPatch):
@@ -123,7 +124,7 @@ def test_c3_system_key_environment_beats_the_file_and_the_secret(ws: Workspace, 
     ws.secret("SYSTEM_KEY", "from-secret")
     monkeypatch.setenv("LANG3S_ENV_FILE", str(ws.env_file("SYSTEM_KEY=from-file\n")))
     monkeypatch.setenv("SYSTEM_KEY", "from-env")
-    assert Config().system_key == "from-env"
+    assert Config().system_key.get_secret_value() == "from-env"
 
 
 SECRET_URL = "postgresql://app:from-secret@db:5432/lang3s"
@@ -180,7 +181,7 @@ def test_c4_cwd_dotenv_secrets_are_ignored_when_lang3s_env_file_is_unset(ws: Wor
     (ws.cwd / ".env").write_text(f"SYSTEM_KEY=from-cwd\nDATABASE_URL={FILE_URL}\n", encoding="utf-8")
     ws.secret("SYSTEM_KEY", "from-secret")
     cfg = Config()
-    assert cfg.system_key == "from-secret"
+    assert cfg.system_key.get_secret_value() == "from-secret"
     assert cfg.database_url is None
 
 
@@ -257,7 +258,7 @@ def test_regression_env_file_none_still_reads_environment_and_secrets(ws: Worksp
     monkeypatch.setenv("REDIS_HOST", "from-env")
     cfg = Config(_env_file=None)
     assert cfg.redis_host == "from-env"
-    assert cfg.system_key == "from-secret"
+    assert cfg.system_key.get_secret_value() == "from-secret"
 
 
 def test_regression_env_file_none_does_not_raise_when_lang3s_env_file_is_missing(
@@ -266,3 +267,74 @@ def test_regression_env_file_none_does_not_raise_when_lang3s_env_file_is_missing
     """regression (criterion 4): an explicit `_env_file=None` skips the missing-file check for LANG3S_ENV_FILE."""
     monkeypatch.setenv("LANG3S_ENV_FILE", str(ws.files / "does-not-exist.env"))
     assert Config(_env_file=None).redis_host == "localhost"
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 023-auth-claims-hardening, criterion 5: system_key is a SecretStr and never shows up in repr or dumps
+# --------------------------------------------------------------------------------------------------------------------
+
+RAW_SYSTEM_KEY = "s023-raw-system-key-0123456789abcdef"
+
+
+def _assert_system_key_masked(cfg: Config, raw: str) -> None:
+    assert raw not in repr(cfg)
+    assert raw not in str(cfg)
+    assert raw not in str(cfg.model_dump())
+    assert raw not in cfg.model_dump_json()
+    assert raw not in repr(cfg.system_key)
+    assert raw not in str(cfg.system_key)
+
+
+def test_s023_c5_system_key_from_the_environment_is_a_masked_secret(ws: Workspace, monkeypatch: pytest.MonkeyPatch):
+    """story 023 criterion 5: SYSTEM_KEY from the environment is a SecretStr, masked in repr, str and dumps."""
+    monkeypatch.setenv("SYSTEM_KEY", RAW_SYSTEM_KEY)
+    cfg = Config()
+    assert isinstance(cfg.system_key, SecretStr)
+    assert cfg.system_key.get_secret_value() == RAW_SYSTEM_KEY
+    _assert_system_key_masked(cfg, RAW_SYSTEM_KEY)
+
+
+def test_s023_c5_system_key_from_the_env_file_is_a_masked_secret(ws: Workspace, monkeypatch: pytest.MonkeyPatch):
+    """story 023 criterion 5: SYSTEM_KEY from the LANG3S_ENV_FILE file is a SecretStr, masked in repr and dumps."""
+    monkeypatch.setenv("LANG3S_ENV_FILE", str(ws.env_file(f"SYSTEM_KEY={RAW_SYSTEM_KEY}\n")))
+    cfg = Config()
+    assert isinstance(cfg.system_key, SecretStr)
+    assert cfg.system_key.get_secret_value() == RAW_SYSTEM_KEY
+    _assert_system_key_masked(cfg, RAW_SYSTEM_KEY)
+
+
+def test_s023_c5_system_key_from_the_secrets_dir_is_a_masked_secret(ws: Workspace):
+    """story 023 criterion 5: SYSTEM_KEY from /run/secrets is a SecretStr, masked in repr and dumps."""
+    ws.secret("SYSTEM_KEY", RAW_SYSTEM_KEY)
+    cfg = Config()
+    assert isinstance(cfg.system_key, SecretStr)
+    assert cfg.system_key.get_secret_value() == RAW_SYSTEM_KEY
+    _assert_system_key_masked(cfg, RAW_SYSTEM_KEY)
+
+
+def test_s023_c5_system_key_defaults_to_an_empty_secret(ws: Workspace):
+    """story 023 criterion 5 (edge): with no SYSTEM_KEY anywhere, system_key is still a SecretStr, holding ''."""
+    cfg = Config()
+    assert isinstance(cfg.system_key, SecretStr)
+    assert cfg.system_key.get_secret_value() == ""
+
+
+def test_s023_c5_system_key_passed_as_a_keyword_is_a_secret(ws: Workspace):
+    """story 023 criterion 5: Config(system_key=...) coerces a plain string to a SecretStr."""
+    cfg = Config(system_key=RAW_SYSTEM_KEY)
+    assert isinstance(cfg.system_key, SecretStr)
+    assert cfg.system_key.get_secret_value() == RAW_SYSTEM_KEY
+    _assert_system_key_masked(cfg, RAW_SYSTEM_KEY)
+
+
+def test_s023_c5_placeholder_system_key_still_fails_runtime_validation(ws: Workspace):
+    """story 023 criterion 5: validate_runtime still reads the secret value and rejects a placeholder SYSTEM_KEY."""
+    with pytest.raises(ConfigValidationError, match="SYSTEM_KEY"):
+        Config(system_key="replace-with-real-key").validate_runtime()
+
+
+def test_s023_c5_real_system_key_passes_runtime_validation(ws: Workspace):
+    """story 023 criterion 5 (control): a non-placeholder secret passes validate_runtime."""
+    cfg = Config(system_key=RAW_SYSTEM_KEY)
+    cfg.validate_runtime()
+    assert cfg.system_key.get_secret_value() == RAW_SYSTEM_KEY

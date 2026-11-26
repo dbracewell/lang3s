@@ -6,11 +6,12 @@ from typing import Annotated
 import jwt
 import requests
 from cachetools import TTLCache
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from lang3s.core import config, get_logger
 
+from .exceptions import UnauthorizedException
 from .permissions import PermissionAction
 
 logger = get_logger(__name__)
@@ -38,9 +39,6 @@ class AuthedUser:
 
 class AuthTokenError(Exception):
     pass
-
-
-SYSTEM_USER = AuthedUser(user_id="SYSTEM", role=config.system_key)
 
 
 API_KEY_CACHE_TTL_SECONDS = 60
@@ -81,7 +79,7 @@ def _verify_api_key(api_key: str) -> AuthedUser | None:
         logger.warning("API key verification returned an invalid JSON body")
         return None
 
-    if not isinstance(payload, dict) or not payload.get("valid", False):
+    if not isinstance(payload, dict) or payload.get("valid") is not True:
         return None
 
     user_id = payload.get("id")
@@ -90,9 +88,29 @@ def _verify_api_key(api_key: str) -> AuthedUser | None:
 
     return AuthedUser(
         user_id=str(user_id),
-        role=payload.get("role"),
-        permissions=payload.get("permissions") or {},
+        role=_role_claim(payload.get("role")),
+        permissions=_permissions_claim(payload.get("permissions")),
     )
+
+
+def _permissions_claim(value: object) -> dict[str, list[str]]:
+    """Normalize a permissions claim to dict[str, list[str]].
+
+    A missing, null or non-dict claim means no permissions. Entries with a non-string key or a non-list value are
+    dropped, and non-string actions are removed from each list.
+    """
+    if not isinstance(value, dict):
+        return {}
+    return {
+        category: [action for action in actions if isinstance(action, str)]
+        for category, actions in value.items()
+        if isinstance(category, str) and isinstance(actions, list)
+    }
+
+
+def _role_claim(value: object) -> str:
+    """Normalize a role claim: a missing, null or non-string role becomes an empty string."""
+    return value if isinstance(value, str) else ""
 
 
 def _check_api_key(api_key: str) -> AuthedUser | None:
@@ -117,17 +135,19 @@ def require_auth(
     ],
 ) -> AuthedUser:
     if credentials is None:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+        raise UnauthorizedException()
 
     if str(credentials.credentials).startswith("lang3s-api-key-"):
+        # A rejected API key is never tried as a JWT.
         claim = _check_api_key(credentials.credentials)
-        if claim:
-            return claim
+        if claim is None:
+            raise UnauthorizedException()
+        return claim
 
     try:
         return verify_jwks_token(credentials.credentials)
     except AuthTokenError as exc:
-        raise HTTPException(status_code=401, detail="Unauthorized") from exc  # noqa: F821
+        raise UnauthorizedException() from exc
 
 
 type AuthenticatedUserDep = Annotated[AuthedUser, Depends(require_auth)]
@@ -144,6 +164,7 @@ def verify_jwks_token(token: str) -> AuthedUser:
             algorithms=["RS256"],
             audience=config.auth_url,
             issuer=config.auth_url,
+            options={"require": ["exp", "aud", "iss"]},
         )
         user_id = payload.get("id")
         if not user_id:
@@ -151,8 +172,8 @@ def verify_jwks_token(token: str) -> AuthedUser:
 
         return AuthedUser(
             user_id=str(user_id),
-            role=payload.get("role"),
-            permissions=payload.get("permissions"),
+            role=_role_claim(payload.get("role")),
+            permissions=_permissions_claim(payload.get("permissions")),
         )
     except jwt.PyJWTError as exc:
         raise AuthTokenError("Invalid token") from exc

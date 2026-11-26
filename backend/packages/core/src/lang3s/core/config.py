@@ -134,13 +134,13 @@ class Config(BaseSettings):
             raise ConfigValidationError(
                 f"SEMANTIC_EMBEDDING_DIMENSION={self.semantic_embedding_dimension} is out of range"
             )
-        if self.system_key and self.system_key.startswith(_PLACEHOLDER_PREFIXES):
+        if self.system_key.get_secret_value().startswith(_PLACEHOLDER_PREFIXES):
             raise ConfigValidationError("SYSTEM_KEY contains a placeholder secret value")
         if self.database_url and self.database_url.get_secret_value().startswith(_PLACEHOLDER_PREFIXES):
             raise ConfigValidationError("DATABASE_URL contains a placeholder secret value")
 
-    # System API key, loaded by default from Docker secret /run/secrets/SYSTEM_KEY if present.
-    system_key: str = Field(default_factory=lambda: _file_secret("SYSTEM_KEY"))
+    # System API key, loaded by default from Docker secret /run/secrets/SYSTEM_KEY if present, else empty.
+    system_key: SecretStr = Field(default_factory=lambda: SecretStr(_file_secret("SYSTEM_KEY")))
 
     ####################################################################################
     # Redis connection and queue settings
