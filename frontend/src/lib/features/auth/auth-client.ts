@@ -1,11 +1,4 @@
-import {
-	ac,
-	admin,
-	analyst,
-	dataLoader,
-	modeller,
-	user,
-} from "#lib/features/auth/permissions.ts";
+import { ac, RoleObjects } from "#lib/features/auth/permissions.ts";
 import { apiKeyClient } from "@better-auth/api-key/client";
 import {
 	adminClient,
@@ -22,13 +15,7 @@ export const authClient = createAuthClient({
 		apiKeyClient(),
 		adminClient({
 			ac: ac,
-			roles: {
-				admin: admin,
-				user: user,
-				analyst: analyst,
-				modeller: modeller,
-				dataLoader: dataLoader,
-			},
+			roles: RoleObjects,
 		}),
 	],
 });

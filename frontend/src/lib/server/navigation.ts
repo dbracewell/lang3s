@@ -1,4 +1,3 @@
-import type { UserRole } from "#lib/features/auth/permissions.ts";
 import {
 	NAVIGATION_LINKS,
 	type NavigationGroup,
@@ -6,12 +5,13 @@ import {
 } from "#lib/features/common/navigation.ts";
 import { roleHasPermissions } from "#lib/server/role-permissions.ts";
 
-/** Returns the navigation groups and links visible to `role`, with dangling separators removed. */
+/**
+ * Returns the navigation groups and links visible to `role`, with dangling separators removed. A missing, unknown or
+ * prototype-key role sees what `user` sees.
+ */
 export function getNavigationLinks(
-	role: UserRole | undefined,
+	role: string | null | undefined,
 ): NavigationGroup[] {
-	if (!role) return [];
-
 	const allowed = (permissions: NavigationGroup["permissions"]) =>
 		permissions == null || roleHasPermissions({ role, permissions });
 

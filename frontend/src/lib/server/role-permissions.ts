@@ -1,60 +1,31 @@
 import type { Permission, UserRole } from "#lib/features/auth/permissions.ts";
-import { Permissions } from "#lib/features/auth/permissions.ts";
+import {
+	flattenStatements,
+	resolveRole,
+	RoleObjects,
+	UserRoles,
+} from "#lib/features/auth/permissions.ts";
 
-export const RolePermissions: Record<UserRole, Permission[]> = {
-	admin: [...Permissions],
-	user: ["project:view"],
-	analyst: [
-		"project:create",
-		"project:share",
-		"project:update",
-		"project:delete",
-		"project:view",
-	],
-	modeller: [
-		"project:create",
-		"project:share",
-		"project:update",
-		"project:delete",
-		"project:view",
-		"model:create",
-		"model:delete",
-		"model:export",
-		"apiKey:create",
-		"apiKey:update",
-		"apiKey:delete",
-		"jobs:view",
-		"jobs:create",
-		"jobs:delete",
-		"ontology:edit",
-		"metadata:edit",
-	],
-	dataLoader: [
-		"project:create",
-		"project:share",
-		"project:update",
-		"project:delete",
-		"project:view",
-		"data:load",
-		"data:update",
-		"jobs:view",
-		"jobs:create",
-		"jobs:delete",
-		"ontology:edit",
-		"metadata:edit",
-		"apiKey:create",
-		"apiKey:update",
-		"apiKey:delete",
-	],
-};
+/**
+ * The permissions each role holds: its better-auth role statements flattened to `${asset}:${action}`, so the UI
+ * grants exactly what the JWT `permissions` claim carries.
+ */
+export const RolePermissions: Record<UserRole, Permission[]> =
+	Object.fromEntries(
+		UserRoles.map((role) => [
+			role,
+			flattenStatements(RoleObjects[role].statements),
+		]),
+	) as Record<UserRole, Permission[]>;
 
-/** Returns the permissions granted to a stored role, or `[]` for a missing, unknown or prototype-key role. */
+/**
+ * Returns a copy of the permissions granted to a stored role. A missing, unknown or prototype-key role gets what
+ * `user` holds, the same fallback the JWT uses.
+ */
 export function permissionsForRole(
 	role: string | null | undefined,
 ): Permission[] {
-	return typeof role === "string" && Object.hasOwn(RolePermissions, role)
-		? RolePermissions[role as UserRole]
-		: [];
+	return [...RolePermissions[resolveRole(role)]];
 }
 
 export function roleHasPermissions({

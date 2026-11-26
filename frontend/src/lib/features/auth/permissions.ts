@@ -13,41 +13,7 @@ export const UserRoles = [
 	"dataLoader",
 ] as const;
 
-export const Permissions = [
-	"user:create",
-	"user:list",
-	"user:set-role",
-	"user:ban",
-	"user:impersonate",
-	"user:delete",
-	"user:set-password",
-	"user:get",
-	"user:update",
-	"session:list",
-	"session:revoke",
-	"session:delete",
-	"project:create",
-	"project:share",
-	"project:update",
-	"project:delete",
-	"project:view",
-	"data:load",
-	"data:update",
-	"model:create",
-	"model:delete",
-	"model:export",
-	"jobs:view",
-	"jobs:delete",
-	"jobs:create",
-	"metadata:edit",
-	"ontology:edit",
-	"apiKey:create",
-	"apiKey:update",
-	"apiKey:delete",
-] as const;
-
 export type UserRole = (typeof UserRoles)[number];
-export type Permission = (typeof Permissions)[number];
 
 const permissionsByAsset = {
 	...defaultStatements,
@@ -56,7 +22,26 @@ const permissionsByAsset = {
 	job: ["list", "get", "delete", "create"],
 	metadata: ["edit"],
 	ontology: ["edit"],
-};
+} as const;
+
+type Statements = typeof permissionsByAsset;
+
+/** Every permission, as `${asset}:${action}`, the same names better-auth puts in the JWT `permissions` claim. */
+export type Permission = {
+	[Asset in keyof Statements]: `${Asset}:${Statements[Asset][number]}`;
+}[keyof Statements];
+
+/** Flattens access-control statements to `${asset}:${action}` permissions, in statement order. */
+export function flattenStatements(
+	statements: Record<string, readonly string[]>,
+): Permission[] {
+	return Object.entries(statements).flatMap(([asset, actions]) =>
+		actions.map((action) => `${asset}:${action}` as Permission),
+	);
+}
+
+export const Permissions: readonly Permission[] =
+	flattenStatements(permissionsByAsset);
 
 export const ac = createAccessControl(permissionsByAsset);
 
@@ -93,3 +78,20 @@ export const dataLoader = ac.newRole({
 	job: ["list", "get", "delete", "create"],
 	...userAc.statements,
 });
+
+/** The better-auth role object for each role name. */
+export const RoleObjects = {
+	admin,
+	user,
+	analyst,
+	modeller,
+	dataLoader,
+} as const satisfies Record<UserRole, unknown>;
+
+/** Resolves a stored role to a known role: a missing, unknown or prototype-key role falls back to `"user"`. */
+export function resolveRole(role: string | null | undefined): UserRole {
+	// `String` turns a missing role into "null" or "undefined", neither of which is a role.
+	return Object.hasOwn(RoleObjects, String(role))
+		? (role as UserRole)
+		: "user";
+}
