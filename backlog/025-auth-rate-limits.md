@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: ca7e1adf2d281f5448b9f2052c6ef6334726810f2183ad2b42858ffce198cec4
 
 # 025-auth-rate-limits Login, install and API-key verification are rate limited
 Depends on: none
