@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 import requests
-from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 
 from lang3s.services.common import security
+from lang3s.services.common.exceptions import UnauthorizedException
 from lang3s.services.common.security import AuthedUser, AuthTokenError, require_auth
 
 USER_PAYLOAD = {
@@ -101,9 +101,14 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
 
 @pytest.fixture(autouse=True)
 def no_jwt_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An API key is never a valid JWT; make the fallback fail fast without touching the network."""
+    """require_auth never tries an API key as a JWT, so fail the test if verify_jwks_token sees one.
+
+    Any other token is rejected without touching the network.
+    """
 
     def _reject(token: str) -> AuthedUser:
+        if token.startswith("lang3s-api-key-"):
+            pytest.fail("require_auth passed an API-key credential to verify_jwks_token")
         raise AuthTokenError("Invalid token")
 
     monkeypatch.setattr(security, "verify_jwks_token", _reject)
@@ -147,9 +152,9 @@ def test_ac1_revoked_key_gets_401_after_ttl(
 
     # Past the 60 second TTL the backend must re-check and reject the key.
     clock.advance(61)
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(UnauthorizedException) as exc_info:
         require_auth(_creds(key))
-    assert exc_info.value.status_code == 401
+    assert exc_info.value.code == 401
 
 
 def test_ac1_cache_entry_expires_just_past_60_seconds(clock: FakeClock, auth_server: AuthServer) -> None:
@@ -184,6 +189,10 @@ FAILURES = {
     "valid_false": FakeResponse(200, {"valid": False}),
     "invalid_json": FakeResponse(200, None, json_error=ValueError("Expecting value: line 1 column 1 (char 0)")),
     "empty_body": FakeResponse(200, {}),
+    # Only the JSON boolean true authenticates; truthy non-booleans are failures.
+    "valid_string_false": FakeResponse(200, {**USER_PAYLOAD, "valid": "false"}),
+    "valid_string_true": FakeResponse(200, {**USER_PAYLOAD, "valid": "true"}),
+    "valid_one": FakeResponse(200, {**USER_PAYLOAD, "valid": 1}),
 }
 
 
@@ -207,9 +216,9 @@ def test_ac2_require_auth_returns_user_after_failed_first_call(
     key = _unique_key()
     auth_server.set([failure, _ok()])
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(UnauthorizedException) as exc_info:
         require_auth(_creds(key))
-    assert exc_info.value.status_code == 401
+    assert exc_info.value.code == 401
 
     user = require_auth(_creds(key))
     assert user.user_id == "user-022"
@@ -304,8 +313,8 @@ def test_ac3_hanging_auth_server_gets_401_within_timeout(
     assert not worker.is_alive(), "require_auth hung on an unresponsive auth server (no request timeout)"
     assert "user" not in result
     exc = result.get("exc")
-    assert isinstance(exc, HTTPException)
-    assert exc.status_code == 401
+    assert isinstance(exc, UnauthorizedException)
+    assert exc.code == 401
     assert result["elapsed"] <= 6
     # The request really reached the hanging server; an immediate connection error must not pass this test.
     assert accepted.is_set(), "the auth server never accepted a connection"
@@ -348,9 +357,9 @@ def test_ac1_cached_user_survives_auth_server_outage_within_ttl(
     assert require_auth(_creds(key)).user_id == "user-022"
 
     clock.advance(2)  # t = 61s, past the TTL
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(UnauthorizedException) as exc_info:
         require_auth(_creds(key))
-    assert exc_info.value.status_code == 401
+    assert exc_info.value.code == 401
 
 
 def test_ac1_auth_server_recovery_after_expiry_returns_user_immediately(
@@ -362,9 +371,9 @@ def test_ac1_auth_server_recovery_after_expiry_returns_user_immediately(
     clock.advance(61)
     auth_server.set([FakeResponse(500, {"error": "boom"})])
     assert security._check_api_key(key) is None
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(UnauthorizedException) as exc_info:
         require_auth(_creds(key))
-    assert exc_info.value.status_code == 401
+    assert exc_info.value.code == 401
 
     # The auth server recovers; no further time passes.
     auth_server.set([_ok()])
@@ -456,9 +465,9 @@ def test_ac2_auth_server_failure_logs_warning_without_api_key(
     auth_server.set([failure])
 
     with caplog.at_level(logging.WARNING, logger="lang3s.services.common.security"):
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(UnauthorizedException) as exc_info:
             require_auth(_creds(key))
-    assert exc_info.value.status_code == 401
+    assert exc_info.value.code == 401
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING and r.name.startswith("lang3s.services")]
     assert warnings, "an auth-server failure must log a WARNING from lang3s.services.common.security"

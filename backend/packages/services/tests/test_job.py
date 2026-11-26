@@ -15,7 +15,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.schema import CreateIndex
@@ -418,13 +418,13 @@ def test_router_running_count_uses_job_list_not_ontology_edit():
 
 
 def test_router_ownership_and_empty_system_key_regression(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(config, "system_key", "")
+    monkeypatch.setattr(config, "system_key", SecretStr(""))
     other_job = _make_job(job_id=1, user_id="victim")
     repo = AsyncMock()
     repo.get.return_value = other_job
     redis = AsyncMock()
 
-    # Regression: user with role="" when config.system_key=="" must still get 403.
+    # Regression: user with role="" when config.system_key is an empty secret must still get 403.
     empty_role_user = AuthedUser(user_id="attacker", role="", permissions=_all_job_permissions())
     client = _build_test_client(empty_role_user, repo, redis)
 
