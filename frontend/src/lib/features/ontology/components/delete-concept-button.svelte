@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { client } from "#lib/api.ts";
+	import { ontologyDeleteConceptMutation } from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
 	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import { Spinner } from "#lib/components/ui/spinner/index.ts";
-	import { deleteOntologyEntryMutation } from "#lib/features/ontology/stubs.ts";
+	import { isConflictError } from "#lib/features/ontology/errors.ts";
 	import Trash2Icon from "@lucide/svelte/icons/trash-2";
 	import { createMutation, useQueryClient } from "@tanstack/svelte-query";
 	import { toast } from "svelte-sonner";
@@ -13,12 +14,17 @@
 	const queryClient = useQueryClient();
 
 	const deleteConcept = createMutation(() => ({
-		...deleteOntologyEntryMutation({ client }),
+		...ontologyDeleteConceptMutation({ client }),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries();
 			toast.success("Concept deleted successfully");
+			await queryClient.invalidateQueries();
 		},
-		onError: () => toast.error("Failed to delete concept"),
+		onError: (error) =>
+			toast.error(
+				isConflictError(error)
+					? "This concept has child concepts; delete them first"
+					: "Failed to delete concept",
+			),
 	}));
 
 	async function handleDelete(e: MouseEvent) {
@@ -30,7 +36,7 @@
 			confirmVariant: "destructive",
 		});
 		if (confirmed) {
-			deleteConcept.mutate(nodeId);
+			deleteConcept.mutate({ path: { concept_id: nodeId } });
 		}
 	}
 </script>
