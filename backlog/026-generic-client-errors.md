@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: da50413ddd4a491bf9ba6b84be04b41b6c4985fe9fb22622050e12dae4268516
 
 # 026-generic-client-errors Users see generic error messages, never internal error text
 Depends on: none
