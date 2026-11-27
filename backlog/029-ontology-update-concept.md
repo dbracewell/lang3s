@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 3e3b22bfb37ef244cde0fc801e47ad01fa8a9049a743fc6f22f73f0ff21495ef
 
 # 029-ontology-update-concept Editing a concept's color, properties and mappings is saved
 Depends on: 028-ontology-add-delete-concept
