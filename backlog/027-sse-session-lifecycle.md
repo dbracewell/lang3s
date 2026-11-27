@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 23e2af58cb86f85a2bd5c05e7f9d4c9fbf80ffac3e2ea6be7cdd9ecbce3710f8
 
 # 027-sse-session-lifecycle Live event streams end when the session ends and back off on reconnect
 Depends on: none
