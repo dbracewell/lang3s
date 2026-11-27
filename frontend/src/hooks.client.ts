@@ -9,7 +9,6 @@ export const handleError: HandleClientError = ({ error }) => {
 			stack: error.stack,
 		};
 	}
-	return {
-		message: error instanceof Error ? error.message : "Unexpected Error",
-	};
+	// Never leak internal error details in production; match hooks.server.ts.
+	return { message: "Unexpected Error" };
 };
