@@ -24,3 +24,26 @@ export const AnnotationColors: Record<string, string> = {
 	ROSE: "bg-rose-500/30 border-rose-500",
 	STONE: "bg-stone-500/30 border-stone-500",
 };
+
+/** Concept colors the backend accepts (`lang3s.core.constants.COLOR_NAMES`). */
+export const CONCEPT_COLORS: readonly string[] = [
+	"BLUE",
+	"RED",
+	"GREEN",
+	"YELLOW",
+	"GRAY",
+	"INDIGO",
+	"PURPLE",
+	"SLATE",
+	"PINK",
+	"LIME",
+	"SKYBLUE",
+	"AMBER",
+	"ORANGE",
+	"CYAN",
+	"EMERALD",
+	"FUCHSIA",
+	"TEAL",
+	"ROSE",
+	"STONE",
+];

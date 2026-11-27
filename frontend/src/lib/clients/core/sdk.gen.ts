@@ -65,6 +65,9 @@ import type {
 	OntologyNameExistsData,
 	OntologyNameExistsErrors,
 	OntologyNameExistsResponses,
+	OntologyUpdateConceptData,
+	OntologyUpdateConceptErrors,
+	OntologyUpdateConceptResponses,
 } from "./types.gen";
 import {
 	zDocumentsGetAllQuery,
@@ -101,6 +104,9 @@ import {
 	zOntologyGetResponse,
 	zOntologyNameExistsPath,
 	zOntologyNameExistsResponse,
+	zOntologyUpdateConceptBody,
+	zOntologyUpdateConceptPath,
+	zOntologyUpdateConceptResponse,
 } from "./zod.gen";
 
 export type Options<
@@ -317,6 +323,52 @@ export class ApiClient extends HeyApiClient {
 			security: [{ scheme: "bearer", type: "http" }],
 			url: "/ontology/concepts/{concept_id}",
 			...options,
+		});
+	}
+
+	/**
+	 * Update Concept
+	 *
+	 * Update a concept's color, properties and mappings. Fields left out are unchanged.
+	 *
+	 * Args:
+	 * concept_id: The id of the concept to update.
+	 * item: The fields to update.
+	 * repository: The OntologyRepository dependency.
+	 * user: The authenticated user making the request.
+	 *
+	 * Returns:
+	 * The updated concept.
+	 */
+	public ontologyUpdateConcept<ThrowOnError extends boolean = false>(
+		options: Options<OntologyUpdateConceptData, ThrowOnError>,
+	): RequestResult<
+		OntologyUpdateConceptResponses,
+		OntologyUpdateConceptErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).patch<
+			OntologyUpdateConceptResponses,
+			OntologyUpdateConceptErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: zOntologyUpdateConceptBody,
+						path: zOntologyUpdateConceptPath,
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zOntologyUpdateConceptResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/ontology/concepts/{concept_id}",
+			...options,
+			headers: {
+				"Content-Type": "application/json",
+				...options.headers,
+			},
 		});
 	}
 

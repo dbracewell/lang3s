@@ -15,7 +15,7 @@
 	}: {
 		title: string | Snippet;
 		defaultValues?: string[];
-		onSelectAction: (mappings: string[]) => void;
+		onSelectAction: (mappings: string[]) => void | Promise<void>;
 	} = $props();
 
 	class MappingRow {
@@ -38,9 +38,17 @@
 
 	let open = $state(false);
 	let rows = $derived(toRows(defaultValues));
+	let saving = $state(false);
 
 	function resetForm() {
 		rows = toRows(defaultValues);
+	}
+
+	/** Ignores close requests (Escape, the Close button, outside clicks) while a save is pending. */
+	function setOpen(value: boolean) {
+		if (saving) return;
+		resetForm();
+		open = value;
 	}
 
 	function addRow() {
@@ -51,20 +59,27 @@
 		rows = rows.toSpliced(index, 1);
 	}
 
-	function handleSubmit(e: SubmitEvent) {
+	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
+		if (saving) return;
 		const mappings = rows
 			.filter((r) => r.type.trim() && r.value.trim())
 			.map((r) => `${r.type.trim()}:${r.value.trim()}`);
-		onSelectAction(mappings);
+		saving = true;
+		try {
+			await onSelectAction(mappings);
+		} catch {
+			// The caller reports the failure; stay open with the edited rows.
+			return;
+		} finally {
+			saving = false;
+		}
+		resetForm();
 		open = false;
 	}
 </script>
 
-<Dialog.Root
-	bind:open
-	onOpenChange={resetForm}
->
+<Dialog.Root bind:open={() => open, setOpen}>
 	<Dialog.Trigger
 		class={buttonVariants({ variant: "ghost", size: "icon-xs" })}
 		aria-label="Edit annotation mappings"
@@ -141,6 +156,7 @@
 			<Button
 				type="submit"
 				class="w-full"
+				disabled={saving}
 			>
 				Save
 			</Button>

@@ -319,6 +319,19 @@ export const zIsolatedOntologyEntry = z.object({
 });
 
 /**
+ * OntologyConceptUpdate
+ *
+ * Request body for updating a concept. Only the supplied fields are changed.
+ *
+ * Fields may be left out, but an explicit null is rejected.
+ */
+export const zOntologyConceptUpdate = z.object({
+	color: z.string().optional(),
+	properties: z.record(z.string(), zOntologyProperty).optional(),
+	mapping: z.array(z.string()).max(64).optional(),
+});
+
+/**
  * OntologyFrontEnd
  */
 export const zOntologyFrontEnd = z.object({
@@ -421,6 +434,17 @@ export const zOntologyDeleteConceptPath = z.object({
  * Successful Response
  */
 export const zOntologyDeleteConceptResponse = z.void();
+
+export const zOntologyUpdateConceptBody = zOntologyConceptUpdate;
+
+export const zOntologyUpdateConceptPath = z.object({
+	concept_id: z.int(),
+});
+
+/**
+ * Successful Response
+ */
+export const zOntologyUpdateConceptResponse = zIsolatedOntologyEntry;
 
 export const zMetadataCreateBody = zGlobalMetadataInput;
 

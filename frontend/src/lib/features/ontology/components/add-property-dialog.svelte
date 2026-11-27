@@ -22,11 +22,13 @@
 
 	type DataType = (typeof DATA_TYPE_OPTIONS)[number];
 
+	type RowValue = string | boolean | number | string[];
+
 	class PropertyRow {
 		id = crypto.randomUUID();
 		name = $state("");
 		value = $state<{
-			value: string | boolean | number | string[];
+			value: RowValue;
 			dataType: DataType;
 			inherit: boolean;
 			display: boolean;
@@ -65,16 +67,26 @@
 	}: {
 		title: string | Snippet;
 		defaultValues?: Record<string, OntologyProperty>;
-		onSelect: (value: Record<string, OntologyProperty>) => void;
+		onSelect: (
+			value: Record<string, OntologyProperty>,
+		) => void | Promise<void>;
 	} = $props();
 
 	let open = $state(false);
 	let entries = $derived(toRows(defaultValues));
 	let errorMessage = $state<string | null>(null);
+	let saving = $state(false);
 
 	function resetForm() {
 		entries = toRows(defaultValues);
 		errorMessage = null;
+	}
+
+	/** Ignores close requests (Escape, the Close button, outside clicks) while a save is pending. */
+	function setOpen(value: boolean) {
+		if (saving) return;
+		resetForm();
+		open = value;
 	}
 
 	function addRow() {
@@ -85,37 +97,68 @@
 		entries = entries.toSpliced(index, 1);
 	}
 
-	function handleSubmit(e: SubmitEvent) {
+	/** Converts the typed text to the JSON type of `dataType`; returns `undefined` when it cannot. */
+	function coerceValue(
+		value: RowValue,
+		dataType: DataType,
+	): RowValue | undefined {
+		if (dataType === "number") {
+			if (typeof value === "number") return value;
+			const text = String(value).trim();
+			const parsed = Number(text);
+			return text !== "" && Number.isFinite(parsed) ? parsed : undefined;
+		}
+		if (dataType === "boolean") {
+			if (typeof value === "boolean") return value;
+			const text = String(value).trim().toLowerCase();
+			if (text === "true") return true;
+			if (text === "false") return false;
+			return undefined;
+		}
+		return value;
+	}
+
+	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
+		if (saving) return;
 		errorMessage = null;
-		const parsed = PropertyListFormSchema.safeParse({
-			entries: entries.map((r) => ({ name: r.name, value: r.value })),
-		});
+		const rows = [];
+		for (const row of entries) {
+			const { definedBy, ...rest } = row.value;
+			const value = coerceValue(rest.value, rest.dataType);
+			if (value === undefined) {
+				errorMessage = `"${row.name}" must be a ${rest.dataType}.`;
+				return;
+			}
+			rows.push({
+				name: row.name,
+				value: { ...rest, value, ...(definedBy ? { definedBy } : {}) },
+			});
+		}
+		const parsed = PropertyListFormSchema.safeParse({ entries: rows });
 		if (!parsed.success) {
 			errorMessage =
 				parsed.error.issues[0]?.message ?? "Invalid property values.";
 			return;
 		}
-		onSelect(
-			Object.fromEntries(
-				parsed.data.entries.map((entry) => [
-					entry.name,
-					{
-						...entry.value,
-						definedBy: entry.value.definedBy ?? undefined,
-					},
-				]),
-			),
+		const properties = Object.fromEntries(
+			parsed.data.entries.map((entry) => [entry.name, entry.value]),
 		);
+		saving = true;
+		try {
+			await onSelect(properties);
+		} catch {
+			// The caller reports the failure; stay open with the edited rows.
+			return;
+		} finally {
+			saving = false;
+		}
 		resetForm();
 		open = false;
 	}
 </script>
 
-<Dialog.Root
-	bind:open
-	onOpenChange={resetForm}
->
+<Dialog.Root bind:open={() => open, setOpen}>
 	<Dialog.Trigger
 		class={buttonVariants({ variant: "ghost", size: "icon-xs" })}
 		aria-label="Edit properties"
@@ -259,6 +302,7 @@
 			<Button
 				type="submit"
 				class="w-full"
+				disabled={saving}
 			>
 				Save
 			</Button>

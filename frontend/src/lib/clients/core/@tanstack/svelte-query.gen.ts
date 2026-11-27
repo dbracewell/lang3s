@@ -64,6 +64,9 @@ import type {
 	OntologyNameExistsData,
 	OntologyNameExistsError,
 	OntologyNameExistsResponse,
+	OntologyUpdateConceptData,
+	OntologyUpdateConceptError,
+	OntologyUpdateConceptResponse,
 } from "../types.gen";
 
 export type QueryKey<TOptions extends Options> = [
@@ -245,6 +248,46 @@ export const ontologyDeleteConceptMutation = (
 			const { data } = await ApiClient.__registry
 				.get()
 				.ontologyDeleteConcept({
+					...options,
+					...fnOptions,
+					throwOnError: true,
+				});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+/**
+ * Update Concept
+ *
+ * Update a concept's color, properties and mappings. Fields left out are unchanged.
+ *
+ * Args:
+ * concept_id: The id of the concept to update.
+ * item: The fields to update.
+ * repository: The OntologyRepository dependency.
+ * user: The authenticated user making the request.
+ *
+ * Returns:
+ * The updated concept.
+ */
+export const ontologyUpdateConceptMutation = (
+	options?: Partial<Options<OntologyUpdateConceptData>>,
+): MutationOptions<
+	OntologyUpdateConceptResponse,
+	OntologyUpdateConceptError,
+	Options<OntologyUpdateConceptData>
+> => {
+	const mutationOptions: MutationOptions<
+		OntologyUpdateConceptResponse,
+		OntologyUpdateConceptError,
+		Options<OntologyUpdateConceptData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry
+				.get()
+				.ontologyUpdateConcept({
 					...options,
 					...fnOptions,
 					throwOnError: true,

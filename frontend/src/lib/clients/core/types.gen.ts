@@ -528,6 +528,30 @@ export type OntologyConceptCreate = {
 };
 
 /**
+ * OntologyConceptUpdate
+ *
+ * Request body for updating a concept. Only the supplied fields are changed.
+ *
+ * Fields may be left out, but an explicit null is rejected.
+ */
+export type OntologyConceptUpdate = {
+	/**
+	 * Color
+	 */
+	color?: string;
+	/**
+	 * Properties
+	 */
+	properties?: {
+		[key: string]: OntologyProperty;
+	};
+	/**
+	 * Mapping
+	 */
+	mapping?: Array<string>;
+};
+
+/**
  * OntologyFrontEnd
  */
 export type OntologyFrontEnd = {
@@ -895,6 +919,58 @@ export type OntologyDeleteConceptResponses = {
 
 export type OntologyDeleteConceptResponse =
 	OntologyDeleteConceptResponses[keyof OntologyDeleteConceptResponses];
+
+export type OntologyUpdateConceptData = {
+	body: OntologyConceptUpdate;
+	path: {
+		/**
+		 * Concept Id
+		 */
+		concept_id: number;
+	};
+	query?: never;
+	url: "/ontology/concepts/{concept_id}";
+};
+
+export type OntologyUpdateConceptErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Conflict
+	 */
+	409: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type OntologyUpdateConceptError =
+	OntologyUpdateConceptErrors[keyof OntologyUpdateConceptErrors];
+
+export type OntologyUpdateConceptResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: IsolatedOntologyEntry;
+};
+
+export type OntologyUpdateConceptResponse =
+	OntologyUpdateConceptResponses[keyof OntologyUpdateConceptResponses];
 
 export type MetadataCreateData = {
 	body: GlobalMetadataInput;

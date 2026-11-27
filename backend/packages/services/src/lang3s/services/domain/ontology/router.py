@@ -9,7 +9,7 @@ from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.security import AuthenticatedUserDep
 
 from .repository import OntologyRepository
-from .schemas import OntologyConceptCreate, OntologyFrontEnd, OntologyNameExists
+from .schemas import OntologyConceptCreate, OntologyConceptUpdate, OntologyFrontEnd, OntologyNameExists
 
 
 def get_ontology_repository(session: DBSessionDep):
@@ -144,3 +144,35 @@ async def delete_concept(
     if not user.has_permission(Permissions.ontology.edit):
         raise ForbiddenException()
     await repository.delete_concept(concept_id)
+
+
+@ontology_router.patch(
+    "/concepts/{concept_id}",
+    response_model=IsolatedOntologyEntry,
+    operation_id="ontologyUpdateConcept",
+    status_code=status.HTTP_200_OK,
+    responses={
+        409: {"model": ErrorDetail, "description": "Conflict"},
+        422: {"model": ErrorDetail, "description": "Validation Error"},
+    },
+)
+async def update_concept(
+    concept_id: int,
+    item: OntologyConceptUpdate,
+    repository: OntologyRepositoryDep,
+    user: AuthenticatedUserDep,
+) -> IsolatedOntologyEntry:
+    """Update a concept's color, properties and mappings. Fields left out are unchanged.
+
+    Args:
+        concept_id: The id of the concept to update.
+        item: The fields to update.
+        repository: The OntologyRepository dependency.
+        user: The authenticated user making the request.
+
+    Returns:
+        The updated concept.
+    """
+    if not user.has_permission(Permissions.ontology.edit):
+        raise ForbiddenException()
+    return await repository.update_concept(concept_id, item)

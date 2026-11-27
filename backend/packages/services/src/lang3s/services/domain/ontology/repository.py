@@ -10,8 +10,11 @@ from lang3s.nlp.ontology import Ontology, OntologyEntry
 from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 from lang3s.services.common.db import sync_db_session
 from lang3s.services.common.exceptions import ConflictException, NotFoundException
-from lang3s.services.domain.ontology.models import OntologyModel
-from lang3s.services.domain.ontology.schemas import OntologyConceptCreate
+from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
+from lang3s.services.domain.ontology.schemas import OntologyConceptCreate, OntologyConceptUpdate
+
+# Transaction-scoped advisory lock key that serialises concurrent mapping writes.
+MAPPING_LOCK_KEY = 0x4C334D41
 
 
 def _build_schema(models: Sequence[OntologyModel]) -> Ontology:
@@ -90,6 +93,49 @@ class OntologyRepository:
             raise ConflictException("This concept has child concepts")
         await self.session.delete(concept)
         await self.session.commit()
+
+    async def update_concept(self, concept_id: int, data: OntologyConceptUpdate) -> IsolatedOntologyEntry:
+        concept = await self.session.get(OntologyModel, concept_id, with_for_update=True)
+        if concept is None:
+            raise NotFoundException("Concept not found")
+
+        # A field left out of the request is None; an explicit null is rejected by the schema.
+        mapping = data.mapping
+        if mapping:
+            await self.session.execute(select(func.pg_advisory_xact_lock(MAPPING_LOCK_KEY)))
+            stmt = (
+                select(AnnotationOntologyMappingModel.mapping)
+                .where(
+                    AnnotationOntologyMappingModel.mapping.in_(mapping),
+                    AnnotationOntologyMappingModel.ontology_id != concept_id,
+                )
+                .limit(1)
+            )
+            if await self.session.scalar(stmt) is not None:
+                raise ConflictException("A mapping is already used by another concept")
+
+        if data.color is not None:
+            concept.color = data.color
+        if data.properties is not None:
+            path = str(concept.path)
+            concept.properties = {
+                key: prop.model_dump(mode="json", exclude_none=True, exclude={"definedBy"})
+                for key, prop in data.properties.items()
+                if not prop.definedBy or prop.definedBy == path
+            }
+        if mapping is not None:
+            existing = {m.mapping: m for m in concept.mappings}
+            concept.mappings = [
+                existing.get(m) or AnnotationOntologyMappingModel(mapping=m, ontology_id=concept.id) for m in mapping
+            ]
+
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            raise ConflictException("A mapping is already used by another concept") from None
+        await self.session.refresh(concept)
+        return IsolatedOntologyEntry.model_validate(concept)
 
 
 def db_ontology_provider() -> Ontology:
