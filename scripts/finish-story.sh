@@ -76,4 +76,5 @@ URL=$(gh pr create --base "$BASE" --head "$DONE_BRANCH" \
 git branch -d "$STORY_BRANCH" >/dev/null 2>&1 && echo "Deleted local branch $STORY_BRANCH."
 
 echo "Opened $URL"
-echo "Merge it, then run: git checkout $BASE && git pull"
+gh pr merge "$URL" --auto --merge
+echo "After it merges run: git checkout $BASE && git pull"

@@ -80,4 +80,5 @@ if [ -z "$(git ls-files -- "$F")" ]; then
 fi
 
 echo "Opened $URL"
-echo "Merge it, then run: git checkout $BASE && git pull && claude (then /tdd $STORY)"
+gh pr merge "$URL" --auto --merge
+echo "After it merges run: git checkout $BASE && git pull && claude (then /tdd $STORY)"
