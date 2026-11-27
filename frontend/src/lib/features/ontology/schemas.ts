@@ -19,11 +19,30 @@ export const OntologyConceptSchema = z.object({
 
 export type OntologyConceptInput = z.infer<typeof OntologyConceptSchema>;
 
+type OntologyPropertyValue = z.infer<typeof zOntologyProperty>;
+
+/** Whether a property value has the JSON type its `dataType` calls for (the backend rejects a mismatch). */
+function valueMatchesDataType({ value, dataType }: OntologyPropertyValue) {
+	switch (dataType) {
+		case "string":
+			return typeof value === "string";
+		case "boolean":
+			return typeof value === "boolean";
+		case "number":
+			return typeof value === "number";
+		case "metadata":
+			return typeof value === "string" || Array.isArray(value);
+	}
+}
+
 export const PropertyListFormSchema = z.object({
 	entries: z.array(
 		z.object({
 			name: z.string().min(1, "Property name is required."),
-			value: zOntologyProperty,
+			value: zOntologyProperty.refine(
+				valueMatchesDataType,
+				"Property value does not match its data type.",
+			),
 		}),
 	),
 });

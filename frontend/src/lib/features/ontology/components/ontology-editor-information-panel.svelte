@@ -1,17 +1,22 @@
 <script lang="ts">
 	import { client } from "#lib/api.ts";
+	import {
+		jobsGetRunningCountOptions,
+		jobsGetRunningCountQueryKey,
+		ontologyGetQueryKey,
+		ontologyUpdateConceptMutation,
+	} from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+	import type {
+		OntologyConceptUpdate,
+		OntologyProperty,
+	} from "#lib/clients/core/types.gen.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import { Spinner } from "#lib/components/ui/spinner/index.ts";
 	import {
 		AnnotationColors,
 		ONTOLOGY_ROOT,
 	} from "#lib/features/common/constants.ts";
-	import {
-		jobsGetRunningCountOptions,
-		jobsGetRunningCountQueryKey,
-		updateAnalytics,
-		updateOntologyEntryMutation,
-	} from "#lib/features/ontology/stubs.ts";
+	import { isConflictError } from "#lib/features/ontology/errors.ts";
 	import { cn } from "#lib/utils.ts";
 	import { resolve } from "$app/paths";
 	import ArrowUpFromLineIcon from "@lucide/svelte/icons/arrow-up-from-line";
@@ -32,35 +37,69 @@
 	const ctx = useOntology();
 	const queryClient = useQueryClient();
 
-	const updateOntology = createMutation(() => ({
-		...updateOntologyEntryMutation({ client }),
-		onSuccess: async () => {
-			await queryClient.invalidateQueries();
-			toast.success("Successfully updated ontology");
-		},
-		onError: () => toast.error("Failed to update ontology"),
+	const updateConcept = createMutation(() => ({
+		...ontologyUpdateConceptMutation({ client }),
 	}));
+
+	/** Saves one edited field. Rejects on failure so the dialog stays open with the form values. */
+	async function saveConcept(conceptId: number, body: OntologyConceptUpdate) {
+		try {
+			await updateConcept.mutateAsync({
+				path: { concept_id: conceptId },
+				body,
+			});
+		} catch (error) {
+			toast.error(
+				"mapping" in body && isConflictError(error)
+					? "A mapping is already used by another concept"
+					: "Failed to update ontology",
+			);
+			throw error;
+		}
+		// Refetch only the ontology, so the toast follows the refreshed values and the running count is untouched.
+		await queryClient.invalidateQueries({
+			queryKey: ontologyGetQueryKey({ client }),
+		});
+		toast.success("Successfully updated ontology");
+	}
+
+	/** A property is the concept's own unless an ancestor defined it; inherited ones are edited on that ancestor. */
+	function isOwnProperty(prop: OntologyProperty, path: string) {
+		return !prop.definedBy || prop.definedBy === path;
+	}
+
+	function ownProperties(
+		properties: Record<string, OntologyProperty> | undefined,
+		path: string,
+	): Record<string, OntologyProperty> {
+		return Object.fromEntries(
+			Object.entries(properties ?? {}).filter(([, prop]) =>
+				isOwnProperty(prop, path),
+			),
+		);
+	}
+
+	const runningCountKey = jobsGetRunningCountQueryKey({
+		client,
+		path: { job_type: "analyticsupdate" },
+	});
 
 	const runningJobsQuery = createQuery(() => ({
 		...jobsGetRunningCountOptions({
 			client,
-			path: {
-				job_type: "analyticsupdate",
-			},
+			path: { job_type: "analyticsupdate" },
 		}),
 	}));
+
+	// Placeholder until the analytics update job exists: it sends no request and marks one update as running.
+	async function updateAnalytics() {
+		return { status: "started" };
+	}
 
 	const startUpdate = createMutation(() => ({
 		mutationFn: updateAnalytics,
 		onSuccess: () => {
-			queryClient.setQueryData(
-				jobsGetRunningCountQueryKey({
-					path: {
-						job_type: "analyticsupdate",
-					},
-				}),
-				() => 1,
-			);
+			queryClient.setQueryData(runningCountKey, () => 1);
 		},
 		onError: () => {
 			toast.error("Failed to publish changes");
@@ -74,7 +113,9 @@
 	{@const currentNode = ctx.currentNode}
 	{@const propertyEntries = Object.entries(currentNode.properties ?? {})}
 	{@const mappings = currentNode.mappings ?? []}
-	{@const updateCount = runningJobsQuery.data ?? 0}
+	{@const updateCount = runningJobsQuery.isError
+		? 0
+		: (runningJobsQuery.data ?? 0)}
 	<div class="flex flex-1 flex-col gap-3 pt-3">
 		<div class="flex flex-col gap-1 border-b pb-2">
 			<div class="mb-2 flex flex-col gap-1">
@@ -125,12 +166,7 @@
 					title={colorDialogTitle}
 					defaultColor={currentNode.color}
 					onSelect={(color) =>
-						updateOntology.mutate({
-							body: {
-								id: currentNode.id!,
-								color,
-							},
-						})}
+						saveConcept(currentNode.id!, { color })}
 				/>
 			</div>
 		</div>
@@ -157,15 +193,12 @@
 					{/snippet}
 					<AddPropertyDialog
 						title={propDialogTitle}
-						defaultValues={currentNode.properties}
-						onSelect={(properties) => {
-							updateOntology.mutate({
-								body: {
-									id: currentNode.id!,
-									properties,
-								},
-							});
-						}}
+						defaultValues={ownProperties(
+							currentNode.properties,
+							currentNode.path,
+						)}
+						onSelect={(properties) =>
+							saveConcept(currentNode.id!, { properties })}
 					/>
 				{/if}
 			</div>
@@ -205,7 +238,7 @@
 									</th>
 									<td class="p-1">
 										{String(v.value)}
-										{#if v.definedBy}
+										{#if !isOwnProperty(v, currentNode.path)}
 											({v.definedBy})
 										{/if}
 									</td>
@@ -248,14 +281,8 @@
 						defaultValues={currentNode.mappings?.map(
 							(m) => m.mapping,
 						) ?? []}
-						onSelectAction={(mapping) => {
-							updateOntology.mutate({
-								body: {
-									id: currentNode.id!,
-									mapping,
-								},
-							});
-						}}
+						onSelectAction={(mapping) =>
+							saveConcept(currentNode.id!, { mapping })}
 					/>
 				{/if}
 			</div>

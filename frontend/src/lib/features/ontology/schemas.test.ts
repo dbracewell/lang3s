@@ -147,3 +147,50 @@ describe("PropertyListFormSchema", () => {
 		expect(PropertyListFormSchema.safeParse({}).success).toBe(false);
 	});
 });
+
+// Story 029-ontology-update-concept, criterion 2: the backend rejects a property whose value does not match its
+// `dataType` with 422, so the property form schema rejects it too. The dialog coerces the typed text first.
+describe("PropertyListFormSchema value must match dataType (story 029, criterion 2)", () => {
+	const parse = (value: unknown, dataType: string) =>
+		PropertyListFormSchema.safeParse({
+			entries: [{ name: "p", value: { value, dataType } }],
+		});
+
+	it.each([
+		["number", 42],
+		["number", 3.5],
+		["number", 0],
+		["boolean", true],
+		["boolean", false],
+		["string", "42"],
+		["string", "true"],
+		["metadata", "single"],
+		["metadata", ["a", "b"]],
+	] as const)("accepts a %s value %j", (dataType, value) => {
+		const result = parse(value, dataType);
+		expect(result.success).toBe(true);
+		expect(result.data?.entries[0]?.value.value).toEqual(value);
+	});
+
+	it.each([
+		["number", "42"],
+		["number", "abc"],
+		["number", true],
+		["number", ["1"]],
+		["boolean", "true"],
+		["boolean", "false"],
+		["boolean", 1],
+		["string", 42],
+		["string", false],
+		["string", ["a"]],
+		["metadata", 5],
+		["metadata", true],
+	] as const)(
+		"rejects a %s property whose value is %j",
+		(dataType, value) => {
+			const result = parse(value, dataType);
+			expect(result.success).toBe(false);
+			expect(result.error?.issues.length).toBeGreaterThan(0);
+		},
+	);
+});
