@@ -2,6 +2,7 @@
 	import Navbar from "#lib/components/navbar.svelte";
 	import { setUserContext } from "#lib/features/auth/user-context.ts";
 	import type { CurrentUser } from "#lib/features/auth/user-context.ts";
+	import { appEventStream } from "#lib/features/common/events/index.ts";
 	import { setNavigationContext } from "#lib/features/common/navigation-context.ts";
 	import type { LayoutProps } from "./$types";
 	let { children, data }: LayoutProps = $props();
@@ -11,6 +12,11 @@
 		() => data.permissions,
 	);
 	setNavigationContext(() => data.navigation);
+
+	// The shared event stream only connects for a signed-in user, and follows user switches.
+	$effect(() => {
+		appEventStream.signIn(data.user.id);
+	});
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col bg-sidebar p-1.5">
