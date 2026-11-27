@@ -174,6 +174,38 @@ function signedOut(): void {
 const apiError = () =>
 	new APIError("BAD_REQUEST", { message: "better-auth said no" });
 
+// Story 026-generic-client-errors, criteria 2, 3 and 6: a better-auth APIError's message may carry internal
+// details, so it must never reach `invalid()`. These errors carry a secret-looking message that must not appear
+// in the issues.
+const SECRET = "db password=sk_live_SECRET123";
+const secretApiError = (
+	status: ConstructorParameters<typeof APIError>[0] = "BAD_REQUEST",
+	code = "SOME_INTERNAL_FAILURE",
+) => new APIError(status, { code, message: `boom: ${SECRET}` });
+
+/** Asserts a form-level invalid with exactly `message` that leaks nothing of `SECRET`. */
+async function expectGenericInvalid(
+	promise: Promise<unknown>,
+	message: string,
+): Promise<void> {
+	const err = await caught(promise);
+	expect(isValidationError(err)).toBe(true);
+	if (!isValidationError(err)) return;
+	expect(err.issues).toEqual([{ message }]);
+	const text = JSON.stringify(err.issues);
+	expect(text).not.toContain(SECRET);
+	expect(text).not.toContain("sk_live");
+	expect(text).not.toContain("boom");
+	expect(text).not.toContain("said no");
+}
+
+/** The issues `invalid()` threw, or fails the test. */
+async function invalidIssues(promise: Promise<unknown>): Promise<unknown> {
+	const err = await caught(promise);
+	expect(isValidationError(err)).toBe(true);
+	return isValidationError(err) ? err.issues : undefined;
+}
+
 beforeEach(() => {
 	signedOut();
 	mocks.client.ip = "203.0.113.10";
@@ -244,12 +276,73 @@ describe("login", () => {
 		});
 	});
 
-	it("turns a better-auth APIError into a form-level invalid with its message", async () => {
-		mocks.api.signInEmail.mockRejectedValue(apiError());
-		await expectInvalid(remote(login).fn(input), [
-			{ message: "better-auth said no" },
-		]);
+	it("maps INVALID_EMAIL_OR_PASSWORD to a fixed message, not the APIError's message (story 026, criterion 2)", async () => {
+		mocks.api.signInEmail.mockRejectedValue(
+			secretApiError("UNAUTHORIZED", "INVALID_EMAIL_OR_PASSWORD"),
+		);
+		await expectGenericInvalid(
+			remote(login).fn(input),
+			"Invalid email or password",
+		);
 	});
+
+	it("falls back to a generic message for any other APIError (story 026, criterion 2)", async () => {
+		mocks.api.signInEmail.mockRejectedValue(secretApiError());
+		await expectGenericInvalid(remote(login).fn(input), "Sign-in failed");
+	});
+
+	it("falls back to the generic message for an APIError without a code (story 026, criterion 2)", async () => {
+		mocks.api.signInEmail.mockRejectedValue(apiError());
+		await expectGenericInvalid(remote(login).fn(input), "Sign-in failed");
+	});
+
+	it("maps a 429 APIError to RATE_LIMIT_MESSAGE whatever its message says (story 026, criterion 2)", async () => {
+		mocks.api.signInEmail.mockRejectedValue(
+			secretApiError("TOO_MANY_REQUESTS", "TOO_MANY_REQUESTS"),
+		);
+		await expectGenericInvalid(
+			remote(login).fn(input),
+			"Too many attempts, try again later",
+		);
+		expect(mocks.rateLimit.module?.RATE_LIMIT_MESSAGE).toBe(
+			"Too many attempts, try again later",
+		);
+	});
+
+	it("maps an APIError built with the numeric status 429 to RATE_LIMIT_MESSAGE (story 026, criterion 2)", async () => {
+		const err = new APIError(429, { message: `boom: ${SECRET}` });
+		// Precondition: better-call keeps the numeric status as given and sets statusCode 429.
+		expect(err.status).toBe(429);
+		expect(err.statusCode).toBe(429);
+		mocks.api.signInEmail.mockRejectedValue(err);
+		await expectGenericInvalid(
+			remote(login).fn(input),
+			"Too many attempts, try again later",
+		);
+	});
+
+	it("falls back to the generic message for an APIError with no body at all (story 026, criterion 2)", async () => {
+		const err = new APIError("BAD_REQUEST");
+		expect(err.body).toBeUndefined();
+		mocks.api.signInEmail.mockRejectedValue(err);
+		await expectGenericInvalid(remote(login).fn(input), "Sign-in failed");
+	});
+
+	it.each(["toString", "constructor", "__proto__", "hasOwnProperty"])(
+		"falls back to the fixed generic string for an APIError with the code %s (story 026, criterion 2)",
+		async (code) => {
+			mocks.api.signInEmail.mockRejectedValue(
+				secretApiError(undefined, code),
+			);
+			const issues = await invalidIssues(remote(login).fn(input));
+			expect(issues).toEqual([{ message: "Sign-in failed" }]);
+			expect(Array.isArray(issues)).toBe(true);
+			if (!Array.isArray(issues)) return;
+			expect(typeof (issues[0] as { message: unknown }).message).toBe(
+				"string",
+			);
+		},
+	);
 
 	it("rethrows an error that is not an APIError", async () => {
 		const boom = new Error("database down");
@@ -727,12 +820,30 @@ describe("deleteApiKey", () => {
 		});
 	});
 
-	it("turns an APIError into invalid with its message", async () => {
+	it.each([
+		["with a secret-looking message", secretApiError],
+		["without a code", apiError],
+	])(
+		"turns an APIError %s into a fixed invalid message (story 026, criterion 2)",
+		async (_label, make) => {
+			signedInAs("admin");
+			mocks.api.deleteApiKey.mockRejectedValue(make());
+			await expectGenericInvalid(
+				remote(deleteApiKey).fn({ id: "k1" }),
+				"Could not delete API key",
+			);
+		},
+	);
+
+	it("turns an APIError with no body into the fixed invalid message (story 026, criterion 2)", async () => {
 		signedInAs("admin");
-		mocks.api.deleteApiKey.mockRejectedValue(apiError());
-		await expectInvalid(remote(deleteApiKey).fn({ id: "k1" }), [
-			{ message: "better-auth said no" },
-		]);
+		const err = new APIError("BAD_REQUEST");
+		expect(err.body).toBeUndefined();
+		mocks.api.deleteApiKey.mockRejectedValue(err);
+		await expectGenericInvalid(
+			remote(deleteApiKey).fn({ id: "k1" }),
+			"Could not delete API key",
+		);
 	});
 
 	it("rethrows an error that is not an APIError", async () => {
@@ -801,13 +912,20 @@ describe("createApiKey", () => {
 		});
 	});
 
-	it("turns an APIError into invalid with its message", async () => {
-		signedInAs("admin");
-		mocks.api.createApiKey.mockRejectedValue(apiError());
-		await expectInvalid(remote(createApiKey).fn({ name: "ci" }), [
-			{ message: "better-auth said no" },
-		]);
-	});
+	it.each([
+		["with a secret-looking message", secretApiError],
+		["without a code", apiError],
+	])(
+		"turns an APIError %s into a fixed invalid message (story 026, criterion 2)",
+		async (_label, make) => {
+			signedInAs("admin");
+			mocks.api.createApiKey.mockRejectedValue(make());
+			await expectGenericInvalid(
+				remote(createApiKey).fn({ name: "ci" }),
+				"Could not create API key",
+			);
+		},
+	);
 
 	it("rethrows an error that is not an APIError", async () => {
 		signedInAs("admin");
@@ -960,13 +1078,47 @@ describe("createUser", () => {
 		});
 	});
 
-	it("turns an APIError into invalid with its message", async () => {
-		signedInAs("admin");
-		mocks.api.createUser.mockRejectedValue(apiError());
-		await expectInvalid(remote(createUser).fn(input), [
-			{ message: "better-auth said no" },
-		]);
-	});
+	it.each([
+		["with a secret-looking message", secretApiError],
+		["without a code", apiError],
+	])(
+		"turns an APIError %s into a fixed invalid message (story 026, criterion 2)",
+		async (_label, make) => {
+			signedInAs("admin");
+			mocks.api.createUser.mockRejectedValue(make());
+			await expectGenericInvalid(
+				remote(createUser).fn(input),
+				"Could not create user",
+			);
+		},
+	);
+
+	// Story 026, criterion 3: a duplicate email and any other failure must be indistinguishable.
+	it.each(["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"])(
+		"shows the same message for an existing email (%s) as for another failure (story 026, criterion 3)",
+		async (code) => {
+			signedInAs("admin");
+			mocks.api.createUser.mockRejectedValueOnce(
+				new APIError("BAD_REQUEST", {
+					code,
+					message: "User already exists. Use another email.",
+				}),
+			);
+			const exists = await invalidIssues(remote(createUser).fn(input));
+
+			mocks.api.createUser.mockRejectedValueOnce(
+				secretApiError("BAD_REQUEST", "FAILED_TO_CREATE_USER"),
+			);
+			const other = await invalidIssues(remote(createUser).fn(input));
+
+			expect(exists).toEqual(other);
+			expect(exists).toEqual([{ message: "Could not create user" }]);
+			const text = JSON.stringify([exists, other]).toLowerCase();
+			expect(text).not.toContain("exist");
+			expect(text).not.toContain("another email");
+			expect(text).not.toContain("sk_live");
+		},
+	);
 
 	it("rethrows an error that is not an APIError", async () => {
 		signedInAs("admin");
@@ -1037,13 +1189,20 @@ describe("deleteUser", () => {
 		});
 	});
 
-	it("turns an APIError into invalid with its message", async () => {
-		signedInAs("admin", "me");
-		mocks.api.removeUser.mockRejectedValue(apiError());
-		await expectInvalid(remote(deleteUser).fn({ id: "u2" }), [
-			{ message: "better-auth said no" },
-		]);
-	});
+	it.each([
+		["with a secret-looking message", secretApiError],
+		["without a code", apiError],
+	])(
+		"turns an APIError %s into a fixed invalid message (story 026, criterion 2)",
+		async (_label, make) => {
+			signedInAs("admin", "me");
+			mocks.api.removeUser.mockRejectedValue(make());
+			await expectGenericInvalid(
+				remote(deleteUser).fn({ id: "u2" }),
+				"Could not delete user",
+			);
+		},
+	);
 
 	it("rethrows an error that is not an APIError", async () => {
 		signedInAs("admin", "me");

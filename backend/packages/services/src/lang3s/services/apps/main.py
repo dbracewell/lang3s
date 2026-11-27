@@ -1,5 +1,4 @@
 import asyncio
-import json
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -123,7 +122,7 @@ async def validation_exception_handler(
         loc = ".".join(str(part) for part in error.get("loc", ()))
         msg = error.get("msg", "Validation error")
         error_message.append(f"{loc}: {msg}" if loc else str(msg))
-    error_response = ErrorDetail(code=422, detail=json.dumps("\n".join(error_message)), reason="validation_error")
+    error_response = ErrorDetail(code=422, detail="\n".join(error_message), reason="validation_error")
     return JSONResponse(
         status_code=422,
         content=error_response.model_dump(),

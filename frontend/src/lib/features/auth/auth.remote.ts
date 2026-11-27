@@ -44,6 +44,23 @@ function requirePermission(permission: Permission) {
 	return ctx;
 }
 
+/**
+ * A fixed, client-safe message for a better-auth `APIError`. The error's own message may carry internal details,
+ * so it is never used: `byCode` maps known `body.code` values to fixed messages, and anything else gets `fallback`.
+ */
+function apiErrorMessage(
+	err: APIError,
+	fallback: string,
+	byCode: Record<string, string> = {},
+): string {
+	if (err.statusCode === 429) return RATE_LIMIT_MESSAGE;
+	return (
+		new Map<string | undefined, string>(Object.entries(byCode)).get(
+			err.body?.code,
+		) ?? fallback
+	);
+}
+
 export const logout = command(async () => {
 	const { headers } = requireUser();
 	await auth.api.signOut({ headers, body: { callbackURL: ORIGIN } });
@@ -60,7 +77,11 @@ export const login = form(userLoginSchema, async ({ email, password }) => {
 		});
 	} catch (err) {
 		if (err instanceof APIError) {
-			invalid(err.message);
+			invalid(
+				apiErrorMessage(err, "Sign-in failed", {
+					INVALID_EMAIL_OR_PASSWORD: "Invalid email or password",
+				}),
+			);
 		}
 		throw err;
 	}
@@ -122,7 +143,7 @@ export const deleteApiKey = form(
 			};
 		} catch (err) {
 			if (err instanceof APIError) {
-				invalid(err.message);
+				invalid(apiErrorMessage(err, "Could not delete API key"));
 			}
 			throw err;
 		}
@@ -146,7 +167,7 @@ export const createApiKey = form(
 			};
 		} catch (err) {
 			if (err instanceof APIError) {
-				invalid(err.message);
+				invalid(apiErrorMessage(err, "Could not create API key"));
 			}
 			throw err;
 		}
@@ -197,7 +218,7 @@ export const createUser = form(
 			};
 		} catch (err) {
 			if (err instanceof APIError) {
-				invalid(err.message);
+				invalid(apiErrorMessage(err, "Could not create user"));
 			}
 			throw err;
 		}
@@ -221,7 +242,7 @@ export const deleteUser = form(
 			};
 		} catch (err) {
 			if (err instanceof APIError) {
-				invalid(err.message);
+				invalid(apiErrorMessage(err, "Could not delete user"));
 			}
 			throw err;
 		}

@@ -78,12 +78,8 @@
 								toast.error("Failed to delete API key.");
 							}
 						}
-					} catch (err) {
-						toast.error(
-							err instanceof Error
-								? err.message
-								: "Failed to delete API key.",
-						);
+					} catch {
+						toast.error("Failed to delete API key.");
 					}
 				})}
 			>
@@ -158,11 +154,8 @@
 						createdKey = createApiKey.result.key;
 						copied = false;
 					}
-				} catch (err) {
-					submitError =
-						err instanceof Error
-							? err.message
-							: "Failed to create API key.";
+				} catch {
+					submitError = "Failed to create API key.";
 				}
 			})}
 			class="flex flex-col gap-2"
