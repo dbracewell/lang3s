@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: d7da80ff35611f008c2d6afa536ec1b667618a767555433746389bc0a9a1a558
 
 # 030-pagination-bounds Paged API routes reject oversized pages and invalid cursors
 Depends on: none
