@@ -1,5 +1,6 @@
 import { auth } from "#lib/server/auth.ts";
 import { installAdmin } from "#lib/server/install.ts";
+import { installLimiter, RATE_LIMIT_MESSAGE } from "#lib/server/rate-limit.ts";
 import { roleHasPermissions } from "#lib/server/role-permissions.ts";
 import { ORIGIN } from "$app/env/private";
 import { command, form, getRequestEvent, query } from "$app/server";
@@ -68,12 +69,22 @@ export const login = form(userLoginSchema, async ({ email, password }) => {
 });
 
 export const install = form(installSchema, async (input, issue) => {
-	const result = await installAdmin(input);
-	if (!result.ok) {
-		if (result.field === "passphrase") {
-			invalid(issue.passphrase(result.message));
+	// Reserve an attempt before checking the passphrase, so parallel attempts cannot all pass. Only a wrong
+	// passphrase keeps the reservation; any other outcome, including a thrown error, gives it back.
+	const release = installLimiter.tryAcquire([
+		`ip:${getRequestEvent().getClientAddress()}`,
+	]);
+	if (!release) invalid(RATE_LIMIT_MESSAGE);
+	let wrongPassphrase = false;
+	try {
+		const result = await installAdmin(input);
+		if (!result.ok) {
+			wrongPassphrase = result.field === "passphrase";
+			if (wrongPassphrase) invalid(issue.passphrase(result.message));
+			invalid(result.message);
 		}
-		invalid(result.message);
+	} finally {
+		if (!wrongPassphrase) release();
 	}
 	redirect(303, "/");
 });

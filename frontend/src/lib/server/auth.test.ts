@@ -6,6 +6,7 @@ import {
 	user,
 } from "#lib/features/auth/permissions.ts";
 import { auth, db, getPermissionsForRole } from "#lib/server/auth.ts";
+import { loginEmailLimiter, loginIpLimiter } from "#lib/server/rate-limit.ts";
 import { AUTH_DATABASE_URL, ORIGIN } from "$app/env/private";
 import { getMigrations } from "better-auth/db/migration";
 import { rmSync } from "node:fs";
@@ -139,6 +140,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
 	resetTables();
+	// Story 025: failed sign-ins in one test must not rate-limit sign-ins in the next.
+	loginEmailLimiter.reset();
+	loginIpLimiter.reset();
 });
 
 afterAll(() => {

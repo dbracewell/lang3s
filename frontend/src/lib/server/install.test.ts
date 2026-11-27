@@ -49,7 +49,11 @@ vi.mock("$app/env/private", async () => {
 // `requestEvent.current` to a fake event to observe the cookies better-auth forwards during install.
 const requestEvent = vi.hoisted(() => ({
 	current: undefined as
-		undefined | { cookies: { set: (...args: unknown[]) => void } },
+		| undefined
+		| {
+				cookies: { set: (...args: unknown[]) => void };
+				getClientAddress: () => string;
+		  },
 }));
 vi.mock("$app/server", () => ({
 	getRequestEvent: () => requestEvent.current,
@@ -197,7 +201,11 @@ describe("criterion 2: install creates exactly one admin in one step", () => {
 
 	it("forwards the session-token cookie to the current SvelteKit request during install", async () => {
 		const set = vi.fn();
-		requestEvent.current = { cookies: { set } };
+		// A real request event always provides the client IP, which the sign-in rate limit requires (story 025).
+		requestEvent.current = {
+			cookies: { set },
+			getClientAddress: () => "127.0.0.1",
+		};
 
 		const result = await install();
 
