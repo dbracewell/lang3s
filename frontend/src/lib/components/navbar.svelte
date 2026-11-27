@@ -12,6 +12,7 @@
 	} from "#lib/components/ui/dropdown-menu/index.ts";
 	import { logout } from "#lib/features/auth/auth.remote.ts";
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
+	import { appEventStream } from "#lib/features/common/events/index.ts";
 	import { getNavigationContext } from "#lib/features/common/navigation-context.ts";
 	import { goto } from "$app/navigation";
 	import { resolve } from "$app/paths";
@@ -24,6 +25,8 @@
 	const user = getUserContext(); // access user.current
 	const navigation = getNavigationContext();
 	async function handleSignOut() {
+		// Close the shared event stream for every tab before the session ends.
+		appEventStream.signOut();
 		await logout();
 		await goto(resolve("/(public)/auth"), { invalidateAll: true });
 	}

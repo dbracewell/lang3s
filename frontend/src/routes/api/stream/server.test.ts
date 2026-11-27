@@ -26,6 +26,12 @@ vi.mock("$app/env/private", () => ({
 	},
 }));
 
+// Story 027-sse-session-lifecycle: +server.ts imports better-auth for the GET session
+// re-check. The real module opens SQLite at import time, so it is stubbed here.
+vi.mock("#lib/server/auth.ts", () => ({
+	auth: { api: { getSession: vi.fn(() => new Promise(() => {})) } },
+}));
+
 type Route = typeof import("./+server.ts");
 type Locals = { user?: { id: string } | null };
 

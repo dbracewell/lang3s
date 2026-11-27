@@ -20,8 +20,19 @@ vi.mock("$app/env/private", () => ({
 	ADMIN_PASSPHRASE: "unused-admin-passphrase",
 }));
 
+// Story 027-sse-session-lifecycle: GET re-checks the session through better-auth.
+// The real module opens SQLite, so it is replaced by a controllable getSession.
+const authMock = vi.hoisted(() => ({ getSession: vi.fn() }));
+
+vi.mock("#lib/server/auth.ts", () => ({
+	auth: { api: { getSession: authMock.getSession } },
+}));
+
 type HandlerEvent = Parameters<typeof GET>[0];
-type Locals = { user?: { id: string } | null };
+type Locals = {
+	user?: { id: string; banned?: boolean | null } | null;
+	session?: { id: string } | null;
+};
 
 const USER_ID = "user-alice";
 const OTHER_USER_ID = "user-bob";
@@ -34,10 +45,13 @@ const decoder = new TextDecoder();
 let openControllers: AbortController[] = [];
 let openReaders: ReadableStreamDefaultReader<Uint8Array>[] = [];
 
+const SESSION_COOKIE = "better-auth.session_token=tok-alice";
+
 function makeEvent(locals: Locals, controller = new AbortController()) {
 	openControllers.push(controller);
 	const request = new Request("http://localhost:5173/api/stream", {
 		method: "GET",
+		headers: { cookie: SESSION_COOKIE },
 		signal: controller.signal,
 	});
 	return {
@@ -62,8 +76,30 @@ function reader(response: Response) {
 	return r;
 }
 
+/**
+ * The outstanding `read()` per reader. A read abandoned as "pending" (see
+ * `settledOrPending`) still consumes the next chunk, so later `readChunk` calls
+ * reuse it instead of queueing a second read that would wait for the chunk after.
+ */
+const pendingReads = new WeakMap<
+	ReadableStreamDefaultReader<Uint8Array>,
+	Promise<ReadableStreamReadResult<Uint8Array>>
+>();
+
 async function readChunk(r: ReadableStreamDefaultReader<Uint8Array>) {
-	const { value, done } = await r.read();
+	let p = pendingReads.get(r);
+	if (!p) {
+		p = r.read();
+		pendingReads.set(r, p);
+	}
+	const read = p;
+	let result: ReadableStreamReadResult<Uint8Array>;
+	try {
+		result = await read;
+	} finally {
+		if (pendingReads.get(r) === read) pendingReads.delete(r);
+	}
+	const { value, done } = result;
 	return { text: value ? decoder.decode(value) : undefined, done };
 }
 
@@ -93,6 +129,9 @@ beforeEach(() => {
 	resetSseListenersForTests();
 	openControllers = [];
 	openReaders = [];
+	// By default a re-check never settles, so it neither keeps nor closes the stream.
+	authMock.getSession.mockReset();
+	authMock.getSession.mockImplementation(() => new Promise(() => {}));
 });
 
 afterEach(async () => {
@@ -371,7 +410,8 @@ describe("GET /api/stream cleanup (criterion 6)", () => {
 		vi.useFakeTimers();
 		const timersBefore = vi.getTimerCount();
 		const { response, controller } = await get({ user: { id: USER_ID } });
-		expect(vi.getTimerCount()).toBe(timersBefore + 1);
+		// Story 027 adds a session re-check timer beside the heartbeat.
+		expect(vi.getTimerCount()).toBeGreaterThan(timersBefore);
 		const r = reader(response);
 		await readChunk(r);
 
@@ -400,7 +440,8 @@ describe("GET /api/stream cleanup (criterion 6)", () => {
 		vi.useFakeTimers();
 		const timersBefore = vi.getTimerCount();
 		const { response } = await get({ user: { id: USER_ID } });
-		expect(vi.getTimerCount()).toBe(timersBefore + 1);
+		// Story 027 adds a session re-check timer beside the heartbeat.
+		expect(vi.getTimerCount()).toBeGreaterThan(timersBefore);
 
 		await response.body!.cancel();
 
@@ -455,4 +496,424 @@ describe("GET /api/stream cleanup (criterion 6)", () => {
 			`data: ${JSON.stringify(own)}\n\n`,
 		);
 	});
+});
+
+// ---------------------------------------------------------------------------
+// Story 027-sse-session-lifecycle, criterion 1: GET re-checks the session every
+// SESSION_RECHECK_MS (30s, within the 60s the story allows) and closes the stream
+// when the session is gone, revoked (different session), the user changed or is
+// banned, or the check itself fails (fail closed). No events follow a close.
+// ---------------------------------------------------------------------------
+
+const SESSION_ID = "session-alice-1";
+const RECHECK_MS = 30_000;
+
+const signedIn = (banned?: boolean | null): Locals => ({
+	user: { id: USER_ID, ...(banned === undefined ? {} : { banned }) },
+	session: { id: SESSION_ID },
+});
+
+const validSession = (overrides: { banned?: boolean | null } = {}) => ({
+	user: { id: USER_ID, banned: false, ...overrides },
+	session: { id: SESSION_ID, userId: USER_ID },
+});
+
+const ownEvent: EventMessage = {
+	type: "chat-session:update",
+	userId: USER_ID,
+	payload: { session_id: "s-after", title: "after", project_id: null },
+};
+
+/** Reads every queued chunk until the stream ends or nothing more is ready. */
+async function drain(r: ReadableStreamDefaultReader<Uint8Array>) {
+	const texts: string[] = [];
+	for (let i = 0; i < 20; i++) {
+		const next = await settledOrPending(readChunk(r));
+		if (next === "pending") return { texts, done: false };
+		if (next.done) return { texts, done: true };
+		texts.push(next.text ?? "");
+	}
+	return { texts, done: false };
+}
+
+describe("GET /api/stream session re-check interval (story 027 criterion 1)", () => {
+	it("criterion 1: SESSION_RECHECK_MS is 30 seconds, within the 60 second limit", async () => {
+		const { SESSION_RECHECK_MS } =
+			await import("#lib/features/common/events/lib/sse-session.ts");
+		expect(SESSION_RECHECK_MS).toBe(RECHECK_MS);
+		expect(SESSION_RECHECK_MS).toBeLessThanOrEqual(60_000);
+	});
+
+	it("criterion 1: getSession is not called before 30s, then once at 30s and again at 60s", async () => {
+		vi.useFakeTimers();
+		authMock.getSession.mockResolvedValue(validSession());
+		const { response } = await get(signedIn());
+		const r = reader(response);
+		await readChunk(r);
+
+		await vi.advanceTimersByTimeAsync(RECHECK_MS - 1);
+		expect(authMock.getSession).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(authMock.getSession).toHaveBeenCalledTimes(1);
+
+		await vi.advanceTimersByTimeAsync(RECHECK_MS);
+		expect(authMock.getSession).toHaveBeenCalledTimes(2);
+	});
+
+	it("criterion 1: getSession receives the stream request's headers (its session cookie)", async () => {
+		vi.useFakeTimers();
+		authMock.getSession.mockResolvedValue(validSession());
+		const { event } = makeEvent(signedIn());
+		const response = (await GET(event)) as Response;
+		reader(response);
+
+		await vi.advanceTimersByTimeAsync(RECHECK_MS);
+
+		expect(authMock.getSession).toHaveBeenCalledTimes(1);
+		const arg = authMock.getSession.mock.calls[0]![0] as {
+			headers: Headers;
+		};
+		expect(arg.headers).toBe(event.request.headers);
+		expect(arg.headers.get("cookie")).toBe(SESSION_COOKIE);
+	});
+
+	it("criterion 1: a still-valid, unbanned session keeps the stream open and delivering events", async () => {
+		vi.useFakeTimers();
+		authMock.getSession.mockResolvedValue(validSession());
+		const { response } = await get(signedIn(false));
+		const r = reader(response);
+		await readChunk(r);
+
+		await vi.advanceTimersByTimeAsync(2 * RECHECK_MS);
+		expect(authMock.getSession).toHaveBeenCalledTimes(2);
+		await drain(r); // heartbeats
+
+		sseEmitter.emit("message", ownEvent);
+
+		expect(await readChunk(r)).toEqual({
+			text: `data: ${JSON.stringify(ownEvent)}\n\n`,
+			done: false,
+		});
+		expect(sseListenerCount(USER_ID)).toBe(1);
+	});
+
+	it("criterion 1: banned null counts as not banned", async () => {
+		vi.useFakeTimers();
+		authMock.getSession.mockResolvedValue(validSession({ banned: null }));
+		const { response } = await get(signedIn(null));
+		const r = reader(response);
+		await readChunk(r);
+
+		await vi.advanceTimersByTimeAsync(RECHECK_MS);
+		const drained = await drain(r);
+
+		expect(drained.done).toBe(false);
+		expect(sseListenerCount(USER_ID)).toBe(1);
+	});
+});
+
+describe("GET /api/stream closes when the session ends (story 027 criterion 1, security)", () => {
+	const closingCases: [string, () => void][] = [
+		[
+			"the session is gone (getSession resolves null)",
+			() => authMock.getSession.mockResolvedValue(null),
+		],
+		[
+			"the session was revoked and replaced (different session id)",
+			() =>
+				authMock.getSession.mockResolvedValue({
+					...validSession(),
+					session: { id: "session-alice-2", userId: USER_ID },
+				}),
+		],
+		[
+			"the cookie now belongs to a different user",
+			() =>
+				authMock.getSession.mockResolvedValue({
+					user: { id: OTHER_USER_ID, banned: false },
+					session: { id: SESSION_ID, userId: OTHER_USER_ID },
+				}),
+		],
+		[
+			"the user is banned",
+			() =>
+				authMock.getSession.mockResolvedValue(
+					validSession({ banned: true }),
+				),
+		],
+		[
+			"the session check throws (fail closed)",
+			() =>
+				authMock.getSession.mockRejectedValue(
+					new Error("database is locked"),
+				),
+		],
+	];
+
+	it.each(closingCases)(
+		"criterion 1: closes the stream when %s",
+		async (_label, arrange) => {
+			vi.useFakeTimers();
+			arrange();
+			const { response } = await get(signedIn());
+			const r = reader(response);
+			await readChunk(r);
+			expect(sseListenerCount(USER_ID)).toBe(1);
+
+			await vi.advanceTimersByTimeAsync(RECHECK_MS);
+
+			expect(authMock.getSession).toHaveBeenCalledTimes(1);
+			expect(sseListenerCount(USER_ID)).toBe(0);
+			expect(sseListenerCount()).toBe(0);
+			const drained = await drain(r);
+			expect(drained.done).toBe(true);
+			expect(drained.texts.join("")).not.toContain("data:");
+		},
+	);
+
+	it.each(closingCases)(
+		"criterion 1 (security): no event for the user is delivered after closing because %s",
+		async (_label, arrange) => {
+			vi.useFakeTimers();
+			arrange();
+			const { response } = await get(signedIn());
+			const r = reader(response);
+			await readChunk(r);
+
+			await vi.advanceTimersByTimeAsync(RECHECK_MS);
+			sseEmitter.emit("message", ownEvent);
+			sseEmitter.emit("message", {
+				type: "connection:status",
+				payload: { status: true },
+			});
+
+			const drained = await drain(r);
+			expect(drained.done).toBe(true);
+			expect(drained.texts.join("")).not.toContain("s-after");
+			expect(drained.texts.join("")).not.toContain("data:");
+		},
+	);
+
+	it.each(closingCases)(
+		"criterion 1: clears the heartbeat and re-check timers when %s",
+		async (_label, arrange) => {
+			vi.useFakeTimers();
+			arrange();
+			const timersBefore = vi.getTimerCount();
+			const { response } = await get(signedIn());
+			reader(response);
+			expect(vi.getTimerCount()).toBeGreaterThan(timersBefore);
+
+			await vi.advanceTimersByTimeAsync(RECHECK_MS);
+
+			expect(vi.getTimerCount()).toBe(timersBefore);
+			await vi.advanceTimersByTimeAsync(5 * RECHECK_MS);
+			expect(authMock.getSession).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("criterion 1: a session revoked after the first check closes the stream at the next check (60s), not before", async () => {
+		vi.useFakeTimers();
+		authMock.getSession
+			.mockResolvedValueOnce(validSession())
+			.mockResolvedValue(null);
+		const { response } = await get(signedIn());
+		const r = reader(response);
+		await readChunk(r);
+
+		await vi.advanceTimersByTimeAsync(2 * RECHECK_MS - 1);
+		expect(sseListenerCount(USER_ID)).toBe(1);
+		expect((await drain(r)).done).toBe(false);
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(authMock.getSession).toHaveBeenCalledTimes(2);
+		expect(sseListenerCount(USER_ID)).toBe(0);
+		expect((await drain(r)).done).toBe(true);
+	});
+
+	it("criterion 1: closing one user's revoked stream leaves another user's stream open", async () => {
+		vi.useFakeTimers();
+		authMock.getSession.mockImplementation(
+			async ({ headers }: { headers: Headers }) =>
+				headers.get("x-user") === OTHER_USER_ID
+					? {
+							user: { id: OTHER_USER_ID, banned: false },
+							session: {
+								id: "session-bob",
+								userId: OTHER_USER_ID,
+							},
+						}
+					: null,
+		);
+		const alice = reader((await get(signedIn())).response);
+		const bobController = new AbortController();
+		openControllers.push(bobController);
+		const bobRequest = new Request("http://localhost:5173/api/stream", {
+			method: "GET",
+			headers: { "x-user": OTHER_USER_ID },
+			signal: bobController.signal,
+		});
+		const bob = reader(
+			(await GET({
+				request: bobRequest,
+				locals: {
+					user: { id: OTHER_USER_ID },
+					session: { id: "session-bob" },
+				},
+				url: new URL(bobRequest.url),
+			} as unknown as HandlerEvent)) as Response,
+		);
+		await readChunk(alice);
+		await readChunk(bob);
+
+		await vi.advanceTimersByTimeAsync(RECHECK_MS);
+
+		expect(sseListenerCount(USER_ID)).toBe(0);
+		expect(sseListenerCount(OTHER_USER_ID)).toBe(1);
+		expect((await drain(alice)).done).toBe(true);
+		await drain(bob);
+		const foreign: EventMessage = {
+			type: "chat-session:update",
+			userId: OTHER_USER_ID,
+			payload: { session_id: "s-bob", title: "bob", project_id: null },
+		};
+		sseEmitter.emit("message", foreign);
+		expect((await readChunk(bob)).text).toBe(
+			`data: ${JSON.stringify(foreign)}\n\n`,
+		);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Story 027 review fixes: banned users at connect time, fresh (uncached) session
+// re-checks, a synchronously throwing getSession, and late re-check results after abort.
+// ---------------------------------------------------------------------------
+
+describe("GET /api/stream rejects a banned user up front (story 027 criteria 1, 4, security)", () => {
+	it("criteria 1, 4: GET with locals.user.banned === true returns 403 Forbidden, adds no listener, starts no timers", async () => {
+		vi.useFakeTimers();
+		fillUser(USER_ID, 1);
+		const beforeUser = sseListenerCount(USER_ID);
+		const beforeGlobal = sseListenerCount();
+		const timersBefore = vi.getTimerCount();
+
+		const { response } = await get(signedIn(true));
+
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ message: "Forbidden" });
+		expect(sseListenerCount(USER_ID)).toBe(beforeUser);
+		expect(sseListenerCount()).toBe(beforeGlobal);
+		expect(vi.getTimerCount()).toBe(timersBefore);
+		await vi.advanceTimersByTimeAsync(5 * RECHECK_MS);
+		expect(authMock.getSession).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["false", false],
+		["null", null],
+		["undefined", undefined],
+	])(
+		"criteria 1, 4: GET with banned %s is still accepted (boundary)",
+		async (_label, banned) => {
+			const { response } = await get(
+				signedIn(banned as boolean | null | undefined),
+			);
+
+			expect(response.status).toBe(200);
+			expect(sseListenerCount(USER_ID)).toBe(1);
+		},
+	);
+});
+
+describe("GET /api/stream re-check bypasses session caches (story 027 criterion 1, security)", () => {
+	it("criterion 1: getSession is called with the request headers and disableCookieCache/disableRefresh", async () => {
+		vi.useFakeTimers();
+		authMock.getSession.mockResolvedValue(validSession());
+		const { event } = makeEvent(signedIn());
+		const response = (await GET(event)) as Response;
+		reader(response);
+
+		await vi.advanceTimersByTimeAsync(RECHECK_MS);
+
+		expect(authMock.getSession).toHaveBeenCalledTimes(1);
+		expect(authMock.getSession).toHaveBeenCalledWith({
+			headers: event.request.headers,
+			query: { disableCookieCache: true, disableRefresh: true },
+		});
+		const arg = authMock.getSession.mock.calls[0]![0] as {
+			headers: Headers;
+		};
+		expect(arg.headers).toBe(event.request.headers);
+	});
+});
+
+describe("GET /api/stream re-check failure modes (story 027 criterion 1, fail closed)", () => {
+	it("criterion 1: a getSession that throws synchronously closes the stream and nothing escapes the timer", async () => {
+		vi.useFakeTimers();
+		authMock.getSession.mockImplementation(() => {
+			throw new Error("sync failure");
+		});
+		const timersBefore = vi.getTimerCount();
+		const { response } = await get(signedIn());
+		const r = reader(response);
+		await readChunk(r);
+		expect(sseListenerCount(USER_ID)).toBe(1);
+
+		await expect(
+			vi.advanceTimersByTimeAsync(RECHECK_MS),
+		).resolves.not.toThrow();
+
+		expect(authMock.getSession).toHaveBeenCalledTimes(1);
+		expect(sseListenerCount(USER_ID)).toBe(0);
+		expect(vi.getTimerCount()).toBe(timersBefore);
+		const drained = await drain(r);
+		expect(drained.done).toBe(true);
+		expect(drained.texts.join("")).not.toContain("data:");
+	});
+
+	it.each([
+		["resolves with a valid session", "valid"],
+		["resolves with null", "null"],
+		["rejects", "reject"],
+	] as const)(
+		"criterion 1: aborting while a re-check is pending, then it %s, does not throw or unsubscribe twice",
+		async (_label, outcome) => {
+			vi.useFakeTimers();
+			fillUser(USER_ID, 2);
+			let settle!: {
+				resolve: (v: unknown) => void;
+				reject: (e: unknown) => void;
+			};
+			authMock.getSession.mockImplementation(
+				() =>
+					new Promise((resolve, reject) => {
+						settle = { resolve, reject };
+					}),
+			);
+			const sibling = await get(signedIn());
+			const { response, controller } = await get(signedIn());
+			const r = reader(response);
+			await readChunk(r);
+			expect(sseListenerCount(USER_ID)).toBe(4);
+
+			await vi.advanceTimersByTimeAsync(RECHECK_MS);
+			expect(authMock.getSession).toHaveBeenCalledTimes(2);
+			// The second call belongs to this stream; the sibling's stays pending.
+			const lastSettle = settle;
+
+			controller.abort();
+			expect(sseListenerCount(USER_ID)).toBe(3);
+
+			if (outcome === "valid") lastSettle.resolve(validSession());
+			else if (outcome === "null") lastSettle.resolve(null);
+			else lastSettle.reject(new Error("late failure"));
+			await expect(vi.advanceTimersByTimeAsync(0)).resolves.not.toThrow();
+
+			expect(sseListenerCount(USER_ID)).toBe(3);
+			expect(sseListenerCount()).toBe(3);
+			expect((await drain(r)).done).toBe(true);
+			expect(sibling.response.status).toBe(200);
+		},
+	);
 });

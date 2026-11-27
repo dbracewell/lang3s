@@ -9,10 +9,12 @@ import {
 	checkRateLimit,
 	clientIpKey,
 } from "#lib/features/common/events/lib/rate-limiter.ts";
+import { SESSION_RECHECK_MS } from "#lib/features/common/events/lib/sse-session.ts";
 import {
 	EventMessageSchema,
 	type EventMessage,
 } from "#lib/features/common/events/schemas.ts";
+import { auth } from "#lib/server/auth.ts";
 import { ORIGIN, SYSTEM_KEY } from "$app/env/private";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "./$types";
@@ -79,10 +81,31 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	return Response.json({ message: "Bad Request Body" }, { status: 400 });
 };
 
+/**
+ * True when the re-checked session is still the one the stream was opened with, for the
+ * same user, and that user is not banned.
+ */
+function sessionStillValid(
+	current: Awaited<ReturnType<typeof auth.api.getSession>>,
+	sessionId: string | undefined,
+	userId: string,
+): boolean {
+	return (
+		current != null &&
+		current.session.id === sessionId &&
+		current.user.id === userId &&
+		!current.user.banned
+	);
+}
+
 export const GET: RequestHandler = async ({ request, locals }) => {
 	const user = locals.user;
+	const sessionId = locals.session?.id;
 	if (!user) {
 		return Response.json({ message: "Unauthorized" }, { status: 401 });
+	}
+	if (user.banned) {
+		return Response.json({ message: "Forbidden" }, { status: 403 });
 	}
 
 	if (
@@ -100,6 +123,7 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 		start(controller) {
 			let closed = false;
 			let heartbeat: ReturnType<typeof setInterval> | undefined;
+			let sessionRecheck: ReturnType<typeof setInterval> | undefined;
 			let unsubscribe: (() => void) | null = null;
 			const encoder = new TextEncoder();
 			const abort = () => cleanup();
@@ -108,6 +132,7 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 				if (closed) return;
 				closed = true;
 				if (heartbeat) clearInterval(heartbeat);
+				if (sessionRecheck) clearInterval(sessionRecheck);
 				unsubscribe?.();
 				request.signal.removeEventListener("abort", abort);
 				try {
@@ -121,6 +146,24 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 				if (closed) return;
 				try {
 					controller.enqueue(encoder.encode(value));
+				} catch {
+					cleanup();
+				}
+			};
+
+			// Fail closed: a missing, revoked, or banned session, or a failed check, ends the stream.
+			const recheckSession = async () => {
+				try {
+					const current = await auth.api.getSession({
+						headers: request.headers,
+						query: {
+							disableCookieCache: true,
+							disableRefresh: true,
+						},
+					});
+					if (!sessionStillValid(current, sessionId, user.id)) {
+						cleanup();
+					}
 				} catch {
 					cleanup();
 				}
@@ -146,6 +189,10 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 					} satisfies EventMessage)}\n\n`,
 				);
 				heartbeat = setInterval(() => enqueue(":\n\n"), 15_000);
+				sessionRecheck = setInterval(
+					() => void recheckSession(),
+					SESSION_RECHECK_MS,
+				);
 			} catch {
 				cleanup();
 			}
