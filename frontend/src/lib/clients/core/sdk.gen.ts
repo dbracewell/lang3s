@@ -17,6 +17,27 @@ import type {
 	DocumentsGetOneData,
 	DocumentsGetOneErrors,
 	DocumentsGetOneResponses,
+	JobsAnnotateData,
+	JobsAnnotateErrors,
+	JobsAnnotateResponses,
+	JobsCreateJobData,
+	JobsCreateJobErrors,
+	JobsCreateJobResponses,
+	JobsDeleteJobData,
+	JobsDeleteJobErrors,
+	JobsDeleteJobResponses,
+	JobsGetJobData,
+	JobsGetJobErrors,
+	JobsGetJobResponses,
+	JobsGetRunningCountData,
+	JobsGetRunningCountErrors,
+	JobsGetRunningCountResponses,
+	JobsListJobsData,
+	JobsListJobsErrors,
+	JobsListJobsResponses,
+	JobsUpdateJobData,
+	JobsUpdateJobErrors,
+	JobsUpdateJobResponses,
 	MetadataCreateData,
 	MetadataCreateErrors,
 	MetadataCreateResponses,
@@ -32,6 +53,12 @@ import type {
 	MetadataUpdateData,
 	MetadataUpdateErrors,
 	MetadataUpdateResponses,
+	OntologyCreateConceptData,
+	OntologyCreateConceptErrors,
+	OntologyCreateConceptResponses,
+	OntologyDeleteConceptData,
+	OntologyDeleteConceptErrors,
+	OntologyDeleteConceptResponses,
 	OntologyGetData,
 	OntologyGetErrors,
 	OntologyGetResponses,
@@ -44,6 +71,20 @@ import {
 	zDocumentsGetAllResponse,
 	zDocumentsGetOnePath,
 	zDocumentsGetOneResponse,
+	zJobsAnnotateBody,
+	zJobsAnnotateResponse,
+	zJobsCreateJobBody,
+	zJobsCreateJobResponse,
+	zJobsDeleteJobPath,
+	zJobsDeleteJobResponse,
+	zJobsGetJobPath,
+	zJobsGetJobResponse,
+	zJobsGetRunningCountPath,
+	zJobsGetRunningCountResponse,
+	zJobsListJobsQuery,
+	zJobsListJobsResponse,
+	zJobsUpdateJobBody,
+	zJobsUpdateJobResponse,
 	zMetadataCreateBody,
 	zMetadataCreateResponse,
 	zMetadataDeletePath,
@@ -53,6 +94,10 @@ import {
 	zMetadataUpdateBody,
 	zMetadataUpdatePath,
 	zMetadataUpdateResponse,
+	zOntologyCreateConceptBody,
+	zOntologyCreateConceptResponse,
+	zOntologyDeleteConceptPath,
+	zOntologyDeleteConceptResponse,
 	zOntologyGetResponse,
 	zOntologyNameExistsPath,
 	zOntologyNameExistsResponse,
@@ -188,6 +233,89 @@ export class ApiClient extends HeyApiClient {
 				await zOntologyGetResponse.parseAsync(data),
 			security: [{ scheme: "bearer", type: "http" }],
 			url: "/ontology",
+			...options,
+		});
+	}
+
+	/**
+	 * Create Concept
+	 *
+	 * Create a new ontology concept under an existing parent.
+	 *
+	 * Args:
+	 * item: The parent id, name and description of the new concept.
+	 * repository: The OntologyRepository dependency.
+	 * user: The authenticated user making the request.
+	 *
+	 * Returns:
+	 * The created concept.
+	 */
+	public ontologyCreateConcept<ThrowOnError extends boolean = false>(
+		options: Options<OntologyCreateConceptData, ThrowOnError>,
+	): RequestResult<
+		OntologyCreateConceptResponses,
+		OntologyCreateConceptErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).post<
+			OntologyCreateConceptResponses,
+			OntologyCreateConceptErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: zOntologyCreateConceptBody,
+						path: z.never().optional(),
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zOntologyCreateConceptResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/ontology/concepts",
+			...options,
+			headers: {
+				"Content-Type": "application/json",
+				...options.headers,
+			},
+		});
+	}
+
+	/**
+	 * Delete Concept
+	 *
+	 * Delete a leaf ontology concept.
+	 *
+	 * Args:
+	 * concept_id: The id of the concept to delete.
+	 * repository: The OntologyRepository dependency.
+	 * user: The authenticated user making the request.
+	 */
+	public ontologyDeleteConcept<ThrowOnError extends boolean = false>(
+		options: Options<OntologyDeleteConceptData, ThrowOnError>,
+	): RequestResult<
+		OntologyDeleteConceptResponses,
+		OntologyDeleteConceptErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).delete<
+			OntologyDeleteConceptResponses,
+			OntologyDeleteConceptErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: zOntologyDeleteConceptPath,
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zOntologyDeleteConceptResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/ontology/concepts/{concept_id}",
 			...options,
 		});
 	}
@@ -414,6 +542,223 @@ export class ApiClient extends HeyApiClient {
 			security: [{ scheme: "bearer", type: "http" }],
 			url: "/doc/doc/{document_id}",
 			...options,
+		});
+	}
+
+	/**
+	 * Delete Job
+	 */
+	public jobsDeleteJob<ThrowOnError extends boolean = false>(
+		options: Options<JobsDeleteJobData, ThrowOnError>,
+	): RequestResult<
+		JobsDeleteJobResponses,
+		JobsDeleteJobErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).delete<
+			JobsDeleteJobResponses,
+			JobsDeleteJobErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: zJobsDeleteJobPath,
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zJobsDeleteJobResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/job/id/{job_id}",
+			...options,
+		});
+	}
+
+	/**
+	 * Get Job
+	 */
+	public jobsGetJob<ThrowOnError extends boolean = false>(
+		options: Options<JobsGetJobData, ThrowOnError>,
+	): RequestResult<JobsGetJobResponses, JobsGetJobErrors, ThrowOnError> {
+		return (options.client ?? this.client).get<
+			JobsGetJobResponses,
+			JobsGetJobErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: zJobsGetJobPath,
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zJobsGetJobResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/job/id/{job_id}",
+			...options,
+		});
+	}
+
+	/**
+	 * Get Running Count
+	 */
+	public jobsGetRunningCount<ThrowOnError extends boolean = false>(
+		options: Options<JobsGetRunningCountData, ThrowOnError>,
+	): RequestResult<
+		JobsGetRunningCountResponses,
+		JobsGetRunningCountErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).get<
+			JobsGetRunningCountResponses,
+			JobsGetRunningCountErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: zJobsGetRunningCountPath,
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zJobsGetRunningCountResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/job/running/{job_type}",
+			...options,
+		});
+	}
+
+	/**
+	 * List Jobs
+	 */
+	public jobsListJobs<ThrowOnError extends boolean = false>(
+		options?: Options<JobsListJobsData, ThrowOnError>,
+	): RequestResult<JobsListJobsResponses, JobsListJobsErrors, ThrowOnError> {
+		return (options?.client ?? this.client).get<
+			JobsListJobsResponses,
+			JobsListJobsErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: z.never().optional(),
+						query: zJobsListJobsQuery.optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zJobsListJobsResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/job",
+			...options,
+		});
+	}
+
+	/**
+	 * Create Job
+	 */
+	public jobsCreateJob<ThrowOnError extends boolean = false>(
+		options: Options<JobsCreateJobData, ThrowOnError>,
+	): RequestResult<
+		JobsCreateJobResponses,
+		JobsCreateJobErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).post<
+			JobsCreateJobResponses,
+			JobsCreateJobErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: zJobsCreateJobBody,
+						path: z.never().optional(),
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zJobsCreateJobResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/job",
+			...options,
+			headers: {
+				"Content-Type": "application/json",
+				...options.headers,
+			},
+		});
+	}
+
+	/**
+	 * Update Job
+	 */
+	public jobsUpdateJob<ThrowOnError extends boolean = false>(
+		options: Options<JobsUpdateJobData, ThrowOnError>,
+	): RequestResult<
+		JobsUpdateJobResponses,
+		JobsUpdateJobErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).put<
+			JobsUpdateJobResponses,
+			JobsUpdateJobErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: zJobsUpdateJobBody,
+						path: z.never().optional(),
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zJobsUpdateJobResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/job",
+			...options,
+			headers: {
+				"Content-Type": "application/json",
+				...options.headers,
+			},
+		});
+	}
+
+	/**
+	 * Annotate
+	 */
+	public jobsAnnotate<ThrowOnError extends boolean = false>(
+		options: Options<JobsAnnotateData, ThrowOnError>,
+	): RequestResult<JobsAnnotateResponses, JobsAnnotateErrors, ThrowOnError> {
+		return (options.client ?? this.client).post<
+			JobsAnnotateResponses,
+			JobsAnnotateErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: zJobsAnnotateBody,
+						path: z.never().optional(),
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zJobsAnnotateResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/job/annotate",
+			...options,
+			headers: {
+				"Content-Type": "application/json",
+				...options.headers,
+			},
 		});
 	}
 }

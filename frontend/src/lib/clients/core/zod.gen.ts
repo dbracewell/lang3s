@@ -49,6 +49,102 @@ export const zErrorDetail = z.object({
 });
 
 /**
+ * File
+ *
+ * Core domain model representing an unparsed ingested document or file asset.
+ *
+ * Attributes:
+ * content: Raw text content for text-based MIME types, or Base64-encoded ASCII text for binary files.
+ * path: Optional relative or absolute path indicating the file's source location.
+ * doc_id: Unique document identifier (e.g. absolute file path, URI, or database ID).
+ * mime_type: MIME media type of the file content (defaults to `'text/plain'`).
+ * metadata: Arbitrary dictionary storing document metadata (e.g., extracted URLs,
+ * page titles, author, timestamps, HTTP headers).
+ */
+export const zFile = z.object({
+	content: z.string(),
+	path: z.string().nullish(),
+	doc_id: z.string().nullish(),
+	mime_type: z.string().optional().default("text/plain"),
+	metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+/**
+ * JobAnnotateRequest
+ */
+export const zJobAnnotateRequest = z.object({
+	id: z.int(),
+	files: z.array(zFile).max(500).optional(),
+	complete: z.boolean().optional().default(false),
+});
+
+/**
+ * JobStatus
+ */
+export const zJobStatus = z.enum([
+	"waiting",
+	"running",
+	"completed",
+	"cancelled",
+	"failed",
+]);
+
+/**
+ * JobType
+ */
+export const zJobType = z.enum([
+	"annotation",
+	"update",
+	"analyticsupdate",
+	"other",
+]);
+
+/**
+ * Job
+ */
+export const zJob = z.object({
+	id: z.int(),
+	name: z.string(),
+	status: zJobStatus,
+	type_: zJobType,
+	user_id: z.string(),
+	total: z.int(),
+	completed: z.int(),
+	failed: z.int(),
+	created_at: z.iso.datetime({ local: true }),
+	started_at: z.iso.datetime({ local: true }).optional(),
+	completed_at: z.iso.datetime({ local: true }).optional(),
+	metadata_json: z.record(z.string(), z.unknown()).optional(),
+	deleting: z.boolean().optional().default(false),
+});
+
+/**
+ * JobCreateRequest
+ */
+export const zJobCreateRequest = z.object({
+	name: z.string().min(1).max(255),
+	type_: zJobType,
+	metadata_json: z.record(z.string(), z.unknown()).optional(),
+});
+
+/**
+ * JobListResponse
+ */
+export const zJobListResponse = z.array(zJob);
+
+/**
+ * JobUpdateRequest
+ */
+export const zJobUpdateRequest = z.object({
+	id: z.int(),
+	status: zJobStatus.nullish(),
+	total: z.int().gte(0).optional().default(0),
+	completed: z.int().gte(0).optional().default(0),
+	failed: z.int().gte(0).optional().default(0),
+	metadata_json: z.record(z.string(), z.unknown()).nullish(),
+});
+
+/**
  * MetadataSource
  */
 export const zMetadataSource = z.enum(["document", "annotation", "sentence"]);
@@ -133,6 +229,21 @@ export const zGlobalMetadataUpdate = z.object({
 });
 
 export const zNumpyArray = z.array(z.number());
+
+/**
+ * OntologyConceptCreate
+ *
+ * Request body for creating a new ontology concept under an existing parent.
+ */
+export const zOntologyConceptCreate = z.object({
+	parent_id: z.int(),
+	name: z
+		.string()
+		.min(1)
+		.max(64)
+		.regex(/^[A-Za-z0-9_-]+$/),
+	description: z.string().max(2000).optional().default(""),
+});
 
 /**
  * OntologyMapping
@@ -295,6 +406,22 @@ export const zOntologyNameExistsResponse = zOntologyNameExists;
  */
 export const zOntologyGetResponse = zOntologyFrontEnd;
 
+export const zOntologyCreateConceptBody = zOntologyConceptCreate;
+
+/**
+ * Successful Response
+ */
+export const zOntologyCreateConceptResponse = zIsolatedOntologyEntry;
+
+export const zOntologyDeleteConceptPath = z.object({
+	concept_id: z.int(),
+});
+
+/**
+ * Successful Response
+ */
+export const zOntologyDeleteConceptResponse = z.void();
+
 export const zMetadataCreateBody = zGlobalMetadataInput;
 
 /**
@@ -354,3 +481,63 @@ export const zDocumentsGetOnePath = z.object({
  * Successful Response
  */
 export const zDocumentsGetOneResponse = zDocument;
+
+export const zJobsDeleteJobPath = z.object({
+	job_id: z.int(),
+});
+
+/**
+ * Successful Response
+ */
+export const zJobsDeleteJobResponse = zJob;
+
+export const zJobsGetJobPath = z.object({
+	job_id: z.int(),
+});
+
+/**
+ * Successful Response
+ */
+export const zJobsGetJobResponse = zJob;
+
+export const zJobsGetRunningCountPath = z.object({
+	job_type: zJobType,
+});
+
+/**
+ * Response 200 Jobsgetrunningcount
+ *
+ * Successful Response
+ */
+export const zJobsGetRunningCountResponse = z.int();
+
+export const zJobsListJobsQuery = z.object({
+	limit: z.int().gte(1).lte(200).optional().default(50),
+	offset: z.int().gte(0).optional().default(0),
+});
+
+/**
+ * Successful Response
+ */
+export const zJobsListJobsResponse = zJobListResponse;
+
+export const zJobsCreateJobBody = zJobCreateRequest;
+
+/**
+ * Successful Response
+ */
+export const zJobsCreateJobResponse = zJob;
+
+export const zJobsUpdateJobBody = zJobUpdateRequest;
+
+/**
+ * Successful Response
+ */
+export const zJobsUpdateJobResponse = zJob;
+
+export const zJobsAnnotateBody = zJobAnnotateRequest;
+
+/**
+ * Successful Response
+ */
+export const zJobsAnnotateResponse = zJob;

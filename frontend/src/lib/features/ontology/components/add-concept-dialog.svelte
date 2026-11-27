@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { client } from "#lib/api.ts";
-	import { ontologyNameExistsOptions } from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+	import {
+		ontologyCreateConceptMutation,
+		ontologyNameExistsOptions,
+	} from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import * as Dialog from "#lib/components/ui/dialog/index.ts";
 	import * as Field from "#lib/components/ui/field/index.ts";
 	import { Input } from "#lib/components/ui/input/index.ts";
 	import { Textarea } from "#lib/components/ui/textarea/index.ts";
+	import { isConflictError } from "#lib/features/ontology/errors.ts";
 	import { OntologyConceptSchema } from "#lib/features/ontology/schemas.ts";
-	import { addOntologyEntryMutation } from "#lib/features/ontology/stubs.ts";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import {
@@ -36,14 +39,19 @@
 	const queryClient = useQueryClient();
 
 	const addConcept = createMutation(() => ({
-		...addOntologyEntryMutation({ client }),
+		...ontologyCreateConceptMutation({ client }),
 		onSuccess: async () => {
 			toast.success("Successfully created new concept");
 			resetForm();
 			open = false;
 			await queryClient.invalidateQueries();
 		},
-		onError: () => toast.error("Failed to create new concept"),
+		onError: (error) =>
+			toast.error(
+				isConflictError(error)
+					? "A concept with this name already exists"
+					: "Failed to create new concept",
+			),
 	}));
 
 	// Runs automatically whenever `checkedName` changes (i.e. on blur).
@@ -62,12 +70,14 @@
 	let nameError = $derived<string | null>(
 		nameAlreadyExists ? "Name already exists" : null,
 	);
+	let descriptionError = $state<string | null>(null);
 
 	function resetForm() {
 		name = "";
 		description = "";
 		checkedName = "";
 		nameError = null;
+		descriptionError = null;
 	}
 
 	function handleSubmit(e: SubmitEvent) {
@@ -82,8 +92,15 @@
 			parentId,
 		});
 		if (!parsed.success) {
-			nameError =
-				parsed.error.issues[0]?.message ?? "Invalid concept input.";
+			const issues = parsed.error.issues;
+			const descriptionIssue = issues.find(
+				(issue) => issue.path[0] === "description",
+			);
+			const otherIssue = issues.find(
+				(issue) => issue.path[0] !== "description",
+			);
+			descriptionError = descriptionIssue?.message ?? null;
+			nameError = otherIssue?.message ?? null;
 			return;
 		}
 		addConcept.mutate({
@@ -149,7 +166,7 @@
 						<Field.Error>{nameError}</Field.Error>
 					{/if}
 				</Field.Field>
-				<Field.Field>
+				<Field.Field data-invalid={descriptionError ? true : undefined}>
 					<Field.Label for="concept-description">
 						Concept Description
 					</Field.Label>
@@ -157,7 +174,11 @@
 						id="concept-description"
 						bind:value={description}
 						class="h-37.5 resize-none"
+						aria-invalid={descriptionError ? "true" : undefined}
 					/>
+					{#if descriptionError}
+						<Field.Error>{descriptionError}</Field.Error>
+					{/if}
 				</Field.Field>
 			</Field.Group>
 			<Button

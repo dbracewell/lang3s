@@ -16,6 +16,27 @@ import type {
 	DocumentsGetOneData,
 	DocumentsGetOneError,
 	DocumentsGetOneResponse,
+	JobsAnnotateData,
+	JobsAnnotateError,
+	JobsAnnotateResponse,
+	JobsCreateJobData,
+	JobsCreateJobError,
+	JobsCreateJobResponse,
+	JobsDeleteJobData,
+	JobsDeleteJobError,
+	JobsDeleteJobResponse,
+	JobsGetJobData,
+	JobsGetJobError,
+	JobsGetJobResponse,
+	JobsGetRunningCountData,
+	JobsGetRunningCountError,
+	JobsGetRunningCountResponse,
+	JobsListJobsData,
+	JobsListJobsError,
+	JobsListJobsResponse,
+	JobsUpdateJobData,
+	JobsUpdateJobError,
+	JobsUpdateJobResponse,
 	MetadataCreateData,
 	MetadataCreateError,
 	MetadataCreateResponse,
@@ -31,6 +52,12 @@ import type {
 	MetadataUpdateData,
 	MetadataUpdateError,
 	MetadataUpdateResponse,
+	OntologyCreateConceptData,
+	OntologyCreateConceptError,
+	OntologyCreateConceptResponse,
+	OntologyDeleteConceptData,
+	OntologyDeleteConceptError,
+	OntologyDeleteConceptResponse,
 	OntologyGetData,
 	OntologyGetError,
 	OntologyGetResponse,
@@ -152,6 +179,81 @@ export const ontologyGetOptions = (options?: Options<OntologyGetData>) =>
 		},
 		queryKey: ontologyGetQueryKey(options),
 	});
+
+/**
+ * Create Concept
+ *
+ * Create a new ontology concept under an existing parent.
+ *
+ * Args:
+ * item: The parent id, name and description of the new concept.
+ * repository: The OntologyRepository dependency.
+ * user: The authenticated user making the request.
+ *
+ * Returns:
+ * The created concept.
+ */
+export const ontologyCreateConceptMutation = (
+	options?: Partial<Options<OntologyCreateConceptData>>,
+): MutationOptions<
+	OntologyCreateConceptResponse,
+	OntologyCreateConceptError,
+	Options<OntologyCreateConceptData>
+> => {
+	const mutationOptions: MutationOptions<
+		OntologyCreateConceptResponse,
+		OntologyCreateConceptError,
+		Options<OntologyCreateConceptData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry
+				.get()
+				.ontologyCreateConcept({
+					...options,
+					...fnOptions,
+					throwOnError: true,
+				});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+/**
+ * Delete Concept
+ *
+ * Delete a leaf ontology concept.
+ *
+ * Args:
+ * concept_id: The id of the concept to delete.
+ * repository: The OntologyRepository dependency.
+ * user: The authenticated user making the request.
+ */
+export const ontologyDeleteConceptMutation = (
+	options?: Partial<Options<OntologyDeleteConceptData>>,
+): MutationOptions<
+	OntologyDeleteConceptResponse,
+	OntologyDeleteConceptError,
+	Options<OntologyDeleteConceptData>
+> => {
+	const mutationOptions: MutationOptions<
+		OntologyDeleteConceptResponse,
+		OntologyDeleteConceptError,
+		Options<OntologyDeleteConceptData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry
+				.get()
+				.ontologyDeleteConcept({
+					...options,
+					...fnOptions,
+					throwOnError: true,
+				});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
 
 /**
  * Metadata Create
@@ -430,3 +532,243 @@ export const documentsGetOneOptions = (options: Options<DocumentsGetOneData>) =>
 		},
 		queryKey: documentsGetOneQueryKey(options),
 	});
+
+/**
+ * Delete Job
+ */
+export const jobsDeleteJobMutation = (
+	options?: Partial<Options<JobsDeleteJobData>>,
+): MutationOptions<
+	JobsDeleteJobResponse,
+	JobsDeleteJobError,
+	Options<JobsDeleteJobData>
+> => {
+	const mutationOptions: MutationOptions<
+		JobsDeleteJobResponse,
+		JobsDeleteJobError,
+		Options<JobsDeleteJobData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry.get().jobsDeleteJob({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+export const jobsGetJobQueryKey = (options: Options<JobsGetJobData>) =>
+	createQueryKey("jobsGetJob", options);
+
+/**
+ * Get Job
+ */
+export const jobsGetJobOptions = (options: Options<JobsGetJobData>) =>
+	queryOptions<
+		JobsGetJobResponse,
+		JobsGetJobError,
+		JobsGetJobResponse,
+		ReturnType<typeof jobsGetJobQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await ApiClient.__registry.get().jobsGetJob({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: jobsGetJobQueryKey(options),
+	});
+
+export const jobsGetRunningCountQueryKey = (
+	options: Options<JobsGetRunningCountData>,
+) => createQueryKey("jobsGetRunningCount", options);
+
+/**
+ * Get Running Count
+ */
+export const jobsGetRunningCountOptions = (
+	options: Options<JobsGetRunningCountData>,
+) =>
+	queryOptions<
+		JobsGetRunningCountResponse,
+		JobsGetRunningCountError,
+		JobsGetRunningCountResponse,
+		ReturnType<typeof jobsGetRunningCountQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await ApiClient.__registry
+				.get()
+				.jobsGetRunningCount({
+					...options,
+					...queryKey[0],
+					signal,
+					throwOnError: true,
+				});
+			return data;
+		},
+		queryKey: jobsGetRunningCountQueryKey(options),
+	});
+
+export const jobsListJobsQueryKey = (options?: Options<JobsListJobsData>) =>
+	createQueryKey("jobsListJobs", options);
+
+/**
+ * List Jobs
+ */
+export const jobsListJobsOptions = (options?: Options<JobsListJobsData>) =>
+	queryOptions<
+		JobsListJobsResponse,
+		JobsListJobsError,
+		JobsListJobsResponse,
+		ReturnType<typeof jobsListJobsQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await ApiClient.__registry.get().jobsListJobs({
+				...options,
+				...queryKey[0],
+				signal,
+				throwOnError: true,
+			});
+			return data;
+		},
+		queryKey: jobsListJobsQueryKey(options),
+	});
+
+export const jobsListJobsInfiniteQueryKey = (
+	options?: Options<JobsListJobsData>,
+): QueryKey<Options<JobsListJobsData>> =>
+	createQueryKey("jobsListJobs", options, true);
+
+/**
+ * List Jobs
+ */
+export const jobsListJobsInfiniteOptions = (
+	options?: Options<JobsListJobsData>,
+) => {
+	const opts = infiniteQueryOptions<
+		JobsListJobsResponse,
+		JobsListJobsError,
+		InfiniteData<JobsListJobsResponse>,
+		QueryKey<Options<JobsListJobsData>>,
+		| number
+		| Pick<
+				QueryKey<Options<JobsListJobsData>>[0],
+				"body" | "headers" | "path" | "query"
+		  >
+	>(
+		// @ts-ignore
+		{
+			queryFn: async ({ pageParam, queryKey, signal }) => {
+				// @ts-ignore
+				const page: Pick<
+					QueryKey<Options<JobsListJobsData>>[0],
+					"body" | "headers" | "path" | "query"
+				> =
+					typeof pageParam === "object"
+						? pageParam
+						: {
+								query: {
+									offset: pageParam,
+								},
+							};
+				const params = createInfiniteParams(queryKey, page);
+				const { data } = await ApiClient.__registry.get().jobsListJobs({
+					...options,
+					...params,
+					signal,
+					throwOnError: true,
+				});
+				return data;
+			},
+			queryKey: jobsListJobsInfiniteQueryKey(options),
+		},
+	);
+	return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Create Job
+ */
+export const jobsCreateJobMutation = (
+	options?: Partial<Options<JobsCreateJobData>>,
+): MutationOptions<
+	JobsCreateJobResponse,
+	JobsCreateJobError,
+	Options<JobsCreateJobData>
+> => {
+	const mutationOptions: MutationOptions<
+		JobsCreateJobResponse,
+		JobsCreateJobError,
+		Options<JobsCreateJobData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry.get().jobsCreateJob({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+/**
+ * Update Job
+ */
+export const jobsUpdateJobMutation = (
+	options?: Partial<Options<JobsUpdateJobData>>,
+): MutationOptions<
+	JobsUpdateJobResponse,
+	JobsUpdateJobError,
+	Options<JobsUpdateJobData>
+> => {
+	const mutationOptions: MutationOptions<
+		JobsUpdateJobResponse,
+		JobsUpdateJobError,
+		Options<JobsUpdateJobData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry.get().jobsUpdateJob({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
+
+/**
+ * Annotate
+ */
+export const jobsAnnotateMutation = (
+	options?: Partial<Options<JobsAnnotateData>>,
+): MutationOptions<
+	JobsAnnotateResponse,
+	JobsAnnotateError,
+	Options<JobsAnnotateData>
+> => {
+	const mutationOptions: MutationOptions<
+		JobsAnnotateResponse,
+		JobsAnnotateError,
+		Options<JobsAnnotateData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry.get().jobsAnnotate({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};

@@ -107,6 +107,54 @@ export type ErrorDetail = {
 };
 
 /**
+ * File
+ *
+ * Core domain model representing an unparsed ingested document or file asset.
+ *
+ * Attributes:
+ * content: Raw text content for text-based MIME types, or Base64-encoded ASCII text for binary files.
+ * path: Optional relative or absolute path indicating the file's source location.
+ * doc_id: Unique document identifier (e.g. absolute file path, URI, or database ID).
+ * mime_type: MIME media type of the file content (defaults to `'text/plain'`).
+ * metadata: Arbitrary dictionary storing document metadata (e.g., extracted URLs,
+ * page titles, author, timestamps, HTTP headers).
+ */
+export type File = {
+	/**
+	 * Content
+	 *
+	 * Raw text content for text-based MIME types, or Base64-encoded ASCII content for binary files
+	 */
+	content: string;
+	/**
+	 * Path
+	 *
+	 * Original source path or filename
+	 */
+	path?: string | null;
+	/**
+	 * Doc Id
+	 *
+	 * Unique identifier for the document
+	 */
+	doc_id?: string | null;
+	/**
+	 * Mime Type
+	 *
+	 * MIME media type of the file content (e.g., 'text/plain', 'text/html', 'application/pdf')
+	 */
+	mime_type?: string;
+	/**
+	 * Metadata
+	 *
+	 * Structured key-value metadata attributes associated with the document
+	 */
+	metadata?: {
+		[key: string]: unknown;
+	};
+};
+
+/**
  * GlobalMetadata
  */
 export type GlobalMetadataInput = {
@@ -319,11 +367,165 @@ export type IsolatedOntologyEntry = {
 };
 
 /**
+ * Job
+ */
+export type Job = {
+	/**
+	 * Id
+	 */
+	id: number;
+	/**
+	 * Name
+	 */
+	name: string;
+	status: JobStatus;
+	type_: JobType;
+	/**
+	 * User Id
+	 */
+	user_id: string;
+	/**
+	 * Total
+	 */
+	total: number;
+	/**
+	 * Completed
+	 */
+	completed: number;
+	/**
+	 * Failed
+	 */
+	failed: number;
+	/**
+	 * Created At
+	 */
+	created_at: string;
+	/**
+	 * Started At
+	 */
+	started_at?: string;
+	/**
+	 * Completed At
+	 */
+	completed_at?: string;
+	/**
+	 * Metadata Json
+	 */
+	metadata_json?: {
+		[key: string]: unknown;
+	};
+	/**
+	 * Deleting
+	 */
+	deleting?: boolean;
+};
+
+/**
+ * JobAnnotateRequest
+ */
+export type JobAnnotateRequest = {
+	/**
+	 * Id
+	 */
+	id: number;
+	/**
+	 * Files
+	 */
+	files?: Array<File>;
+	/**
+	 * Complete
+	 */
+	complete?: boolean;
+};
+
+/**
+ * JobCreateRequest
+ */
+export type JobCreateRequest = {
+	/**
+	 * Name
+	 */
+	name: string;
+	type_: JobType;
+	/**
+	 * Metadata Json
+	 */
+	metadata_json?: {
+		[key: string]: unknown;
+	};
+};
+
+/**
+ * JobListResponse
+ */
+export type JobListResponse = Array<Job>;
+
+/**
+ * JobStatus
+ */
+export type JobStatus =
+	"waiting" | "running" | "completed" | "cancelled" | "failed";
+
+/**
+ * JobType
+ */
+export type JobType = "annotation" | "update" | "analyticsupdate" | "other";
+
+/**
+ * JobUpdateRequest
+ */
+export type JobUpdateRequest = {
+	/**
+	 * Id
+	 */
+	id: number;
+	status?: JobStatus | null;
+	/**
+	 * Total
+	 */
+	total?: number;
+	/**
+	 * Completed
+	 */
+	completed?: number;
+	/**
+	 * Failed
+	 */
+	failed?: number;
+	/**
+	 * Metadata Json
+	 */
+	metadata_json?: {
+		[key: string]: unknown;
+	} | null;
+};
+
+/**
  * MetadataSource
  */
 export type MetadataSource = "document" | "annotation" | "sentence";
 
 export type NumpyArray = Array<number>;
+
+/**
+ * OntologyConceptCreate
+ *
+ * Request body for creating a new ontology concept under an existing parent.
+ */
+export type OntologyConceptCreate = {
+	/**
+	 * Parent Id
+	 */
+	parent_id: number;
+	/**
+	 * Name
+	 */
+	name: string;
+	/**
+	 * Description
+	 */
+	description?: string;
+};
 
 /**
  * OntologyFrontEnd
@@ -594,6 +796,105 @@ export type OntologyGetResponses = {
 
 export type OntologyGetResponse =
 	OntologyGetResponses[keyof OntologyGetResponses];
+
+export type OntologyCreateConceptData = {
+	body: OntologyConceptCreate;
+	path?: never;
+	query?: never;
+	url: "/ontology/concepts";
+};
+
+export type OntologyCreateConceptErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Conflict
+	 */
+	409: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type OntologyCreateConceptError =
+	OntologyCreateConceptErrors[keyof OntologyCreateConceptErrors];
+
+export type OntologyCreateConceptResponses = {
+	/**
+	 * Successful Response
+	 */
+	201: IsolatedOntologyEntry;
+};
+
+export type OntologyCreateConceptResponse =
+	OntologyCreateConceptResponses[keyof OntologyCreateConceptResponses];
+
+export type OntologyDeleteConceptData = {
+	body?: never;
+	path: {
+		/**
+		 * Concept Id
+		 */
+		concept_id: number;
+	};
+	query?: never;
+	url: "/ontology/concepts/{concept_id}";
+};
+
+export type OntologyDeleteConceptErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Conflict
+	 */
+	409: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type OntologyDeleteConceptError =
+	OntologyDeleteConceptErrors[keyof OntologyDeleteConceptErrors];
+
+export type OntologyDeleteConceptResponses = {
+	/**
+	 * Successful Response
+	 */
+	204: void;
+};
+
+export type OntologyDeleteConceptResponse =
+	OntologyDeleteConceptResponses[keyof OntologyDeleteConceptResponses];
 
 export type MetadataCreateData = {
 	body: GlobalMetadataInput;
@@ -906,3 +1207,328 @@ export type DocumentsGetOneResponses = {
 
 export type DocumentsGetOneResponse =
 	DocumentsGetOneResponses[keyof DocumentsGetOneResponses];
+
+export type JobsDeleteJobData = {
+	body?: never;
+	path: {
+		/**
+		 * Job Id
+		 */
+		job_id: number;
+	};
+	query?: never;
+	url: "/job/id/{job_id}";
+};
+
+export type JobsDeleteJobErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type JobsDeleteJobError = JobsDeleteJobErrors[keyof JobsDeleteJobErrors];
+
+export type JobsDeleteJobResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: Job;
+};
+
+export type JobsDeleteJobResponse =
+	JobsDeleteJobResponses[keyof JobsDeleteJobResponses];
+
+export type JobsGetJobData = {
+	body?: never;
+	path: {
+		/**
+		 * Job Id
+		 */
+		job_id: number;
+	};
+	query?: never;
+	url: "/job/id/{job_id}";
+};
+
+export type JobsGetJobErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type JobsGetJobError = JobsGetJobErrors[keyof JobsGetJobErrors];
+
+export type JobsGetJobResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: Job;
+};
+
+export type JobsGetJobResponse = JobsGetJobResponses[keyof JobsGetJobResponses];
+
+export type JobsGetRunningCountData = {
+	body?: never;
+	path: {
+		job_type: JobType;
+	};
+	query?: never;
+	url: "/job/running/{job_type}";
+};
+
+export type JobsGetRunningCountErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type JobsGetRunningCountError =
+	JobsGetRunningCountErrors[keyof JobsGetRunningCountErrors];
+
+export type JobsGetRunningCountResponses = {
+	/**
+	 * Response 200 Jobsgetrunningcount
+	 *
+	 * Successful Response
+	 */
+	200: number;
+};
+
+export type JobsGetRunningCountResponse =
+	JobsGetRunningCountResponses[keyof JobsGetRunningCountResponses];
+
+export type JobsListJobsData = {
+	body?: never;
+	path?: never;
+	query?: {
+		/**
+		 * Limit
+		 */
+		limit?: number;
+		/**
+		 * Offset
+		 */
+		offset?: number;
+	};
+	url: "/job";
+};
+
+export type JobsListJobsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type JobsListJobsError = JobsListJobsErrors[keyof JobsListJobsErrors];
+
+export type JobsListJobsResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: JobListResponse;
+};
+
+export type JobsListJobsResponse =
+	JobsListJobsResponses[keyof JobsListJobsResponses];
+
+export type JobsCreateJobData = {
+	body: JobCreateRequest;
+	path?: never;
+	query?: never;
+	url: "/job";
+};
+
+export type JobsCreateJobErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+};
+
+export type JobsCreateJobError = JobsCreateJobErrors[keyof JobsCreateJobErrors];
+
+export type JobsCreateJobResponses = {
+	/**
+	 * Successful Response
+	 */
+	201: Job;
+};
+
+export type JobsCreateJobResponse =
+	JobsCreateJobResponses[keyof JobsCreateJobResponses];
+
+export type JobsUpdateJobData = {
+	body: JobUpdateRequest;
+	path?: never;
+	query?: never;
+	url: "/job";
+};
+
+export type JobsUpdateJobErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+	/**
+	 * Too Many Requests
+	 */
+	429: ErrorDetail;
+};
+
+export type JobsUpdateJobError = JobsUpdateJobErrors[keyof JobsUpdateJobErrors];
+
+export type JobsUpdateJobResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: Job;
+};
+
+export type JobsUpdateJobResponse =
+	JobsUpdateJobResponses[keyof JobsUpdateJobResponses];
+
+export type JobsAnnotateData = {
+	body: JobAnnotateRequest;
+	path?: never;
+	query?: never;
+	url: "/job/annotate";
+};
+
+export type JobsAnnotateErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * Not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+	/**
+	 * Too Many Requests
+	 */
+	429: ErrorDetail;
+};
+
+export type JobsAnnotateError = JobsAnnotateErrors[keyof JobsAnnotateErrors];
+
+export type JobsAnnotateResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: Job;
+};
+
+export type JobsAnnotateResponse =
+	JobsAnnotateResponses[keyof JobsAnnotateResponses];

@@ -1,14 +1,15 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 
 from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 from lang3s.services.common.deps import DBSessionDep
-from lang3s.services.common.exceptions import ErrorDetail
+from lang3s.services.common.exceptions import ErrorDetail, ForbiddenException
+from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.security import AuthenticatedUserDep
 
 from .repository import OntologyRepository
-from .schemas import OntologyFrontEnd, OntologyNameExists
+from .schemas import OntologyConceptCreate, OntologyFrontEnd, OntologyNameExists
 
 
 def get_ontology_repository(session: DBSessionDep):
@@ -88,3 +89,58 @@ async def get_ontology(
         paths=list(ontology.path_to_node.keys()),
         nodes={o.path: IsolatedOntologyEntry(**o.model_dump(exclude={"children"})) for o in ontology.nodes},
     )
+
+
+@ontology_router.post(
+    "/concepts",
+    response_model=IsolatedOntologyEntry,
+    operation_id="ontologyCreateConcept",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {"model": ErrorDetail, "description": "Conflict"},
+    },
+)
+async def create_concept(
+    item: OntologyConceptCreate,
+    repository: OntologyRepositoryDep,
+    user: AuthenticatedUserDep,
+) -> IsolatedOntologyEntry:
+    """Create a new ontology concept under an existing parent.
+
+    Args:
+        item: The parent id, name and description of the new concept.
+        repository: The OntologyRepository dependency.
+        user: The authenticated user making the request.
+
+    Returns:
+        The created concept.
+    """
+    if not user.has_permission(Permissions.ontology.edit):
+        raise ForbiddenException()
+    return await repository.create_concept(item)
+
+
+@ontology_router.delete(
+    "/concepts/{concept_id}",
+    operation_id="ontologyDeleteConcept",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    responses={
+        409: {"model": ErrorDetail, "description": "Conflict"},
+    },
+)
+async def delete_concept(
+    concept_id: int,
+    repository: OntologyRepositoryDep,
+    user: AuthenticatedUserDep,
+) -> None:
+    """Delete a leaf ontology concept.
+
+    Args:
+        concept_id: The id of the concept to delete.
+        repository: The OntologyRepository dependency.
+        user: The authenticated user making the request.
+    """
+    if not user.has_permission(Permissions.ontology.edit):
+        raise ForbiddenException()
+    await repository.delete_concept(concept_id)

@@ -3,24 +3,6 @@ import { queryOptions } from "@tanstack/svelte-query";
 
 // TODO: Replace these stubs with generated SDK functions once the corresponding backend endpoints are added.
 
-export type AddOntologyEntryInput = {
-	body: {
-		parent_id: number;
-		description: string;
-		name: string;
-	};
-};
-
-export const addOntologyEntryMutation = (options?: { client?: unknown }) => {
-	void options;
-	return {
-		mutationFn: async (input: AddOntologyEntryInput) => {
-			console.warn("[stub] addOntologyEntryMutation called with:", input);
-			return input.body;
-		},
-	};
-};
-
 export type UpdateOntologyEntryInput = {
 	body: {
 		id: number;
@@ -39,19 +21,6 @@ export const updateOntologyEntryMutation = (options?: { client?: unknown }) => {
 				input,
 			);
 			return input.body;
-		},
-	};
-};
-
-export const deleteOntologyEntryMutation = (options?: { client?: unknown }) => {
-	void options;
-	return {
-		mutationFn: async (nodeId: number) => {
-			console.warn(
-				"[stub] deleteOntologyEntryMutation called with nodeId:",
-				nodeId,
-			);
-			return { id: nodeId };
 		},
 	};
 };
