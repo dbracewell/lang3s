@@ -28,26 +28,40 @@ import type { z } from "zod";
 
 const ORIGIN = "http://localhost:5173";
 
-const mocks = vi.hoisted(() => ({
-	event: {
-		locals: { user: null, session: null } as {
-			user: unknown;
-			session: unknown;
+/** The parts of `#lib/server/rate-limit.ts` these tests use (story 025-auth-rate-limits). */
+type RateLimitModule = {
+	installLimiter?: { reset(): void; isLimited(key: string): boolean };
+	loginEmailLimiter?: { reset(): void };
+	loginIpLimiter?: { reset(): void };
+	RATE_LIMIT_MESSAGE?: string;
+};
+
+const mocks = vi.hoisted(() => {
+	const client = { ip: "203.0.113.10" };
+	return {
+		client,
+		rateLimit: { module: undefined as RateLimitModule | undefined },
+		event: {
+			locals: { user: null, session: null } as {
+				user: unknown;
+				session: unknown;
+			},
+			request: { headers: new Headers() },
+			getClientAddress: () => client.ip,
 		},
-		request: { headers: new Headers() },
-	},
-	api: {
-		signOut: vi.fn(),
-		signInEmail: vi.fn(),
-		listApiKeys: vi.fn(),
-		deleteApiKey: vi.fn(),
-		createApiKey: vi.fn(),
-		listUsers: vi.fn(),
-		createUser: vi.fn(),
-		removeUser: vi.fn(),
-	},
-	installAdmin: vi.fn(),
-}));
+		api: {
+			signOut: vi.fn(),
+			signInEmail: vi.fn(),
+			listApiKeys: vi.fn(),
+			deleteApiKey: vi.fn(),
+			createApiKey: vi.fn(),
+			listUsers: vi.fn(),
+			createUser: vi.fn(),
+			removeUser: vi.fn(),
+		},
+		installAdmin: vi.fn(),
+	};
+});
 
 vi.mock("$app/env/private", () => ({ ORIGIN: "http://localhost:5173" }));
 
@@ -70,6 +84,14 @@ vi.mock("#lib/server/auth.ts", () => ({ auth: { api: mocks.api } }));
 vi.mock("#lib/server/install.ts", () => ({
 	installAdmin: mocks.installAdmin,
 }));
+
+// The REAL rate limiter, captured so each test can reset the singletons. It is not imported directly because
+// this file must not import src/lib/server at runtime (dependency-cruiser `no-server-code-in-client`).
+vi.mock("#lib/server/rate-limit.ts", async (importOriginal) => {
+	const actual = await importOriginal<RateLimitModule>();
+	mocks.rateLimit.module = actual;
+	return actual;
+});
 
 type Remote = {
 	__: { type: string };
@@ -154,6 +176,10 @@ const apiError = () =>
 
 beforeEach(() => {
 	signedOut();
+	mocks.client.ip = "203.0.113.10";
+	mocks.rateLimit.module?.installLimiter?.reset();
+	mocks.rateLimit.module?.loginEmailLimiter?.reset();
+	mocks.rateLimit.module?.loginIpLimiter?.reset();
 });
 
 afterEach(() => {
@@ -274,6 +300,298 @@ describe("install", () => {
 		await expectInvalid(remote(install).fn(input, issueProxy()), [
 			{ message: "Already installed" },
 		]);
+	});
+});
+
+// Story 025-auth-rate-limits. The sign-in limit itself is enforced by better-auth hooks in `auth.ts`
+// (auth-rate-limit.test.ts); here `login` must surface the hook's 429 APIError as a generic form error.
+describe("login: rate limited (criterion 1)", () => {
+	const input = { email: "ana@example.com", password: "ana-password-1" };
+
+	it("surfaces the 429 APIError as a form-level invalid with the generic message and does not redirect", async () => {
+		mocks.api.signInEmail.mockRejectedValue(
+			new APIError("TOO_MANY_REQUESTS", {
+				message: "Too many attempts, try again later",
+			}),
+		);
+		const err = await caught(remote(login).fn(input));
+		expect(isRedirect(err)).toBe(false);
+		expect(isValidationError(err)).toBe(true);
+		if (!isValidationError(err)) return;
+		expect(err.issues).toEqual([
+			{ message: "Too many attempts, try again later" },
+		]);
+	});
+});
+
+// Story 025-auth-rate-limits, criteria 2 and 6: `install` refuses a client IP after 5 wrong passphrases in a
+// minute, before calling `installAdmin`, using the real `installLimiter` keyed by `ip:<client ip>`.
+describe("install: rate limited (criterion 2)", () => {
+	const TOO_MANY = "Too many attempts, try again later";
+	const T0 = new Date("2026-01-01T00:00:00.000Z").getTime();
+	const input = {
+		email: "admin@example.com",
+		password: "admin-password-123",
+		name: "Admin",
+		passphrase: "not-the-passphrase",
+	};
+	const wrongPassphrase = {
+		ok: false,
+		field: "passphrase",
+		message: "Invalid admin passphrase",
+	} as const;
+
+	function at(offsetMs: number): void {
+		vi.setSystemTime(T0 + offsetMs);
+	}
+
+	async function failPassphrase(n: number): Promise<void> {
+		mocks.installAdmin.mockResolvedValue(wrongPassphrase);
+		for (let i = 0; i < n; i++) {
+			await expectInvalid(remote(install).fn(input, issueProxy()), [
+				{ message: "Invalid admin passphrase", path: ["passphrase"] },
+			]);
+		}
+	}
+
+	async function expectTooMany(): Promise<void> {
+		await expectInvalid(remote(install).fn(input, issueProxy()), [
+			{ message: TOO_MANY },
+		]);
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		at(0);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("refuses the 6th attempt from one IP without calling installAdmin, even if it would succeed", async () => {
+		await failPassphrase(5);
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		await expectTooMany();
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+	});
+
+	it("allows a 5th attempt after 4 wrong passphrases", async () => {
+		await failPassphrase(4);
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		await expectRedirect(remote(install).fn(input, issueProxy()), 303, "/");
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+	});
+
+	it("keeps refusing while the window lasts", async () => {
+		await failPassphrase(5);
+		at(59_999);
+		await expectTooMany();
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+	});
+
+	it("does not affect a different IP", async () => {
+		await failPassphrase(5);
+		mocks.client.ip = "198.51.100.7";
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		await expectRedirect(remote(install).fn(input, issueProxy()), 303, "/");
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(6);
+	});
+
+	it("allows the IP again once the window has passed", async () => {
+		await failPassphrase(5);
+		await expectTooMany();
+		at(60_000);
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		await expectRedirect(remote(install).fn(input, issueProxy()), 303, "/");
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(6);
+	});
+
+	it("does not count failures that are not about the passphrase", async () => {
+		mocks.installAdmin.mockResolvedValue({
+			ok: false,
+			message: "Already installed",
+		});
+		for (let i = 0; i < 8; i++) {
+			await expectInvalid(remote(install).fn(input, issueProxy()), [
+				{ message: "Already installed" },
+			]);
+		}
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(8);
+		await failPassphrase(4);
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		await expectRedirect(remote(install).fn(input, issueProxy()), 303, "/");
+	});
+
+	it("does not count successful installs", async () => {
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		for (let i = 0; i < 8; i++) {
+			await expectRedirect(
+				remote(install).fn(input, issueProxy()),
+				303,
+				"/",
+			);
+		}
+		await failPassphrase(4);
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		await expectRedirect(remote(install).fn(input, issueProxy()), 303, "/");
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(13);
+	});
+
+	it("does not reset the count on a success", async () => {
+		await failPassphrase(4);
+		mocks.installAdmin.mockResolvedValue({ ok: true });
+		await expectRedirect(remote(install).fn(input, issueProxy()), 303, "/");
+		await failPassphrase(1);
+		await expectTooMany();
+		expect(mocks.installAdmin).toHaveBeenCalledTimes(6);
+	});
+
+	it("refuses with the shared RATE_LIMIT_MESSAGE", async () => {
+		expect(mocks.rateLimit.module?.RATE_LIMIT_MESSAGE).toBe(TOO_MANY);
+	});
+
+	// Review C1 + T1: a slot is reserved before `installAdmin` runs, so parallel attempts cannot all pass a stale
+	// check. `installAdmin` is held on a deferred promise so the calls really overlap.
+	describe("concurrency (review C1)", () => {
+		type Result =
+			{ ok: true } | { ok: false; field?: string; message: string };
+
+		function deferred(): {
+			promise: Promise<Result>;
+			resolve: (r: Result) => void;
+			reject: (e: unknown) => void;
+		} {
+			let resolve!: (r: Result) => void;
+			let reject!: (e: unknown) => void;
+			const promise = new Promise<Result>((res, rej) => {
+				resolve = res;
+				reject = rej;
+			});
+			return { promise, resolve, reject };
+		}
+
+		/** Lets every started `install` call run up to its `await installAdmin(...)`. */
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+
+		function startInstalls(n: number): Promise<unknown>[] {
+			return Array.from({ length: n }, () =>
+				remote(install)
+					.fn(input, issueProxy())
+					.then(
+						(v) => v,
+						(e: unknown) => e,
+					),
+			);
+		}
+
+		function isTooMany(e: unknown): boolean {
+			return (
+				isValidationError(e) &&
+				e.issues.length === 1 &&
+				(e.issues[0] as { message?: string }).message === TOO_MANY
+			);
+		}
+
+		it("lets at most 5 of 10 parallel wrong-passphrase installs from one IP call installAdmin", async () => {
+			const gate = deferred();
+			mocks.installAdmin.mockImplementation(() => gate.promise);
+			const pending = startInstalls(10);
+			await settle();
+			expect(mocks.installAdmin.mock.calls.length).toBeLessThanOrEqual(5);
+
+			gate.resolve(wrongPassphrase);
+			const results = await Promise.all(pending);
+			expect(mocks.installAdmin.mock.calls.length).toBeLessThanOrEqual(5);
+			const refused = results.filter(isTooMany).length;
+			expect(refused).toBe(10 - mocks.installAdmin.mock.calls.length);
+
+			await expectTooMany();
+			expect(mocks.installAdmin.mock.calls.length).toBeLessThanOrEqual(5);
+		});
+
+		it("counts an in-flight attempt: with 5 pending, a 6th is refused without calling installAdmin", async () => {
+			const gate = deferred();
+			mocks.installAdmin.mockImplementation(() => gate.promise);
+			const pending = startInstalls(5);
+			await settle();
+			expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+
+			const [sixth] = startInstalls(1);
+			await settle();
+			expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+
+			gate.resolve(wrongPassphrase);
+			await Promise.all(pending);
+			expect(isTooMany(await sixth)).toBe(true);
+			expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+		});
+
+		it.each([
+			["a successful install", { ok: true } as Result],
+			[
+				"a failure that is not about the passphrase",
+				{ ok: false, message: "Already installed" } as Result,
+			],
+		])("releases the reservation of %s", async (_name, result) => {
+			const gate = deferred();
+			mocks.installAdmin.mockImplementation(() => gate.promise);
+			const pending = startInstalls(5);
+			await settle();
+			gate.resolve(result);
+			await Promise.all(pending);
+
+			expect(
+				mocks.rateLimit.module?.installLimiter?.isLimited(
+					"ip:203.0.113.10",
+				),
+			).toBe(false);
+			// None of the 5 counted: 4 wrong passphrases and then a success are still allowed.
+			await failPassphrase(4);
+			mocks.installAdmin.mockResolvedValue({ ok: true });
+			await expectRedirect(
+				remote(install).fn(input, issueProxy()),
+				303,
+				"/",
+			);
+		});
+
+		it("releases the reservation when installAdmin throws, and rethrows the error", async () => {
+			const gate = deferred();
+			mocks.installAdmin.mockImplementation(() => gate.promise);
+			const pending = startInstalls(5);
+			await settle();
+			const boom = new Error("database is locked");
+			gate.reject(boom);
+			const results = await Promise.all(pending);
+			expect(results.every((e) => e === boom)).toBe(true);
+
+			expect(
+				mocks.rateLimit.module?.installLimiter?.isLimited(
+					"ip:203.0.113.10",
+				),
+			).toBe(false);
+			await failPassphrase(4);
+			mocks.installAdmin.mockResolvedValue({ ok: true });
+			await expectRedirect(
+				remote(install).fn(input, issueProxy()),
+				303,
+				"/",
+			);
+		});
+
+		it("keeps the reservation of a wrong passphrase", async () => {
+			const gate = deferred();
+			mocks.installAdmin.mockImplementation(() => gate.promise);
+			const pending = startInstalls(5);
+			await settle();
+			gate.resolve(wrongPassphrase);
+			await Promise.all(pending);
+			await expectTooMany();
+			expect(mocks.installAdmin).toHaveBeenCalledTimes(5);
+		});
 	});
 });
 

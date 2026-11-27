@@ -1,7 +1,14 @@
 import { auth, getPermissionsForRole } from "#lib/server/auth.ts";
+import { verifyLimiter } from "#lib/server/rate-limit.ts";
 import type { RequestHandler } from "./$types";
 
-export const GET: RequestHandler = async ({ request }) => {
+export const GET: RequestHandler = async ({ request, getClientAddress }) => {
+	const limitKey = `ip:${getClientAddress()}`;
+	if (verifyLimiter.isLimited(limitKey)) {
+		return Response.json({ valid: false }, { status: 429 });
+	}
+	verifyLimiter.hit(limitKey);
+
 	const apiKey = request.headers.get("lang3s-api-key");
 	if (!apiKey) {
 		return Response.json({ valid: false });
