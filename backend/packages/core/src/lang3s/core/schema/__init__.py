@@ -4,7 +4,7 @@ Defines fundamental representations of documents, files, and job payloads
 used throughout text ingestion, parsing, embedding, and downstream NLP pipelines.
 """
 
-from ._file import File
+from ._file import MAX_DOC_ID_LENGTH, File
 from ._job import (
     Job,
     JobAnnotateRequest,
@@ -17,6 +17,7 @@ from ._job import (
 )
 
 __all__ = [
+    "MAX_DOC_ID_LENGTH",
     "File",
     "Job",
     "JobAnnotateRequest",
