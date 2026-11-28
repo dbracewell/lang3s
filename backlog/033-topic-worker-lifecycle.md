@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 9902b87e4e932347718cab44ec4e02378bbf2f2cc2863c89338aa778cc33d8d3
 
 # 033-topic-worker-lifecycle The topic worker survives errors, logs them, and stops cleanly
 Depends on: none
