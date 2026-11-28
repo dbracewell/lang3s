@@ -106,6 +106,13 @@ class StopEvent(Event[str]):
         return v
 
 
+_EVENT_KEYS = frozenset({"payload", "is_terminated"})
+"""Exact key set of a serialized `Event` or `StopEvent` envelope."""
+
+_JOB_COMPLETE_KEYS = frozenset({"payload", "is_terminated", "job_id"})
+"""Exact key set of a serialized `JobCompleteEvent` envelope."""
+
+
 class QueueSource[T](abc.ABC):
     """Abstract interface for queues that distribute events to concurrent workers.
 
@@ -386,58 +393,44 @@ class RedisQueueSource[T](QueueSource[T]):
         except ValidationError:
             return item
 
-    @staticmethod
-    def _can_deserialize(item: Any, model: BaseModel | type[BaseModel] | None) -> bool:
-        """Check whether the given item can be parsed and validated by the specified model.
+    def _reconstruct_event(self, item: Any) -> Event[T]:
+        """Rebuild the event type from a decoded queue item by inspecting its envelope.
+
+        A dict is treated as a serialized event envelope only when its `is_terminated` value is a JSON boolean
+        and its key set is exactly `{payload, is_terminated}` or, when `is_terminated` is true, exactly
+        `{payload, is_terminated, job_id}`:
+
+        - `is_terminated` true with keys `{payload, is_terminated, job_id}` -> `JobCompleteEvent`, validated
+          strictly
+        - `is_terminated` true with keys `{payload, is_terminated}` -> `StopEvent`, validated strictly
+        - `is_terminated` false with keys `{payload, is_terminated}` -> `Event`, with a non-None payload
+          deserialized through `payload_model`
+
+        If strict validation of a control event fails, or the item is anything else (a raw dict, a list, or a
+        scalar), the whole item becomes the payload of a plain `Event`.
 
         Args:
-            item: Python object/dictionary to test.
-            model: Pydantic model class or None.
+            item: Python data decoded from the queued JSON.
 
         Returns:
-            True if deserialization succeeds without `ValidationError`, False otherwise.
+            The reconstructed `Event` instance.
         """
-        if model is None:
-            return False
-        try:
-            model.model_validate(item)
-            return True
-        except ValidationError:
-            return False
-
-    def _reconstruct_event(self, item: Any) -> Event[T]:
-        if isinstance(item, list):
-            if item and self._can_deserialize(item[0], self._payload_model):
-                item = self._deserialize_payload(item)
-                return cast(Event[T], Event(payload=item))
-            if self._can_deserialize(item, StopEvent):
-                return cast(Event[T], StopEvent.model_validate(item))
-            if self._can_deserialize(item, JobCompleteEvent):
-                return cast(Event[T], JobCompleteEvent.model_validate(item))
-            return cast(Event[T], Event(payload=item))
-
-        if isinstance(item, dict) and "payload" in item and "is_terminated" in item:
-            if self._can_deserialize(item, StopEvent):
-                return cast(Event[T], StopEvent.model_validate(item))
-            if self._can_deserialize(item, JobCompleteEvent):
-                return cast(Event[T], JobCompleteEvent.model_validate(item))
-            if self._can_deserialize(item, Event):
-                event = Event.model_validate(item)
-                if self._payload_model is not None and event.payload is not None:
-                    event.payload = self._deserialize_payload(event.payload)
-                return cast(Event[T], event)
-
-        if self._can_deserialize(item, self._payload_model):
-            item = self._deserialize_payload(item)
-            return cast(Event[T], Event(payload=item))
-        if self._can_deserialize(item, StopEvent):
-            return cast(Event[T], StopEvent.model_validate(item))
-        if self._can_deserialize(item, JobCompleteEvent):
-            return cast(Event[T], JobCompleteEvent.model_validate(item))
-        if self._can_deserialize(item, Event):
-            return cast(Event[T], Event.model_validate(item))
-
-        return cast(Event[T], item)
+        if isinstance(item, dict) and isinstance(item.get("is_terminated"), bool):
+            keys = set(item)
+            if item["is_terminated"]:
+                try:
+                    if keys == _JOB_COMPLETE_KEYS:
+                        return cast(Event[T], JobCompleteEvent.model_validate(item, strict=True))
+                    if keys == _EVENT_KEYS:
+                        return cast(Event[T], StopEvent.model_validate(item, strict=True))
+                except ValidationError:
+                    pass
+            elif keys == _EVENT_KEYS:
+                payload = item["payload"]
+                if payload is not None:
+                    payload = self._deserialize_payload(payload)
+                return cast(Event[T], Event(payload=payload))
+        return cast(Event[T], Event(payload=self._deserialize_payload(item)))
 
     def close(self) -> None:
         """Close the synchronous Redis client connection."""
@@ -453,14 +446,18 @@ class RedisQueueSource[T](QueueSource[T]):
     def get(self, timeout: float | None = None) -> Event[T]:
         """Pop an event from the Redis queue, reconstructing appropriate event types.
 
-        Inspects the deserialized JSON object to re-instantiate `StopEvent`, `JobCompleteEvent`,
+        Inspects the event envelope of the decoded JSON to re-instantiate `StopEvent`, `JobCompleteEvent`,
         or standard `Event` instances with deserialized payloads.
 
         Args:
-            timeout: Optional blocking timeout in seconds.
+            timeout: Blocking timeout in seconds. `None` or `0` is a non-blocking pop; a value > 0 blocks up to
+                that many seconds.
 
         Returns:
             The reconstructed `Event` instance.
+
+        Raises:
+            queue.Empty: If the queue is empty (or stays empty until the timeout expires).
         """
         item = self._queue.dequeue(
             queue_name=self.queue_name,
@@ -474,10 +471,14 @@ class RedisQueueSource[T](QueueSource[T]):
         """Asynchronously pop an event from the Redis queue, reconstructing appropriate event types.
 
         Args:
-            timeout: Optional blocking timeout in seconds.
+            timeout: Blocking timeout in seconds. `None` or `0` is a non-blocking pop; a value > 0 blocks up to
+                that many seconds.
 
         Returns:
             The reconstructed `Event` instance.
+
+        Raises:
+            queue.Empty: If the queue is empty (or stays empty until the timeout expires).
         """
         item = await self._get_async_queue().dequeue(
             queue_name=self.queue_name,
