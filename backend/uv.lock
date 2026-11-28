@@ -1132,7 +1132,6 @@ version = "0.1.0"
 source = { editable = "packages/ml" }
 dependencies = [
     { name = "hnswlib" },
-    { name = "joblib" },
     { name = "lang3s-core" },
     { name = "numpy" },
     { name = "pydantic" },
@@ -1147,7 +1146,6 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "hnswlib", specifier = ">=0.8.0" },
-    { name = "joblib", specifier = ">=1.5.3" },
     { name = "lang3s-core", editable = "packages/core" },
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pydantic", specifier = ">=2.13.4" },
