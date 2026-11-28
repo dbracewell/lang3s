@@ -488,8 +488,8 @@ export const zMetadataUpdatePath = z.object({
 export const zMetadataUpdateResponse = z.boolean();
 
 export const zDocumentsGetAllQuery = z.object({
-	cursor: z.int().gte(1).optional().default(1),
-	limit: z.int().gte(5).optional().default(25),
+	cursor: z.int().gte(1).lte(1000000).optional().default(1),
+	limit: z.int().gte(5).lte(100).optional().default(25),
 });
 
 /**
