@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 1db104ea3683cf617c6e4bb63bbd9dca64c651fd68f91b234b9aaddb93b115b9
 
 # 035-parallel-runner-worker-failures A failing item or a dead worker never hangs the thread or process runners
 Depends on: none
