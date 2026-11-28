@@ -40,10 +40,16 @@ class Lang3sTopicModel:
         self._topics: TopicCollection = TopicCollection()
         self._to_remove: list[TopicInfo] = []
 
-        reducer_path = config.models_dir / "topic_reducer.pkl"
+        reducer_path = config.models_dir / "topic_reducer.npz"
+        legacy_path = config.models_dir / "topic_reducer.pkl"
         if reducer_path.exists():
-            self._reducer = OnlineReducer.load(reducer_path, throw_on_error=False)
+            self._reducer = OnlineReducer.load(reducer_path)
         else:
+            if legacy_path.exists():
+                logger.warning(
+                    f"Ignoring old pickled topic reducer {legacy_path}: it is no longer loaded for safety, "
+                    "so the topic reducer starts unfitted."
+                )
             self._reducer = OnlineReducer(config.topic_model_reduced_dimension)
 
     async def read_topics(self, reader: TopicReader) -> None:
