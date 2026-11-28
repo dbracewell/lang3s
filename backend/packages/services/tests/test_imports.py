@@ -49,6 +49,8 @@ def _discover_modules() -> list[str]:
 
 def _import_in_subprocess(modules: list[str], tmp_path: Path) -> dict[str, str]:
     env = dict(os.environ)
+    # A relative LANG3S_ENV_FILE (e.g. `../.env` from `pnpm uv`) does not resolve from the temp cwd below.
+    env.pop("LANG3S_ENV_FILE", None)
     env["ROOT_DIR"] = str(tmp_path / "does-not-exist")
     workdir = tmp_path / "cwd"
     workdir.mkdir()

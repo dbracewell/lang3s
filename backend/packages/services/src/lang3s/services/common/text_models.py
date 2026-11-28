@@ -24,6 +24,7 @@ from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from lang3s.core import config
+from lang3s.core.schema import MAX_DOC_ID_LENGTH
 
 from .base_model import Base
 
@@ -311,7 +312,7 @@ class DocumentModel(Base):
     __tablename__ = "documents"
     id: Mapped[str] = mapped_column(
         "id",
-        String(22),
+        String(MAX_DOC_ID_LENGTH),
         primary_key=True,
         index=True,
     )

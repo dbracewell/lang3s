@@ -13,7 +13,8 @@ from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.core import config
@@ -45,7 +46,7 @@ from lang3s.services.common.adapters import document_to_db
 from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes, session_manager
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.exceptions import NotFoundException
-from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
+from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, DocumentModel, TextAnnotationModel
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.ontology.repository import db_ontology_provider
@@ -179,18 +180,92 @@ async def send_annotations_to_analytics_db(job_id: int, docs: list[Document]) ->
             await redis_client.enqueue_many(config.analytics_update_queue_name, messages)
 
 
-async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> None:
+@dataclass
+class SaveResult:
+    """Outcome of saving a batch of documents.
+
+    Attributes:
+        saved: Documents committed to the database, in input order.
+        failed: Documents rejected because their ID is duplicated in the batch or already exists, in input order.
+    """
+
+    saved: list[Document] = field(default_factory=list)
+    failed: list[Document] = field(default_factory=list)
+
+
+_MAX_LOGGED_IDS = 10
+
+
+async def _save_one_by_one(candidates: list[tuple[int, Document]], session: AsyncSession) -> set[int]:
+    rejected: set[int] = set()
+    for idx, doc in candidates:
+        try:
+            async with session.begin_nested():
+                session.add(document_to_db(doc))
+                await session.flush()
+        except IntegrityError:
+            rejected.add(idx)
+    await session.commit()
+    return rejected
+
+
+def _format_rejected_ids(docs: list[Document]) -> str:
+    """Escape IDs with ``repr`` so they can't forge log lines, and cap how many are listed."""
+    shown = ", ".join(repr(doc.id) for doc in docs[:_MAX_LOGGED_IDS])
+    extra = len(docs) - _MAX_LOGGED_IDS
+    return f"{shown} (+{extra} more)" if extra > 0 else shown
+
+
+async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> SaveResult:
+    """Save documents, rejecting in-batch duplicates and IDs that already exist without failing the rest."""
     logger = get_local_logger()
     start_time = time.perf_counter()
-    for doc in docs:
-        session.add(document_to_db(doc))
-    await session.commit()
+    rejected: set[int] = set()
+    seen: set[str] = set()
+    candidates: list[tuple[int, Document]] = []
+    for idx, doc in enumerate(docs):
+        if doc.id in seen:
+            rejected.add(idx)
+        else:
+            seen.add(doc.id)
+            candidates.append((idx, doc))
+
+    if candidates:
+        candidate_ids = [doc.id for _, doc in candidates]
+        result = await session.execute(select(DocumentModel.id).where(DocumentModel.id.in_(candidate_ids)))
+        existing = set(result.scalars().all())
+        rejected.update(idx for idx, doc in candidates if doc.id in existing)
+        candidates = [(idx, doc) for idx, doc in candidates if doc.id not in existing]
+
+    if candidates:
+        try:
+            for _, doc in candidates:
+                session.add(document_to_db(doc))
+            await session.flush()
+            await session.commit()
+        except IntegrityError as exc:
+            _log_error(logger, f"Bulk document insert conflicted; retrying one by one (WORKER {os.getpid()})", exc)
+            await session.rollback()
+            rejected.update(await _save_one_by_one(candidates, session))
+
+    save_result = SaveResult(
+        saved=[doc for idx, doc in enumerate(docs) if idx not in rejected],
+        failed=[doc for idx, doc in enumerate(docs) if idx in rejected],
+    )
+    if save_result.failed:
+        logger.warning(
+            "Rejected %d documents with duplicate or existing IDs: %s (WORKER %d)",
+            len(save_result.failed),
+            _format_rejected_ids(save_result.failed),
+            os.getpid(),
+        )
     logger.info(
         "Wrote %d documents to the database: %s (WORKER %d)",
-        len(docs),
+        len(save_result.saved),
         format_duration(start_time, time.perf_counter()),
         os.getpid(),
     )
+    return save_result
 
 
 async def send_to_topic_model(docs: list[Document]) -> None:
@@ -274,65 +349,76 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
                 pid,
             )
 
-            await save_docs_to_db(docs, session)
-            await send_annotations_to_analytics_db(job.id, docs)
-            await send_to_topic_model(docs)
-
-            for doc in docs:
-                doc.detach()
-
-            updated_job = await job_repository.update(
-                JobUpdateRequest(
-                    id=job.id,
-                    completed=len(task.files),
-                ),
-            )
-
-            await publish_event(
-                event_type=EventType.JOB_UPDATE,
-                user_id=updated_job.user_id,
-                payload=updated_job.model_dump(mode="json"),
-            )
-
-            return Event(
-                payload=WorkerResult(
-                    completed=len(task.files),
-                    failed=0,
-                    time_taken=time.perf_counter() - global_start_time,
-                )
-            )
+            save_result = await save_docs_to_db(docs, session)
         except KeyboardInterrupt:
             logger.info("KeyboardInterrupt in annotation_worker (WORKER %d)", pid)
             return Event(payload=WorkerResult())
         except Exception as exc:
             _log_error(logger, f"Annotation batch failed (WORKER {pid})", exc)
             await session.rollback()
-            if job_repository is not None and job is not None:
-                try:
-                    updated_job = await job_repository.update(
-                        JobUpdateRequest(
-                            id=job.id,
-                            failed=len(task.files),
-                        ),
-                    )
-                    await publish_event(
-                        event_type=EventType.JOB_UPDATE,
-                        user_id=updated_job.user_id,
-                        payload=updated_job.model_dump(mode="json"),
-                    )
-                except Exception as update_exc:
-                    _log_error(
-                        logger,
-                        f"Failed to record batch failure for job {job.id} (WORKER {pid})",
-                        update_exc,
-                    )
-
+            await _record_batch_failure(logger, job_repository, job, len(task.files), pid)
             return Event(
                 payload=WorkerResult(
                     failed=len(task.files),
                     time_taken=time.perf_counter() - global_start_time,
                 )
             )
+
+        # Documents are committed from here on: later errors are logged and never turn saved files into failures.
+        failed = len(save_result.failed)
+        completed = len(task.files) - failed
+        try:
+            await send_annotations_to_analytics_db(job.id, save_result.saved)
+        except Exception as exc:
+            _log_error(logger, f"Failed to send annotations to analytics for job {job.id} (WORKER {pid})", exc)
+        try:
+            await send_to_topic_model(save_result.saved)
+        except Exception as exc:
+            _log_error(logger, f"Failed to send documents to topic model for job {job.id} (WORKER {pid})", exc)
+
+        for doc in docs:
+            doc.detach()
+
+        updated_job: Job | None = None
+        try:
+            updated_job = await job_repository.update(
+                JobUpdateRequest(id=job.id, completed=completed, failed=failed),
+            )
+        except Exception as exc:
+            _log_error(logger, f"Failed to record batch progress for job {job.id} (WORKER {pid})", exc)
+        if updated_job is not None:
+            try:
+                await publish_event(
+                    event_type=EventType.JOB_UPDATE,
+                    user_id=updated_job.user_id,
+                    payload=updated_job.model_dump(mode="json"),
+                )
+            except Exception as exc:
+                _log_error(logger, f"Failed to publish job update event for job {job.id} (WORKER {pid})", exc)
+
+        return Event(
+            payload=WorkerResult(
+                completed=completed,
+                failed=failed,
+                time_taken=time.perf_counter() - global_start_time,
+            )
+        )
+
+
+async def _record_batch_failure(
+    logger: Any, job_repository: JobRepository | None, job: Job | None, failed: int, pid: int
+) -> None:
+    if job_repository is None or job is None:
+        return
+    try:
+        updated_job = await job_repository.update(JobUpdateRequest(id=job.id, failed=failed))
+        await publish_event(
+            event_type=EventType.JOB_UPDATE,
+            user_id=updated_job.user_id,
+            payload=updated_job.model_dump(mode="json"),
+        )
+    except Exception as exc:
+        _log_error(logger, f"Failed to record batch failure for job {job.id} (WORKER {pid})", exc)
 
 
 _STOPPED_STATUSES = (JobStatus.Cancelled, JobStatus.Failed)

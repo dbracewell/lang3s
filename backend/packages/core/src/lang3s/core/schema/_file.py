@@ -4,6 +4,9 @@ from pydantic import BaseModel, Field
 
 from lang3s.core.io.mime_type import is_text_mime_type
 
+MAX_DOC_ID_LENGTH = 255
+"""Maximum length of a document ID; matches the ``documents.id`` column."""
+
 
 class File(BaseModel):
     """Core domain model representing an unparsed ingested document or file asset.
@@ -21,7 +24,9 @@ class File(BaseModel):
         description="Raw text content for text-based MIME types, or Base64-encoded ASCII content for binary files"
     )
     path: str | None = Field(default=None, description="Original source path or filename")
-    doc_id: str | None = Field(default=None, description="Unique identifier for the document")
+    doc_id: str | None = Field(
+        default=None, max_length=MAX_DOC_ID_LENGTH, description="Unique identifier for the document"
+    )
     mime_type: str = Field(
         default="text/plain",
         description="MIME media type of the file content (e.g., 'text/plain', 'text/html', 'application/pdf')",

@@ -142,7 +142,8 @@ def test_job_model_base_repr_and_partial_unique_index():
 
 def test_alembic_revision_0002_adds_jobs_table_cleanly(monkeypatch: pytest.MonkeyPatch):
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == ["0002_add_jobs_table"]
+    # Story 032 adds 0003_widen_document_id on top, so 0002 is in the history rather than the head.
+    assert "0002_add_jobs_table" in {r.revision for r in script.walk_revisions()}
     rev = script.get_revision("0002_add_jobs_table")
     assert rev is not None
     assert rev.down_revision == "0001_baseline"
@@ -598,7 +599,8 @@ async def test_annotation_worker_flattens_pipeline_batches_and_handles_empty_top
         yield [doc2]
 
     monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
-    save_mock = AsyncMock()
+    # Story 032: save_docs_to_db returns a SaveResult; the worker forwards only .saved downstream.
+    save_mock = AsyncMock(return_value=SimpleNamespace(saved=[doc1, doc2], failed=[]))
     analytics_mock = AsyncMock()
     topic_mock = AsyncMock()
     publish_mock = AsyncMock(return_value=1)
