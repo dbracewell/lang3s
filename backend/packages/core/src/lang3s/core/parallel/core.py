@@ -106,6 +106,30 @@ class StopEvent(Event[str]):
         return v
 
 
+class FailedEvent(Event[None]):
+    """Result event reporting that the mapping function raised for one input item.
+
+    Workers emit a `FailedEvent` in place of a result so the caller learns which item
+    failed and why, while the worker keeps processing later items.
+
+    Attributes:
+        item: The input event that `map_func` failed on.
+        error: Failure summary formatted as `"<ExceptionType>: <message>"`.
+        payload: Always None for FailedEvent.
+        is_terminated: Always False.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    item: Event
+    error: str
+    payload: None = None
+
+
+class WorkerDiedError(RuntimeError):
+    """Raised when a worker exits without sending its `StopEvent` (for example after `SIGKILL`)."""
+
+
 _EVENT_KEYS = frozenset({"payload", "is_terminated"})
 """Exact key set of a serialized `Event` or `StopEvent` envelope."""
 
@@ -298,6 +322,8 @@ class BaseSyncManager(BaseManager, abc.ABC):
         init_worker: Callable[..., Any] | None = None,
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
+        *,
+        barrier_timeout: float = 300.0,
     ) -> Generator[Event[ReturnType] | None, None, None]:
         """Apply a mapping function across queued items in parallel and yield results.
 
@@ -307,6 +333,8 @@ class BaseSyncManager(BaseManager, abc.ABC):
             init_worker: Optional initialization callable executed by each worker upon startup.
             init_worker_args: Arguments passed to `init_worker`.
             on_job_complete: Callback executed when a `JobCompleteEvent` is encountered.
+            barrier_timeout: Maximum seconds a worker waits at the job-complete barrier for the
+                other workers before the barrier breaks.
 
         Yields:
             Mapped `Event[ReturnType]` results as they are produced.
