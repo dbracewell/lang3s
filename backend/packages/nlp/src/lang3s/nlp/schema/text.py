@@ -19,7 +19,7 @@ import itertools
 import weakref
 from collections import defaultdict
 from collections.abc import Iterable
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import numpy as np
 import shortuuid
@@ -753,15 +753,21 @@ class Text(TextObject):
 
         return sentences, tokens, token_strs
 
-    def get_token_for_char_offset(self, char_offset: int) -> TextAnnotation:
+    def get_token_for_char_offset(
+        self, char_offset: int, *, snap: Literal["forward", "backward"] = "forward"
+    ) -> TextAnnotation:
         """Find the token spanning a specific character offset using binary search.
 
         Args:
             char_offset: Zero-based character offset within the document content string.
+            snap: Direction to snap when `char_offset` falls on whitespace outside any token. `"forward"`
+                returns the next token (or the last token when past it); use it for span start offsets.
+                `"backward"` returns the token ending at or before the offset (or the first token when before
+                it); use it for span end offsets so a trailing space never pulls in the next token.
 
         Returns:
-            The `TextAnnotation` token enclosing `char_offset` (or the nearest token if
-            `char_offset` falls on inter-token whitespace).
+            The `TextAnnotation` token enclosing `char_offset`, or the token chosen by `snap` if
+            `char_offset` falls on whitespace.
 
         Raises:
             ValueError: If the document has no tokens or `char_offset` is out of bounds.
@@ -784,7 +790,7 @@ class Text(TextObject):
         if index != -1:
             return tokens[index]
 
-        # If char_offset falls on whitespace between tokens, snap to the nearest token
+        # If char_offset falls on whitespace, snap to the next (forward) or preceding (backward) token
         low = 0
         high = len(tokens) - 1
         while low <= high:
@@ -793,6 +799,8 @@ class Text(TextObject):
                 low = mid + 1
             else:
                 high = mid - 1
+        if snap == "backward":
+            return tokens[max(low - 1, 0)]
         if low < len(tokens):
             return tokens[low]
         return tokens[-1]
@@ -858,14 +866,24 @@ class Text(TextObject):
             start: Character offset at which to start searching.
 
         Returns:
-            A `TextAnnotation` span covering the matched tokens, or None if not found.
+            A `TextAnnotation` span covering the matched tokens, or None if not found or the match covers
+            only whitespace.
         """
         if not text:
             return None
         try:
             index = self.content.index(text, start)
             start_token = self.get_token_for_char_offset(index)
-            end_token = self.get_token_for_char_offset(index + len(text) - 1)
+            end_char = index + len(text)
+            end_token = self.get_token_for_char_offset(end_char - 1, snap="backward")
+            # Snapping can land on an edge token that the match never touches (whitespace before the first or
+            # after the last token), so require the resolved tokens to actually overlap [index, end_char).
+            if (
+                end_token.start < start_token.start
+                or end_token["start_char"] >= end_char
+                or start_token["end_char"] <= index
+            ):
+                return None
             return self.create_span(
                 start_token.start,
                 end_token.end,
