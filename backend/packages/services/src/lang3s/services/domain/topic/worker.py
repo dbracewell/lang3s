@@ -14,6 +14,8 @@ from .schemas import Task, TaskMethod
 
 logger = get_logger(__name__)
 
+READ_TOPICS_RETRY_DELAY = 5.0
+
 
 async def topic_model_worker():
     """
@@ -22,8 +24,14 @@ async def topic_model_worker():
     the retrieval and processing of data related to topic modeling.
     """
     topic_model = Lang3sTopicModel()
-    async with async_db_session() as session:
-        await topic_model.read_topics(reader=TopicRepository(session).read_topics)
+    while True:
+        try:
+            async with async_db_session() as session:
+                await topic_model.read_topics(reader=TopicRepository(session).read_topics)
+            break
+        except Exception:
+            logger.exception("Failed to read topics, retrying in %s seconds", READ_TOPICS_RETRY_DELAY)
+            await asyncio.sleep(READ_TOPICS_RETRY_DELAY)
 
     while True:
         try:
@@ -53,6 +61,6 @@ async def topic_model_worker():
                             )
 
                     continue
-        except Exception as e:
-            print(f"Error in topic_model_worker: {e}")
+        except Exception:
+            logger.exception("Error in topic_model_worker")
             await asyncio.sleep(5)

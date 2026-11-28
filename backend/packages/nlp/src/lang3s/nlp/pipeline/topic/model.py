@@ -17,6 +17,18 @@ from .typedefs import TopicCollection, TopicInfo, TopicReader, TopicWriter
 logger = get_logger("TOPIC_MODEL")
 
 
+def _working_copy(topic: TopicInfo) -> TopicInfo:
+    """Copy a topic so merging can mutate it freely; the shared reducer is not copied."""
+    return topic.model_copy(
+        update={
+            "embedding": np.array(topic.embedding, copy=True),
+            "reduced_centroid": np.array(topic.reduced_centroid, copy=True),
+            "doc_ids": set(topic.doc_ids),
+            "keyword_counts": dict(topic.keyword_counts),
+        }
+    )
+
+
 class Lang3sTopicModel:
     def __init__(self) -> None:
         self._batch: list[np.ndarray] = []
@@ -39,7 +51,11 @@ class Lang3sTopicModel:
         topics = await reader()
         for topic in topics:
             self._topics.add_topic(topic)
-            self._next_doc_id = max(self._next_doc_id, max(topic.doc_ids, default=0) + 1)
+            self._update_next_doc_id(topic)
+
+    def _update_next_doc_id(self, topic: TopicInfo) -> None:
+        if topic.doc_ids:
+            self._next_doc_id = max(self._next_doc_id, max(topic.doc_ids) + 1)
 
     async def write_topics(self, writer: TopicWriter, search: AnnotationSearch) -> None:
         for topic in list(self._topics):
@@ -69,8 +85,7 @@ class Lang3sTopicModel:
         self._topics.clear()
         self._topics.rebuild(updated_topics)
         for topic in self._topics:
-            if topic.id is not None:
-                self._next_doc_id = max(self._next_doc_id, topic.id + 1)
+            self._update_next_doc_id(topic)
         self._to_remove = []
 
     def partial_fit(self, docs: Iterable[Document]) -> None:
@@ -167,55 +182,50 @@ class Lang3sTopicModel:
             self._merge_topics()
 
     def _merge_topics(self):
-        self._merge_docs = 0
-        topics: list[TopicInfo] = list(self._topics)
+        """Merge near-duplicate topics. Works on copies so a failure leaves the model unchanged and propagates."""
+        start = time.perf_counter()
+        old_topic_count = len(self._topics)
+        topics: list[TopicInfo] = [_working_copy(topic) for topic in self._topics]
         updated_topics: list[TopicInfo] = []
+        to_remove: list[TopicInfo] = []
+        merged = set()
 
-        try:
-            start = time.perf_counter()
-            old_topic_count = len(self._topics)
-            merged = set()
+        for i in range(len(topics)):
+            if i in merged:
+                continue
 
-            for i in range(len(topics)):
-                if i in merged:
+            topic_i = topics[i]
+
+            for j in range(i + 1, len(topics)):
+                topic_j = topics[j]
+
+                if j in merged or topic_j.is_fixed:
                     continue
 
-                topic_i = topics[i]
+                sim = cosine(topic_i.reduced_centroid, topic_j.reduced_centroid)
 
-                for j in range(i + 1, len(topics)):
-                    topic_j = topics[j]
+                can_merge = sim > config.topic_model_merge_similarity_threshold
+                if topic_i.is_fixed:
+                    can_merge = sim > config.topic_model_merge_fixed_similarity_threshold
 
-                    if j in merged or topic_j.is_fixed:
-                        continue
+                if can_merge:
+                    topic_i.merge(topic_j)
+                    if topic_j.is_existing:
+                        to_remove.append(topic_j)
+                    merged.add(j)
 
-                    sim = cosine(topic_i.reduced_centroid, topic_j.reduced_centroid)
+            if topic_i.is_fixed or self._has_enough_support(topic_i):
+                updated_topics.append(topic_i)
+            elif topic_i.is_existing:
+                to_remove.append(topic_i)
 
-                    can_merge = sim > config.topic_model_merge_similarity_threshold
-                    if topic_i.is_fixed:
-                        can_merge = sim > config.topic_model_merge_fixed_similarity_threshold
-
-                    if can_merge:
-                        self._topics.merge_topics(topic_i, topic_j)
-                        if topic_j.is_existing:
-                            self._to_remove.append(topic_j)
-                        merged.add(j)
-
-                if topic_i.is_fixed or self._has_enough_support(topic_i):
-                    updated_topics.append(topic_i)
-                elif topic_i.is_existing:
-                    self._to_remove.append(topic_i)
-
-            self._topics.rebuild(updated_topics)
-            end = time.perf_counter()
-            logger.info(
-                f"Merged {old_topic_count} topics down to {len(self._topics)} topics in {end - start:.2f} seconds"
-            )
-
-        except Exception as e:
-            import traceback
-
-            traceback.print_exc()
-            logger.exception(f"Error in merge: {e}", stack_info=True)
+        working = TopicCollection()
+        working.rebuild(updated_topics)
+        self._topics = working
+        self._to_remove.extend(to_remove)
+        self._merge_docs = 0
+        end = time.perf_counter()
+        logger.info(f"Merged {old_topic_count} topics down to {len(self._topics)} topics in {end - start:.2f} seconds")
 
     def _has_enough_support(self, topic: TopicInfo) -> bool:
         return (
