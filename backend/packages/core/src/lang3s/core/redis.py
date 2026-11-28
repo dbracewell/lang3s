@@ -219,8 +219,9 @@ class RedisAsyncClient:
 
         Args:
             queue_name: Redis list key name.
-            timeout: Optional blocking timeout in seconds. If provided and > 0,
-                uses `blpop`; otherwise performs a non-blocking `lpop`.
+            timeout: Blocking timeout in seconds. `None` or `0` performs a non-blocking `lpop` that returns
+                None immediately when the queue is empty. A value > 0 uses `blpop` and blocks up to that many
+                seconds.
             model: Optional Pydantic model class to validate and instantiate from the JSON data.
 
         Returns:
@@ -230,7 +231,7 @@ class RedisAsyncClient:
         if timeout is not None and timeout < 0:
             raise ValueError("timeout must be non-negative")
         item = None
-        if timeout is not None:
+        if timeout is not None and timeout > 0:
             r = await self._client.blpop([queue_name], timeout)
             if r:
                 _, item = r
@@ -364,8 +365,9 @@ class RedisClient:
 
         Args:
             queue_name: Redis list key name.
-            timeout: Optional blocking timeout in seconds. If provided and > 0,
-                uses `blpop`; otherwise performs a non-blocking `lpop`.
+            timeout: Blocking timeout in seconds. `None` or `0` performs a non-blocking `lpop` that returns
+                None immediately when the queue is empty. A value > 0 uses `blpop` and blocks up to that many
+                seconds.
             model: Optional Pydantic model class to validate and instantiate from the JSON data.
 
         Returns:
@@ -375,7 +377,7 @@ class RedisClient:
         if timeout is not None and timeout < 0:
             raise ValueError("timeout must be non-negative")
         item = None
-        if timeout is not None:
+        if timeout is not None and timeout > 0:
             r = self._client.blpop([queue_name], timeout)
             if r:
                 _, item = r
