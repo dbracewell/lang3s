@@ -33,11 +33,11 @@ _quote_translation_table = str.maketrans(_quote_mapping)
 _zero_width_pattern: re.Pattern[str] = re.compile(r"[\u200b\u200c\u200d]+")
 
 
-def normalize_text(text: str) -> str:
+def normalize_text(text: str, *, unescape_html: bool = True) -> str:
     """Normalize text by decoding HTML entities, stripping invisible chars, and standardizing quotes.
 
     Performs the following cleaning pipeline:
-    1. Unescapes HTML entities (e.g. `&amp;` -> `&`, `&quot;` -> `"`).
+    1. Unescapes HTML entities (e.g. `&amp;` -> `&`, `&quot;` -> `"`) when `unescape_html` is True.
     2. Strips zero-width unicode characters (ZWSP, ZWNJ, ZWJ).
     3. Normalizes Unicode representations to NFC (Canonical Decomposition followed by Canonical Composition).
     4. Replaces curly/typographic single and double quotation marks with standard ASCII equivalents.
@@ -45,12 +45,15 @@ def normalize_text(text: str) -> str:
 
     Args:
         text: The raw input text string to normalize.
+        unescape_html: Decode HTML entities. Pass False when the text was already decoded once
+            (for example, BeautifulSoup `get_text()` output) so entities are not decoded twice.
 
     Returns:
         The normalized, sanitized single-line text string.
     """
     # 1. Unescape HTML entities
-    text = html.unescape(text)
+    if unescape_html:
+        text = html.unescape(text)
 
     # 2. Strip invisible zero-width unicode characters
     text = _zero_width_pattern.sub("", text)
