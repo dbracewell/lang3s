@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: c8b8b16f26ddee78967fca5fe5ab086207c5bf626fbb7846187cc2460246d442
 
 # 038-topic-reducer-safe-format The topic reducer is saved and loaded without pickle
 Depends on: none
