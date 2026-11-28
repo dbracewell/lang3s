@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 7c3711db300238855e9d420640233dd54825e50925fedc238fc3cb6f1956e32c
 
 # 031-annotation-job-index-recovery Vector indexes come back after any annotation job ends, and cancelled jobs stop
 Depends on: none
