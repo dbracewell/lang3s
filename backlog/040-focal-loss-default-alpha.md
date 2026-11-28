@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: c65d4fb5682058c2634e937e8cccd126f65e4a7d97fae64e62892079619d4f7e
 
 # 040-focal-loss-default-alpha FocalLoss works with its default settings for multi-class problems
 Depends on: none
