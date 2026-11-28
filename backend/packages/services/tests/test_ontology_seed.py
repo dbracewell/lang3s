@@ -1071,6 +1071,8 @@ def test_c5_cli_seed_failure_never_reveals_the_database_url(
 def test_c6_python_dash_m_knows_the_seed_ontology_command(tmp_path: Path):
     """criterion 6: `python -m lang3s.services.db seed-ontology --help` is a recognised command (exit 0)."""
     env = {**os.environ, "DATABASE_URL": "postgresql://nobody:nothing@127.0.0.1:1/none"}
+    # A relative LANG3S_ENV_FILE (e.g. `../.env` from `pnpm uv`) does not resolve from the temp cwd below.
+    env.pop("LANG3S_ENV_FILE", None)
     result = subprocess.run(
         [sys.executable, "-m", "lang3s.services.db", "seed-ontology", "--help"],
         capture_output=True,
