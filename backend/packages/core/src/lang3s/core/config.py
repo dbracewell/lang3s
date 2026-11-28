@@ -174,6 +174,9 @@ class Config(BaseSettings):
     topic_model_finalize_timeout: float = Field(default=300.0, validation_alias="TOPIC_MODEL_FINALIZE_TIMEOUT")
     """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
 
+    annotation_job_idle_timeout: float = Field(default=1800.0, gt=0, validation_alias="ANNOTATION_JOB_IDLE_TIMEOUT")
+    """Seconds an active annotation job may go without a batch before the worker marks it failed."""
+
     ####################################################################################
     # Document ingestion / parser settings
     ####################################################################################
