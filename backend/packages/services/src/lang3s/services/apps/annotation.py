@@ -28,7 +28,7 @@ from lang3s.core.parallel import (
 )
 from lang3s.core.parallel.core import JobCompleteEvent
 from lang3s.core.redis import RedisAsyncClient, RedisClient
-from lang3s.core.schema import File, Job, JobMessage, JobStatus, JobUpdateRequest
+from lang3s.core.schema import File, Job, JobMessage, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
 from lang3s.nlp.pipeline import (
     Pipeline,
@@ -42,7 +42,7 @@ from lang3s.nlp.pipeline import (
 from lang3s.nlp.pipeline.ner import get_ner_model
 from lang3s.nlp.schema import Document
 from lang3s.services.common.adapters import document_to_db
-from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes
+from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes, session_manager
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.exceptions import NotFoundException
 from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
@@ -253,6 +253,10 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
                 logger.error("Error getting Job: %s (WORKER %d)", task.job_id, pid)
                 return Event(payload=WorkerResult())
 
+            if job.status in _STOPPED_STATUSES:
+                logger.info("Skipping batch for %s job %s (WORKER %d)", job.status.value, task.job_id, pid)
+                return Event(payload=WorkerResult())
+
             raw_tasks = job.metadata_json.get("tasks")
             tasks: set[str] | None = {str(t) for t in raw_tasks} if isinstance(raw_tasks, (list, tuple, set)) else None
 
@@ -331,13 +335,116 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
             )
 
 
+_STOPPED_STATUSES = (JobStatus.Cancelled, JobStatus.Failed)
+
+
+async def _get_job(job_id: int) -> Job:
+    async with async_db_session() as session:
+        return await JobRepository(session).get(job_id)
+
+
+async def _fail_idle_job(job_id: int) -> None:
+    async with async_db_session() as session:
+        updated_job = await JobRepository(session).update(JobUpdateRequest(id=job_id, status=JobStatus.Failed))
+        await publish_event(
+            event_type=EventType.JOB_UPDATE,
+            user_id=updated_job.user_id,
+            payload=updated_job.model_dump(mode="json"),
+        )
+
+
+@dataclass
+class _JobTracker:
+    """Poller-side state for annotation jobs whose HNSW indexes are dropped.
+
+    Attributes:
+        logger: Logger for job lifecycle messages.
+        active_jobs: Jobs that have had batches dispatched and still hold the indexes dropped.
+        last_batch_at: Monotonic time of the last dispatched batch for each active job.
+        stopped_jobs: Cancelled, deleted or timed-out jobs whose remaining batches are skipped.
+    """
+
+    logger: Any
+    active_jobs: set[int] = field(default_factory=set)
+    last_batch_at: dict[int, float] = field(default_factory=dict)
+    stopped_jobs: set[int] = field(default_factory=set)
+
+    def stop_reason(self, job_id: int) -> str | None:
+        """Return why a job should stop (cancelled, failed or deleted), or ``None`` to keep going (fail-open)."""
+        try:
+            job = run_sync(_get_job(job_id))
+        except NotFoundException:
+            return "deleted"
+        except Exception as exc:
+            _log_error(self.logger, f"Job lookup failed for job {job_id}", exc)
+            return None
+        return job.status.value if job.status in _STOPPED_STATUSES else None
+
+    def should_skip(self, job_id: int) -> bool:
+        if job_id in self.stopped_jobs:
+            return True
+        reason = self.stop_reason(job_id)
+        if reason is None:
+            return False
+        self.logger.info("Skipping remaining batches for %s job %s", reason, job_id)
+        self.stop(job_id)
+        return True
+
+    def stop(self, job_id: int) -> None:
+        self.stopped_jobs.add(job_id)
+        self.release(job_id)
+
+    def release(self, job_id: int) -> None:
+        """Forget a job and recreate the indexes once no other job holds them dropped."""
+        self.last_batch_at.pop(job_id, None)
+        if job_id not in self.active_jobs:
+            return
+        self.active_jobs.discard(job_id)
+        if self.active_jobs:
+            return
+        try:
+            run_sync(create_indexes(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES)))
+        except Exception as exc:
+            _log_error(self.logger, f"Index creation failed after job {job_id} stopped", exc)
+
+    def activate(self, job_id: int) -> None:
+        if job_id not in self.active_jobs:
+            try:
+                run_sync(drop_indexes(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES)))
+            except Exception as exc:
+                _log_error(self.logger, f"Index drop failed for job {job_id}", exc)
+            self.active_jobs.add(job_id)
+
+    def dispatched(self, job_id: int) -> None:
+        """Start the idle clock once the batch has actually been handed to the workers."""
+        self.last_batch_at[job_id] = time.monotonic()
+
+    def check_active_jobs(self) -> None:
+        """Release active jobs that were cancelled, failed or deleted, even when no more batches arrive for them."""
+        for job_id in list(self.active_jobs):
+            self.should_skip(job_id)
+
+    def expire_idle_jobs(self) -> None:
+        now = time.monotonic()
+        timeout = config.annotation_job_idle_timeout
+        for job_id in [j for j, seen in self.last_batch_at.items() if now - seen > timeout]:
+            self.logger.warning(
+                "Annotation job %s received no batch for %.0f seconds; marking it failed", job_id, timeout
+            )
+            try:
+                run_sync(_fail_idle_job(job_id))
+            except Exception as exc:
+                _log_error(self.logger, f"Failed to mark idle job {job_id} as failed", exc)
+            self.stop(job_id)
+
+
 def poll_redis(
     shutdown_event: ShutdownEvent,
     queue: QueueSource[AnnotationTask],
     batch_size: int,
 ) -> None:
     logger = get_local_logger()
-    active_jobs: set[int] = set()
+    tracker = _JobTracker(logger=logger)
     try:
         while not shutdown_event.is_set():
             try:
@@ -352,25 +459,30 @@ def poll_redis(
                         )
                         if batch:
                             job_id = batch[0].job_id
-                            files: list[File] = []
-                            for msg in batch:
-                                try:
-                                    files.append(File.model_validate(msg.content))
-                                except ValidationError:
-                                    logger.warning("Skipping invalid file payload for job_id=%s", job_id)
-                            if files:
-                                if job_id not in active_jobs:
+                            if not tracker.should_skip(job_id):
+                                files: list[File] = []
+                                for msg in batch:
                                     try:
-                                        run_sync(drop_indexes(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES)))
-                                    except Exception as exc:
-                                        _log_error(logger, f"Index drop failed for job {job_id}", exc)
-                                    active_jobs.add(job_id)
-                                task = AnnotationTask(job_id=job_id, files=files)
-                                queue.put(Event(payload=task))
+                                        files.append(File.model_validate(msg.content))
+                                    except ValidationError:
+                                        logger.warning("Skipping invalid file payload for job_id=%s", job_id)
+                                if files:
+                                    tracker.activate(job_id)
+                                    task = AnnotationTask(job_id=job_id, files=files)
+                                    queue.put(Event(payload=task))
+                                    tracker.dispatched(job_id)
 
                         if completed_message is not None:
-                            active_jobs.discard(completed_message.job_id)
-                            queue.job_complete(completed_message.job_id)
+                            completed_id = completed_message.job_id
+                            if not tracker.should_skip(completed_id):
+                                tracker.active_jobs.discard(completed_id)
+                                tracker.last_batch_at.pop(completed_id, None)
+                                queue.job_complete(completed_id)
+
+                        tracker.check_active_jobs()
+                        tracker.expire_idle_jobs()
+
+                        if completed_message is not None:
                             continue
 
                         if not batch:
@@ -472,6 +584,26 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
     logger.info("Job completed %s", event.job_id)
 
 
+async def recover_indexes_on_startup() -> None:
+    """Recreate any missing HNSW index left dropped by a previous run when no annotation job is running."""
+    logger = get_local_logger()
+    try:
+        async with async_db_session() as session:
+            running = await JobRepository(session).get_running_count(JobType.Annotation)
+        if running == 0:
+            logger.info("No annotation job running; ensuring HNSW indexes exist")
+            await create_indexes(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES))
+    except Exception as exc:
+        _log_error(logger, "Startup index recovery failed", exc)
+
+
+async def _prepare_for_fork() -> None:
+    """Recover indexes, then dispose the shared engine so forked workers never inherit its connections."""
+    await recover_indexes_on_startup()
+    if session_manager.is_initialized:
+        await session_manager.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -488,6 +620,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     logger = get_logger("NLP")
+    asyncio.run(_prepare_for_fork())
     with MultiprocessingManager(workers=args.num_workers) as manager:
         q: QueueSource[AnnotationTask] = manager.create_queue(maxsize=args.num_workers)
         manager.submit(

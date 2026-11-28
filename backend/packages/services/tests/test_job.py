@@ -812,9 +812,21 @@ def test_poll_redis_drops_indexes_once_per_job_and_decodes_pubsub(monkeypatch: p
     monkeypatch.setattr(annotation_app, "drop_indexes", fake_drop)
     monkeypatch.setattr(annotation_app.time, "sleep", lambda s: sleep_calls.append(s))
 
+    # The poller looks up each batch's job before dispatching; keep it Running so nothing touches a real database.
+    @asynccontextmanager
+    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
+        yield AsyncMock()
+
+    repo_mock = AsyncMock()
+    repo_mock.get.return_value = _make_job(job_id=7, status=JobStatus.Running)
+    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
+    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
+
     queue = MagicMock()
     annotation_app.poll_redis(FakeShutdown(), queue, batch_size=10)  # type: ignore[arg-type]
 
+    assert repo_mock.get.await_count >= 1
+    assert all(c.args == (7,) for c in repo_mock.get.await_args_list)
     assert len(drop_calls) == 1
     assert drop_calls[0] == (TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES))
     assert queue.put.call_count == 2
