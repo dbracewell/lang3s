@@ -86,11 +86,10 @@ class MultiTaskTransformer(nn.Module, metaclass=SingletonMeta):
             ):
                 with torch.inference_mode():
                     task = self.registry.load_task(task_name)
+                    head = task.head
 
-                    if task.head is None:
+                    if head is None:
                         continue
-
-                    task.head.to(self.device)
 
                     device_embeddings = sentence_embeddings
                     device_mask = None
@@ -98,8 +97,7 @@ class MultiTaskTransformer(nn.Module, metaclass=SingletonMeta):
                         device_embeddings = padded_token_embeddings
                         device_mask = padded_token_mask.bool()
 
-                    task.head.eval()
-                    output = task.head(
+                    output = head(
                         hidden=device_embeddings,
                         mask=device_mask,
                         return_logits=True,

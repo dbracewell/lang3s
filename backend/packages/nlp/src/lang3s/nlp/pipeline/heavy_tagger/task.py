@@ -189,8 +189,27 @@ class Task(BaseModel):
 
         return data
 
-    def load_model_head(self, path: str | Path | None):
-        """Construct a task head, load weights when a path is supplied, and set evaluation mode."""
+    def load_model_head(
+        self,
+        path: str | Path | None,
+        device: str | torch.device | None = None,
+    ) -> torch.nn.Module:
+        """Construct a task head, load its weights, move it to a device, and set evaluation mode.
+
+        The head is built and loaded into a local variable and only assigned to `self.head`
+        once every step succeeds, so other threads never see a partially loaded head.
+
+        Args:
+            path: Directory holding `<name>_head.pt`. When None, the head keeps its initial weights.
+            device: Optional device to move the head to once at load time.
+
+        Returns:
+            The fully loaded head, which is also stored on `self.head`.
+
+        Raises:
+            FileNotFoundError: If the head weights file does not exist.
+            RuntimeError: If the saved state dict does not match the head.
+        """
         label_list = [""] * len(self.label2id)
         for idx, label in self.id2label.items():
             label_list[idx] = label
@@ -199,16 +218,17 @@ class Task(BaseModel):
         if self.input_type == "sentence" and self.type != TaskType.TOKEN:
             hidden_size = config.semantic_embedding_dimension
 
+        head: torch.nn.Module
         if self.type == TaskType.TOKEN:
             token_params: TokenClassificationParams = cast(TokenClassificationParams, self.params)
-            self.head = TokenClassificationHead(
+            head = TokenClassificationHead(
                 hidden_size=hidden_size,
                 num_labels=len(self.label2id),
                 **token_params.model_dump(),
             )
         else:
             sentence_params: SentenceClassificationParams = cast(SentenceClassificationParams, self.params)
-            self.head = SentenceClassificationHead(
+            head = SentenceClassificationHead(
                 hidden_size=hidden_size,
                 num_labels=len(self.label2id),
                 task_type=self.type,
@@ -216,9 +236,12 @@ class Task(BaseModel):
             )
 
         if path is not None:
-            self.head.load_state_dict(torch.load(f"{path}/{self.name}_head.pt", map_location="cpu"))  # type: ignore
-        self.head.eval()  # type: ignore
-        return self.head
+            head.load_state_dict(torch.load(f"{path}/{self.name}_head.pt", map_location="cpu", weights_only=True))
+        if device is not None:
+            head = head.to(device)
+        head.eval()
+        self.head = head
+        return head
 
     def to_labels(
         self,
