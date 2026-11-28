@@ -1249,7 +1249,7 @@ export type DocumentsGetOneData = {
 		document_id: string;
 	};
 	query?: never;
-	url: "/doc/doc/{document_id}";
+	url: "/doc/{document_id}";
 };
 
 export type DocumentsGetOneErrors = {

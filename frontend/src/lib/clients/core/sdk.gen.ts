@@ -592,7 +592,7 @@ export class ApiClient extends HeyApiClient {
 			responseValidator: async (data) =>
 				await zDocumentsGetOneResponse.parseAsync(data),
 			security: [{ scheme: "bearer", type: "http" }],
-			url: "/doc/doc/{document_id}",
+			url: "/doc/{document_id}",
 			...options,
 		});
 	}

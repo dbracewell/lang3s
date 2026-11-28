@@ -50,7 +50,7 @@ async def list_documents(
 
 
 @document_router.get(
-    "/doc/{document_id}",
+    "/{document_id}",
     operation_id="documentsGetOne",
     responses={
         200: {"model": Document},
