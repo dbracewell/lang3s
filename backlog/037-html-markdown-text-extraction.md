@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 2d0dd38c72ef38ad3682051464b775ca6e20c3a51046845a0d923799067d931e
 
 # 037-html-markdown-text-extraction HTML and Markdown parsing keeps escaped text escaped and drops scripts
 Depends on: none
