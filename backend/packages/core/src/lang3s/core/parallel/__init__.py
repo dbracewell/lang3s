@@ -7,10 +7,11 @@ Provides unified abstractions for concurrent task processing:
 - `QueueSource`, `RedisQueueSource`: In-memory and distributed message queues.
 - `threaded_task_runner`, `multiprocessing_task_runner`, `async_task_runner`: Simple batch task executors.
 - `Event`, `StopEvent`, `JobCompleteEvent`: Flow control and signaling markers for worker pipelines.
+- `FailedEvent`, `WorkerDiedError`: Per-item failure reports and dead-worker errors.
 """
 
 from .asyncm import AsyncManager
-from .core import Event, QueueSource, RedisQueueSource
+from .core import Event, FailedEvent, QueueSource, RedisQueueSource, WorkerDiedError
 from .process import MultiprocessingManager
 from .task_runner import (
     AsyncTaskRunner,
@@ -28,6 +29,8 @@ __all__ = [
     "QueueSource",
     "RedisQueueSource",
     "Event",
+    "FailedEvent",
+    "WorkerDiedError",
     "TaskRunner",
     "AsyncTaskRunner",
     "async_task_runner",

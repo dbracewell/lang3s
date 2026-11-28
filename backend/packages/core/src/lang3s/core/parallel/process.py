@@ -9,6 +9,8 @@ import asyncio
 import inspect
 import multiprocessing as mp
 import sys
+import threading
+import time
 from collections.abc import Callable, Generator
 from multiprocessing.context import BaseContext
 from queue import Empty
@@ -20,11 +22,13 @@ from lang3s.core.logger import DEFAULT_LOGGER
 from .core import (
     BaseSyncManager,
     Event,
+    FailedEvent,
     JobCompleteEvent,
     QueueSource,
     ShutdownEvent,
     StopEvent,
     SubmittableTask,
+    WorkerDiedError,
 )
 
 
@@ -111,6 +115,12 @@ class MultiprocessingQueueSource[T](QueueSource[T]):
 # 'fork' is default on Linux for faster process initialization.
 default_ctx = "spawn" if sys.platform == "darwin" else "fork"
 
+_LIVENESS_CHECK_INTERVAL = 1.0
+"""Maximum seconds between worker liveness checks in `MultiprocessingManager.imap`."""
+
+_SHUTDOWN_GRACE_PERIOD = 2.0
+"""Seconds `MultiprocessingManager.shutdown()` waits for workers to exit before terminating them."""
+
 
 class MultiprocessingManager(BaseSyncManager):
     """Manages a pool of worker processes to execute parallel tasks outside the GIL.
@@ -134,6 +144,7 @@ class MultiprocessingManager(BaseSyncManager):
         self.ctx = mp.get_context(context_type)
         self._stop_event = self.ctx.Event()
         self.processes: list[mp.Process] = []
+        self._barrier: threading.Barrier | None = None
 
     def create_queue[PayloadType](self, maxsize: int = 0) -> MultiprocessingQueueSource[PayloadType]:
         """Create an inter-process queue bound to this manager's context.
@@ -191,7 +202,9 @@ class MultiprocessingManager(BaseSyncManager):
         """Worker loop method executed inside each child process.
 
         Defined as a static method so it can be pickled and spawned cleanly under
-        'spawn' multiprocessing contexts.
+        'spawn' multiprocessing contexts. When `map_func` raises, the exception is logged
+        and a `FailedEvent` is placed in `out_q` instead. If the job-complete barrier breaks
+        (timeout or `shutdown()`), the worker logs an error and stops.
 
         Args:
             shutdown_event: Shutdown event signaling the process loop to terminate.
@@ -233,16 +246,24 @@ class MultiprocessingManager(BaseSyncManager):
                                 else:
                                     on_job_complete(item)
                             barrier.wait()
+                        except threading.BrokenBarrierError:
+                            DEFAULT_LOGGER.error("Job-complete barrier broke (timeout or shutdown); stopping worker.")
+                            return
                         except Exception:
                             barrier.abort()
                             raise
                         continue
 
                     # Execute synchronous or asynchronous mapping function
-                    if inspect.iscoroutinefunction(map_func):
-                        result = run_sync(map_func(item))
-                    else:
-                        result = map_func(item)
+                    try:
+                        if inspect.iscoroutinefunction(map_func):
+                            result = run_sync(map_func(item))
+                        else:
+                            result = map_func(item)
+                    except Exception as e:
+                        DEFAULT_LOGGER.exception("Worker failed to process an item; reporting it as failed.")
+                        out_q.put(FailedEvent(item=item, error=f"{type(e).__name__}: {e}"))
+                        continue
 
                     if result is not None:
                         out_q.put(result)
@@ -268,6 +289,8 @@ class MultiprocessingManager(BaseSyncManager):
         init_worker: Callable[..., Any] | None = None,
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
+        *,
+        barrier_timeout: float = 300.0,
     ) -> Generator[Event[ReturnType] | None, None, None]:
         """Map items from `source_queue` across worker processes and yield mapped results.
 
@@ -280,14 +303,21 @@ class MultiprocessingManager(BaseSyncManager):
             init_worker: Optional function executed once per process upon launch.
             init_worker_args: Arguments for `init_worker`.
             on_job_complete: Optional callback invoked when a job finishes.
+            barrier_timeout: Maximum seconds a worker waits at the job-complete barrier for the
+                other workers. On timeout the barrier breaks, and waiting workers log an error and stop.
 
         Yields:
-            Mapped `Event[ReturnType]` results.
+            Mapped `Event[ReturnType]` results, or a `FailedEvent` for each item on which `func` raised.
+
+        Raises:
+            WorkerDiedError: If a worker process exits with a non-zero code without sending its `StopEvent`.
         """
         result_queue = None
         try:
             result_queue = self.create_queue()
-            barrier = self.ctx.Barrier(self._workers)
+            barrier = self.ctx.Barrier(self._workers, timeout=barrier_timeout)
+            self._barrier = barrier
+            first_process = len(self.processes)
             for _ in range(self._workers):
                 self.submit(
                     MultiprocessingManager._worker_loop,  # type:ignore
@@ -300,28 +330,77 @@ class MultiprocessingManager(BaseSyncManager):
                     on_job_complete,
                 )
 
+            worker_processes = self.processes[first_process : first_process + self._workers]
+
             active_workers = self._workers
+            last_liveness_check = time.monotonic()
             while active_workers > 0 and not self._stop_event.is_set():
                 try:
+                    # Check worker liveness at least once per second, even while results keep flowing
+                    if time.monotonic() - last_liveness_check >= _LIVENESS_CHECK_INTERVAL:
+                        last_liveness_check = time.monotonic()
+                        self._raise_if_worker_died(worker_processes, barrier)
                     res = result_queue.get(timeout=1.0)
                     if isinstance(res, StopEvent):
                         active_workers -= 1
                         continue
                     yield res
                 except Empty:
-                    pass
+                    last_liveness_check = time.monotonic()
+                    self._raise_if_worker_died(worker_processes, barrier)
                 except KeyboardInterrupt:
                     self._stop_event.set()
+                    barrier.abort()
                     break
         except KeyboardInterrupt:
             self._stop_event.set()
+            if self._barrier is not None:
+                self._barrier.abort()
         finally:
             if isinstance(result_queue, MultiprocessingQueueSource):
                 result_queue.close()
 
+    def _raise_if_worker_died(self, processes: list[mp.Process], barrier: threading.Barrier) -> None:
+        """Stop the pipeline and raise if a worker exited abnormally before sending its `StopEvent`.
+
+        Only called while some workers still owe a `StopEvent`. A worker that exits with code 0
+        has already sent its `StopEvent`, so only non-zero exit codes count as a dead worker.
+
+        Args:
+            processes: Worker processes spawned for the current `imap` call.
+            barrier: Job-complete barrier shared by those workers.
+
+        Does nothing while a shutdown is in progress, because `shutdown()` may terminate workers itself.
+
+        Raises:
+            WorkerDiedError: If any process exited with a non-zero code.
+        """
+        if self._stop_event.is_set():
+            return
+        for process in processes:
+            if process.exitcode is not None and process.exitcode != 0:
+                self._stop_event.set()
+                barrier.abort()
+                message = (
+                    f"Worker process {process.name} (pid {process.pid}) exited with code {process.exitcode} "
+                    "without sending its StopEvent"
+                )
+                DEFAULT_LOGGER.error(message)
+                raise WorkerDiedError(message)
+
     def shutdown(self) -> None:
-        """Signal shutdown and terminate all tracked child processes."""
+        """Signal shutdown, abort the job barrier, and stop all tracked child processes.
+
+        Workers first get a shared grace period to exit on their own (released from the barrier
+        or their queue poll). Only processes still alive after it are terminated.
+        """
         self._stop_event.set()
+        if self._barrier is not None:
+            self._barrier.abort()
+        deadline = time.monotonic() + _SHUTDOWN_GRACE_PERIOD
         for process in self.processes:
-            process.terminate()
-            process.join(timeout=2.0)
+            process.join(timeout=max(0.0, deadline - time.monotonic()))
+        for process in self.processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=2.0)

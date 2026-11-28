@@ -13,10 +13,12 @@ from collections.abc import Awaitable, Callable, Coroutine, Generator
 from typing import Any
 
 from lang3s.core.extra.asyncio import run_sync
+from lang3s.core.logger import DEFAULT_LOGGER
 
 from .core import (
     BaseSyncManager,
     Event,
+    FailedEvent,
     JobCompleteEvent,
     QueueSource,
     StopEvent,
@@ -109,6 +111,7 @@ class ThreadingManager(BaseSyncManager):
         super().__init__(workers)
         self._threads: list[threading.Thread] = []
         self._stop_event = threading.Event()
+        self._barrier: threading.Barrier | None = None
 
     def create_queue[PayloadType](self, maxsize: int = 0) -> QueueSource[PayloadType]:
         """Create a thread-safe `BasicQueueSource` bound to this manager's worker count.
@@ -158,6 +161,8 @@ class ThreadingManager(BaseSyncManager):
         init_worker: Callable[..., Any] | None = None,
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
+        *,
+        barrier_timeout: float = 300.0,
     ) -> Generator[Event[ReturnType] | None, None, None]:
         """Distribute items from `source_queue` across worker threads and yield mapped results.
 
@@ -171,12 +176,16 @@ class ThreadingManager(BaseSyncManager):
             init_worker: Optional initialization callable invoked once per worker upon launch.
             init_worker_args: Arguments for `init_worker`.
             on_job_complete: Optional callback invoked when a `JobCompleteEvent` is reached.
+            barrier_timeout: Maximum seconds a worker waits at the job-complete barrier for the
+                other workers. On timeout the barrier breaks, and waiting workers log an error and stop.
 
         Yields:
-            `Event[ReturnType]` results produced by `func`.
+            `Event[ReturnType]` results produced by `func`, or a `FailedEvent` for each item
+            on which `func` raised.
         """
         result_queue = self.create_queue()
-        barrier = threading.Barrier(self._workers)
+        barrier = threading.Barrier(self._workers, timeout=barrier_timeout)
+        self._barrier = barrier
         for _ in range(self._workers):
             self.submit(
                 ThreadingManager._worker_loop,
@@ -202,16 +211,19 @@ class ThreadingManager(BaseSyncManager):
                 pass
             except KeyboardInterrupt:
                 self._stop_event.set()
-                print("\nInterrupt received. Shutting down generator.")
+                barrier.abort()
+                DEFAULT_LOGGER.info("Interrupt received. Shutting down generator.")
                 return
 
     def shutdown(self) -> None:
-        """Signal all worker threads to stop and join them with a 2-second timeout."""
+        """Signal all worker threads to stop, abort the job barrier, and join them with a 2-second timeout."""
         self._stop_event.set()
+        if self._barrier is not None:
+            self._barrier.abort()
         for thread in self._threads:
             thread.join(timeout=2.0)
             if thread.is_alive():
-                print(f"Warning: Thread {thread.name} refused to die.")
+                DEFAULT_LOGGER.warning("Thread %s refused to die.", thread.name)
 
     @staticmethod
     def _worker_loop(
@@ -227,7 +239,9 @@ class ThreadingManager(BaseSyncManager):
         """Worker loop method executed inside each thread.
 
         Continuously fetches events from `in_q`, executes `map_func`, and places results in `out_q`.
-        Coordinates `JobCompleteEvent` across workers using a double barrier.
+        When `map_func` raises, the exception is logged and a `FailedEvent` is placed in `out_q`
+        instead. Coordinates `JobCompleteEvent` across workers using a double barrier; if the
+        barrier breaks (timeout or `shutdown()`), the worker logs an error and stops.
 
         Args:
             shutdown_event: Cooperative shutdown flag signaling the loop to terminate.
@@ -270,6 +284,9 @@ class ThreadingManager(BaseSyncManager):
                                     on_job_complete(item)
                             # Second barrier: ensure callback completes before any worker resumes
                             barrier.wait()
+                        except threading.BrokenBarrierError:
+                            DEFAULT_LOGGER.error("Job-complete barrier broke (timeout or shutdown); stopping worker.")
+                            return
                         except Exception:
                             barrier.abort()
                             raise
@@ -279,10 +296,15 @@ class ThreadingManager(BaseSyncManager):
                         item = Event(payload=item)
 
                     # Execute synchronous or asynchronous mapping function
-                    if inspect.iscoroutinefunction(map_func):
-                        result = run_sync(map_func(item))
-                    else:
-                        result = map_func(item)  # type: ignore
+                    try:
+                        if inspect.iscoroutinefunction(map_func):
+                            result = run_sync(map_func(item))
+                        else:
+                            result = map_func(item)  # type: ignore
+                    except Exception as e:
+                        DEFAULT_LOGGER.exception("Worker failed to process an item; reporting it as failed.")
+                        out_q.put(FailedEvent(item=item, error=f"{type(e).__name__}: {e}"))
+                        continue
 
                     if result is not None:
                         out_q.put(result)
@@ -293,7 +315,7 @@ class ThreadingManager(BaseSyncManager):
                     shutdown_event.set()
                     break
         except Exception:
-            print("Worker thread failed with an unhandled exception.")
+            DEFAULT_LOGGER.exception("Worker thread failed with an unhandled exception.")
         finally:
             if not sent_stop:
                 try:
