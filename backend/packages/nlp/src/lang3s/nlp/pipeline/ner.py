@@ -324,7 +324,16 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
                 )
                 end_token = document.text.get_token_for_char_offset(
                     entity["end"] - 1,
+                    snap="backward",
                 )
+                # Snapping can land on an edge token that the entity never touches (whitespace before the first or
+                # after the last token), so skip entities whose resolved tokens do not overlap its char span.
+                if (
+                    end_token.start < start_token.start
+                    or end_token["start_char"] >= entity["end"]
+                    or start_token["end_char"] <= entity["start"]
+                ):
+                    continue
                 previous_token = start_token.previous_token()
                 if previous_token and previous_token.content.lower() in self._person_titles:
                     entity["label"] = "Person"

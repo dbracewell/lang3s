@@ -235,10 +235,16 @@ class EventExtractor:
         Extracts the clean noun phrase around `head_tok` (including determiners,
         compounds, possessors, and tight non-eventive 'of' modifiers like 'chief of staff')
         without pulling in nested event clauses or trailing prepositional chains.
+
+        Preference order: the longest entity containing `head_tok` (ties go to the earliest start), then the
+        first `NP` phrase chunk, then the first noun chunk, then the head's filtered dependency subtree.
         """
+        containing = [e for e in head_tok.entities if e.start <= head_tok.start and e.end >= head_tok.end]
+        if containing:
+            return min(containing, key=lambda e: (-(e.end - e.start), e.start))
+
         for annotations in (
-            head_tok.entities,
-            head_tok.annotations_of_type(AnnotationTypes.PHRASE_CHUNK),
+            [c for c in head_tok.annotations_of_type(AnnotationTypes.PHRASE_CHUNK) if c.value == "NP"],
             head_tok.noun_chunks,
         ):
             if annotations:
