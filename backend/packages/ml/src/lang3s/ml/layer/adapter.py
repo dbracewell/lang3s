@@ -4,6 +4,9 @@ Implements Low-Rank Adaptation (LoRA) and Weight-Decomposed Low-Rank Adaptation 
 both as linear layer wrappers and as direct activation-space adapters for frozen encoder
 representations (such as RoBERTa or XLM-R). Includes sequence-specialized adapters with
 per-feature learned magnitudes and parallel LoRA+DoRA gated architectures.
+
+The activation-space DoRA adapters treat their magnitude as a scale relative to the input's
+own L2 norm, so a freshly initialized adapter passes its input through unchanged.
 """
 
 import math
@@ -12,6 +15,30 @@ from typing import Optional
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+
+def _rescaled_direction(x: torch.Tensor, direction: torch.Tensor, eps: float) -> torch.Tensor:
+    r"""Rescale each direction row to the L2 norm of the matching input row.
+
+    Computes $\|h\|_2 \cdot \text{direction} / \max(\|\text{direction}\|_2, \epsilon)$ along the last
+    dimension. The norms are computed in at least float32 so that half-precision inputs never
+    divide by an `eps` whose reciprocal overflows. When `direction == x` the ratio is exactly 1
+    for rows with $\|x\|_2 \ge \epsilon$ and $\|x\|_2 / \epsilon$ below that, so an all-zero row
+    maps to zeros with finite gradients.
+
+    Args:
+        x: Input activation tensor of shape `(..., hidden_size)`.
+        direction: Adapted direction tensor of the same shape as `x`.
+        eps: Lower bound on the direction norm.
+
+    Returns:
+        Rescaled direction tensor with the shape and dtype of `direction`.
+    """
+    compute_dtype = torch.promote_types(direction.dtype, torch.float32)
+    x_norm = torch.linalg.vector_norm(x.to(compute_dtype), dim=-1, keepdim=True)
+    direction_wide = direction.to(compute_dtype)
+    direction_norm = torch.linalg.vector_norm(direction_wide, dim=-1, keepdim=True).clamp_min(eps)
+    return (direction_wide * (x_norm / direction_norm)).to(direction.dtype)
 
 
 class LoRAActivationAdapter(nn.Module):
@@ -81,17 +108,18 @@ class DoRAActivationAdapter(nn.Module):
     r"""Weight-Decomposed Low-Rank Adaptation (DoRA) applied to activation vectors.
 
     Decomposes the adapted activation into a normalized direction vector and a
-    learnable scalar magnitude:
+    learnable scalar magnitude relative to the input's own L2 norm:
         $$\Delta h = \frac{1}{r} W_{\text{up}} \text{Dropout}(W_{\text{down}} h)$$
         $$\text{direction} = h + \Delta h$$
-        $$\hat{d} = \frac{\text{direction}}{\|\text{direction}\|_2 + \epsilon}$$
-        $$h' = m \cdot \hat{d}$$
-    where $m \in \mathbb{R}$ is a learnable scalar magnitude initialized to 1.0.
+        $$\hat{d} = \frac{\text{direction}}{\max(\|\text{direction}\|_2, \epsilon)}$$
+        $$h' = m \cdot \|h\|_2 \cdot \hat{d}$$
+    where $m \in \mathbb{R}$ is a learnable scalar magnitude initialized to 1.0. Because
+    $W_{\text{up}}$ starts at zero, the adapter is an identity mapping at initialization.
 
     Attributes:
         rank: Bottleneck low-rank dimension.
         eps: Small epsilon constant for numerical stability during L2 normalization.
-        magnitude: Learnable scalar scaling parameter.
+        magnitude: Learnable scalar scale relative to the input norm.
     """
 
     def __init__(
@@ -145,13 +173,8 @@ class DoRAActivationAdapter(nn.Module):
         # Update directional vector
         direction = x + delta
 
-        # Normalize direction vector per feature vector
-        direction_norm = direction.norm(dim=-1, keepdim=True) + self.eps
-        direction_normalized = direction / direction_norm
-
-        # Scale by learnable magnitude parameter
-        out = self.magnitude * direction_normalized
-        return out
+        # Normalize direction and rescale to the input norm, then apply the relative magnitude
+        return self.magnitude * _rescaled_direction(x, direction, self.eps)
 
 
 class DoRAActivationAdapterForSequence(nn.Module):
@@ -162,11 +185,13 @@ class DoRAActivationAdapterForSequence(nn.Module):
     $m \in \mathbb{R}^d$, allowing independent rescaling across individual feature channels:
         $$\Delta h = \frac{1}{r} W_{\text{up}} \text{Dropout}(W_{\text{down}} h)$$
         $$\text{direction} = h + \Delta h$$
-        $$\hat{d} = \frac{\text{direction}}{\|\text{direction}\|_2 + \epsilon}$$
-        $$h' = m \odot \hat{d}$$
+        $$\hat{d} = \frac{\text{direction}}{\max(\|\text{direction}\|_2, \epsilon)}$$
+        $$h' = m \odot (\|h\|_2 \cdot \hat{d})$$
+    The magnitude is relative to each token's input norm and starts at 1, so the adapter is an
+    identity mapping at initialization.
 
     Attributes:
-        magnitude: Learnable per-feature vector parameter of shape `(hidden_size,)`.
+        magnitude: Learnable per-feature relative scale of shape `(hidden_size,)`.
     """
 
     def __init__(
@@ -221,13 +246,8 @@ class DoRAActivationAdapterForSequence(nn.Module):
         # Updated direction vector
         direction = x + delta
 
-        # Normalize per token along the hidden dimension (batch, seq_len, 1)
-        direction_norm = direction.norm(dim=-1, keepdim=True) + self.eps
-        direction_normalized = direction / direction_norm
-
-        # Broadcast per-feature magnitude vector over (batch, seq_len, hidden_size)
-        out = direction_normalized * self.magnitude
-        return out
+        # Normalize per token, rescale to the token's input norm, and apply per-feature magnitude
+        return _rescaled_direction(x, direction, self.eps) * self.magnitude
 
 
 class ParallelLoRAAndDoRAActivationAdapterForSequence(nn.Module):
@@ -237,12 +257,13 @@ class ParallelLoRAAndDoRAActivationAdapterForSequence(nn.Module):
     1. A classic directional LoRA branch:
        $$\Delta h_{\text{LoRA}} = \frac{\alpha}{r} W_{\text{up}} \text{Dropout}(W_{\text{down}} h)$$
     2. A normalized DoRA branch with per-feature magnitude scaling:
-       $$\Delta h_{\text{DoRA}} = (m \odot \text{normalize}(h + \Delta h_{\text{raw}})) - h$$
+       $$\Delta h_{\text{DoRA}} = (m \odot \|h\|_2 \cdot \text{normalize}(h + \Delta h_{\text{raw}})) - h$$
     3. Learned softmax gating combining both branches:
        $$[w_{\text{LoRA}}, w_{\text{DoRA}}] = \text{softmax}([g_{\text{LoRA}}, g_{\text{DoRA}}])$$
        $$h' = h + w_{\text{LoRA}} \Delta h_{\text{LoRA}} + w_{\text{DoRA}} \Delta h_{\text{DoRA}}$$
 
-    Provides superior stability on low-resource training sets while retaining capacity
+    Both residuals are zero at initialization, so the adapter starts as an identity mapping
+    for any gate values. Provides superior stability on low-resource training sets while retaining capacity
     for larger corpora.
     """
 
@@ -320,11 +341,9 @@ class ParallelLoRAAndDoRAActivationAdapterForSequence(nn.Module):
 
         # Direction vector
         direction = x + delta_dora_raw
-        direction_norm = direction.norm(dim=-1, keepdim=True) + self.eps
-        direction_normalized = direction / direction_norm
 
-        # Scaled DoRA representation and residual difference
-        h_dora = direction_normalized * self.magnitude
+        # Scaled DoRA representation (relative to the input norm) and residual difference
+        h_dora = _rescaled_direction(x, direction, self.eps) * self.magnitude
         delta_dora = h_dora - x
 
         # ----- 3. Gated combination -----
