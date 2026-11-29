@@ -22,7 +22,9 @@ class FocalLoss(nn.Module):
     Attributes:
         gamma: Focusing parameter $\gamma \ge 0$. When $\gamma = 0$, Focal Loss reduces
             to standard Cross Entropy.
-        alpha: Weighting factor $\alpha$ for class balancing.
+        alpha: Weighting factor $\alpha$ for class balancing. In multi-class mode a scalar
+            alpha applies the same weight to every class, and a 1-D tensor alpha must have one
+            entry per class. In binary or multilabel mode a scalar alpha weights positives.
         loss_type: Problem type ('multiclass', 'binary', or 'multilabel').
         reduction: Reduction method ('mean', 'sum', or 'none').
     """
@@ -39,7 +41,9 @@ class FocalLoss(nn.Module):
         Args:
             gamma: Focusing exponent $\gamma$. Higher values decrease loss contribution
                 from easy examples.
-            alpha: Weighting factor for positive or per-class instances.
+            alpha: Weighting factor. In multi-class mode a scalar applies the same weight to
+                every class, and a 1-D tensor must have one entry per class. In binary or
+                multilabel mode a scalar weights positives as `alpha` and negatives as `1 - alpha`.
             loss_type: Loss formulation: 'multiclass', 'binary', or 'multilabel'.
             reduction: Reduction mode applied to output: 'mean', 'sum', or 'none'.
 
@@ -55,6 +59,9 @@ class FocalLoss(nn.Module):
             raise ValueError("loss_type must be 'multiclass', 'binary', or 'multilabel'")
 
         self.alpha: torch.Tensor | None
+        self._alpha_is_scalar = isinstance(alpha, (int, float)) or (
+            isinstance(alpha, torch.Tensor) and alpha.dim() == 0
+        )
         if isinstance(alpha, (int, float)):
             self.alpha = torch.tensor([alpha], dtype=torch.float32)
         elif isinstance(alpha, torch.Tensor):
@@ -79,7 +86,9 @@ class FocalLoss(nn.Module):
             targets_flat = targets.reshape(-1) if targets.ndim > 1 else targets
             ce_loss = F.cross_entropy(logits_flat, targets_flat, reduction="none").view_as(targets)
             pt = torch.exp(-ce_loss)
-            if self.alpha is not None:
+            if self.alpha is not None and self._alpha_is_scalar:
+                alpha_t = self.alpha.reshape(()).to(device=pt.device, dtype=pt.dtype)
+            elif self.alpha is not None:
                 alpha_device = self.alpha.to(logits.device).view(-1)
                 if alpha_device.numel() != num_classes:
                     raise ValueError(
@@ -130,6 +139,10 @@ class MaskedFocalLoss(nn.Module):
 
     Filters out tokens matching `ignore_index` (such as padding tokens or subword
     continuations with label `-100`) before computing focal modulating factors and reduction.
+
+    In multi-class mode a scalar `alpha` applies the same weight to every class, and a
+    1-D tensor `alpha` must have one entry per class. In binary or multilabel mode a scalar
+    `alpha` weights positives.
     """
 
     def __init__(
@@ -144,7 +157,9 @@ class MaskedFocalLoss(nn.Module):
 
         Args:
             gamma: Focusing parameter $\gamma$.
-            alpha: Weighting factor or class weights tensor.
+            alpha: Weighting factor or class weights tensor. In multi-class mode a scalar
+                applies the same weight to every class, and a 1-D tensor must have one entry
+                per class. In binary or multilabel mode a scalar weights positives.
             loss_type: Loss formulation: 'multiclass', 'binary', or 'multilabel'.
             reduction: Reduction mode: 'mean', 'sum', or 'none'.
             ignore_index: Target value to mask out from loss computation (defaults to -100).
@@ -162,6 +177,9 @@ class MaskedFocalLoss(nn.Module):
             raise ValueError("loss_type must be 'multiclass', 'binary', or 'multilabel'")
 
         self.alpha: torch.Tensor | None
+        self._alpha_is_scalar = isinstance(alpha, (int, float)) or (
+            isinstance(alpha, torch.Tensor) and alpha.dim() == 0
+        )
         if isinstance(alpha, (int, float)):
             self.alpha = None if alpha is None else torch.tensor([alpha], dtype=torch.float32)
         else:
@@ -197,7 +215,9 @@ class MaskedFocalLoss(nn.Module):
             ce_loss = F.cross_entropy(logits, targets, reduction="none")
             pt = torch.exp(-ce_loss)
 
-            if self.alpha is not None:
+            if self.alpha is not None and self._alpha_is_scalar:
+                alpha_t = self.alpha.reshape(()).to(device=pt.device, dtype=pt.dtype)
+            elif self.alpha is not None:
                 alpha_device = self.alpha.to(logits.device).view(-1)
                 num_classes = logits.size(-1)
                 if alpha_device.numel() != num_classes:
