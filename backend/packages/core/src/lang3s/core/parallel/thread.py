@@ -110,6 +110,7 @@ class ThreadingManager(BaseSyncManager):
         """
         super().__init__(workers)
         self._threads: list[threading.Thread] = []
+        self._threads_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._barrier: threading.Barrier | None = None
 
@@ -127,7 +128,8 @@ class ThreadingManager(BaseSyncManager):
     def submit(self, target: SubmittableTask, *args: Any, **kwargs: Any) -> None:
         """Launch a worker thread, passing it `self._stop_event` as the first argument.
 
-        If `target` is a coroutine function, wraps it in `run_sync` to execute safely.
+        If `target` is a coroutine function, wraps it in `run_sync` to execute safely. The thread is
+        started and then recorded under a lock, so `shutdown()` only ever sees threads that have started.
 
         Args:
             target: Worker callable or coroutine accepting `ShutdownEvent` as its first parameter.
@@ -151,8 +153,9 @@ class ThreadingManager(BaseSyncManager):
                 kwargs=kwargs,
             )
         thread.daemon = True
-        self._threads.append(thread)
-        thread.start()
+        with self._threads_lock:
+            thread.start()
+            self._threads.append(thread)
 
     def imap[PayloadType, ReturnType](
         self,
@@ -216,14 +219,19 @@ class ThreadingManager(BaseSyncManager):
                 return
 
     def shutdown(self) -> None:
-        """Signal all worker threads to stop, abort the job barrier, and join them with a 2-second timeout."""
+        """Signal all worker threads to stop, abort the job barrier, and join them with a 2-second timeout.
+
+        Safe to call while `submit` is starting workers: it holds the same lock as `submit` while joining,
+        so no worker can start unjoined before it returns.
+        """
         self._stop_event.set()
         if self._barrier is not None:
             self._barrier.abort()
-        for thread in self._threads:
-            thread.join(timeout=2.0)
-            if thread.is_alive():
-                DEFAULT_LOGGER.warning("Thread %s refused to die.", thread.name)
+        with self._threads_lock:
+            for thread in self._threads:
+                thread.join(timeout=2.0)
+                if thread.is_alive():
+                    DEFAULT_LOGGER.warning("Thread %s refused to die.", thread.name)
 
     @staticmethod
     def _worker_loop(
