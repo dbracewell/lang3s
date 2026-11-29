@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: e5fa5da1acbd0c17bbac2b294d8df64e13563a1760cc7cea9ccaed7ebd97e088
 
 # 041-dora-identity-init DoRA activation adapters leave the frozen model unchanged at the start of training
 Depends on: none
