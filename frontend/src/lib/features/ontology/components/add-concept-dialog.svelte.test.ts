@@ -136,18 +136,35 @@ async function submit() {
 	await page.getByRole("button", { name: "Create", exact: true }).click();
 }
 
+// Story 046-ontology-dialog-test-race, criterion 1: a test that started a create mutation waits for it to settle
+// (its `onSuccess`/`onError` and the query invalidation have finished) before it ends. Call it only once the POST
+// has been sent, since `isMutating()` is also 0 before the mutation starts.
+async function waitForMutationsToSettle() {
+	await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
+}
+
 beforeEach(() => {
 	toastMock.success.mockReset();
 	toastMock.error.mockReset();
-	createResponder = () =>
-		json(createdEntry("NewThing", "Some description"), 201);
+	// Story 046-ontology-dialog-test-race, criterion 1: the default create response is slightly delayed, like a real
+	// backend under CI load, so a test that ends before its mutation settles is caught by the `afterEach` guard
+	// every run instead of only when the timing happens to race.
+	createResponder = async () => {
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		return json(createdEntry("NewThing", "Some description"), 201);
+	};
 	stubFetch();
 });
 
 afterEach(() => {
+	// Story 046-ontology-dialog-test-race, criterion 1: no test ends while a concept-create mutation it started is
+	// still in flight, so its `onSuccess` (success toast) can never run after the next test's `beforeEach` reset.
+	// Read the count before `clear()`, and assert after the cleanup so a failure here cannot skip it.
+	const inFlight = queryClient?.isMutating() ?? 0;
 	queryClient?.clear();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	expect(inFlight).toBe(0);
 });
 
 describe("AddConceptDialog success path (criteria 4, 7)", () => {
@@ -175,6 +192,7 @@ describe("AddConceptDialog success path (criteria 4, 7)", () => {
 			name: "NewThing",
 			description: "Some description",
 		});
+		await waitForMutationsToSettle();
 	});
 
 	it("criterion 4: a successful add shows a success toast, closes the dialog and invalidates the queries", async () => {
@@ -183,11 +201,15 @@ describe("AddConceptDialog success path (criteria 4, 7)", () => {
 		await fillForm("NewThing", "Some description");
 		await submit();
 
+		// Story 046 criterion 2: this test's own POST is sent before the toast is checked, so a toast left over from
+		// another test cannot satisfy it.
+		await vi.waitFor(() => expect(createRequests()).toHaveLength(1));
 		await vi.waitFor(() => expect(toastMock.success).toHaveBeenCalled());
 		expect(createRequests()).toHaveLength(1);
 		expect(toastMock.error).not.toHaveBeenCalled();
 		await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 		await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalled());
+		await waitForMutationsToSettle();
 	});
 });
 
@@ -202,6 +224,7 @@ describe("AddConceptDialog failure paths (criteria 5, 7)", () => {
 
 		await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
 		expect(createRequests()).toHaveLength(1);
+		await waitForMutationsToSettle();
 		expect(firstArgs(toastMock.error)).toContainEqual(
 			expect.stringMatching(/already exists/i),
 		);
@@ -219,6 +242,7 @@ describe("AddConceptDialog failure paths (criteria 5, 7)", () => {
 
 		await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
 		expect(createRequests()).toHaveLength(1);
+		await waitForMutationsToSettle();
 		expect(firstArgs(toastMock.error)).toContainEqual(
 			expect.stringContaining("Failed to create new concept"),
 		);
@@ -237,6 +261,7 @@ describe("AddConceptDialog failure paths (criteria 5, 7)", () => {
 
 		await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
 		expect(createRequests()).toHaveLength(1);
+		await waitForMutationsToSettle();
 		expect(firstArgs(toastMock.error)).toContainEqual(
 			expect.stringContaining("Failed to create new concept"),
 		);
@@ -299,6 +324,7 @@ describe("AddConceptDialog non-JSON and other error responses (criteria 5, 7)", 
 
 			await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
 			expect(createRequests()).toHaveLength(1);
+			await waitForMutationsToSettle();
 			expect(firstArgs(toastMock.error)).toEqual([
 				"Failed to create new concept",
 			]);
@@ -328,6 +354,7 @@ describe("AddConceptDialog description length (criteria 2, 5)", () => {
 			name: "NewThing",
 			description: "d".repeat(2000),
 		});
+		await waitForMutationsToSettle();
 	});
 
 	it("criterion 5: a 2001-character description shows a description field error and sends no create request", async () => {
