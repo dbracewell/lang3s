@@ -85,18 +85,18 @@ class EmbeddingDB[T]:
     def query(self, embedding: np.ndarray, max_neighbors=10) -> list[QueryResult[T]]:
         results: list[QueryResult[T]] = []
 
-        if not self.items:
+        # hnswlib raises when asked for more neighbours than it holds live (non-deleted) elements.
+        k = min(max_neighbors, len(self.items))
+        if k <= 0:
             return results
 
-        try:
-            labels, distances = self.index.knn_query(embedding.reshape(1, -1), k=max_neighbors)
-            for i in range(len(labels)):
-                label = int(labels[i][0])
-                score = 1.0 - distances[i][0]
-                if label in self.items:
-                    results.append(QueryResult(item=self.items[label], score=score, label=label))
-        except RuntimeError:  # Occurs if index is empty
-            pass
+        labels, distances = self.index.knn_query(embedding.reshape(1, -1), k=k)
+        # hnswlib returns arrays of shape (1, k), nearest first.
+        for raw_label, distance in zip(labels[0], distances[0]):
+            label = int(raw_label)
+            score = 1.0 - float(distance)
+            if label in self.items:
+                results.append(QueryResult(item=self.items[label], score=score, label=label))
 
         return results
 
