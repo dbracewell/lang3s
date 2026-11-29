@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 07c0f964bb468bf57960470112e058ee7d030cb1ffab1e5c79c0b5a61d623024
 
 # 043-training-held-out-test Training reports final scores on data it never used to pick the model
 Depends on: none
