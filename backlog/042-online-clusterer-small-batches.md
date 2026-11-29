@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: 6f34537353d2dd0fbaae361cba57badb49121d7f23dbc1bdfc769f56691f404d
 
 # 042-online-clusterer-small-batches The online clusterer works with small batches and keeps growing clusters
 Depends on: none
