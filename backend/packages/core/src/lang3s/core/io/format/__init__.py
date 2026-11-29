@@ -14,7 +14,7 @@ from .core import FileReader
 from .csvr import CSVReader
 from .filer import Lang3sFileReader
 from .jsonr import JsonReader
-from .text import TextReader
+from .single import SingleFileReader
 
 
 class FileFormat(enum.StrEnum):
@@ -62,9 +62,21 @@ _READER_FACTORIES: dict[FileFormat, Callable[..., FileReader]] = {
     FileFormat.JSON_LINES: partial(JsonReader, is_perline=True),
     FileFormat.FILE: partial(Lang3sFileReader, is_perline=False),
     FileFormat.FILE_LINES: partial(Lang3sFileReader, is_perline=True),
-    FileFormat.TEXT: partial(TextReader, extensions=[".txt"]),
-    FileFormat.MARKDOWN: partial(TextReader, extensions=[".md"]),
-    FileFormat.HTML: partial(TextReader, extensions=[".html", ".htm"]),
+    FileFormat.TEXT: partial(
+        SingleFileReader,
+        extensions=[".txt"],
+        target_mime_type="text/plain",
+    ),
+    FileFormat.MARKDOWN: partial(
+        SingleFileReader,
+        extensions=[".md", ".markdown"],
+        target_mime_type="text/markdown",
+    ),
+    FileFormat.HTML: partial(
+        SingleFileReader,
+        extensions=[".html", ".htm"],
+        target_mime_type="text/html",
+    ),
 }
 
 __all__ = ["FileFormat"]
