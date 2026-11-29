@@ -36,13 +36,13 @@ def test_focal_loss_multiclass_alpha_device_transfer():
 
 def test_focal_loss_multiclass_mismatched_alpha_raises_value_error():
     num_classes = 4
-    # Scalar float alpha gives 1 element tensor
-    loss_fn = FocalLoss(alpha=0.25, loss_type="multiclass")
+    # Per-class alpha tensor with the wrong number of entries
+    loss_fn = FocalLoss(alpha=torch.tensor([0.5, 0.5]), loss_type="multiclass")
 
     logits = torch.randn(4, num_classes)
     targets = torch.tensor([0, 1, 2, 3])
 
-    with pytest.raises(ValueError, match=r"Expected alpha to have 4 elements for multiclass loss, but got 1"):
+    with pytest.raises(ValueError, match=r"Expected alpha to have 4 elements for multiclass loss, but got 2"):
         loss_fn(logits, targets)
 
 
