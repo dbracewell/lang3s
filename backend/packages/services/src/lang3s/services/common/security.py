@@ -6,7 +6,7 @@ from typing import Annotated
 import jwt
 import requests
 from cachetools import TTLCache
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from lang3s.core import config, get_logger
@@ -56,12 +56,28 @@ _api_key_cache: TTLCache[str, AuthedUser] = TTLCache(
 _api_key_cache_lock = threading.Lock()
 
 
-def _verify_api_key(api_key: str) -> AuthedUser | None:
-    # Never log the API key: log only the status code or the exception type, and never a traceback.
+def _verify_headers(api_key: str, client_ip: str | None) -> dict[str, str]:
+    """Headers for ``/api/verify``: the API key, plus the system key and the caller's IP when they are known.
+
+    With the system key, ``/api/verify`` keys its rate limit on ``x-lang3s-client-ip`` instead of the backend's own
+    address, so one client sending bad keys through the backend cannot lock out every other API-key user.
+    """
+    headers = {"lang3s-api-key": api_key}
+    system_key = config.system_key.get_secret_value()
+    if system_key:
+        headers["x-lang3s-system-key"] = system_key
+    if client_ip:
+        headers["x-lang3s-client-ip"] = client_ip
+    return headers
+
+
+def _verify_api_key(api_key: str, client_ip: str | None = None) -> AuthedUser | None:
+    # Never log the API key or the system key: log only the status code or the exception type, and never a
+    # traceback.
     try:
         r = requests.get(
             f"{config.auth_url}/api/verify",
-            headers={"lang3s-api-key": api_key},
+            headers=_verify_headers(api_key, client_ip),
             timeout=API_KEY_VERIFY_TIMEOUT_SECONDS,
             allow_redirects=False,
         )
@@ -113,12 +129,12 @@ def _role_claim(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _check_api_key(api_key: str) -> AuthedUser | None:
+def _check_api_key(api_key: str, client_ip: str | None = None) -> AuthedUser | None:
     with _api_key_cache_lock:
         cached_user = _api_key_cache.get(api_key)
     if cached_user is not None:
         return cached_user
-    user = _verify_api_key(api_key)
+    user = _verify_api_key(api_key, client_ip)
     if user is not None:
         with _api_key_cache_lock:
             _api_key_cache[api_key] = user
@@ -133,13 +149,17 @@ def require_auth(
         HTTPAuthorizationCredentials | None,
         Depends(security),
     ],
+    # FastAPI injects the Request only for a plain `Request` annotation, not `Request | None`. The None default keeps
+    # direct calls (scripts and tests) working; they send no client IP.
+    request: Request = None,  # pyright: ignore[reportArgumentType]
 ) -> AuthedUser:
     if credentials is None:
         raise UnauthorizedException()
 
     if str(credentials.credentials).startswith("lang3s-api-key-"):
         # A rejected API key is never tried as a JWT.
-        claim = _check_api_key(credentials.credentials)
+        client_ip = request.client.host if request is not None and request.client is not None else None
+        claim = _check_api_key(credentials.credentials, client_ip)
         if claim is None:
             raise UnauthorizedException()
         return claim

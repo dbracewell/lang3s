@@ -11,6 +11,7 @@ import {
 } from "#lib/server/rate-limit.ts";
 import { roleHasPermissions } from "#lib/server/role-permissions.ts";
 import {
+	ADDRESS_HEADER,
 	AUTH_DATABASE_URL,
 	BETTER_AUTH_SECRET,
 	ORIGIN,
@@ -106,6 +107,14 @@ function acquireSignIn(body: unknown): (() => void) | null {
  */
 const signInReservations = new WeakMap<object, () => void>();
 
+/**
+ * The client IP header better-auth trusts: the same `ADDRESS_HEADER` adapter-node uses for `getClientAddress()`,
+ * lowercased as adapter-node reads it. With none set, an explicit empty list stops better-auth falling back to its
+ * default `x-forwarded-for`, which any client can set.
+ */
+const addressHeader = ADDRESS_HEADER?.trim().toLowerCase();
+const ipAddressHeaders = addressHeader ? [addressHeader] : [];
+
 export const auth = betterAuth({
 	baseURL: ORIGIN,
 	secret: BETTER_AUTH_SECRET,
@@ -124,6 +133,9 @@ export const auth = betterAuth({
 	// the story 025 limit above, with another message, so it is off for that path.
 	rateLimit: {
 		customRules: { [SIGN_IN_PATH]: false },
+	},
+	advanced: {
+		ipAddress: { ipAddressHeaders },
 	},
 	emailAndPassword: {
 		enabled: true,

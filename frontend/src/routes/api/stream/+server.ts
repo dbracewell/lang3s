@@ -15,19 +15,9 @@ import {
 	type EventMessage,
 } from "#lib/features/common/events/schemas.ts";
 import { auth } from "#lib/server/auth.ts";
+import { hashMatch } from "#lib/server/system-key.ts";
 import { ORIGIN, SYSTEM_KEY } from "$app/env/private";
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "./$types";
-
-function hashMatch(
-	input: string | null,
-	expected: string | undefined,
-): boolean {
-	if (!input || !expected) return false;
-	const a = createHash("sha256").update(input).digest();
-	const b = createHash("sha256").update(expected).digest();
-	return timingSafeEqual(a, b);
-}
 
 export const OPTIONS: RequestHandler = async () => {
 	return Response.json(

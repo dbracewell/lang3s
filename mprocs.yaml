@@ -19,6 +19,8 @@ procs:
          SYSTEM_KEY: null
          BETTER_AUTH_SECRET: null
          PUBLIC_BACKEND_URL: null
+         ADDRESS_HEADER: null
+         XFF_DEPTH: null
       stop: SIGTERM
 
    backend:

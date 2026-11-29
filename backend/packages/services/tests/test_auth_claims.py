@@ -7,7 +7,6 @@ caches successful checks.
 """
 
 import datetime
-import inspect
 import uuid
 from dataclasses import fields
 from typing import Any
@@ -427,10 +426,45 @@ def test_ac4_system_user_is_removed_from_security() -> None:
     assert not hasattr(security, "SYSTEM_USER")
 
 
-def test_ac4_security_module_does_not_reference_system_key() -> None:
-    """AC4: security.py never reads config.system_key, so no AuthedUser it builds can hold it."""
-    source = inspect.getsource(security)
-    assert "system_key" not in source
+def _assert_permissions_free_of_secret(user: AuthedUser, secret: str) -> None:
+    for category, actions in user.permissions.items():
+        assert secret not in category, "a permissions category contains the system key"
+        for action in actions:
+            assert secret not in action, "a permissions action contains the system key"
+
+
+def test_ac4_api_key_user_never_holds_the_system_key_sent_to_verify(
+    monkeypatch: pytest.MonkeyPatch, known_system_key: str
+) -> None:
+    """AC4: a valid API key yields an AuthedUser that never holds config.system_key.
+
+    The story 044 amendment allows security.py to read config.system_key and send it to /api/verify in the
+    x-lang3s-system-key header, so this checks behaviour instead of searching the module source: the key goes out on
+    the verify request but never reaches user_id, role, or any permissions key or value.
+
+    A payload that echoes the system key back is not covered: the AuthedUser is built from the auth server's verified
+    answer, so a trusted server naming a user after the key is not something security.py can or should rewrite.
+    """
+    calls = _mock_verify(
+        monkeypatch,
+        FakeResponse(200, {"valid": True, "id": "key-user-044", "role": "admin", "permissions": {"job": ["list"]}}),
+    )
+    user = require_auth(_creds(_unique_key()))
+
+    assert len(calls) == 1
+    assert calls[0]["headers"]["x-lang3s-system-key"] == known_system_key
+    assert user == AuthedUser(user_id="key-user-044", role="admin", permissions={"job": ["list"]})
+    _assert_no_secret(user, known_system_key)
+    _assert_permissions_free_of_secret(user, known_system_key)
+
+
+def test_ac4_jwt_user_never_holds_the_system_key(known_system_key: str) -> None:
+    """AC4: a valid JWT yields an AuthedUser that never holds config.system_key, in any field."""
+    user = require_auth(_creds(_token(permissions={"job": ["list"], "document": ["read"]})))
+
+    assert user == AuthedUser(user_id="user-023", role="user", permissions={"job": ["list"], "document": ["read"]})
+    _assert_no_secret(user, known_system_key)
+    _assert_permissions_free_of_secret(user, known_system_key)
 
 
 def test_ac4_no_module_level_authed_user_holds_the_configured_system_key() -> None:

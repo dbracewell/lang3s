@@ -9,14 +9,18 @@ import socket
 import threading
 import time
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 import requests
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from lang3s.services.common import security
-from lang3s.services.common.exceptions import UnauthorizedException
+from lang3s.services.common.exceptions import CodedException, UnauthorizedException
 from lang3s.services.common.security import AuthedUser, AuthTokenError, require_auth
 
 USER_PAYLOAD = {
@@ -478,3 +482,257 @@ def test_ac2_auth_server_failure_logs_warning_without_api_key(
             assert secret not in text
     assert key not in caplog.text
     assert secret not in caplog.text
+
+
+# =====================================================================================================================
+# Story 044-rate-limit-client-keying, criterion 1: the verify request carries the system key and the caller's client
+# IP, so /api/verify can key its rate limit on the real client instead of the backend's own address.
+# =====================================================================================================================
+
+SYSTEM_KEY_044 = "s044-system-key-7f3c9a1e5b2d4f6a8c0e1b3d5f7a9c2e"
+CLIENT_IP_044 = "203.0.113.44"
+
+
+def _request(client: tuple[str, int] | None = (CLIENT_IP_044, 51234)) -> Request:
+    """A Starlette request whose ``request.client`` is ``client`` (None means the server could not tell)."""
+    scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [],
+        "query_string": b"",
+        "client": client,
+    }
+    return Request(scope)
+
+
+@pytest.fixture
+def system_key(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr(security.config, "system_key", SecretStr(SYSTEM_KEY_044))
+    return SYSTEM_KEY_044
+
+
+def _sent_headers(auth_server: AuthServer) -> dict[str, str]:
+    assert len(auth_server.calls) == 1, f"expected one call to /api/verify, got {len(auth_server.calls)}"
+    _, kwargs = auth_server.calls[0]
+    headers = kwargs.get("headers")
+    assert isinstance(headers, dict)
+    return headers
+
+
+def test_s044_c1_verify_sends_system_key_and_client_ip_headers(
+    clock: FakeClock, auth_server: AuthServer, system_key: str
+) -> None:
+    key = _unique_key()
+    user = require_auth(_creds(key), request=_request())
+
+    assert user.user_id == "user-022"
+    headers = _sent_headers(auth_server)
+    assert headers.get("lang3s-api-key") == key
+    assert headers.get("x-lang3s-system-key") == system_key
+    assert headers.get("x-lang3s-client-ip") == CLIENT_IP_044
+
+
+def test_s044_c1_verify_sends_exactly_the_three_headers(
+    clock: FakeClock, auth_server: AuthServer, system_key: str
+) -> None:
+    key = _unique_key()
+    require_auth(_creds(key), request=_request())
+
+    assert _sent_headers(auth_server) == {
+        "lang3s-api-key": key,
+        "x-lang3s-system-key": system_key,
+        "x-lang3s-client-ip": CLIENT_IP_044,
+    }
+
+
+@pytest.mark.parametrize("client_ip", ["198.51.100.7", "2001:db8::44"], ids=["ipv4", "ipv6"])
+def test_s044_c1_client_ip_comes_from_request_client_host(
+    clock: FakeClock, auth_server: AuthServer, system_key: str, client_ip: str
+) -> None:
+    require_auth(_creds(_unique_key()), request=_request((client_ip, 40000)))
+    assert _sent_headers(auth_server).get("x-lang3s-client-ip") == client_ip
+
+
+def test_s044_c1_verify_api_key_takes_the_client_ip(clock: FakeClock, auth_server: AuthServer, system_key: str) -> None:
+    key = _unique_key()
+    user = security._verify_api_key(key, client_ip="192.0.2.10")
+
+    assert user is not None
+    headers = _sent_headers(auth_server)
+    assert headers.get("x-lang3s-client-ip") == "192.0.2.10"
+    assert headers.get("x-lang3s-system-key") == system_key
+
+
+def test_s044_c1_no_system_key_configured_omits_the_system_key_header(
+    clock: FakeClock, auth_server: AuthServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(security.config, "system_key", SecretStr(""))
+    key = _unique_key()
+    require_auth(_creds(key), request=_request())
+
+    headers = _sent_headers(auth_server)
+    assert "x-lang3s-system-key" not in headers
+    assert headers.get("x-lang3s-client-ip") == CLIENT_IP_044
+    assert headers.get("lang3s-api-key") == key
+
+
+def test_s044_c1_without_a_request_the_client_ip_header_is_omitted(
+    clock: FakeClock, auth_server: AuthServer, system_key: str
+) -> None:
+    key = _unique_key()
+    require_auth(_creds(key))
+
+    headers = _sent_headers(auth_server)
+    assert "x-lang3s-client-ip" not in headers
+    assert headers.get("x-lang3s-system-key") == system_key
+    assert headers.get("lang3s-api-key") == key
+
+
+def test_s044_c1_request_without_a_client_omits_the_client_ip_header(
+    clock: FakeClock, auth_server: AuthServer, system_key: str
+) -> None:
+    require_auth(_creds(_unique_key()), request=_request(None))
+
+    headers = _sent_headers(auth_server)
+    assert "x-lang3s-client-ip" not in headers
+    assert headers.get("x-lang3s-system-key") == system_key
+
+
+def _whoami_app() -> FastAPI:
+    """A minimal app whose one route injects ``require_auth``, as every real route does through ``Depends``."""
+    app = FastAPI()
+
+    @app.exception_handler(CodedException)
+    async def _coded(_: Request, exc: CodedException) -> JSONResponse:
+        return JSONResponse({"detail": "error"}, status_code=exc.code)
+
+    @app.get("/whoami")
+    def whoami(user: Annotated[AuthedUser, Depends(require_auth)]) -> dict[str, str]:
+        return {"id": user.user_id}
+
+    return app
+
+
+def test_s044_c1_require_auth_via_fastapi_forwards_the_connection_client_host(
+    clock: FakeClock, auth_server: AuthServer, system_key: str
+) -> None:
+    app = _whoami_app()
+    key = _unique_key()
+    with TestClient(app, client=("198.51.100.23", 40123)) as client:
+        response = client.get("/whoami", headers={"Authorization": f"Bearer {key}"})
+
+    assert response.status_code == 200
+    assert response.json() == {"id": "user-022"}
+    headers = _sent_headers(auth_server)
+    assert headers.get("x-lang3s-client-ip") == "198.51.100.23"
+    assert headers.get("x-lang3s-system-key") == system_key
+    assert headers.get("lang3s-api-key") == key
+
+
+def test_s044_c1_require_auth_via_fastapi_still_rejects_a_bad_key(
+    clock: FakeClock, auth_server: AuthServer, system_key: str
+) -> None:
+    app = _whoami_app()
+    auth_server.set([_revoked()])
+    with TestClient(app, client=("198.51.100.24", 40124), raise_server_exceptions=False) as client:
+        response = client.get("/whoami", headers={"Authorization": f"Bearer {_unique_key()}"})
+
+    assert response.status_code == 401
+    headers = _sent_headers(auth_server)
+    assert headers.get("x-lang3s-client-ip") == "198.51.100.24"
+
+
+S044_LOGGED_FAILURES = {
+    **LOGGED_FAILURES,
+    "server_error_429": FakeResponse(429, {"valid": False}),
+    "invalid_json": FakeResponse(200, None, json_error=ValueError("Expecting value: line 1 column 1 (char 0)")),
+    "valid_false": FakeResponse(200, {"valid": False}),
+}
+
+
+@pytest.mark.parametrize("failure", list(S044_LOGGED_FAILURES.values()), ids=list(S044_LOGGED_FAILURES.keys()))
+def test_s044_c1_failures_never_log_the_api_key_or_the_system_key(
+    clock: FakeClock,
+    auth_server: AuthServer,
+    system_key: str,
+    caplog: pytest.LogCaptureFixture,
+    failure: Any,
+) -> None:
+    key = _unique_key()
+    secret = key.rsplit("-", 1)[-1]
+    auth_server.set([failure])
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(UnauthorizedException):
+            require_auth(_creds(key), request=_request())
+
+    # The headers were really sent, so a leak-free log is not just the result of never sending them.
+    headers = _sent_headers(auth_server)
+    assert headers.get("x-lang3s-system-key") == system_key
+    assert headers.get("x-lang3s-client-ip") == CLIENT_IP_044
+
+    for record in caplog.records:
+        for text in (record.getMessage(), record.exc_text or "", str(record.args or "")):
+            assert key not in text
+            assert secret not in text
+            assert system_key not in text
+    assert key not in caplog.text
+    assert secret not in caplog.text
+    assert system_key not in caplog.text
+
+
+def _all_log_text(record: logging.LogRecord) -> list[str]:
+    """Every rendering of ``record`` a handler could emit: message, cached exception text and formatted traceback."""
+    texts = [record.getMessage(), record.exc_text or "", str(record.args or "")]
+    if record.exc_info:
+        texts.append(logging.Formatter().formatException(record.exc_info))
+    if record.stack_info:
+        texts.append(record.stack_info)
+    texts.append(logging.Formatter("%(message)s").format(record))
+    return texts
+
+
+@pytest.mark.parametrize(
+    "exc_type",
+    [requests.RequestException, requests.ConnectionError, requests.Timeout],
+    ids=["request_exception", "connection_error", "timeout"],
+)
+def test_s044_c1_exception_message_with_secrets_is_never_logged(
+    clock: FakeClock,
+    auth_server: AuthServer,
+    system_key: str,
+    caplog: pytest.LogCaptureFixture,
+    exc_type: type[requests.RequestException],
+) -> None:
+    key = _unique_key()
+    secret = key.rsplit("-", 1)[-1]
+    auth_server.set([exc_type(f"failed sending lang3s-api-key={key} x-lang3s-system-key={system_key}")])
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(UnauthorizedException):
+            require_auth(_creds(key), request=_request())
+
+    headers = _sent_headers(auth_server)
+    assert headers.get("x-lang3s-system-key") == system_key
+    assert headers.get("lang3s-api-key") == key
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and r.name.startswith("lang3s.services")]
+    assert warnings, "a failed verify request must still log a WARNING"
+
+    for record in caplog.records:
+        for text in _all_log_text(record):
+            assert key not in text
+            assert secret not in text
+            assert system_key not in text
+    assert key not in caplog.text
+    assert secret not in caplog.text
+    assert system_key not in caplog.text
+
+
+def test_s044_c1_openapi_does_not_expose_the_request_as_a_parameter() -> None:
+    schema = _whoami_app().openapi()
+    operation = schema["paths"]["/whoami"]["get"]
+    names = [param.get("name") for param in operation.get("parameters", [])]
+    assert "request" not in names
+    assert "requestBody" not in operation

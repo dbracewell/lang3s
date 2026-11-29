@@ -35,6 +35,7 @@ vi.mock("$app/env/private", async () => {
 		BETTER_AUTH_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
 		ORIGIN: "http://localhost:5173",
 		ADMIN_PASSPHRASE: "correct-horse-battery-staple",
+		ADDRESS_HEADER: undefined,
 	};
 });
 

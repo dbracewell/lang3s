@@ -18,7 +18,12 @@ export const variables = defineEnvVars({
 	},
 	SYSTEM_KEY: {
 		description:
-			"Key backend jobs send in the `x-lang3s-system-key` header to publish events on `/api/stream`. Must equal the backend's `SYSTEM_KEY`. When empty or unset, all system publishers are rejected.",
+			"Key the backend sends in the `x-lang3s-system-key` header: backend jobs use it to publish events on `/api/stream`, and the backend sends it to `/api/verify` with the caller's IP in `x-lang3s-client-ip`, so the 100-per-minute limit counts each client. Must equal the backend's `SYSTEM_KEY`. When empty or unset, all system publishers are rejected and `/api/verify` ignores `x-lang3s-client-ip`, limiting by the backend's own address.",
+	},
+	ADDRESS_HEADER: {
+		description:
+			"Header a trusted reverse proxy sets to the client IP, e.g. `x-real-ip`. Must match adapter-node's `ADDRESS_HEADER`, which drives `getClientAddress()`; better-auth's own client IP detection trusts the same header. When empty or unset, better-auth trusts no IP header.",
+		schema: (value) => value,
 	},
 	PUBLIC_BACKEND_URL: {
 		description: "The base URL of the backend API.",
