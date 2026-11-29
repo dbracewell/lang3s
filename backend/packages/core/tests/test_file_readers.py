@@ -8,7 +8,7 @@ from lang3s.core.config import config
 from lang3s.core.io.format import FileFormat
 from lang3s.core.io.format.core import FileParameters
 from lang3s.core.io.format.jsonr import JsonReader
-from lang3s.core.io.format.text import TextReader
+from lang3s.core.io.format.single import SingleFileReader
 from lang3s.core.io.parser import parse
 from lang3s.core.schema import File
 
@@ -98,16 +98,69 @@ def test_file_schema_defaults_and_no_file_kind():
     assert binary_file.is_text is False
 
 
-def test_text_reader_base64_encodes_binary_files(tmp_path):
+def test_single_file_reader_base64_encodes_binary_files(tmp_path):
     raw_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe"
     png_path = tmp_path / "sample.png"
     png_path.write_bytes(raw_png)
 
-    files = list(TextReader(extensions=[".png"])(png_path))
+    files = list(SingleFileReader(extensions=[".png"])(png_path))
     assert len(files) == 1
     assert files[0].mime_type == "image/png"
     assert files[0].is_text is False
     assert files[0].content == base64.b64encode(raw_png).decode("ascii")
+    assert files[0].path == str(png_path)
+    assert files[0].doc_id == str(png_path.absolute())
+    assert files[0].metadata == {"title": "sample"}
+
+
+def test_single_file_reader_target_mime_type_overrides_detection(tmp_path):
+    path = tmp_path / "page.txt"
+    path.write_text("<p>Hi</p>")
+    files = list(SingleFileReader(extensions=[".txt"], target_mime_type="text/html")(path))
+    assert [(item.content, item.mime_type) for item in files] == [("<p>Hi</p>", "text/html")]
+
+
+def test_single_file_reader_rejects_unlisted_extension_when_mime_type_is_fixed(tmp_path):
+    path = tmp_path / "report.pdf"
+    path.write_bytes(b"%PDF-1.4\xff\xfe")
+    with pytest.raises(ValueError, match=r"'\.pdf'.*text/html"):
+        list(FileFormat.HTML.reader()(path))
+
+
+def test_single_file_reader_accepts_listed_extension_in_any_case(tmp_path):
+    path = tmp_path / "PAGE.HTML"
+    path.write_text("<p>Hi</p>")
+    assert [item.mime_type for item in FileFormat.HTML.reader()(path)] == ["text/html"]
+
+
+def test_single_file_reader_without_fixed_mime_type_accepts_any_extension(tmp_path):
+    path = tmp_path / "page.html"
+    path.write_text("<p>Hi</p>")
+    assert [item.mime_type for item in SingleFileReader(extensions=[".txt"])(path)] == ["text/html"]
+
+
+def test_single_file_reader_falls_back_to_parameter_mime_type(tmp_path):
+    path = tmp_path / "notes.unknownext"
+    path.write_text("plain words")
+    files = list(SingleFileReader(extensions=[".unknownext"])(path, FileParameters(mime_type="text/x-custom")))
+    assert [(item.content, item.mime_type) for item in files] == [("plain words", "text/x-custom")]
+
+
+def test_single_file_reader_decodes_text_with_parameter_encoding(tmp_path):
+    path = tmp_path / "latin.txt"
+    path.write_bytes("café".encode("latin-1"))
+    files = list(FileFormat.TEXT.reader()(path, FileParameters(encoding="latin-1")))
+    assert [(item.content, item.mime_type) for item in files] == [("café", "text/plain")]
+
+
+def test_single_file_formats_filter_directories_by_extension(tmp_path):
+    (tmp_path / "a.html").write_text("<p>a</p>")
+    (tmp_path / "b.HTM").write_text("<p>b</p>")
+    (tmp_path / "c.txt").write_text("ignored")
+    files = sorted(FileFormat.HTML.reader()(tmp_path), key=lambda item: item.path)
+    assert [item.content for item in files] == ["<p>a</p>", "<p>b</p>"]
+    assert {item.mime_type for item in files} == {"text/html"}
+    assert [item.content for item in FileFormat.TEXT.reader()(tmp_path)] == ["ignored"]
 
 
 def test_structured_reader_preserves_mime_type_and_encodes_binary_bytes(tmp_path):
