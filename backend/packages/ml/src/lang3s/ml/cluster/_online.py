@@ -9,7 +9,7 @@ import numpy as np
 
 from lang3s.ml.decomposition.online import OnlineReducer
 from lang3s.ml.embedding_db import EmbeddingDB, LabeledItem
-from lang3s.ml.extra.math import cosine, normalize, weighted_average
+from lang3s.ml.extra.math import cosine, weighted_average
 
 from ._base import Cluster
 
@@ -46,24 +46,19 @@ class ReducedCentroidCluster[T](Cluster[T]):
         embedding: np.ndarray,
         reduced_embedding: np.ndarray,
     ) -> None:
+        n = len(self.items)
+        self.centroid = (self.centroid * n + embedding) / (n + 1)
+        self.reduced_centroid = (self.reduced_centroid * n + reduced_embedding) / (n + 1)
         self.items.append(item)
-        self.centroid = normalize((self.centroid * len(self.items) + embedding) / (len(self.items) + 1))
-        self.reduced_centroid = normalize(
-            (self.reduced_centroid * len(self.items) + reduced_embedding) / (len(self.items) + 1)
-        )
 
     def merge(
         self,
         other: ReducedCentroidCluster,
     ) -> None:
-        self.centroid = normalize(
-            weighted_average((self.centroid, len(self.items)), (other.centroid, len(other.items)))
-        )
-        self.reduced_centroid = normalize(
-            weighted_average(
-                (self.reduced_centroid, len(self.items)),
-                (other.reduced_centroid, len(other.items)),
-            )
+        self.centroid = weighted_average((self.centroid, len(self.items)), (other.centroid, len(other.items)))
+        self.reduced_centroid = weighted_average(
+            (self.reduced_centroid, len(self.items)),
+            (other.reduced_centroid, len(other.items)),
         )
         self.items.extend(other.items)
 
@@ -78,9 +73,10 @@ class DefaultOnlineClusterer[T](OnlineClusterer[T]):
         merge_epsilon: float = 0.65,
         batch_size: int = 100,
     ):
-        if n_components >= batch_size:
-            print("Reduced dimensions exceeds batch size, setting reduced_dimensions to max(64, batch_size//2)")
-            n_components = max(64, batch_size // 2)
+        if batch_size < 2:
+            raise ValueError("batch_size must be at least 2")
+        if n_components < 1:
+            raise ValueError("n_components must be at least 1")
 
         self.min_cluster_size = min_cluster_size
         self.epsilon = epsilon
@@ -89,8 +85,9 @@ class DefaultOnlineClusterer[T](OnlineClusterer[T]):
         self.batch_size = batch_size
         self._batch: list[T] = []
         self._processed: int = 0
-        self.reducer = OnlineReducer()
-        self.reduced_dimensions = n_components
+        # IncrementalPCA needs more samples than components, so a full batch must always be able to fit the reducer.
+        self.reduced_dimensions = min(n_components, batch_size - 1)
+        self.reducer = OnlineReducer(reduced_dimensions=self.reduced_dimensions)
         self.index = EmbeddingDB[ReducedCentroidCluster[T]](dimension=self.reduced_dimensions)
 
     def fit(
@@ -119,14 +116,17 @@ class DefaultOnlineClusterer[T](OnlineClusterer[T]):
     def finish(self) -> list[Cluster[T]]:
         if self._batch:
             self.__process_batch()
-        self.__merge()
+            self._batch = []
+            self._processed = 0
+        self.__merge(final=True)
         return list(self.index.items.values())
 
     def __reduce_centroids(self):
-        if self.index.count == 0:
+        if not self.index.items:
             return
         reduced_centroids = self.reducer.transform(np.vstack([c.centroid for c in self.index.get_items()]))
         for new_reduced_centroid, labeled_item in zip(reduced_centroids, self.index.get_labeled_items()):
+            labeled_item.item.reduced_centroid = new_reduced_centroid
             self.index.update(
                 label=labeled_item.label,
                 item=labeled_item.item,
@@ -149,7 +149,6 @@ class DefaultOnlineClusterer[T](OnlineClusterer[T]):
         return new_cluster
 
     def __process_batch(self):
-        print(f"Processing batch: {len(self._batch)}")
         embeddings = np.vstack([embedding for _, embedding in self._batch])  # type: ignore
 
         if len(embeddings) > self.reduced_dimensions:
@@ -158,9 +157,9 @@ class DefaultOnlineClusterer[T](OnlineClusterer[T]):
         elif not self.reducer.fitted:
             raise RuntimeError("Reducer not fitted and not enough elements to fit")
 
-        reduced = normalize(self.reducer.transform(embeddings))
+        reduced = self.reducer.transform(embeddings)
         for (item, embedding), reduced_embedding in zip(self._batch, reduced):  # type: ignore
-            if self.index.count == 0:
+            if not self.index.items:
                 self.__create_new_cluster(
                     item=item,
                     embedding=embedding,
@@ -187,7 +186,8 @@ class DefaultOnlineClusterer[T](OnlineClusterer[T]):
                 reduced_embedding=reduced_embedding,
             )
 
-    def __merge(self):
+    def __merge(self, final: bool = False):
+        """Merge similar clusters; only the final merge drops clusters smaller than ``min_cluster_size``."""
         self._merge_docs = 0
         clusters = self.index.get_labeled_items()
         updated_clusters: list[tuple[LabeledItem[ReducedCentroidCluster[T]], np.ndarray]] = []
@@ -210,7 +210,7 @@ class DefaultOnlineClusterer[T](OnlineClusterer[T]):
                     cluster_i.item.merge(cluster_j.item)
                     merged.add(j)
 
-            if len(cluster_i.item.items) >= self.min_cluster_size:
+            if not final or len(cluster_i.item.items) >= self.min_cluster_size:
                 updated_clusters.append((cluster_i, cluster_i.item.reduced_centroid))
 
         self.index.rebuild(updated_clusters)
