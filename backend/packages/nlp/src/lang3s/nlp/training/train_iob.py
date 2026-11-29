@@ -4,10 +4,10 @@ from typing import Any
 
 import click
 
-from .iob import IObTrainer, TokenClassificationParams, TokenDataset
+from .iob import CachedSamples, IObTrainer, TokenClassificationParams, TokenDataset
 from .trainer import TrainerParams, pydantic_options
 
-cache: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None
+cache: CachedSamples | None = None
 
 
 def run_trial(cfg, trial_id, parameters: dict[str, Any], dataset, val_dataset):
@@ -24,6 +24,8 @@ def run_trial(cfg, trial_id, parameters: dict[str, Any], dataset, val_dataset):
     params["use_adapter"] = True
     params["window_radius"] = cfg["radius"]
     params["is_trial"] = True
+    # Keep the trial splits aligned with the final run so hyper-parameter search never sees its test split.
+    params["test_split"] = parameters.get("test_split", 0.1)
 
     trainer = IObTrainer(
         name="test",

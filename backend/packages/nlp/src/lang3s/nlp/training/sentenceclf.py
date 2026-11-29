@@ -21,7 +21,7 @@ from lang3s.nlp.pipeline.heavy_tagger.task import (
     TaskType,
 )
 
-from .trainer import Trainer, logger
+from .trainer import SPLIT_SEED, Trainer, held_out_sizes, logger
 
 
 def _get_labels_for_split(dataset: Dataset, task_type: TaskType, total_size: int) -> list:
@@ -50,6 +50,29 @@ def _get_labels_for_split(dataset: Dataset, task_type: TaskType, total_size: int
             all_labels.append(None)  # Cannot stratify this sample
 
     return all_labels
+
+
+def _split_off(indices: list[int], labels: list, size: int, split_name: str) -> tuple[list[int], list[int]]:
+    """Split ``size`` indices off ``indices`` (seeded), stratified by ``labels`` when possible.
+
+    Returns ``(remaining, split_off)``.
+    """
+    can_stratify = all(lbl is not None for lbl in labels) and all(count >= 2 for count in Counter(labels).values())
+    if can_stratify:
+        try:
+            remaining, held_out = train_test_split(indices, test_size=size, random_state=SPLIT_SEED, stratify=labels)
+            return list(remaining), list(held_out)
+        except ValueError:
+            logger.warning(
+                f"Cannot stratify {split_name} split (split too small for the number of classes); "
+                "using unstratified split."
+            )
+    else:
+        logger.warning(
+            f"Cannot stratify {split_name} split (missing labels or class count < 2); using unstratified split."
+        )
+    remaining, held_out = train_test_split(indices, test_size=size, random_state=SPLIT_SEED)
+    return list(remaining), list(held_out)
 
 
 class _CachedSentenceDataset(Dataset[dict[str, Any]]):
@@ -161,7 +184,8 @@ class SentenceClassifierTrainer(Trainer):
 
         return epoch
 
-    def print_metrics(self, metrics: dict[str, Any], epoch=-1, file=sys.stdout):
+    def print_metrics(self, metrics: dict[str, Any], epoch=-1, file=None, split_name: str = "validation"):
+        file = file if file is not None else sys.stdout
         loss = metrics["loss"]
         macro_f1 = metrics["macro_f1"]
         micro_p = metrics["micro_p"]
@@ -177,7 +201,7 @@ class SentenceClassifierTrainer(Trainer):
         if epoch >= 0:
             print(f"\n===== EPOCH {epoch + 1} RESULTS =====", file=file)
         else:
-            print("\n===== FINAL TEST RESULTS =====", file=file)
+            print(f"\n===== FINAL {split_name.upper()} RESULTS =====", file=file)
 
         print(f"    Loss: {loss:.4f}", file=file)
         print("---------------------------", file=file)
@@ -200,16 +224,17 @@ class SentenceClassifierTrainer(Trainer):
                 file=file,
             )
 
-    def eval_one_epoch(self) -> dict[str, Any]:
+    def eval_one_epoch(self, dataloader: DataLoader | None = None) -> dict[str, Any]:
         if self.clf is None:
             raise Exception("No model has been defined.")
+        dataloader = dataloader if dataloader is not None else self.val_dataloader
 
         self.clf.eval()
         total_loss = 0
         y_true_all = []
         y_pred_all = []
 
-        for batch in tqdm(self.val_dataloader, disable=self.is_trial, desc="Evaluating"):
+        for batch in tqdm(dataloader, disable=self.is_trial, desc="Evaluating"):
             hidden, labels, mask = self._prepare_batch(batch=batch)
             with torch.no_grad():
                 logits, loss = self.clf(hidden, labels=labels, mask=mask)
@@ -239,7 +264,7 @@ class SentenceClassifierTrainer(Trainer):
         micro_p, micro_r, micro_f1, _ = precision_recall_fscore_support(
             y_true_all, y_pred_all, average="micro", zero_division=0
         )
-        avg_val_loss = total_loss / len(self.val_dataloader)
+        avg_val_loss = total_loss / max(1, len(dataloader))
 
         return {
             "loss": avg_val_loss,
@@ -288,30 +313,25 @@ class SentenceClassifierTrainer(Trainer):
         return samples
 
     def prepare_data(self):
-        if self.val_dataset is None:
-            total_size = len(self.train_dataset)
-            labels_to_stratify = _get_labels_for_split(self.train_dataset, self.task_type, total_size)
-            can_stratify = (
-                len(labels_to_stratify) == total_size
-                and all(lbl is not None for lbl in labels_to_stratify)
-                and all(count >= 2 for count in Counter(labels_to_stratify).values())
-            )
-            if not can_stratify:
-                logger.warning(
-                    "Cannot stratify validation split (missing labels or class count < 2); using unstratified split."
-                )
-            all_indices = np.arange(total_size)
-            train_indices_arr, val_indices_arr = train_test_split(
-                all_indices,
-                test_size=self.validation_split,
-                random_state=42,
-                stratify=labels_to_stratify if can_stratify else None,
-            )
-            train_indices = np.asarray(train_indices_arr).tolist()
-            val_indices = np.asarray(val_indices_arr).tolist()
-            base_dataset = self.train_dataset
-            self.train_dataset = Subset(base_dataset, train_indices)
-            self.val_dataset = Subset(base_dataset, val_indices)
+        carve_test = self.test_dataset is None
+        total_size = len(self.train_dataset)
+        val_size, test_size = held_out_sizes(
+            total_size,
+            self.validation_split,
+            self.test_split if carve_test else 0.0,
+            carve_val=self.val_dataset is None,
+        )
+        if val_size or test_size:
+            all_labels = _get_labels_for_split(self.train_dataset, self.task_type, total_size)
+            train_indices = list(range(total_size))
+            if test_size:
+                train_indices, test_indices = _split_off(train_indices, all_labels, test_size, "test")
+                self.test_dataset = Subset(self.train_dataset, test_indices)
+            if val_size:
+                train_labels = [all_labels[i] for i in train_indices]
+                train_indices, val_indices = _split_off(train_indices, train_labels, val_size, "validation")
+                self.val_dataset = Subset(self.train_dataset, val_indices)
+            self.train_dataset = Subset(self.train_dataset, train_indices)
 
         if self.task_type == TaskType.SENTENCE_MULTILABEL:
             label_matrix = np.stack(
@@ -336,6 +356,11 @@ class SentenceClassifierTrainer(Trainer):
         logger.info("Precomputing sentence embeddings...")
         train_samples = self._precompute_samples(raw_train_loader)
         val_samples = self._precompute_samples(raw_val_loader)
+        test_samples = None
+        if self.test_dataset is not None and not self.is_trial:
+            # Trials never run the final evaluation, so they skip embedding the test split.
+            raw_test_loader = DataLoader(self.test_dataset, batch_size=self.batch_size, shuffle=False)
+            test_samples = self._precompute_samples(raw_test_loader)
         self.train_dataloader = DataLoader(
             _CachedSentenceDataset(train_samples),
             batch_size=self.batch_size,
@@ -348,6 +373,13 @@ class SentenceClassifierTrainer(Trainer):
             shuffle=False,
             collate_fn=_cached_sentence_collate,
         )
+        if test_samples is not None:
+            self.test_dataloader = DataLoader(
+                _CachedSentenceDataset(test_samples),
+                batch_size=self.batch_size,
+                shuffle=False,
+                collate_fn=_cached_sentence_collate,
+            )
         logger.info("Completed")
 
     def _prepare_batch(

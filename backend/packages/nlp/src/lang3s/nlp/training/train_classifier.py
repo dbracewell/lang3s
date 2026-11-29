@@ -53,6 +53,8 @@ def run_trial(cfg, trial_id, parameters: dict[str, Any], task_type, dataset, val
     params["use_attention"] = cfg["use_attention"]
     params["use_adapter"] = True
     params["is_trial"] = True
+    # Keep the trial splits aligned with the final run so hyper-parameter search never sees its test split.
+    params["test_split"] = parameters.get("test_split", 0.1)
 
     trainer = SentenceClassifierTrainer(
         name="test",

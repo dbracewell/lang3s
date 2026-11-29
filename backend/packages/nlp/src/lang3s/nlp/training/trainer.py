@@ -48,6 +48,12 @@ class TrainerParams(BaseModel):
         default=0.1,
         description="The percentage of the dataset to use for validation",
     )
+    test_split: float = Field(
+        default=0.1,
+        ge=0.0,
+        lt=1.0,
+        description="The percentage of the dataset to hold out as a test split for the final evaluation (0 disables)",
+    )
 
 
 class Lang3sDataset(Dataset):
@@ -64,6 +70,25 @@ class Lang3sDataset(Dataset):
 
 logger = get_logger(__name__)
 
+SPLIT_SEED = 42
+
+
+def held_out_sizes(total: int, validation_split: float, test_split: float, carve_val: bool) -> tuple[int, int]:
+    """Return ``(val_size, test_size)`` to carve out of ``total`` examples.
+
+    Validation gets at least one example when it is carved. The test share is dropped (or shrunk) when there is not
+    enough data, so the training split always keeps at least one example.
+    """
+    val_size = max(1, int(total * validation_split + 1e-9)) if carve_val else 0
+    test_size = int(total * test_split + 1e-9) if test_split > 0 else 0
+    test_size = max(0, min(test_size, total - val_size - 1))
+    if test_split > 0 and test_size == 0:
+        logger.warning(
+            "Not enough data for the requested test split; skipping the test split. "
+            "Final results will be reported on the validation split."
+        )
+    return val_size, test_size
+
 
 class Trainer:
     def __init__(
@@ -74,6 +99,8 @@ class Trainer:
         val_dataset: Lang3sDataset | None,
         task_type: TaskType,
         validation_split: float = 0.1,
+        test_dataset: Lang3sDataset | None = None,
+        test_split: float = 0.1,
         lang: str | None = None,
         num_epochs: int = 20,
         patience: int = 5,
@@ -102,16 +129,26 @@ class Trainer:
             ):
                 self.params[k] = v  # type: ignore
 
+        if not 0.0 <= test_split < 1.0:
+            raise ValueError(f"test_split must be in [0, 1), got {test_split}")
+        if test_dataset is not None and len(test_dataset) == 0:
+            # An explicit but empty test dataset means "no test split": report final results on validation.
+            test_dataset = None
+            test_split = 0.0
+
         self.train_dataset = train_dataset
         self.val_dataset = val_dataset
+        self.test_dataset: Dataset | None = test_dataset
         self.val_dataloader: DataLoader = None  # type: ignore
         self.train_dataloader: DataLoader = None  # type:ignore
+        self.test_dataloader: DataLoader | None = None
 
         self.idx2label = self.train_dataset.idx2label
         self.label2idx = self.train_dataset.label2idx
         self.num_labels = len(self.label2idx)
 
         self.validation_split = validation_split
+        self.test_split = test_split
 
         self.is_trial = kwargs.get("is_trial", False)
         if self.is_trial:
@@ -154,7 +191,8 @@ class Trainer:
     def _create_clf(self) -> torch.nn.Module:
         raise NotImplementedError()
 
-    def _print_train_information(self, name: str, annotation_type: str, file=sys.stdout):
+    def _print_train_information(self, name: str, annotation_type: str, file=None):
+        file = file if file is not None else sys.stdout
         print(f"\n🚀 Training new task: {name} ({annotation_type})", file=file)
         print("\n" + "=" * 60, file=file)
         print("               TRAINING CONFIGURATION", file=file)
@@ -181,8 +219,14 @@ class Trainer:
         self.clf.to(self.device)
 
         if not self.is_trial:
-            metrics = self.eval_one_epoch()
-            self.print_metrics(metrics)
+            # Early stopping and checkpoint choice saw validation; report on the held-out test split if any.
+            if self.test_dataloader is not None:
+                metrics = self.eval_one_epoch(self.test_dataloader)
+                split_name = "test"
+            else:
+                metrics = self.eval_one_epoch()
+                split_name = "validation"
+            self.print_metrics(metrics, split_name=split_name)
             if self.save_results:
                 with open(
                     f"{self.name}-{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
@@ -194,7 +238,7 @@ class Trainer:
                         file=fp,
                     )
                     print(f"Finished training in {last_epoch + 1} epochs", file=fp)
-                    self.print_metrics(metrics, epoch=-1, file=fp)
+                    self.print_metrics(metrics, epoch=-1, file=fp, split_name=split_name)
 
         if not self.is_trial:
             self.save_model(self.task)
@@ -202,10 +246,12 @@ class Trainer:
     def _train_impl(self) -> int:
         raise NotImplementedError()
 
-    def print_metrics(self, metrics: dict[str, Any], epoch=-1, file=sys.stdout):
+    def print_metrics(self, metrics: dict[str, Any], epoch=-1, file=None, split_name: str = "validation"):
+        """Print ``metrics``. ``split_name`` labels the final (``epoch < 0``) results, e.g. "test" or "validation"."""
         raise NotImplementedError()
 
-    def eval_one_epoch(self) -> dict[str, Any]:
+    def eval_one_epoch(self, dataloader: DataLoader | None = None) -> dict[str, Any]:
+        """Evaluate on ``dataloader``, defaulting to the validation dataloader."""
         raise NotImplementedError()
 
     def train_one_epoch(

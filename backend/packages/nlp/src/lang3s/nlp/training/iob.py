@@ -7,7 +7,7 @@ import seqeval.metrics
 import torch
 from more_itertools import flatten
 from sklearn.metrics import precision_recall_fscore_support
-from torch.utils.data import DataLoader, Dataset, random_split
+from torch.utils.data import DataLoader, Dataset, Subset
 from tqdm import tqdm
 from transformers import (
     get_cosine_schedule_with_warmup,
@@ -21,7 +21,7 @@ from lang3s.nlp.pipeline.heavy_tagger.task import (
 )
 from lang3s.nlp.pipeline.heavy_tagger.typedefs import TaskType
 
-from .trainer import Lang3sDataset, Trainer, logger
+from .trainer import SPLIT_SEED, Lang3sDataset, Trainer, held_out_sizes, logger
 
 
 def token_classification_collate(batch):
@@ -105,11 +105,15 @@ class TokenDataset(Lang3sDataset):
         return {"text": tokens, "label": labels}
 
 
+# (train, validation, test) precomputed samples; test is None when there is no test split.
+CachedSamples = tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]] | None]
+
+
 class IObTrainer(Trainer):
     clf_params: TokenClassificationParams
 
     def __init__(self, **kwargs):
-        self.cached_samples: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = kwargs.get("cached_samples")
+        self.cached_samples: CachedSamples | None = kwargs.get("cached_samples")
         super().__init__(task_type=TaskType.TOKEN, **kwargs)
         self.pad_label = "O"
         self.scheduler_name = kwargs.get("scheduler_name", "cosine")
@@ -168,14 +172,21 @@ class IObTrainer(Trainer):
         return samples
 
     def prepare_data(self):
-        if self.val_dataset is None:
-            val_size = max(1, int(len(self.train_dataset) * self.validation_split))
-            train_size = len(self.train_dataset) - val_size
-            self.train_dataset, self.val_dataset = random_split(
-                self.train_dataset,
-                [train_size, val_size],
-                generator=torch.Generator().manual_seed(42),
-            )
+        carve_test = self.test_dataset is None
+        val_size, test_size = held_out_sizes(
+            len(self.train_dataset),
+            self.validation_split,
+            self.test_split if carve_test else 0.0,
+            carve_val=self.val_dataset is None,
+        )
+        if val_size or test_size:
+            perm = torch.randperm(len(self.train_dataset), generator=torch.Generator().manual_seed(SPLIT_SEED)).tolist()
+            base_dataset = self.train_dataset
+            if test_size:
+                self.test_dataset = Subset(base_dataset, perm[:test_size])
+            if val_size:
+                self.val_dataset = Subset(base_dataset, perm[test_size : test_size + val_size])
+            self.train_dataset = Subset(base_dataset, perm[test_size + val_size :])
         raw_train_loader = DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
@@ -208,13 +219,24 @@ class IObTrainer(Trainer):
         self.weights = weights / weights.mean()
 
         if self.cached_samples is not None:
-            train_samples, val_samples = self.cached_samples
+            train_samples, val_samples, test_samples = self.cached_samples
         else:
             logger.info("Precomputing token embeddings...")
             train_samples = self._precompute_samples(raw_train_loader)
             val_samples = self._precompute_samples(raw_val_loader)
-            self.cached_samples = (train_samples, val_samples)
+            test_samples = None
+            self.cached_samples = (train_samples, val_samples, test_samples)
             logger.info("Completed")
+        if test_samples is None and self.test_dataset is not None and not self.is_trial:
+            # Trials never run the final evaluation, so only a final run embeds the test split.
+            raw_test_loader = DataLoader(
+                self.test_dataset,
+                batch_size=self.batch_size,
+                shuffle=False,
+                collate_fn=token_classification_collate,
+            )
+            test_samples = self._precompute_samples(raw_test_loader)
+            self.cached_samples = (train_samples, val_samples, test_samples)
         self.train_dataloader = DataLoader(
             _CachedTokenDataset(train_samples),
             batch_size=self.batch_size,
@@ -227,6 +249,13 @@ class IObTrainer(Trainer):
             shuffle=False,
             collate_fn=_cached_token_collate,
         )
+        if test_samples is not None:
+            self.test_dataloader = DataLoader(
+                _CachedTokenDataset(test_samples),
+                batch_size=self.batch_size,
+                shuffle=False,
+                collate_fn=_cached_token_collate,
+            )
 
     def _train_impl(self):
 
@@ -290,7 +319,8 @@ class IObTrainer(Trainer):
 
         return epoch
 
-    def eval_one_epoch(self) -> dict[str, Any]:
+    def eval_one_epoch(self, dataloader: DataLoader | None = None) -> dict[str, Any]:
+        dataloader = dataloader if dataloader is not None else self.val_dataloader
         self.clf.eval()
         total_loss = 0.0
         all_gold: list[list[str]] = []
@@ -300,8 +330,8 @@ class IObTrainer(Trainer):
         with torch.no_grad():
             batch: dict[str, Any]
             for batch in tqdm(
-                self.val_dataloader,
-                total=len(self.val_dataloader),
+                dataloader,
+                total=len(dataloader),
                 disable=self.is_trial,
                 desc="Evaluating",
             ):
@@ -341,7 +371,7 @@ class IObTrainer(Trainer):
                 all_text.extend(sentences)
                 all_gold.extend([repair_bio_seq(lbls) for lbls in gold_labels_batch])
 
-        avg_loss = total_loss / max(1, len(self.val_dataloader))
+        avg_loss = total_loss / max(1, len(dataloader))
         s_prec = seqeval.metrics.precision_score(all_gold, all_pred)
         s_rec = seqeval.metrics.recall_score(all_gold, all_pred)
         s_f1 = seqeval.metrics.f1_score(all_gold, all_pred)
@@ -365,7 +395,8 @@ class IObTrainer(Trainer):
             "sample_pred": all_pred[:5],
         }
 
-    def print_metrics(self, metrics: dict[str, Any], epoch=-1, file=sys.stdout):
+    def print_metrics(self, metrics: dict[str, Any], epoch=-1, file=None, split_name: str = "validation"):
+        file = file if file is not None else sys.stdout
         loss = metrics["loss"]
         best_span_f1 = metrics.get("best_span_f1", metrics["span_f1"])
         best_token_f1 = metrics.get("best_token_f1", metrics["token_f1"])
@@ -381,7 +412,7 @@ class IObTrainer(Trainer):
         if epoch >= 0:
             print(f"\n===== EPOCH {epoch + 1} RESULTS =====", file=file)
         else:
-            print("\n===== FINAL TEST RESULTS =====", file=file)
+            print(f"\n===== FINAL {split_name.upper()} RESULTS =====", file=file)
         print(f"     Loss: {loss:.4f}", file=file)
         print("-------------------------------", file=file)
         print(f" Token P: {token_precision:.4f}", file=file)
