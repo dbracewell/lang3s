@@ -1,13 +1,6 @@
-from ._base import Cluster
-from ._hierarchical import ClusterNode, DivisiveKMeans
-from ._offline import DefaultOfflineClusterer
-from ._online import DefaultOnlineClusterer, ReducedCentroidCluster
+"""Clustering algorithms.
 
-__all__ = [
-    "Cluster",
-    "DivisiveKMeans",
-    "ClusterNode",
-    "DefaultOnlineClusterer",
-    "DefaultOfflineClusterer",
-    "ReducedCentroidCluster",
-]
+This package exports nothing. Import each clusterer from its own module (for
+example ``lang3s.ml.cluster.base`` or ``lang3s.ml.cluster.online``) so that
+importing one clusterer only loads the libraries it needs.
+"""

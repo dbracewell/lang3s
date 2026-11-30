@@ -31,16 +31,13 @@ from lang3s.core.parallel.core import JobCompleteEvent
 from lang3s.core.redis import RedisAsyncClient, RedisClient
 from lang3s.core.schema import File, Job, JobMessage, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
-from lang3s.nlp.pipeline import (
-    Pipeline,
-    build_pipeline,
-    coref_pipeline_step,
-    event_extraction_step,
-    heavy_tagger_step,
-    keyphrase_extraction_step,
-    ner_pipeline_step,
-)
-from lang3s.nlp.pipeline.ner import get_ner_model
+from lang3s.nlp.pipeline.core import build_pipeline
+from lang3s.nlp.pipeline.coref import coref_pipeline_step
+from lang3s.nlp.pipeline.event import event_extraction_step
+from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
+from lang3s.nlp.pipeline.keyword import keyphrase_extraction_step
+from lang3s.nlp.pipeline.ner import get_ner_model, ner_pipeline_step
+from lang3s.nlp.pipeline.typedefs import Pipeline
 from lang3s.nlp.schema import Document
 from lang3s.services.common.adapters import document_to_db
 from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes, session_manager

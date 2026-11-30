@@ -117,13 +117,11 @@ Two-stage hybrid coreference resolution system:
 Pipelines are constructed declaratively using `build_pipeline`:
 
 ```python
-from lang3s.nlp.pipeline import (
-    build_pipeline,
-    heavy_tagger_step,
-    ner_pipeline_step,
-    coref_pipeline_step,
-    event_extraction_step,
-)
+from lang3s.nlp.pipeline.core import build_pipeline
+from lang3s.nlp.pipeline.coref import coref_pipeline_step
+from lang3s.nlp.pipeline.event import event_extraction_step
+from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
+from lang3s.nlp.pipeline.ner import ner_pipeline_step
 
 pipeline = build_pipeline(
     steps=[

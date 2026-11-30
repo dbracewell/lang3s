@@ -3,9 +3,9 @@ import logging
 
 import pytest
 
+import lang3s.nlp.pipeline.core as pipeline_core
 from lang3s.core import config
 from lang3s.core.schema import File
-from lang3s.nlp.pipeline import core as pipeline_core
 from lang3s.nlp.pipeline.core import _doc_builder, build_pipeline
 from lang3s.nlp.schema import Metadata
 

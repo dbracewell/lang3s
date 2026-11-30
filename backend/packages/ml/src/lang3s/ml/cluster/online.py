@@ -11,7 +11,7 @@ from lang3s.ml.decomposition.online import OnlineReducer
 from lang3s.ml.embedding_db import EmbeddingDB, LabeledItem
 from lang3s.ml.extra.math import cosine, weighted_average
 
-from ._base import Cluster
+from .base import Cluster
 
 
 class OnlineClusterer[T](metaclass=ABCMeta):
