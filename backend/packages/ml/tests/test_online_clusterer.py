@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lang3s.ml.cluster import DefaultOnlineClusterer, ReducedCentroidCluster
+from lang3s.ml.cluster.online import DefaultOnlineClusterer, ReducedCentroidCluster
 from lang3s.ml.extra.math import cosine
 
 

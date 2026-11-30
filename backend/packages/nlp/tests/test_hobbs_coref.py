@@ -1,7 +1,7 @@
 import pytest
 
 from lang3s.nlp.embedding import EmbeddingResult
-from lang3s.nlp.pipeline import coref_pipeline_step
+from lang3s.nlp.pipeline.coref import coref_pipeline_step
 from lang3s.nlp.pipeline.coref._hobbs import (
     HobbsCoref,
     get_hobbs_coref_model,
