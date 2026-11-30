@@ -69,6 +69,8 @@ Deterministic quality gates — all must exit `0` before opening a pull request:
 - Write queries with the SQLAlchemy expression API. Never format SQL strings.
 - Settings come from `lang3s.core.config` (pydantic-settings, environment variables, Docker secrets). Don't read `os.environ` directly.
 - Respect the import layering in `backend/.importlinter`. Declare every third-party import in the importing package's own `pyproject.toml`, even when another package already pulls it in transitively. `tach check-external` fails otherwise.
+- A package whose modules import only the standard library, pydantic, and other lightweight `lang3s` modules names its modules with a leading underscore (for example `_job.py`) and re-exports its public names from `__init__.py` with `__all__`. Code outside a package imports from the package (`from lang3s.core.schema import Job`), never from one of its `_` modules. Outside the package, only tests in the same backend package may import a `_` module directly. This applies to new packages and to existing packages when they are next refactored. No mass rename is required.
+- An `__init__.py` must not re-export modules that load heavy dependencies (for example torch, numpy, scikit-learn, umap, spaCy, GLiNER, transformers, or pydantic-ai) that its other exported names do not need. Such a package keeps public module names, and callers import from the module, so importing one name never loads a library it does not use.
 - Tests use pytest. Mock heavy models and the database. Unit tests must not download models or need a GPU.
 
 ## Frontend conventions
