@@ -8,4 +8,4 @@ if [ ! -f ".tdd/review-request.md" ]; then
 fi
 
 prompt="Follow the instructions in .tdd/review-request.md"
-agy -p "$prompt" --model "Gemini 4 Neon (High)"
+gemini-api generate --model "gemini-4-neon" --stream=false "$PROMPT"

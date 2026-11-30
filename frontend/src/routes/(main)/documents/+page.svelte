@@ -13,30 +13,43 @@
 		getNextPageParam: (lastPage) => lastPage.next_cursor,
 		initialPageParam: 1,
 	}));
+	const totalDocuments = $derived(documents.data?.pages[0]?.total ?? 0);
 </script>
 
 <ScrollableBox.Container class="m-1 gap-2">
 	<ScrollableBox.Header>
-		<h1>Documents</h1>
+		<h1>
+			{totalDocuments.toLocaleString()} Total Documents
+		</h1>
+		<h3 class="pageSubheading">
+			Click on a document to view its details and associated annotations
+		</h3>
 	</ScrollableBox.Header>
-	{#each documents.data?.pages ?? [] as documentPage, i (documents.data?.pageParams[i] ?? i)}
-		{#each documentPage.items as document (document.id)}
-			<a
-				href={resolve(`/(main)/documents/[id]`, { id: document.id })}
-				class="w-full"
-			>
-				<div class="flex flex-col gap-1">
-					<div class="font-bold">{document.title}</div>
-					<div class="text-sm text-gray-500">
+	<ScrollableBox.ScrollArea
+		outerClass="border-0!"
+		class="space-y-6"
+	>
+		{#each documents.data?.pages ?? [] as documentPage, i (documents.data?.pageParams[i] ?? i)}
+			{#each documentPage.items as document (document.id)}
+				<div>
+					<a
+						href={resolve(`/(main)/documents/[id]`, {
+							id: document.id,
+						})}
+						class="link w-full"
+					>
+						<div class="font-bold">{document.title}</div>
+					</a>
+					<div class="text-sm text-muted-foreground">
 						{document.snippet}
 					</div>
 				</div>
-			</a>
+			{/each}
 		{/each}
-	{/each}
-	<InfiniteScroll
-		hasNextPage={documents.hasNextPage}
-		isFetchingNextPage={documents.isFetchingNextPage}
-		fetchNextPage={() => documents.fetchNextPage()}
-	/>
+		<InfiniteScroll
+			hasNextPage={documents.hasNextPage}
+			isFetchingNextPage={documents.isFetchingNextPage}
+			fetchNextPage={() => documents.fetchNextPage()}
+		/>
+	</ScrollableBox.ScrollArea>
 </ScrollableBox.Container>

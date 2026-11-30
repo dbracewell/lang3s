@@ -243,7 +243,7 @@
 	}
 
 	.pageSubheading {
-		@apply text-sm text-shadow-muted-foreground;
+		@apply text-sm text-muted-foreground;
 	}
 
 	.cols {
