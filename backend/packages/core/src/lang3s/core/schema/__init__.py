@@ -6,6 +6,8 @@ used throughout text ingestion, parsing, embedding, and downstream NLP pipelines
 
 from ._file import MAX_DOC_ID_LENGTH, File
 from ._job import (
+    MAX_ANNOTATE_FILES_PER_REQUEST,
+    MAX_ANNOTATE_TOTAL_CHARS,
     Job,
     JobAnnotateRequest,
     JobCreateRequest,
@@ -17,6 +19,8 @@ from ._job import (
 )
 
 __all__ = [
+    "MAX_ANNOTATE_FILES_PER_REQUEST",
+    "MAX_ANNOTATE_TOTAL_CHARS",
     "MAX_DOC_ID_LENGTH",
     "File",
     "Job",

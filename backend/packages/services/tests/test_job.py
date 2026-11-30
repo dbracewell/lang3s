@@ -23,6 +23,8 @@ from sqlalchemy.schema import CreateIndex
 from lang3s.core import config
 from lang3s.core.parallel.core import Event, JobCompleteEvent
 from lang3s.core.schema import (
+    MAX_ANNOTATE_FILES_PER_REQUEST,
+    MAX_ANNOTATE_TOTAL_CHARS,
     File,
     Job,
     JobAnnotateRequest,
@@ -33,7 +35,6 @@ from lang3s.core.schema import (
     JobType,
     JobUpdateRequest,
 )
-from lang3s.core.schema._job import MAX_ANNOTATE_FILES_PER_REQUEST, MAX_ANNOTATE_TOTAL_CHARS
 from lang3s.nlp.ontology.core import Ontology, OntologyEntry
 from lang3s.nlp.pipeline.ner import NamedEntityRecognition
 from lang3s.nlp.schema import Document
