@@ -21,8 +21,9 @@ Interface under test (agreed design):
      remaining documents are retried one at a time, each inside ``session.begin_nested()``. Those that raise
      ``IntegrityError`` go to ``failed``; the others are saved and committed.
 - ``annotation_worker`` records ``completed = len(files) - len(result.failed)`` and ``failed = len(result.failed)``
-  on the job and in ``WorkerResult``, and passes only ``result.saved`` to ``send_annotations_to_analytics_db`` and
-  ``send_to_topic_model``. Errors after the commit (analytics, topic model or ``publish_event``) are logged through
+  on the job and in ``WorkerResult``, and passes only ``result.saved`` to ``write_batch_snapshot`` (story 050, which
+  replaced ``send_annotations_to_analytics_db``) and ``send_to_topic_model``. Errors after the commit (Parquet
+  snapshot, topic model or ``publish_event``) are logged through
   the module logger and don't turn saved documents into failures or roll the session back.
 
 The database and Redis are mocked throughout: ``save_docs_to_db`` runs against an in-memory ``FakeSession``, and the
@@ -53,6 +54,7 @@ from sqlalchemy import Select
 from sqlalchemy.exc import IntegrityError
 
 import lang3s.core.schema as core_schema
+from lang3s.core import config
 from lang3s.core.parallel.core import Event
 from lang3s.core.schema import File, Job, JobAnnotateRequest, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.schema import Document
@@ -591,7 +593,7 @@ class _WorkerHarness:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, docs: list[Document], session: Any) -> None:
         self.docs = docs
         self.session = session
-        self.analytics = AsyncMock(name="send_annotations_to_analytics_db")
+        self.snapshot = MagicMock(name="write_batch_snapshot")
         self.topic = AsyncMock(name="send_to_topic_model")
         self.publish = AsyncMock(name="publish_event", return_value=1)
         self.logger = MagicMock(name="logger")
@@ -618,7 +620,7 @@ class _WorkerHarness:
         monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
         monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
         monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: self.repo)
-        monkeypatch.setattr(annotation_app, "send_annotations_to_analytics_db", self.analytics)
+        monkeypatch.setattr(annotation_app, "write_batch_snapshot", self.snapshot)
         monkeypatch.setattr(annotation_app, "send_to_topic_model", self.topic)
         monkeypatch.setattr(annotation_app, "publish_event", self.publish)
         monkeypatch.setattr(annotation_app, "get_local_logger", lambda: self.logger)
@@ -660,7 +662,7 @@ async def test_ac2_worker_counts_only_the_existing_id_as_failed(monkeypatch: pyt
     assert result.payload.failed == 1
     assert h.total_completed() == 2
     assert h.total_failed() == 1
-    h.analytics.assert_awaited_once_with(30, [docs[0], docs[2]])
+    h.snapshot.assert_called_once_with(config.analytics_data_dir, 30, [docs[0], docs[2]])
     h.topic.assert_awaited_once_with([docs[0], docs[2]])
     session.rollback.assert_not_awaited()
     h.publish.assert_awaited()
@@ -683,7 +685,7 @@ async def test_ac3_worker_counts_the_second_duplicate_as_failed(monkeypatch: pyt
     assert result.payload is not None
     assert (result.payload.completed, result.payload.failed) == (1, 1)
     assert (h.total_completed(), h.total_failed()) == (1, 1)
-    h.analytics.assert_awaited_once_with(30, [first])
+    h.snapshot.assert_called_once_with(config.analytics_data_dir, 30, [first])
     h.topic.assert_awaited_once_with([first])
 
 
@@ -699,9 +701,10 @@ async def test_ac2_worker_with_every_doc_rejected_sends_nothing_downstream_as_sa
     assert result.payload is not None
     assert (result.payload.completed, result.payload.failed) == (0, 2)
     assert (h.total_completed(), h.total_failed()) == (0, 2)
-    for mock in (h.analytics, h.topic):
-        for call in mock.await_args_list:
-            assert all(len(arg) == 0 for arg in call.args if isinstance(arg, list))
+    for call in h.snapshot.call_args_list:
+        assert all(len(arg) == 0 for arg in call.args if isinstance(arg, list))
+    for call in h.topic.await_args_list:
+        assert all(len(arg) == 0 for arg in call.args if isinstance(arg, list))
 
 
 @pytest.mark.anyio
@@ -718,7 +721,7 @@ async def test_ac2_ac3_worker_end_to_end_with_fake_session(monkeypatch: pytest.M
     assert (h.total_completed(), h.total_failed()) == (2, 2)
     assert sorted(session.committed_ids) == ["a", "c"]
     _assert_untouched(session, "old")
-    h.analytics.assert_awaited_once_with(30, [docs[0], docs[2]])
+    h.snapshot.assert_called_once_with(config.analytics_data_dir, 30, [docs[0], docs[2]])
     h.topic.assert_awaited_once_with([docs[0], docs[2]])
 
 
@@ -727,7 +730,7 @@ def _raise_redis_error(*_a: Any, **_kw: Any) -> Any:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("failing", ["analytics", "topic", "publish"])
+@pytest.mark.parametrize("failing", ["snapshot", "topic", "publish"])
 async def test_ac4_post_commit_failure_keeps_saved_docs_completed_and_logs(
     monkeypatch: pytest.MonkeyPatch,
     failing: str,
@@ -736,7 +739,7 @@ async def test_ac4_post_commit_failure_keeps_saved_docs_completed_and_logs(
     session = AsyncMock(name="session")
     h = _WorkerHarness(monkeypatch, docs, session)
     monkeypatch.setattr(annotation_app, "save_docs_to_db", AsyncMock(return_value=_save_result(saved=docs, failed=[])))
-    failing_mock: Callable[..., Any] = {"analytics": h.analytics, "topic": h.topic, "publish": h.publish}[failing]
+    failing_mock: Callable[..., Any] = {"snapshot": h.snapshot, "topic": h.topic, "publish": h.publish}[failing]
     failing_mock.side_effect = _raise_redis_error  # type: ignore[attr-defined]
 
     result = await h.run(_files("a", "b"))
@@ -763,7 +766,7 @@ async def test_ac4_post_commit_failure_with_rejected_doc_counts_only_the_rejecti
         "save_docs_to_db",
         AsyncMock(return_value=_save_result(saved=[docs[0], docs[2]], failed=[docs[1]])),
     )
-    h.analytics.side_effect = _raise_redis_error
+    h.snapshot.side_effect = _raise_redis_error
 
     result = await h.run(_files("a", "old", "c"))
 
@@ -788,7 +791,7 @@ async def test_ac4_failure_before_commit_still_fails_the_whole_batch(monkeypatch
     assert (result.payload.completed, result.payload.failed) == (0, 2)
     assert h.total_failed() == 2
     session.rollback.assert_awaited()
-    h.analytics.assert_not_awaited()
+    h.snapshot.assert_not_called()
 
 
 # --------------------------------------------------------------------------------------------------------------------

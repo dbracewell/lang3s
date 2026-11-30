@@ -353,11 +353,11 @@ async def test_ac1_annotation_worker_skips_cancelled_job_without_running_pipelin
 
     monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
     save_mock = AsyncMock()
-    analytics_mock = AsyncMock()
+    snapshot_mock = MagicMock(name="write_batch_snapshot")
     topic_mock = AsyncMock()
     publish_mock = AsyncMock(return_value=1)
     monkeypatch.setattr(annotation_app, "save_docs_to_db", save_mock)
-    monkeypatch.setattr(annotation_app, "send_annotations_to_analytics_db", analytics_mock)
+    monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
     monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
     monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
 
@@ -379,7 +379,7 @@ async def test_ac1_annotation_worker_skips_cancelled_job_without_running_pipelin
     assert result.payload.failed == 0
     assert pipeline_calls == []
     save_mock.assert_not_awaited()
-    analytics_mock.assert_not_awaited()
+    snapshot_mock.assert_not_called()
     topic_mock.assert_not_awaited()
     repo_mock.update.assert_not_awaited()
     publish_mock.assert_not_awaited()
@@ -938,7 +938,7 @@ async def test_d2_annotation_worker_skips_failed_job_without_running_pipeline(mo
     save_mock = AsyncMock()
     publish_mock = AsyncMock(return_value=1)
     monkeypatch.setattr(annotation_app, "save_docs_to_db", save_mock)
-    monkeypatch.setattr(annotation_app, "send_annotations_to_analytics_db", AsyncMock())
+    monkeypatch.setattr(annotation_app, "write_batch_snapshot", MagicMock(name="write_batch_snapshot"))
     monkeypatch.setattr(annotation_app, "send_to_topic_model", AsyncMock())
     monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
     monkeypatch.setattr(annotation_app, "_run_pipeline", lambda files, _tasks: pipeline_calls.append(files) or [])

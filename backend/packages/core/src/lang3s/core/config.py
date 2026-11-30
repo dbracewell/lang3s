@@ -165,6 +165,10 @@ class Config(BaseSettings):
     )
     """Name of the Redis queue used for analytics update tasks."""
 
+    analytics_data_dir: Path = Field(default=Path("data/analytics"), validation_alias="ANALYTICS_DATA_DIR")
+    """Root directory for analytics files: per-batch Parquet files are staged under ``_staging/job_id=N/`` and
+    published to ``annotations/job_id=N/`` when the job completes. Relative paths resolve from the working directory."""
+
     events_channel: str = Field(default="lang3s-events", validation_alias="EVENTS_CHANNEL")
     """Name of the Redis pub/sub channel used to publish application events."""
 
