@@ -15,7 +15,7 @@
 <div
 	data-slot="scrollable-box-scroll-area"
 	class={cn(
-		"scrollable flex-1 [scrollbar-gutter:stable] overscroll-contain rounded-lg border p-2",
+		"scrollable flex-1 scrollbar-gutter-stable overscroll-contain rounded-lg border p-2",
 		outerClass,
 	)}
 	{...restProps}
