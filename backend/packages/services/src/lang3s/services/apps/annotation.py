@@ -29,7 +29,7 @@ from lang3s.core.parallel import (
 )
 from lang3s.core.parallel.core import JobCompleteEvent
 from lang3s.core.redis import RedisAsyncClient, RedisClient
-from lang3s.core.schema import File, Job, JobMessage, JobStatus, JobType, JobUpdateRequest
+from lang3s.core.schema import File, Job, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
 from lang3s.nlp.pipeline.core import build_pipeline
 from lang3s.nlp.pipeline.coref import coref_pipeline_step
@@ -44,6 +44,7 @@ from lang3s.services.common.db import async_db_session, create_indexes, drop_ind
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.exceptions import NotFoundException
 from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, DocumentModel, TextAnnotationModel
+from lang3s.services.domain.analytics.snapshots import publish_job_snapshot, write_batch_snapshot
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.ontology.repository import db_ontology_provider
@@ -151,30 +152,6 @@ def init_annotation_worker() -> None:
         logger.info("NLP Pipeline initialized (WORKER %d)", pid)
     thread = Thread(target=ontology_listener, daemon=True)
     thread.start()
-
-
-async def send_annotations_to_analytics_db(job_id: int, docs: list[Document]) -> None:
-    messages: list[JobMessage] = []
-    for doc in docs:
-        payload: list[dict[str, Any]] = [
-            {
-                "id": annotation.id,
-                "content": annotation.coref.content,
-                "normalized": annotation.coref.normalized,
-                "type": annotation.type_,
-                "mapping": annotation.mapping,
-                "value": annotation.value,
-                "sentence_id": annotation.sentence.id,
-                "document_id": annotation.document_id,
-                "metadata_json": annotation.metadata_json,
-            }
-            for annotation in doc.text.annotations
-        ]
-        messages.append(JobMessage(job_id=job_id, content={"payload": payload}))
-
-    if messages:
-        async with RedisAsyncClient() as redis_client:
-            await redis_client.enqueue_many(config.analytics_update_queue_name, messages)
 
 
 @dataclass
@@ -365,9 +342,9 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
         failed = len(save_result.failed)
         completed = len(task.files) - failed
         try:
-            await send_annotations_to_analytics_db(job.id, save_result.saved)
+            await asyncio.to_thread(write_batch_snapshot, config.analytics_data_dir, job.id, save_result.saved)
         except Exception as exc:
-            _log_error(logger, f"Failed to send annotations to analytics for job {job.id} (WORKER {pid})", exc)
+            _log_error(logger, f"Failed to write analytics snapshot for job {job.id} (WORKER {pid})", exc)
         try:
             await send_to_topic_model(save_result.saved)
         except Exception as exc:
@@ -593,19 +570,15 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
     except Exception as exc:
         _log_error(logger, f"Index creation failed for job {event.job_id}", exc)
 
-    logger.info("Sending JobComplete message to analytics server")
+    logger.info("Publishing analytics snapshot")
     try:
-        async with RedisAsyncClient() as redis_client:
-            await redis_client.enqueue(
-                config.analytics_update_queue_name,
-                JobMessage(
-                    job_id=event.job_id,
-                    status=JobStatus.Completed,
-                ),
-            )
-        logger.info("Sent JobComplete message to analytics server")
+        published = await asyncio.to_thread(publish_job_snapshot, config.analytics_data_dir, event.job_id)
+        if published is None:
+            logger.info("No analytics snapshot to publish (job_id=%s)", event.job_id)
+        else:
+            logger.info("Published analytics snapshot (job_id=%s)", event.job_id)
     except Exception as exc:
-        _log_error(logger, f"Failed to send JobComplete message to analytics server (job_id={event.job_id})", exc)
+        _log_error(logger, f"Failed to publish analytics snapshot (job_id={event.job_id})", exc)
 
     logger.info("Finalizing Topics")
     try:

@@ -53,6 +53,7 @@ dist/
 
 # Local data / artifacts
 filestore/
+**/data/analytics/
 
 # Environment & secrets
 .env*

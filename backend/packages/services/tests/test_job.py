@@ -602,11 +602,11 @@ async def test_annotation_worker_flattens_pipeline_batches_and_handles_empty_top
     monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
     # Story 032: save_docs_to_db returns a SaveResult; the worker forwards only .saved downstream.
     save_mock = AsyncMock(return_value=SimpleNamespace(saved=[doc1, doc2], failed=[]))
-    analytics_mock = AsyncMock()
+    snapshot_mock = MagicMock(name="write_batch_snapshot")
     topic_mock = AsyncMock()
     publish_mock = AsyncMock(return_value=1)
     monkeypatch.setattr(annotation_app, "save_docs_to_db", save_mock)
-    monkeypatch.setattr(annotation_app, "send_annotations_to_analytics_db", analytics_mock)
+    monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
     monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
     monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
 
@@ -633,7 +633,8 @@ async def test_annotation_worker_flattens_pipeline_batches_and_handles_empty_top
     assert result.payload.completed == 2
     assert result.payload.failed == 0
     save_mock.assert_awaited_once_with([doc1, doc2], fake_session)
-    analytics_mock.assert_awaited_once_with(10, [doc1, doc2])
+    # Story 050 AC2: the saved docs are written to a Parquet snapshot under analytics_data_dir.
+    snapshot_mock.assert_called_once_with(config.analytics_data_dir, 10, [doc1, doc2])
     topic_mock.assert_awaited_once_with([doc1, doc2])
     publish_mock.assert_awaited_once_with(
         event_type=EventType.JOB_UPDATE,
@@ -752,10 +753,15 @@ async def test_on_annotation_job_complete_subscribes_before_enqueue_and_no_magic
     monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
     publish_mock = AsyncMock(return_value=1)
     monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
+    publish_snapshot_mock = MagicMock(name="publish_job_snapshot", side_effect=lambda *_a: call_order.append("publish"))
+    monkeypatch.setattr(annotation_app, "publish_job_snapshot", publish_snapshot_mock)
 
     await annotation_app.on_annotation_job_complete(JobCompleteEvent(job_id=55))
 
     create_indexes_mock.assert_awaited_once_with(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES))
+    # Story 050 AC3/AC4: the job's staged Parquet files are published; nothing goes to the analytics queue.
+    publish_snapshot_mock.assert_called_once_with(config.analytics_data_dir, 55)
+    assert f"enqueue:{config.analytics_update_queue_name}" not in call_order
     assert call_order.index(f"subscribe:{config.topic_model_finished_channel}") < call_order.index(
         f"enqueue:{config.topic_model_queue_name}"
     )
@@ -773,6 +779,187 @@ async def test_on_annotation_job_complete_subscribes_before_enqueue_and_no_magic
     # Timeout path exits cleanly without hanging.
     monkeypatch.setattr(config, "topic_model_finalize_timeout", 0.0)
     await annotation_app.on_annotation_job_complete(JobCompleteEvent(job_id=56))
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 050: Parquet snapshots replace the analytics_update_queue
+# --------------------------------------------------------------------------------------------------------------------
+
+
+class _RecordingRedis:
+    """Fake ``RedisAsyncClient`` that records every queue name it is asked to enqueue on."""
+
+    enqueued: list[str] = []
+
+    def __init__(self) -> None:
+        self._uid = "fixed-uid-050"
+
+    async def __aenter__(self) -> "_RecordingRedis":
+        return self
+
+    async def __aexit__(self, *_exc: object) -> bool:
+        return False
+
+    async def enqueue(self, queue_name: str, item: Any) -> int:
+        _RecordingRedis.enqueued.append(queue_name)
+        return 1
+
+    async def enqueue_many(self, queue_name: str, items: list[Any]) -> int:
+        _RecordingRedis.enqueued.append(queue_name)
+        return len(items)
+
+    async def subscribe(self, channel: str) -> Any:
+        uid = self._uid
+
+        class _PubSub:
+            async def get_message(self, **_kw: Any) -> dict[str, Any]:
+                return {"type": "message", "data": json.dumps(uid).encode("utf-8")}
+
+            async def unsubscribe(self, *_a: Any) -> None:
+                return None
+
+            async def aclose(self) -> None:
+                return None
+
+        return _PubSub()
+
+
+def test_ac3_send_annotations_to_analytics_db_is_removed():
+    assert not hasattr(annotation_app, "send_annotations_to_analytics_db")
+
+
+@pytest.mark.anyio
+async def test_ac3_annotation_worker_never_enqueues_on_analytics_update_queue(monkeypatch: pytest.MonkeyPatch):
+    doc = Document.create_text_document(document_id="d1", document_title="D1", text_content="Hello world.")
+    doc.text.add_annotation(
+        start=0, end=1, type_="entity", value="GREETING", content="Hello", source="test", sentence_index=0
+    )
+    _RecordingRedis.enqueued = []
+    monkeypatch.setattr(annotation_app, "RedisAsyncClient", _RecordingRedis)
+    monkeypatch.setattr(annotation_app, "pipeline", lambda files, **_kw: iter([[doc]]))
+    monkeypatch.setattr(
+        annotation_app, "save_docs_to_db", AsyncMock(return_value=SimpleNamespace(saved=[doc], failed=[]))
+    )
+    snapshot_mock = MagicMock(name="write_batch_snapshot")
+    monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
+    monkeypatch.setattr(annotation_app, "publish_event", AsyncMock(return_value=1))
+
+    @asynccontextmanager
+    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
+        yield AsyncMock()
+
+    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
+    repo_mock = AsyncMock()
+    repo_mock.get.return_value = _make_job(job_id=42, user_id="u-owner", status=JobStatus.Running)
+    repo_mock.update.return_value = _make_job(job_id=42, user_id="u-owner", completed=1, status=JobStatus.Running)
+    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
+
+    result = await annotation_app.annotation_worker(
+        Event(payload=annotation_app.AnnotationTask(job_id=42, files=[File(content="Hello world.", doc_id="d1")]))
+    )
+
+    assert result.payload is not None and result.payload.completed == 1
+    snapshot_mock.assert_called_once_with(config.analytics_data_dir, 42, [doc])
+    assert config.analytics_update_queue_name not in _RecordingRedis.enqueued
+
+
+def _patch_job_complete(monkeypatch: pytest.MonkeyPatch, job_id: int) -> tuple[list[JobUpdateRequest], AsyncMock]:
+    update_requests: list[JobUpdateRequest] = []
+    _RecordingRedis.enqueued = []
+    monkeypatch.setattr(annotation_app, "RedisAsyncClient", _RecordingRedis)
+    monkeypatch.setattr(annotation_app.uuid, "uuid4", lambda: SimpleNamespace(hex="fixed-uid-050"))
+    monkeypatch.setattr(annotation_app, "create_indexes", AsyncMock())
+
+    @asynccontextmanager
+    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
+        yield AsyncMock()
+
+    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
+    completed_job = _make_job(job_id=job_id, user_id="u-owner", status=JobStatus.Completed, total=3, completed=3)
+    repo_mock = AsyncMock()
+    repo_mock.update.side_effect = lambda req: update_requests.append(req) or completed_job
+    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
+    publish_mock = AsyncMock(return_value=1)
+    monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
+    return update_requests, publish_mock
+
+
+@pytest.mark.anyio
+async def test_ac3_ac4_on_annotation_job_complete_publishes_snapshot_and_enqueues_nothing_for_analytics(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    update_requests, publish_mock = _patch_job_complete(monkeypatch, job_id=42)
+    publish_snapshot_mock = MagicMock(name="publish_job_snapshot", return_value=None)
+    monkeypatch.setattr(annotation_app, "publish_job_snapshot", publish_snapshot_mock)
+
+    await annotation_app.on_annotation_job_complete(JobCompleteEvent(job_id=42))
+
+    publish_snapshot_mock.assert_called_once_with(config.analytics_data_dir, 42)
+    assert config.analytics_update_queue_name not in _RecordingRedis.enqueued
+    assert [r.status for r in update_requests] == [JobStatus.Completed]
+    publish_mock.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_ac6_publish_snapshot_failure_is_logged_and_job_still_completes(monkeypatch: pytest.MonkeyPatch):
+    update_requests, publish_mock = _patch_job_complete(monkeypatch, job_id=43)
+    publish_snapshot_mock = MagicMock(name="publish_job_snapshot", side_effect=OSError("disk full"))
+    monkeypatch.setattr(annotation_app, "publish_job_snapshot", publish_snapshot_mock)
+    logger = MagicMock(name="logger")
+    monkeypatch.setattr(annotation_app, "get_local_logger", lambda: logger)
+
+    await annotation_app.on_annotation_job_complete(JobCompleteEvent(job_id=43))
+
+    publish_snapshot_mock.assert_called_once_with(config.analytics_data_dir, 43)
+    assert logger.error.called or logger.exception.called
+    assert len(update_requests) == 1
+    assert update_requests[0].id == 43
+    assert update_requests[0].status == JobStatus.Completed
+    assert publish_mock.await_args is not None
+    assert publish_mock.await_args.kwargs["event_type"] == EventType.JOB_UPDATE
+    assert config.analytics_update_queue_name not in _RecordingRedis.enqueued
+
+
+@pytest.mark.anyio
+async def test_ac6_worker_snapshot_failure_keeps_docs_saved_and_completed(monkeypatch: pytest.MonkeyPatch):
+    doc = Document.create_text_document(document_id="d1", document_title="D1", text_content="Hello world.")
+    fake_session = AsyncMock()
+    monkeypatch.setattr(annotation_app, "pipeline", lambda files, **_kw: iter([[doc]]))
+    monkeypatch.setattr(
+        annotation_app, "save_docs_to_db", AsyncMock(return_value=SimpleNamespace(saved=[doc], failed=[]))
+    )
+    monkeypatch.setattr(annotation_app, "write_batch_snapshot", MagicMock(side_effect=OSError("disk full")))
+    topic_mock = AsyncMock()
+    monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
+    publish_mock = AsyncMock(return_value=1)
+    monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
+    logger = MagicMock(name="logger")
+    monkeypatch.setattr(annotation_app, "get_local_logger", lambda: logger)
+
+    @asynccontextmanager
+    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
+        yield fake_session
+
+    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
+    repo_mock = AsyncMock()
+    repo_mock.get.return_value = _make_job(job_id=44, user_id="u-owner", status=JobStatus.Running)
+    repo_mock.update.return_value = _make_job(job_id=44, user_id="u-owner", completed=1, status=JobStatus.Running)
+    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
+
+    result = await annotation_app.annotation_worker(
+        Event(payload=annotation_app.AnnotationTask(job_id=44, files=[File(content="Hello world.", doc_id="d1")]))
+    )
+
+    assert result.payload is not None
+    assert (result.payload.completed, result.payload.failed) == (1, 0)
+    fake_session.rollback.assert_not_awaited()
+    assert logger.error.called or logger.exception.called
+    topic_mock.assert_awaited_once_with([doc])
+    repo_mock.update.assert_awaited_once()
+    assert repo_mock.update.await_args is not None
+    assert repo_mock.update.await_args.args[0].completed == 1
+    assert repo_mock.update.await_args.args[0].failed == 0
+    publish_mock.assert_awaited_once()
 
 
 def test_poll_redis_drops_indexes_once_per_job_and_decodes_pubsub(monkeypatch: pytest.MonkeyPatch):

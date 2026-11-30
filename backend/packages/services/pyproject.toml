@@ -22,6 +22,7 @@ dependencies = [
   "requests>=2.34.2",
   "cachetools>=8.0.0",
   "numpy>=2.5.4",
+  "pyarrow>=26.0.1",
 ]
 
 [tool.uv.sources]
