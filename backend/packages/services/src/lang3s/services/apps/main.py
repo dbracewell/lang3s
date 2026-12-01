@@ -16,6 +16,7 @@ from lang3s.core import config, get_logger
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
 from lang3s.services.common.db import session_manager
 from lang3s.services.common.exceptions import CodedException, ErrorDetail
+from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.job.router import jobs_router
 from lang3s.services.domain.metadata.router import metadata_router
 from lang3s.services.domain.ontology.repository import db_ontology_provider
@@ -148,6 +149,7 @@ app.include_router(ontology_router)
 app.include_router(metadata_router)
 app.include_router(document_router)
 app.include_router(jobs_router)
+app.include_router(analytics_router)
 
 if __name__ == "__main__":
     uvicorn.run(
