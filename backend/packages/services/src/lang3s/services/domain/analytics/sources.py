@@ -9,13 +9,17 @@ from ibis.backends.duckdb import Backend as DuckDBBackend
 from . import generations
 from .schemas import AnnotationFilter
 
+SOURCE_COLUMN = "source"
+"""Snapshot column added by story 060. Files written before it have no such column and read as ``null`` for it."""
+
 
 def annotations(con: DuckDBBackend, root: Path, filters: AnnotationFilter | None = None) -> ir.Table | None:
     """Return all published annotations of the current snapshot generation as one corpus table.
 
     ``<root>/CURRENT`` is read once to find the generation, and only ``<root>/<gen>/annotations/*/*.parquet`` is read.
     A root without ``CURRENT`` reads the older ``<root>/annotations/*/*.parquet`` layout. Every job directory is read
-    (``job-N/`` and the older ``job_id=N/``) without Hive partitioning, so the table has no ``job_id`` column.
+    (``job-N/`` and the older ``job_id=N/``) without Hive partitioning, so the table has no ``job_id`` column. Files
+    are combined by column name, so files written before the ``source`` column existed read as ``null`` for it.
 
     Each non-``None`` field of ``filters`` keeps only the rows whose column of the same name equals it.
 
@@ -29,7 +33,9 @@ def annotations(con: DuckDBBackend, root: Path, filters: AnnotationFilter | None
     annotations_dir = generations.current_annotations_dir(root)
     if annotations_dir is None or not any(annotations_dir.glob("*/*.parquet")):
         return None
-    t = con.read_parquet(str(annotations_dir / "*" / "*.parquet"), hive_partitioning=False)
+    t = con.read_parquet(str(annotations_dir / "*" / "*.parquet"), hive_partitioning=False, union_by_name=True)
+    if SOURCE_COLUMN not in t.columns:
+        t = t.mutate(**{SOURCE_COLUMN: ibis.null().cast("string")})
     if filters is None:
         return t
     for name in type(filters).model_fields:

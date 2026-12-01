@@ -13,6 +13,9 @@ import type {
 	AnalyticsAnnotationCountsData,
 	AnalyticsAnnotationCountsError,
 	AnalyticsAnnotationCountsResponse,
+	AnalyticsRebuildData,
+	AnalyticsRebuildError,
+	AnalyticsRebuildResponse,
 	DocumentsGetAllData,
 	DocumentsGetAllError,
 	DocumentsGetAllResponse,
@@ -848,3 +851,32 @@ export const analyticsAnnotationCountsOptions = (
 		},
 		queryKey: analyticsAnnotationCountsQueryKey(options),
 	});
+
+/**
+ * Rebuild
+ *
+ * Start rebuilding the analytics snapshot from Postgres as an ``analyticsupdate`` job, run in the background.
+ */
+export const analyticsRebuildMutation = (
+	options?: Partial<Options<AnalyticsRebuildData>>,
+): MutationOptions<
+	AnalyticsRebuildResponse,
+	AnalyticsRebuildError,
+	Options<AnalyticsRebuildData>
+> => {
+	const mutationOptions: MutationOptions<
+		AnalyticsRebuildResponse,
+		AnalyticsRebuildError,
+		Options<AnalyticsRebuildData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry.get().analyticsRebuild({
+				...options,
+				...fnOptions,
+				throwOnError: true,
+			});
+			return data;
+		},
+	};
+	return mutationOptions;
+};

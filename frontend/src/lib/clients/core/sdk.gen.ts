@@ -14,6 +14,9 @@ import type {
 	AnalyticsAnnotationCountsData,
 	AnalyticsAnnotationCountsErrors,
 	AnalyticsAnnotationCountsResponses,
+	AnalyticsRebuildData,
+	AnalyticsRebuildErrors,
+	AnalyticsRebuildResponses,
 	DocumentsGetAllData,
 	DocumentsGetAllErrors,
 	DocumentsGetAllResponses,
@@ -75,6 +78,7 @@ import type {
 import {
 	zAnalyticsAnnotationCountsQuery,
 	zAnalyticsAnnotationCountsResponse,
+	zAnalyticsRebuildResponse,
 	zDocumentsGetAllQuery,
 	zDocumentsGetAllResponse,
 	zDocumentsGetOnePath,
@@ -846,6 +850,39 @@ export class ApiClient extends HeyApiClient {
 				await zAnalyticsAnnotationCountsResponse.parseAsync(data),
 			security: [{ scheme: "bearer", type: "http" }],
 			url: "/analytics/annotations/counts",
+			...options,
+		});
+	}
+
+	/**
+	 * Rebuild
+	 *
+	 * Start rebuilding the analytics snapshot from Postgres as an ``analyticsupdate`` job, run in the background.
+	 */
+	public analyticsRebuild<ThrowOnError extends boolean = false>(
+		options?: Options<AnalyticsRebuildData, ThrowOnError>,
+	): RequestResult<
+		AnalyticsRebuildResponses,
+		AnalyticsRebuildErrors,
+		ThrowOnError
+	> {
+		return (options?.client ?? this.client).post<
+			AnalyticsRebuildResponses,
+			AnalyticsRebuildErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: z.never().optional(),
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zAnalyticsRebuildResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/analytics/rebuild",
 			...options,
 		});
 	}

@@ -115,6 +115,7 @@ def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
             columns["content"].append(f"content {i}")
             columns["normalized"].append(f"normalized {i}")
             columns["metadata_json"].append("{}")
+            columns["source"].append(None)
             i += 1
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pydict(columns, schema=ANNOTATION_SCHEMA), path)

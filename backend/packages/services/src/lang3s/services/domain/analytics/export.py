@@ -61,6 +61,7 @@ def annotation_rows_query(document_ids: list[str]) -> Select[*tuple[Any, ...]]:
         type_coerce(func.coalesce(coref.content, a.content), Text).label("content"),
         type_coerce(func.coalesce(coref.normalized, a.normalized), Text).label("normalized"),
         cast(a.metadata_json, Text).label("metadata_json"),
+        type_coerce(a.source, String).label("source"),
     ]
     return (
         select(*columns)

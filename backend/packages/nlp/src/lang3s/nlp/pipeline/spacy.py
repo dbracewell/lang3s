@@ -25,7 +25,7 @@ from lang3s.core.extra.typing import SingletonMeta
 from lang3s.core.normalizers import normalize_url
 
 from ..language import get_language
-from ..schema import AnnotationTypes, Document, Metadata, TextAnnotation
+from ..schema import AnnotationTypes, Document, Metadata, TextAnnotation, format_source
 
 # Default spaCy model packages for supported language codes.
 SPACY_MODELS = {
@@ -202,7 +202,17 @@ def core_nlp(language: str, texts: list[Document]) -> None:
         _core_nlp(nlp, texts)
 
 
-def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
+def core_source(nlp: Language) -> str:
+    """Return the annotation source of a loaded spaCy pipeline: ``core@<lang>_<name>-<version>`` from its ``meta``.
+
+    Args:
+        nlp: The loaded spaCy pipeline, for example ``en_core_web_trf`` 3.8.0 gives ``core@en_core_web_trf-3.8.0``.
+    """
+    meta = nlp.meta
+    return format_source("core", f"{meta['lang']}_{meta['name']}-{meta['version']}")
+
+
+def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document, source: str) -> None:
     """Transfer spaCy tokens, sentences, and annotations into a Lang3s document.
 
     Converts tokens with morphological features, dependency relations, lemmas,
@@ -212,6 +222,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
     Args:
         spacy_doc: Processed spaCy Doc instance.
         lang3s_doc: Target Lang3s Document to populate.
+        source: The annotation source stamped on every annotation, from ``core_source`` of the pipeline.
     """
     all_mentions = []
     all_hashtags = []
@@ -273,7 +284,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
             type_=AnnotationTypes.TOKEN.value,
             value=token.pos_,
             sentence_index=last_sent_idx,
-            source="core",
+            source=source,
             embedding=None,
             metadata_json=metadata,
         )
@@ -290,7 +301,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
                 content=sentence.text,
                 type_=AnnotationTypes.SENTENCE.value,
                 value=sentence.lemma_,
-                source="core",
+                source=source,
                 metadata_json={
                     Metadata.IS_STOPWORD.value: is_sentence_junk(sentence),
                 },
@@ -331,7 +342,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
             content=entity.text,
             sentence_index=sent_idx,
             type_=annotation_type,
-            source="core",
+            source=source,
             value=label,
             metadata_json=metadata,
         )
@@ -347,7 +358,7 @@ def convert_to_lang3s(spacy_doc: Doc, lang3s_doc: Document) -> None:
                 end=chunk.end,
                 sentence_index=chunk_sent_idx,
                 content=chunk.text,
-                source="core",
+                source=source,
                 type_=AnnotationTypes.NOUN_CHUNK.value,
                 value="NP",
                 metadata_json={Metadata.LEMMA.value: chunk.lemma_},
@@ -375,10 +386,11 @@ def _core_nlp(
         nlp: The spaCy Language pipeline.
         docs: List of Lang3s Document instances to process.
     """
+    source = core_source(nlp)
     spacy_docs = nlp.pipe((doc.text.content for doc in docs))
 
     for lang3s_doc, spacy_doc in zip(docs, spacy_docs):
-        convert_to_lang3s(spacy_doc, lang3s_doc)
+        convert_to_lang3s(spacy_doc, lang3s_doc, source)
 
     del spacy_docs
 

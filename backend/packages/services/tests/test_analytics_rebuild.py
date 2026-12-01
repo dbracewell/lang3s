@@ -121,6 +121,7 @@ def _row(
     content: str | None = None,
     normalized: str | None = None,
     metadata_json: str | None = "{}",
+    source: str | None = None,
 ) -> Row:
     return {
         "annotation_id": annotation_id,
@@ -132,6 +133,7 @@ def _row(
         "content": content if content is not None else f"content {annotation_id}",
         "normalized": normalized if normalized is not None else f"normalized {annotation_id}",
         "metadata_json": metadata_json,
+        "source": source,
     }
 
 
@@ -372,7 +374,15 @@ async def test_ac2_rebuild_keeps_null_and_coref_values(tmp_path: Path):
     root = _generation_root(tmp_path, ["gen-0001"], "gen-0001")
     rows = [
         _row(
-            "n1", "d1", "entity", "PERSON", None, content="Alice", normalized="alice", metadata_json='{"coref": "n0"}'
+            "n1",
+            "d1",
+            "entity",
+            "PERSON",
+            None,
+            content="Alice",
+            normalized="alice",
+            metadata_json='{"coref": "n0"}',
+            source="ner@m-1",
         ),
         _row("n2", "d1", "token", "the", "t", metadata_json=None),
     ]

@@ -67,6 +67,7 @@ def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
             columns["content"].append(f"content {i}")
             columns["normalized"].append(f"normalized {i}")
             columns["metadata_json"].append("{}")
+            columns["source"].append(None)
             i += 1
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pydict(columns, schema=ANNOTATION_SCHEMA), path)
@@ -135,8 +136,9 @@ def root(tmp_path: Path) -> Path:
 # --------------------------------------------------------------------------------------------------------------------
 # AC1 / AC5: job_id is neither a group_by value nor a filter -> 422 with ErrorDetail
 # --------------------------------------------------------------------------------------------------------------------
-def test_ac1_group_by_values_are_type_mapping_and_value_only():
-    assert set(get_args(schemas.AnnotationGroupBy.__value__)) == {"type", "mapping", "value"}
+def test_ac1_group_by_values_are_type_mapping_value_and_source():
+    # Story 060 added ``source``; ``job_id`` is still not a group_by value.
+    assert set(get_args(schemas.AnnotationGroupBy.__value__)) == {"type", "mapping", "value", "source"}
 
 
 def test_ac1_annotation_filter_has_no_job_id():
@@ -202,7 +204,7 @@ def test_ac1_openapi_group_by_enum_has_no_job_id():
     (group_by,) = [p for p in _openapi_operation()["parameters"] if p["name"] == "group_by"]
     ref = group_by["schema"]["items"]["$ref"]
     enum = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]["enum"]
-    assert sorted(enum) == ["mapping", "type", "value"]
+    assert sorted(enum) == ["mapping", "source", "type", "value"]
 
 
 # --------------------------------------------------------------------------------------------------------------------

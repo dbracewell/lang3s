@@ -96,6 +96,7 @@ def _write_spec(path: Path, job_id: int, spec: Spec) -> None:
             columns["content"].append(f"content {i}")
             columns["normalized"].append(f"normalized {i}")
             columns["metadata_json"].append("{}")
+            columns["source"].append(None)
             i += 1
     _write_table(path, columns)
 

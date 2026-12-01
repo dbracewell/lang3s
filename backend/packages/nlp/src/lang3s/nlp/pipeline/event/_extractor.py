@@ -15,9 +15,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lang3s.nlp.ontology import Ontology, get_ontology
-from lang3s.nlp.schema import Event
+from lang3s.nlp.schema import Event, format_source
 from lang3s.nlp.schema.annotation_types import AnnotationTypes
 from lang3s.nlp.schema.text import Document, TextAnnotation
+
+from ..versioning import package_version
 
 _EVENT_LEXICON = Path(__file__).parent / "event_lexicon.json"
 
@@ -272,7 +274,7 @@ class EventExtractor:
 
         return head_tok.owner.create_span_from_annotations(
             included,
-            source="event",
+            source=format_source("event", package_version()),
             type_=AnnotationTypes.ENTITY,
             value="MISC",
         )
@@ -295,7 +297,7 @@ class EventExtractor:
             sub_tokens = [t for t in [comp_tok, *comp_tok.subtree] if t.dep != "punct"]
             return comp_tok.owner.create_span_from_annotations(
                 sub_tokens,
-                source="event",
+                source=format_source("event", package_version()),
                 type_=AnnotationTypes.ENTITY,
                 value="MISC",
             )

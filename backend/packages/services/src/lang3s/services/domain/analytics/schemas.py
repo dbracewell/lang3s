@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-type AnnotationGroupBy = Literal["type", "mapping", "value"]
+type AnnotationGroupBy = Literal["type", "mapping", "value", "source"]
 """Annotation columns that counts may be grouped by. Only these names ever reach the query as column names."""
 
 

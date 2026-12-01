@@ -169,6 +169,7 @@ def _ner_with_entities(entities: list[dict[str, Any]]) -> NamedEntityRecognition
     """Build a NamedEntityRecognition without loading GLiNER, returning fixed entities."""
     ner = object.__new__(NamedEntityRecognition)
     ner._person_titles = set()  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    ner._source = "ner@test-model"  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
 
     def fake_batch(docs: list[str]) -> list[list[dict[str, Any]]]:
         return [[dict(e) for e in entities] for _ in docs]
