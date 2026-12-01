@@ -6,7 +6,9 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
   ``type``; ``schemas.AnnotationCountsQuery`` forbids extra fields, so ``job_id`` as a filter or a ``group_by`` value
   fails validation and ``GET /analytics/annotations/counts`` answers 422 with an ``ErrorDetail``.
 - ``snapshots.publish_job_snapshot(root, 42)`` moves ``_staging/job_id=42/`` (staging name unchanged) with one
-  ``os.rename`` to ``annotations/job-42/`` and returns that path.
+  ``os.rename`` to ``annotations/job-42/`` and returns that path. Since story 058 that ``annotations/`` lives in the
+  current snapshot generation (``<root>/gen-0001/`` for a root without ``CURRENT``; see
+  ``test_analytics_generations.py``).
 - ``sources.annotations`` reads ``annotations/*/*.parquet`` with ``hive_partitioning=False``: no ``job_id`` column,
   and snapshots published before this story under ``annotations/job_id=N/`` are still counted.
 
@@ -213,14 +215,19 @@ def test_ac2_publish_creates_job_dash_n_not_hive_partition(tmp_path: Path):
 
     dest = snapshots.publish_job_snapshot(tmp_path, 42)
 
+    # Story 058: with no CURRENT and nothing published, the first publish goes into generation gen-0001.
+    published = tmp_path / "gen-0001" / "annotations"
     assert dest is not None
-    assert Path(dest) == tmp_path / "annotations" / "job-42"
-    assert (tmp_path / "annotations" / "job-42" / Path(staged).name).is_file()
-    assert not (tmp_path / "annotations" / "job_id=42").exists()
+    assert Path(dest) == published / "job-42"
+    assert (published / "job-42" / Path(staged).name).is_file()
+    assert not (published / "job_id=42").exists()
     assert not (tmp_path / "_staging" / "job_id=42").exists()
 
 
 def test_ac2_publish_is_one_directory_rename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Story 058: a root that already has a valid CURRENT, so no legacy migration or first-generation setup happens.
+    (tmp_path / "gen-0001").mkdir()
+    (tmp_path / "CURRENT").write_text("gen-0001\n")
     snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d1", ["PERSON"])])
     snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d2", ["ORG"])])
     calls: list[tuple[Any, Any]] = []
@@ -235,18 +242,21 @@ def test_ac2_publish_is_one_directory_rename(tmp_path: Path, monkeypatch: pytest
     snapshots.publish_job_snapshot(tmp_path, 42)
 
     assert [(Path(src), Path(dst)) for src, dst in calls] == [
-        (tmp_path / "_staging" / "job_id=42", tmp_path / "annotations" / "job-42")
+        (tmp_path / "_staging" / "job_id=42", tmp_path / "gen-0001" / "annotations" / "job-42")
     ]
 
 
 def test_ac2_publish_onto_non_empty_job_dash_n_raises(tmp_path: Path):
-    _write_parquet(tmp_path / "annotations" / "job-42" / "old.parquet", 42, [("entity", "X", None, 1)])
+    # Story 058: the conflicting job-42 lives in the current generation.
+    existing = tmp_path / "gen-0001" / "annotations" / "job-42"
+    _write_parquet(existing / "old.parquet", 42, [("entity", "X", None, 1)])
+    (tmp_path / "CURRENT").write_text("gen-0001\n")
     snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d1", ["PERSON"])])
 
     with pytest.raises(OSError):
         snapshots.publish_job_snapshot(tmp_path, 42)
 
-    assert [p.name for p in (tmp_path / "annotations" / "job-42").iterdir()] == ["old.parquet"]
+    assert [p.name for p in existing.iterdir()] == ["old.parquet"]
 
 
 def test_ac2_publish_with_nothing_staged_returns_none(tmp_path: Path):
@@ -282,8 +292,9 @@ async def test_ac5_counts_sum_over_two_jobs_published_by_the_snapshot_writer(tmp
     snapshots.write_batch_snapshot(tmp_path, 1, [_doc("a1", ["PERSON", "ORG"])])
     snapshots.write_batch_snapshot(tmp_path, 1, [_doc("a2", ["PERSON"])])
     snapshots.write_batch_snapshot(tmp_path, 2, [_doc("b1", ["PERSON", "LOC"])])
-    assert snapshots.publish_job_snapshot(tmp_path, 1) == tmp_path / "annotations" / "job-1"
-    assert snapshots.publish_job_snapshot(tmp_path, 2) == tmp_path / "annotations" / "job-2"
+    # Story 058: both jobs are published into the first generation, gen-0001.
+    assert snapshots.publish_job_snapshot(tmp_path, 1) == tmp_path / "gen-0001" / "annotations" / "job-1"
+    assert snapshots.publish_job_snapshot(tmp_path, 2) == tmp_path / "gen-0001" / "annotations" / "job-2"
 
     assert await _counts(tmp_path, group_by=["value"], type="entity") == [
         {"value": "PERSON", "count": 3},
@@ -337,7 +348,9 @@ async def test_ac3_ac5_legacy_dir_and_newly_published_job_are_counted_together(t
         {"value": "PERSON", "count": 3},
         {"value": "ORG", "count": 1},
     ]
-    assert sorted(p.name for p in (tmp_path / "annotations").iterdir()) == ["job-43", "job_id=42"]
+    # Story 058: the publish first migrated the legacy root annotations/ into gen-0001/.
+    assert not (tmp_path / "annotations").exists()
+    assert sorted(p.name for p in (tmp_path / "gen-0001" / "annotations").iterdir()) == ["job-43", "job_id=42"]
 
 
 def test_ac3_ac5_route_counts_old_and_new_dir_names_together(tmp_path: Path):

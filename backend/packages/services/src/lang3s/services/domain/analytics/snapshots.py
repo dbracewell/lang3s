@@ -1,9 +1,13 @@
 """Parquet snapshots of annotation jobs for the analytics service.
 
 Each saved annotation batch is written to ``<root>/_staging/job_id=N/<uuid>.parquet``. When the job completes, its
-staging directory is moved with a single rename to ``<root>/annotations/job-N/``, so readers of ``annotations/`` only
-ever see whole, finished jobs. Published snapshots are not Hive-partitioned: readers treat every directory under
-``annotations/`` as part of one corpus, including ``annotations/job_id=N/`` directories published before this layout.
+staging directory is moved with a single rename to ``<root>/<gen>/annotations/job-N/``, where ``<gen>`` is the current
+snapshot generation named by ``<root>/CURRENT`` (see ``generations``), so readers only ever see whole, finished jobs.
+Published snapshots are not Hive-partitioned: readers treat every directory under ``<gen>/annotations/`` as part of one
+corpus, including ``job_id=N/`` directories published before story 057.
+
+A root without ``CURRENT`` (the layout before generations, with ``annotations/`` at the root) is migrated by the next
+publish: the root ``annotations/`` is renamed to ``gen-0001/annotations/`` and then ``CURRENT`` is written.
 """
 
 import json
@@ -15,6 +19,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from lang3s.nlp.schema import Document
+
+from . import generations
+
+FIRST_GENERATION = "gen-0001"
+"""The generation that a root without ``CURRENT`` is migrated into on its first publish."""
 
 ANNOTATION_SCHEMA = pa.schema(
     [
@@ -34,10 +43,6 @@ ANNOTATION_SCHEMA = pa.schema(
 
 def _staging_dir(root: Path, job_id: int) -> Path:
     return root / "_staging" / f"job_id={job_id}"
-
-
-def _published_dir(root: Path, job_id: int) -> Path:
-    return root / "annotations" / f"job-{job_id}"
 
 
 def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path | None:
@@ -85,8 +90,31 @@ def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path 
     return path
 
 
+def _publish_generation_dir(root: Path) -> Path:
+    """Return the current generation's directory, migrating a root without ``CURRENT`` into ``gen-0001`` first.
+
+    Raises:
+        ValueError: If ``CURRENT`` is invalid or names a missing generation directory.
+    """
+    if (root / generations.CURRENT_FILE).exists():
+        annotations_dir = generations.current_annotations_dir(root)
+        if annotations_dir is None:
+            raise ValueError(f"analytics {generations.CURRENT_FILE} in {root} does not name a generation")
+        return annotations_dir.parent
+    generation = root / FIRST_GENERATION
+    generation.mkdir(parents=True, exist_ok=True)
+    legacy = root / "annotations"
+    if legacy.is_dir():
+        os.rename(legacy, generation / "annotations")
+    generations.write_current(root, FIRST_GENERATION)
+    return generation
+
+
 def publish_job_snapshot(root: Path, job_id: int) -> Path | None:
-    """Move the job's staging directory to ``annotations/job-N/`` with a single directory rename.
+    """Move the job's staging directory to ``<gen>/annotations/job-N/`` with a single directory rename.
+
+    ``<gen>`` is the generation named by ``CURRENT``. When there is no ``CURRENT``, the root ``annotations/`` (if any)
+    is first renamed to ``gen-0001/annotations/`` and then ``CURRENT`` is written to name ``gen-0001``.
 
     Args:
         root: The analytics data directory.
@@ -96,14 +124,15 @@ def publish_job_snapshot(root: Path, job_id: int) -> Path | None:
         The published directory, or ``None`` when the job has no staged Parquet files (nothing is created).
 
     Raises:
-        OSError: If ``annotations/job-N/`` already exists and is not empty. The move is deliberately a single
+        ValueError: If ``CURRENT`` is invalid or names a missing generation directory. Staging is left intact.
+        OSError: If ``<gen>/annotations/job-N/`` already exists and is not empty. The move is deliberately a single
             ``os.rename`` rather than ``shutil.move``, which would nest the staging directory inside an existing
             destination.
     """
     staging = _staging_dir(root, job_id)
     if not staging.is_dir() or not any(staging.glob("*.parquet")):
         return None
-    dest = _published_dir(root, job_id)
+    dest = _publish_generation_dir(root) / "annotations" / f"job-{job_id}"
     dest.parent.mkdir(parents=True, exist_ok=True)
     os.rename(staging, dest)
     return dest

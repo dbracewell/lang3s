@@ -6,25 +6,28 @@ import ibis
 import ibis.expr.types as ir
 from ibis.backends.duckdb import Backend as DuckDBBackend
 
+from . import generations
 from .schemas import AnnotationFilter
 
 
 def annotations(con: DuckDBBackend, root: Path, filters: AnnotationFilter | None = None) -> ir.Table | None:
-    """Return all published annotations under ``<root>/annotations/*/`` as one corpus table.
+    """Return all published annotations of the current snapshot generation as one corpus table.
 
-    Every job directory is read (``job-N/`` and the older ``job_id=N/``) without Hive partitioning, so the table has
-    no ``job_id`` column.
+    ``<root>/CURRENT`` is read once to find the generation, and only ``<root>/<gen>/annotations/*/*.parquet`` is read.
+    A root without ``CURRENT`` reads the older ``<root>/annotations/*/*.parquet`` layout. Every job directory is read
+    (``job-N/`` and the older ``job_id=N/``) without Hive partitioning, so the table has no ``job_id`` column.
 
     Each non-``None`` field of ``filters`` keeps only the rows whose column of the same name equals it.
 
     Returns:
-        The table, or ``None`` when no published Parquet files exist.
+        The table, or ``None`` when no published Parquet files exist, or when ``CURRENT`` is invalid or names a missing
+        generation directory (logged as an error).
 
     Raises:
         ValueError: If a field of ``filters`` names no column of the table, even when its value is ``None``.
     """
-    annotations_dir = root / "annotations"
-    if not any(annotations_dir.glob("*/*.parquet")):
+    annotations_dir = generations.current_annotations_dir(root)
+    if annotations_dir is None or not any(annotations_dir.glob("*/*.parquet")):
         return None
     t = con.read_parquet(str(annotations_dir / "*" / "*.parquet"), hive_partitioning=False)
     if filters is None:
