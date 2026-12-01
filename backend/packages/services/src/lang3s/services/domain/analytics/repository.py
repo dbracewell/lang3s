@@ -6,7 +6,6 @@ import asyncio  # noqa: F401
 from pathlib import Path
 from typing import Any
 
-import ibis
 from ibis.backends.duckdb import Backend as DuckDBBackend
 
 from lang3s.core import get_logger
@@ -34,13 +33,9 @@ class AnalyticsRepository:
         columns: list[str] = list(query.group_by)
 
         def fn(con: DuckDBBackend) -> list[dict[str, Any]]:
-            t = sources.annotations(con, self.root)
+            t = sources.annotations(con, self.root, query.annotation_filter())
             if t is None:
                 return []
-            if query.type is not None:
-                t = t.filter(t["type"] == ibis.literal(query.type))
-            if query.job_id is not None:
-                t = t.filter(t["job_id"] == ibis.literal(query.job_id))
             return queries.counts(t, columns, query.limit).to_pyarrow().to_pylist()
 
         records = await DuckDBRunner(logger=logger).run(fn)
