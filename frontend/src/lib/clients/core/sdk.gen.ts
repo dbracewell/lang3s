@@ -11,6 +11,9 @@ import type {
 } from "./client";
 import { client } from "./client.gen";
 import type {
+	AnalyticsAnnotationCountsData,
+	AnalyticsAnnotationCountsErrors,
+	AnalyticsAnnotationCountsResponses,
 	DocumentsGetAllData,
 	DocumentsGetAllErrors,
 	DocumentsGetAllResponses,
@@ -70,6 +73,8 @@ import type {
 	OntologyUpdateConceptResponses,
 } from "./types.gen";
 import {
+	zAnalyticsAnnotationCountsQuery,
+	zAnalyticsAnnotationCountsResponse,
 	zDocumentsGetAllQuery,
 	zDocumentsGetAllResponse,
 	zDocumentsGetOnePath,
@@ -811,6 +816,37 @@ export class ApiClient extends HeyApiClient {
 				"Content-Type": "application/json",
 				...options.headers,
 			},
+		});
+	}
+
+	/**
+	 * Annotation Counts
+	 */
+	public analyticsAnnotationCounts<ThrowOnError extends boolean = false>(
+		options: Options<AnalyticsAnnotationCountsData, ThrowOnError>,
+	): RequestResult<
+		AnalyticsAnnotationCountsResponses,
+		AnalyticsAnnotationCountsErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).get<
+			AnalyticsAnnotationCountsResponses,
+			AnalyticsAnnotationCountsErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: z.never().optional(),
+						query: zAnalyticsAnnotationCountsQuery,
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zAnalyticsAnnotationCountsResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/analytics/annotations/counts",
+			...options,
 		});
 	}
 }

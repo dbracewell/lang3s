@@ -10,6 +10,9 @@ import {
 import { client } from "../client.gen";
 import { ApiClient, type Options } from "../sdk.gen";
 import type {
+	AnalyticsAnnotationCountsData,
+	AnalyticsAnnotationCountsError,
+	AnalyticsAnnotationCountsResponse,
 	DocumentsGetAllData,
 	DocumentsGetAllError,
 	DocumentsGetAllResponse,
@@ -815,3 +818,33 @@ export const jobsAnnotateMutation = (
 	};
 	return mutationOptions;
 };
+
+export const analyticsAnnotationCountsQueryKey = (
+	options: Options<AnalyticsAnnotationCountsData>,
+) => createQueryKey("analyticsAnnotationCounts", options);
+
+/**
+ * Annotation Counts
+ */
+export const analyticsAnnotationCountsOptions = (
+	options: Options<AnalyticsAnnotationCountsData>,
+) =>
+	queryOptions<
+		AnalyticsAnnotationCountsResponse,
+		AnalyticsAnnotationCountsError,
+		AnalyticsAnnotationCountsResponse,
+		ReturnType<typeof analyticsAnnotationCountsQueryKey>
+	>({
+		queryFn: async ({ queryKey, signal }) => {
+			const { data } = await ApiClient.__registry
+				.get()
+				.analyticsAnnotationCounts({
+					...options,
+					...queryKey[0],
+					signal,
+					throwOnError: true,
+				});
+			return data;
+		},
+		queryKey: analyticsAnnotationCountsQueryKey(options),
+	});

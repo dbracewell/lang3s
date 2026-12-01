@@ -2,6 +2,13 @@
 
 export { ApiClient, type Options } from "./sdk.gen";
 export type {
+	AnalyticsAnnotationCountsData,
+	AnalyticsAnnotationCountsError,
+	AnalyticsAnnotationCountsErrors,
+	AnalyticsAnnotationCountsResponse,
+	AnalyticsAnnotationCountsResponses,
+	AnnotationCountsResponse,
+	AnnotationGroupBy,
 	ClientOptions,
 	DataType,
 	Document,
