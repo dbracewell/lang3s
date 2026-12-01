@@ -19,7 +19,7 @@ logger = get_logger(__name__)
 
 
 class AnalyticsRepository:
-    """Runs analytics queries against the Parquet files under ``<root>/annotations/job_id=N/``."""
+    """Runs analytics queries against the published Parquet files under ``<root>/annotations/``."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -40,18 +40,16 @@ class AnalyticsRepository:
 
         records = await DuckDBRunner(logger=logger).run(fn)
         rows = [
-            {**{column: _cell(column, record[column]) for column in columns}, "count": int(record["count"])}
+            {**{column: _cell(record[column]) for column in columns}, "count": int(record["count"])}
             for record in records
         ]
         return AnnotationCountsResponse(rows=rows)
 
 
-def _cell(column: str, value: str | int | None) -> str | int | None:
-    """Return a JSON-ready group value: ``job_id`` as a Python ``int``, other columns as strings."""
+def _cell(value: str | None) -> str | None:
+    """Return a JSON-ready group value: a string, or ``None`` for a missing value."""
     if value is None:
         return None
-    if column == "job_id":
-        return int(value)
     return str(value)
 
 

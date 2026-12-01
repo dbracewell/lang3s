@@ -16,7 +16,7 @@ export type AnnotationCountsResponse = {
 	}>;
 };
 
-export type AnnotationGroupBy = "type" | "mapping" | "value" | "job_id";
+export type AnnotationGroupBy = "type" | "mapping" | "value";
 
 /**
  * DataType
@@ -1711,10 +1711,6 @@ export type AnalyticsAnnotationCountsData = {
 		 * Type
 		 */
 		type?: string | null;
-		/**
-		 * Job Id
-		 */
-		job_id?: number | null;
 		/**
 		 * Limit
 		 */

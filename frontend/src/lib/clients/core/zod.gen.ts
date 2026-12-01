@@ -11,12 +11,7 @@ export const zAnnotationCountsResponse = z.object({
 	),
 });
 
-export const zAnnotationGroupBy = z.enum([
-	"type",
-	"mapping",
-	"value",
-	"job_id",
-]);
+export const zAnnotationGroupBy = z.enum(["type", "mapping", "value"]);
 
 /**
  * DataType
@@ -585,7 +580,6 @@ export const zJobsAnnotateResponse = zJob;
 export const zAnalyticsAnnotationCountsQuery = z.object({
 	group_by: z.array(zAnnotationGroupBy).min(1).max(3),
 	type: z.string().nullish(),
-	job_id: z.int().gte(1).lte(2147483647).nullish(),
 	limit: z.int().gte(1).lte(1000).optional().default(100),
 });
 

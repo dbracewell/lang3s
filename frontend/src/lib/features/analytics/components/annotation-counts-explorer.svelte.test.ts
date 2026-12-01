@@ -8,9 +8,8 @@ import { AnnotationCountsExplorer as BarrelExplorer } from "#lib/features/analyt
 // Story 054-analytics-counts-test-page.
 //   criterion 1: the component calls GET /analytics/annotations/counts through the generated client (`fetch` is
 //                stubbed so the real generated client and `#lib/api.ts` run).
-//   criterion 3: four group_by checkboxes, default `type` alone, last selected cannot be cleared, the rest are
-//                disabled while three are selected.
-//   criterion 4: `Type`, `Job ID` and `Limit` inputs; an invalid value shows an inline alert and no request is sent
+//   criterion 3: group_by checkboxes, default `type` alone, last selected cannot be cleared.
+//   criterion 4: `Type` and `Limit` inputs; an invalid value shows an inline alert and no request is sent
 //                until it is fixed.
 //   criterion 5: every change sends a new request; group_by is sent in the fixed order.
 //   criterion 6: one column per selected group_by in fixed order plus `count`; API row order; null as `(none)`.
@@ -20,6 +19,8 @@ import { AnnotationCountsExplorer as BarrelExplorer } from "#lib/features/analyt
 // Review-driven edge cases (Phase 5): D1 refetch error on a cached combination (criterion 8), T1 clearing a filter
 // (criterion 5), T2 changes made while another field is invalid (criteria 4, 5), T3 alert/input association
 // and messages (criterion 4), T4 API row order with non-monotonic counts (criterion 6).
+// Story 057-analytics-drop-job-id, criterion 4: the page offers `job_id` neither as a group_by checkbox nor as a
+// filter, and never sends it; only the three checkboxes `type`, `mapping` and `value` remain.
 
 vi.mock("$app/env/public", () => ({
 	PUBLIC_BACKEND_URL: "http://backend.test/api/py",
@@ -35,7 +36,6 @@ const COUNTS_PATH = "/api/py/analytics/annotations/counts";
 const EMPTY_TEXT = "No annotations have been published yet.";
 const SECRET = "SECRET-psql-password-4f9a";
 const ERROR_TEXT = "Failed to load annotation counts.";
-const JOB_ID_MESSAGE = "Job ID must be a whole number from 1 to 2147483647.";
 const LIMIT_MESSAGE = "Limit must be a whole number from 1 to 1000.";
 
 type Row = Record<string, string | number | null>;
@@ -94,7 +94,6 @@ async function renderExplorer(component = AnnotationCountsExplorer) {
 const checkbox = (name: string) =>
 	page.getByRole("checkbox", { name, exact: true });
 const typeInput = () => page.getByLabelText("Type", { exact: true });
-const jobIdInput = () => page.getByLabelText("Job ID", { exact: true });
 const limitInput = () => page.getByLabelText("Limit", { exact: true });
 
 function headers(container: HTMLElement): string[] {
@@ -133,12 +132,21 @@ describe("AnnotationCountsExplorer", () => {
 	});
 
 	describe("group_by selection (criterion 3)", () => {
-		it("offers the four options with only `type` checked by default", async () => {
+		it("offers the three options with only `type` checked by default", async () => {
 			await renderExplorer();
 			await expect.element(checkbox("type")).toBeChecked();
 			await expect.element(checkbox("mapping")).not.toBeChecked();
 			await expect.element(checkbox("value")).not.toBeChecked();
-			await expect.element(checkbox("job_id")).not.toBeChecked();
+			expect(page.getByRole("checkbox").elements()).toHaveLength(3);
+		});
+
+		it("offers no job_id checkbox (story 057)", async () => {
+			await renderExplorer();
+			await expect.element(checkbox("type")).toBeVisible();
+			expect(checkbox("job_id").elements()).toHaveLength(0);
+			expect(
+				page.getByRole("checkbox", { name: /job/i }).elements(),
+			).toHaveLength(0);
 		});
 
 		it("sends a first request with group_by=type, limit=100 and no filters", async () => {
@@ -179,19 +187,22 @@ describe("AnnotationCountsExplorer", () => {
 				.toEqual(["mapping"]);
 		});
 
-		it("disables the unselected option while three are selected", async () => {
+		it("lets all three options be selected and keeps them enabled so one can be cleared", async () => {
 			await renderExplorer();
 			await waitForFirstRequest();
-			await expect.element(checkbox("job_id")).toBeEnabled();
 			await checkbox("mapping").click();
 			await checkbox("value").click();
-			await expect.element(checkbox("job_id")).toBeDisabled();
-			await expect.element(checkbox("job_id")).not.toBeChecked();
-			// Selected options stay enabled so the user can still clear one.
+			await expect
+				.poll(() => groupBys(lastRequest()!))
+				.toEqual(["type", "mapping", "value"]);
+			await expect.element(checkbox("type")).toBeEnabled();
+			await expect.element(checkbox("mapping")).toBeEnabled();
 			await expect.element(checkbox("value")).toBeEnabled();
 
 			await checkbox("value").click();
-			await expect.element(checkbox("job_id")).toBeEnabled();
+			await expect
+				.poll(() => groupBys(lastRequest()!))
+				.toEqual(["type", "mapping"]);
 			expect(requests.every((r) => groupBys(r).length <= 3)).toBe(true);
 		});
 	});
@@ -200,12 +211,12 @@ describe("AnnotationCountsExplorer", () => {
 		it("sends group_by in the fixed order regardless of selection order", async () => {
 			await renderExplorer();
 			await waitForFirstRequest();
-			await checkbox("job_id").click();
+			await checkbox("value").click();
 			await checkbox("mapping").click();
 			await checkbox("type").click();
 			await expect
 				.poll(() => groupBys(lastRequest()!))
-				.toEqual(["mapping", "job_id"]);
+				.toEqual(["mapping", "value"]);
 		});
 
 		it("sends a new request with a valid type filter", async () => {
@@ -217,13 +228,23 @@ describe("AnnotationCountsExplorer", () => {
 				.toBe("PERSON");
 		});
 
-		it("sends a new request with a valid job_id filter", async () => {
+		it("never sends a job_id param or a job_id group_by (story 057)", async () => {
 			await renderExplorer();
 			await waitForFirstRequest();
-			await jobIdInput().fill("42");
+			await checkbox("mapping").click();
+			await checkbox("value").click();
+			await typeInput().fill("PERSON");
+			await limitInput().fill("50");
 			await expect
-				.poll(() => lastRequest()!.searchParams.get("job_id"))
-				.toBe("42");
+				.poll(() => lastRequest()!.searchParams.get("limit"))
+				.toBe("50");
+			expect(requests.length).toBeGreaterThan(1);
+			expect(requests.some((r) => r.searchParams.has("job_id"))).toBe(
+				false,
+			);
+			expect(requests.some((r) => groupBys(r).includes("job_id"))).toBe(
+				false,
+			);
 		});
 
 		it("sends a new request with a valid limit", async () => {
@@ -249,47 +270,16 @@ describe("AnnotationCountsExplorer", () => {
 			expect(lastRequest()!.searchParams.has("type")).toBe(false);
 			expect(groupBys(lastRequest()!)).toEqual(["type"]);
 		});
-
-		it("drops the job_id param when Job ID is cleared after being set (review T1)", async () => {
-			await renderExplorer();
-			await waitForFirstRequest();
-			await jobIdInput().fill("42");
-			await expect
-				.poll(() => lastRequest()!.searchParams.get("job_id"))
-				.toBe("42");
-			const before = requests.length;
-
-			await jobIdInput().fill("");
-			await expect.poll(() => requests.length).toBeGreaterThan(before);
-			expect(lastRequest()!.searchParams.has("job_id")).toBe(false);
-		});
 	});
 
 	describe("validation (criterion 4)", () => {
-		it("shows an inline message for an invalid job_id and sends nothing until it is fixed", async () => {
-			await renderExplorer();
-			await waitForFirstRequest();
-			await expect.poll(() => bodyRows(document.body).length).toBe(1);
-			const before = requests.length;
-
-			await jobIdInput().fill("0");
-			await expect.element(page.getByRole("alert")).toBeVisible();
-			// A change elsewhere must not send a request while job_id is invalid.
-			await checkbox("value").click();
-
-			await jobIdInput().fill("5");
-			await expect
-				.element(page.getByRole("alert"))
-				.not.toBeInTheDocument();
-			await expect
-				.poll(() => lastRequest()!.searchParams.get("job_id"))
-				.toBe("5");
-
-			const after = requests.slice(before);
-			expect(after.length).toBeGreaterThan(0);
-			expect(
-				after.every((r) => r.searchParams.get("job_id") === "5"),
-			).toBe(true);
+		it("renders no Job ID input (story 057)", async () => {
+			const { container } = await renderExplorer();
+			await expect.element(typeInput()).toBeVisible();
+			await expect.element(limitInput()).toBeVisible();
+			expect(page.getByLabelText("Job ID").elements()).toHaveLength(0);
+			expect(container.querySelector("#counts-job-id")).toBeNull();
+			expect(container.textContent).not.toContain("Job ID");
 		});
 
 		it("shows an inline message for an out-of-range limit and sends nothing until it is fixed", async () => {
@@ -320,23 +310,23 @@ describe("AnnotationCountsExplorer", () => {
 			).toBe(false);
 		});
 
-		it("applies a group_by change made while job_id was invalid once job_id is fixed (review T2)", async () => {
+		it("applies a group_by change made while limit was invalid once limit is fixed (review T2)", async () => {
 			await renderExplorer();
 			await waitForFirstRequest();
 			await expect.poll(() => bodyRows(document.body).length).toBe(1);
 
-			await jobIdInput().fill("0");
+			await limitInput().fill("0");
 			await expect.element(page.getByRole("alert")).toBeVisible();
 			await checkbox("value").click();
 			await expect.element(checkbox("value")).toBeChecked();
 
-			await jobIdInput().fill("5");
+			await limitInput().fill("5");
 			await expect
-				.poll(() => lastRequest()!.searchParams.get("job_id"))
+				.poll(() => lastRequest()!.searchParams.get("limit"))
 				.toBe("5");
 			const last = lastRequest()!;
 			expect(groupBys(last)).toEqual(["type", "value"]);
-			expect(last.searchParams.get("job_id")).toBe("5");
+			expect(last.searchParams.get("limit")).toBe("5");
 		});
 
 		it("applies a type filter typed while limit was invalid once limit is fixed (review T2)", async () => {
@@ -357,29 +347,6 @@ describe("AnnotationCountsExplorer", () => {
 			expect(last.searchParams.get("limit")).toBe("50");
 		});
 
-		it("associates the job_id alert with its input and states the rule (review T3)", async () => {
-			await renderExplorer();
-			await waitForFirstRequest();
-			await expect
-				.element(jobIdInput())
-				.not.toHaveAttribute("aria-invalid");
-
-			await jobIdInput().fill("0");
-			const alert = page.getByRole("alert");
-			await expect.element(alert).toHaveTextContent(JOB_ID_MESSAGE);
-			const alertId = alert.element().id;
-			expect(alertId).not.toBe("");
-			await expect
-				.element(jobIdInput())
-				.toHaveAttribute("aria-invalid", "true");
-			await expect
-				.element(jobIdInput())
-				.toHaveAttribute("aria-describedby", alertId);
-			await expect
-				.element(jobIdInput())
-				.toHaveAccessibleDescription(JOB_ID_MESSAGE);
-		});
-
 		it("associates the limit alert with its input and states the rule (review T3)", async () => {
 			await renderExplorer();
 			await waitForFirstRequest();
@@ -395,31 +362,6 @@ describe("AnnotationCountsExplorer", () => {
 			await expect
 				.element(limitInput())
 				.toHaveAttribute("aria-describedby", alertId);
-			await expect
-				.element(limitInput())
-				.toHaveAccessibleDescription(LIMIT_MESSAGE);
-		});
-
-		it("shows both inline alerts when job_id and limit are both invalid (review T3)", async () => {
-			await renderExplorer();
-			await waitForFirstRequest();
-
-			await jobIdInput().fill("abc");
-			await limitInput().fill("0");
-			await expect
-				.element(
-					page.getByRole("alert").filter({ hasText: JOB_ID_MESSAGE }),
-				)
-				.toBeVisible();
-			await expect
-				.element(
-					page.getByRole("alert").filter({ hasText: LIMIT_MESSAGE }),
-				)
-				.toBeVisible();
-			expect(page.getByRole("alert").elements()).toHaveLength(2);
-			await expect
-				.element(jobIdInput())
-				.toHaveAccessibleDescription(JOB_ID_MESSAGE);
 			await expect
 				.element(limitInput())
 				.toHaveAccessibleDescription(LIMIT_MESSAGE);
@@ -459,11 +401,11 @@ describe("AnnotationCountsExplorer", () => {
 		it("orders columns by the fixed order even when selected in reverse", async () => {
 			const { container } = await renderExplorer();
 			await waitForFirstRequest();
-			await checkbox("job_id").click();
+			await checkbox("value").click();
 			await checkbox("mapping").click();
 			await expect
 				.poll(() => headers(container))
-				.toEqual(["type", "mapping", "job_id", "count"]);
+				.toEqual(["type", "mapping", "value", "count"]);
 		});
 	});
 

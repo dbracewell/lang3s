@@ -3,9 +3,11 @@
 Interface under test (agreed design):
 
 - ``lang3s.services.domain.analytics.sources.annotations(con, root: Path)`` returns an Ibis table over the published
-  Parquet files ``<root>/annotations/job_id=*/*.parquet`` (Hive partitioning, so it has a ``job_id`` column), or
-  ``None`` when no such files exist (missing root, missing ``annotations`` dir, only temporary files, or only
-  unpublished ``_staging`` files).
+  Parquet files ``<root>/annotations/*/*.parquet`` read without Hive partitioning (story 057), so the table has only
+  the snapshot columns and no ``job_id`` column, or ``None`` when no such files exist (missing root, missing
+  ``annotations`` dir, only temporary files, or only unpublished ``_staging`` files).
+- Story 057: jobs publish to ``annotations/job-N/``; snapshots published before it under ``annotations/job_id=N/`` are
+  read the same way, still without a ``job_id`` column.
 
 The tests open their own DuckDB connection; ``sources`` must not open one (AC2 is checked in test_analytics_runner).
 No models, GPU, network or database are used.
@@ -34,7 +36,7 @@ STAGING: dict[int, Spec] = {99: [("entity", "PERSON", "m1", 10)]}
 
 
 def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
-    """Write one Parquet file with the snapshot schema (no ``job_id`` column: it comes from the Hive partition)."""
+    """Write one Parquet file with the snapshot schema (it has no ``job_id`` column)."""
     columns: dict[str, list[Any]] = {name: [] for name in ANNOTATION_SCHEMA.names}
     i = 0
     for type_, value, mapping, n in spec:
@@ -55,7 +57,7 @@ def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
 
 def _populate(root: Path, jobs: dict[int, Spec] = JOBS, staging: dict[int, Spec] = STAGING) -> Path:
     for job_id, spec in jobs.items():
-        _write_parquet(root / "annotations" / f"job_id={job_id}" / "part.parquet", job_id, spec)
+        _write_parquet(root / "annotations" / f"job-{job_id}" / "part.parquet", job_id, spec)
     for job_id, spec in staging.items():
         _write_parquet(root / "_staging" / f"job_id={job_id}" / "part.parquet", job_id, spec)
     return root
@@ -72,8 +74,13 @@ def _rows(table: ir.Table) -> list[dict[str, Any]]:
     return table.to_pyarrow().to_pylist()
 
 
+def _jobs_of(table: ir.Table) -> set[int]:
+    """The job numbers baked into the fixture annotation ids (``j<job>-a<i>``)."""
+    return {int(r["annotation_id"].split("-")[0][1:]) for r in _rows(table.select("annotation_id"))}
+
+
 # --------------------------------------------------------------------------------------------------------------------
-# Happy path: every published row, as an Ibis table with a job_id column from the partition
+# Happy path: every published row, as an Ibis table with the snapshot columns only
 # --------------------------------------------------------------------------------------------------------------------
 def test_ac3_returns_an_ibis_table(tmp_path: Path, con: Any):
     table = annotations(con, _populate(tmp_path))
@@ -81,12 +88,50 @@ def test_ac3_returns_an_ibis_table(tmp_path: Path, con: Any):
     assert isinstance(table, ir.Table)
 
 
-def test_ac3_table_has_snapshot_columns_and_job_id(tmp_path: Path, con: Any):
+def test_ac3_table_has_snapshot_columns(tmp_path: Path, con: Any):
     table = annotations(con, _populate(tmp_path))
 
     assert table is not None
     assert set(ANNOTATION_SCHEMA.names) <= set(table.columns)
-    assert "job_id" in table.columns
+
+
+def test_057_ac2_table_has_no_job_id_column(tmp_path: Path, con: Any):
+    table = annotations(con, _populate(tmp_path))
+
+    assert table is not None
+    assert "job_id" not in table.columns
+    assert list(table.columns) == ANNOTATION_SCHEMA.names
+
+
+def test_057_ac2_legacy_job_id_dirs_add_no_job_id_column(tmp_path: Path, con: Any):
+    # DuckDB auto-detects Hive partitions from key=value directory names; the reader must turn that off.
+    _write_parquet(tmp_path / "annotations" / "job_id=42" / "part.parquet", 42, [("entity", "X", None, 2)])
+
+    table = annotations(con, tmp_path)
+
+    assert table is not None
+    assert "job_id" not in table.columns
+    assert list(table.columns) == ANNOTATION_SCHEMA.names
+    assert table.count().execute() == 2
+
+
+def test_057_ac2_reads_without_hive_partitioning(tmp_path: Path, con: Any, monkeypatch: pytest.MonkeyPatch):
+    calls: list[tuple[Any, dict[str, Any]]] = []
+    real = type(con).read_parquet
+
+    def spy(self: Any, path: Any, *args: Any, **kwargs: Any) -> Any:
+        calls.append((path, kwargs))
+        return real(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(type(con), "read_parquet", spy)
+
+    table = annotations(con, _populate(tmp_path))
+
+    assert table is not None
+    assert len(calls) == 1
+    path, kwargs = calls[0]
+    assert str(path) == str(tmp_path / "annotations" / "*" / "*.parquet")
+    assert kwargs.get("hive_partitioning") is False
 
 
 def test_ac3_table_contains_every_published_row(tmp_path: Path, con: Any):
@@ -96,22 +141,11 @@ def test_ac3_table_contains_every_published_row(tmp_path: Path, con: Any):
     assert table.count().execute() == 7
 
 
-def test_ac3_job_id_comes_from_the_hive_partition(tmp_path: Path, con: Any):
+def test_ac3_rows_of_every_published_job_are_read(tmp_path: Path, con: Any):
     table = annotations(con, _populate(tmp_path))
 
     assert table is not None
-    per_job = {int(r["job_id"]): r["n"] for r in _rows(table.group_by("job_id").aggregate(n=table.count()))}
-    assert per_job == {1: 5, 2: 2}
-
-
-def test_ac3_job_id_is_an_integer_column(tmp_path: Path, con: Any):
-    table = annotations(con, _populate(tmp_path))
-
-    assert table is not None
-    assert table.schema()["job_id"].is_integer(), f"job_id must be an integer column, got {table.schema()['job_id']}"
-    job_ids = [r["job_id"] for r in _rows(table.select("job_id").distinct().order_by("job_id"))]
-    assert job_ids == [1, 2]
-    assert all(type(job_id) is int for job_id in job_ids), "job_id values must be Python ints without casting"
+    assert _jobs_of(table) == {1, 2}
 
 
 def test_ac3_row_values_are_read_from_parquet(tmp_path: Path, con: Any):
@@ -119,7 +153,6 @@ def test_ac3_row_values_are_read_from_parquet(tmp_path: Path, con: Any):
 
     assert table is not None
     (row,) = _rows(table)
-    assert int(row["job_id"]) == 3
     assert row["type"] == "entity"
     assert row["value"] == "PERSON"
     assert row["mapping"] is None
@@ -127,8 +160,8 @@ def test_ac3_row_values_are_read_from_parquet(tmp_path: Path, con: Any):
 
 
 def test_ac3_reads_multiple_files_in_one_partition(tmp_path: Path, con: Any):
-    _write_parquet(tmp_path / "annotations" / "job_id=1" / "part-0.parquet", 1, [("entity", "A", None, 2)])
-    _write_parquet(tmp_path / "annotations" / "job_id=1" / "part-1.parquet", 1, [("entity", "B", None, 3)])
+    _write_parquet(tmp_path / "annotations" / "job-1" / "part-0.parquet", 1, [("entity", "A", None, 2)])
+    _write_parquet(tmp_path / "annotations" / "job-1" / "part-1.parquet", 1, [("entity", "B", None, 3)])
 
     table = annotations(con, tmp_path)
 
@@ -140,14 +173,13 @@ def test_ac3_unpublished_staging_files_are_excluded(tmp_path: Path, con: Any):
     table = annotations(con, _populate(tmp_path))
 
     assert table is not None
-    job_ids = {int(r["job_id"]) for r in _rows(table.select("job_id").distinct())}
-    assert 99 not in job_ids
-    assert job_ids == {1, 2}
+    assert 99 not in _jobs_of(table)
+    assert table.count().execute() == 7
 
 
 def test_ac3_temporary_files_next_to_published_ones_are_ignored(tmp_path: Path, con: Any):
     _populate(tmp_path, staging={})
-    (tmp_path / "annotations" / "job_id=1" / ".abc.parquet.tmp").write_bytes(b"partial")
+    (tmp_path / "annotations" / "job-1" / ".abc.parquet.tmp").write_bytes(b"partial")
 
     table = annotations(con, tmp_path)
 
@@ -172,7 +204,7 @@ def test_ac3_empty_annotations_dir_returns_none(tmp_path: Path, con: Any):
 
 
 def test_ac3_partition_with_only_temporary_files_returns_none(tmp_path: Path, con: Any):
-    job_dir = tmp_path / "annotations" / "job_id=1"
+    job_dir = tmp_path / "annotations" / "job-1"
     job_dir.mkdir(parents=True)
     (job_dir / ".abc.parquet.tmp").write_bytes(b"partial")
 
@@ -185,6 +217,6 @@ def test_ac3_only_staged_files_returns_none(tmp_path: Path, con: Any):
 
 
 def test_ac3_parquet_outside_a_job_partition_is_not_published(tmp_path: Path, con: Any):
-    # Only annotations/job_id=*/*.parquet is published; a stray file directly under annotations/ is not.
+    # Only annotations/*/*.parquet is published; a stray file directly under annotations/ is not.
     _write_parquet(tmp_path / "annotations" / "stray.parquet", 1, [("entity", "X", None, 1)])
     assert annotations(con, tmp_path) is None

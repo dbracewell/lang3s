@@ -752,7 +752,7 @@ def test_ac5_repository_uses_the_runner_sources_and_queries_modules():
 @pytest.mark.anyio
 async def test_ac5_annotation_counts_runs_through_the_duckdb_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     columns: dict[str, list[Any]] = {name: ["x"] for name in ANNOTATION_SCHEMA.names}
-    path = tmp_path / "annotations" / "job_id=1" / "part.parquet"
+    path = tmp_path / "annotations" / "job-1" / "part.parquet"
     path.parent.mkdir(parents=True)
     pq.write_table(pa.Table.from_pydict(columns, schema=ANNOTATION_SCHEMA), path)
 
@@ -777,7 +777,7 @@ async def test_ac5_repository_and_runner_share_the_same_slots(
 ):
     # A runner holding the only slot makes a repository query wait: they share one process-wide limit.
     columns: dict[str, list[Any]] = {name: ["x"] for name in ANNOTATION_SCHEMA.names}
-    path = tmp_path / "annotations" / "job_id=1" / "part.parquet"
+    path = tmp_path / "annotations" / "job-1" / "part.parquet"
     path.parent.mkdir(parents=True)
     pq.write_table(pa.Table.from_pydict(columns, schema=ANNOTATION_SCHEMA), path)
     limits(max_concurrent=1)

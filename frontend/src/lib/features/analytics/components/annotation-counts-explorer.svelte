@@ -23,7 +23,6 @@
 	let selected = $state<GroupBy[]>(["type"]);
 	let filters = $state<AnnotationCountsFiltersInput>({
 		type: "",
-		job_id: "",
 		limit: "100",
 	});
 
@@ -102,21 +101,6 @@
 					() => filters.type, (value) => setFilter("type", value)
 				}
 			/>
-		</div>
-		<div class="flex flex-col gap-1">
-			<Label for="counts-job-id">Job ID</Label>
-			<Input
-				id="counts-job-id"
-				inputmode="numeric"
-				aria-invalid={fieldErrors.job_id ? true : undefined}
-				aria-describedby={fieldErrors.job_id
-					? "counts-job-id-error"
-					: undefined}
-				bind:value={
-					() => filters.job_id, (value) => setFilter("job_id", value)
-				}
-			/>
-			{@render fieldError("counts-job-id-error", fieldErrors.job_id)}
 		</div>
 		<div class="flex flex-col gap-1">
 			<Label for="counts-limit">Limit</Label>

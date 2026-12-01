@@ -18,13 +18,13 @@ import pytest
 
 from lang3s.services.domain.analytics.queries import counts
 
-SCHEMA = {"job_id": "int64", "type": "string", "value": "string", "mapping": "string"}
+SCHEMA = {"batch": "int64", "type": "string", "value": "string", "mapping": "string"}
 
 
 def _table(rows: list[tuple[int, str | None, str | None, str | None]]) -> ir.Table:
     columns: dict[str, list[Any]] = {name: [] for name in SCHEMA}
-    for job_id, type_, value, mapping in rows:
-        columns["job_id"].append(job_id)
+    for batch, type_, value, mapping in rows:
+        columns["batch"].append(batch)
         columns["type"].append(type_)
         columns["value"].append(value)
         columns["mapping"].append(mapping)
@@ -35,7 +35,7 @@ def _rows(expr: ir.Table) -> list[dict[str, Any]]:
     return expr.to_pyarrow().to_pylist()
 
 
-# job 1: entity/PERSON x3 (m1), entity/ORG x2, token/the x1; job 2: token/the x2, entity/PERSON x1
+# batch 1: entity/PERSON x3 (m1), entity/ORG x2, token/the x1; batch 2: token/the x2, entity/PERSON x1
 FIXTURE = (
     [(1, "entity", "PERSON", "m1")] * 3
     + [(1, "entity", "ORG", None)] * 2
@@ -76,10 +76,10 @@ def test_ac4_groups_by_one_column():
     ]
 
 
-def test_ac4_groups_by_job_id():
-    assert _rows(counts(_table(FIXTURE), ["job_id"], 10)) == [
-        {"job_id": 1, "count": 6},
-        {"job_id": 2, "count": 3},
+def test_ac4_groups_by_an_integer_column():
+    assert _rows(counts(_table(FIXTURE), ["batch"], 10)) == [
+        {"batch": 1, "count": 6},
+        {"batch": 2, "count": 3},
     ]
 
 
@@ -155,9 +155,9 @@ def test_ac4_ties_on_first_column_fall_back_to_second_column():
     ]
 
 
-def test_ac4_job_id_ties_sort_numerically():
+def test_ac4_integer_ties_sort_numerically():
     rows = [(10, "x", None, None), (2, "x", None, None), (1, "x", None, None)]
-    assert [r["job_id"] for r in _rows(counts(_table(rows), ["job_id"], 10))] == [1, 2, 10]
+    assert [r["batch"] for r in _rows(counts(_table(rows), ["batch"], 10))] == [1, 2, 10]
 
 
 # --------------------------------------------------------------------------------------------------------------------

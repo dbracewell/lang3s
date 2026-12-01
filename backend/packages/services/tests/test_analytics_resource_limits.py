@@ -66,7 +66,7 @@ SMALL_JOBS: dict[int, Spec] = {
     2: [("token", "the", None, 2)],
 }
 SMALL_BY_TYPE = [{"type": "entity", "count": 5}, {"type": "token", "count": 2}]
-SMALL_BY_JOB = [{"job_id": 1, "count": 5}, {"job_id": 2, "count": 2}]
+SMALL_BY_VALUE = [{"value": "PERSON", "count": 3}, {"value": "ORG", "count": 2}, {"value": "the", "count": 2}]
 
 
 @pytest.fixture
@@ -104,7 +104,7 @@ def _write_spec(path: Path, job_id: int, spec: Spec) -> None:
 def small_root(tmp_path: Path) -> Path:
     root = tmp_path / "small"
     for job_id, spec in SMALL_JOBS.items():
-        _write_spec(root / "annotations" / f"job_id={job_id}" / "part.parquet", job_id, spec)
+        _write_spec(root / "annotations" / f"job-{job_id}" / "part.parquet", job_id, spec)
     return root
 
 
@@ -117,14 +117,14 @@ def large_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     columns["annotation_id"] = values
     columns["value"] = values
     columns["mapping"] = [None] * LARGE_ROWS
-    _write_table(root / "annotations" / "job_id=1" / "part.parquet", columns)
+    _write_table(root / "annotations" / "job-1" / "part.parquet", columns)
     return root
 
 
 @pytest.fixture
 def corrupt_root(tmp_path: Path) -> Path:
     root = tmp_path / "corrupt"
-    path = root / "annotations" / "job_id=1" / "part.parquet"
+    path = root / "annotations" / "job-1" / "part.parquet"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"this is not a parquet file")
     return root
@@ -343,7 +343,7 @@ async def test_ac2_connection_uses_configured_threads_and_memory_limit(
 @pytest.mark.anyio
 async def test_ac2_connection_uses_default_limits(small_root: Path, spy: ConnectionSpy):
     # The shared config has the defaults (threads=2, memory_limit=1GB) unless the environment overrides them.
-    await AnalyticsRepository(small_root).annotation_counts(_query(group_by=["job_id"]))
+    await AnalyticsRepository(small_root).annotation_counts(_query(group_by=["value"]))
 
     assert spy.connects >= 1
     expected = _duckdb_normalized(config.analytics_duckdb_threads, config.analytics_duckdb_memory_limit)
@@ -373,16 +373,16 @@ async def test_ac3_limit_one_two_concurrent_queries_never_overlap(
     limits(max_concurrent=1)
     repository = AnalyticsRepository(small_root)
 
-    by_type, by_job = await _run_one_at_a_time(
+    by_type, by_value = await _run_one_at_a_time(
         spy,
         [
             repository.annotation_counts(_query(group_by=["type"])),
-            repository.annotation_counts(_query(group_by=["job_id"])),
+            repository.annotation_counts(_query(group_by=["value"])),
         ],
     )
 
     assert by_type.rows == SMALL_BY_TYPE
-    assert by_job.rows == SMALL_BY_JOB
+    assert by_value.rows == SMALL_BY_VALUE
     assert spy.connects == 2
     assert spy.max_active == 1
     assert spy.active == 0
@@ -524,7 +524,7 @@ async def test_ac3_cancelled_query_holds_its_slot_until_its_thread_finishes(
     await _wait_entered(gate, "the first query")
     await _cancel_while_blocked(first)
 
-    second = asyncio.create_task(repository.annotation_counts(_query(group_by=["job_id"])))
+    second = asyncio.create_task(repository.annotation_counts(_query(group_by=["value"])))
     try:
         await _give_loop_a_chance()
         assert spy.attempts == 1, "the second query connected while the cancelled query's thread still ran"
@@ -536,7 +536,7 @@ async def test_ac3_cancelled_query_holds_its_slot_until_its_thread_finishes(
         spy.release_all()
         second.cancel()
 
-    assert response.rows == SMALL_BY_JOB
+    assert response.rows == SMALL_BY_VALUE
     assert spy.connects == 2
     assert spy.max_active == 1
     assert spy.active == 0
@@ -602,7 +602,7 @@ def test_ac4_large_fixture_really_runs_out_of_memory_in_duckdb(large_root: Path)
     # Guards the fixture: without the repository's translation, DuckDB raises OutOfMemoryException at this limit.
     con = ibis.duckdb.connect(threads=1, memory_limit=TINY_MEMORY_LIMIT)
     try:
-        t = con.read_parquet(str(large_root / "annotations/job_id=*/*.parquet"), hive_partitioning=True)
+        t = con.read_parquet(str(large_root / "annotations/*/*.parquet"), hive_partitioning=False)
         with pytest.raises(duckdb.OutOfMemoryException):
             t.group_by(["value"]).aggregate(count=t.count()).order_by(ibis.desc("count")).limit(10).to_pyarrow()
     finally:

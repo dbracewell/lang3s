@@ -1,8 +1,9 @@
 """Parquet snapshots of annotation jobs for the analytics service.
 
 Each saved annotation batch is written to ``<root>/_staging/job_id=N/<uuid>.parquet``. When the job completes, its
-staging directory is moved with a single rename to ``<root>/annotations/job_id=N/``, so readers of ``annotations/``
-only ever see whole, finished jobs.
+staging directory is moved with a single rename to ``<root>/annotations/job-N/``, so readers of ``annotations/`` only
+ever see whole, finished jobs. Published snapshots are not Hive-partitioned: readers treat every directory under
+``annotations/`` as part of one corpus, including ``annotations/job_id=N/`` directories published before this layout.
 """
 
 import json
@@ -36,7 +37,7 @@ def _staging_dir(root: Path, job_id: int) -> Path:
 
 
 def _published_dir(root: Path, job_id: int) -> Path:
-    return root / "annotations" / f"job_id={job_id}"
+    return root / "annotations" / f"job-{job_id}"
 
 
 def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path | None:
@@ -85,7 +86,7 @@ def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path 
 
 
 def publish_job_snapshot(root: Path, job_id: int) -> Path | None:
-    """Move the job's staging directory to ``annotations/job_id=N/`` with a single directory rename.
+    """Move the job's staging directory to ``annotations/job-N/`` with a single directory rename.
 
     Args:
         root: The analytics data directory.
@@ -95,7 +96,7 @@ def publish_job_snapshot(root: Path, job_id: int) -> Path | None:
         The published directory, or ``None`` when the job has no staged Parquet files (nothing is created).
 
     Raises:
-        OSError: If ``annotations/job_id=N/`` already exists and is not empty. The move is deliberately a single
+        OSError: If ``annotations/job-N/`` already exists and is not empty. The move is deliberately a single
             ``os.rename`` rather than ``shutil.move``, which would nest the staging directory inside an existing
             destination.
     """

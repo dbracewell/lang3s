@@ -2,18 +2,19 @@
 
 Interface under test (agreed design), package ``lang3s.services.domain.analytics``:
 
-- ``schemas.AnnotationCountsQuery``: ``group_by`` (1 to 3 distinct values of ``type``, ``mapping``, ``value``,
-  ``job_id``), optional ``type`` and ``job_id`` filters, ``limit`` (1 to 1000, default 100).
+- ``schemas.AnnotationCountsQuery``: ``group_by`` (1 to 3 distinct values of ``type``, ``mapping``, ``value``), an
+  optional ``type`` filter, ``limit`` (1 to 1000, default 100). Story 057 dropped ``job_id`` as a group-by value and
+  as a filter: the corpus is counted as one set of documents.
   ``schemas.AnnotationCountsResponse``: ``rows: list[dict[str, str | int | None]]``.
 - ``repository.AnalyticsRepository(root)``: ``await annotation_counts(query)`` reads ``root/annotations/*/*.parquet``
-  (Hive partitioned by ``job_id``) with Ibis + DuckDB in a worker thread. Rows have one key per ``group_by`` column, in
+  (no Hive partitioning) with Ibis + DuckDB in a worker thread. Rows have one key per ``group_by`` column, in
   requested order, plus ``count``; sorted by ``count`` desc, then the group-by columns ascending (nulls last); then
   ``limit``. No published files -> ``rows == []``. ``repository.get_analytics_repository()`` builds one from
   ``config.analytics_data_dir``.
 - ``router.analytics_router``: ``GET /analytics/annotations/counts`` (operation id ``analyticsAnnotationCounts``),
   authenticated, no permission check.
 
-Fixture data (``annotations/job_id=N/part.parquet``; tuples are ``(type, value, mapping)`` x count)::
+Fixture data (``annotations/job-N/part.parquet``; tuples are ``(type, value, mapping)`` x count)::
 
     job 1: (entity, PERSON, m1) x3, (entity, ORG, None) x2, (token, the, None) x1               -> 6 rows
     job 2: (entity, PERSON, m1) x1, (entity, LOC, m2) x2, (token, the, None) x2, (token, a, None) x1 -> 6 rows
@@ -69,7 +70,7 @@ def anyio_backend() -> str:
 # Fixture helpers
 # --------------------------------------------------------------------------------------------------------------------
 def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
-    """Write one Parquet file with the snapshot schema (no ``job_id`` column: it comes from the Hive partition)."""
+    """Write one Parquet file with the snapshot schema (it has no ``job_id`` column)."""
     columns: dict[str, list[Any]] = {name: [] for name in ANNOTATION_SCHEMA.names}
     i = 0
     for type_, value, mapping, n in spec:
@@ -90,7 +91,7 @@ def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
 
 def _populate(root: Path, jobs: dict[int, Spec] = JOBS, staging: dict[int, Spec] = STAGING) -> Path:
     for job_id, spec in jobs.items():
-        _write_parquet(root / "annotations" / f"job_id={job_id}" / "part.parquet", job_id, spec)
+        _write_parquet(root / "annotations" / f"job-{job_id}" / "part.parquet", job_id, spec)
     for job_id, spec in staging.items():
         _write_parquet(root / "_staging" / f"job_id={job_id}" / "part.parquet", job_id, spec)
     return root
@@ -144,8 +145,12 @@ async def test_ac1_get_analytics_repository_reads_config_analytics_data_dir(
     monkeypatch.setattr(config, "analytics_data_dir", root)
     repo = get_analytics_repository()
     assert isinstance(repo, AnalyticsRepository)
-    response = await repo.annotation_counts(_query(group_by=["job_id"]))
-    assert response.rows == [{"job_id": 1, "count": 6}, {"job_id": 2, "count": 6}, {"job_id": 3, "count": 3}]
+    response = await repo.annotation_counts(_query(group_by=["type"]))
+    assert response.rows == [
+        {"type": "entity", "count": 9},
+        {"type": "token", "count": 5},
+        {"type": "event", "count": 1},
+    ]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -174,10 +179,10 @@ async def test_ac2_counts_grouped_by_type_and_value_with_ties_and_nulls(root: Pa
 
 
 @pytest.mark.anyio
-async def test_ac2_counts_grouped_by_job_id_are_ints(root: Path):
-    rows = await _counts(root, group_by=["job_id"])
-    assert rows == [{"job_id": 1, "count": 6}, {"job_id": 2, "count": 6}, {"job_id": 3, "count": 3}]
-    assert all(type(row["job_id"]) is int and type(row["count"]) is int for row in rows)
+async def test_ac2_counts_span_every_published_job_and_are_ints(root: Path):
+    rows = await _counts(root, group_by=["type"])
+    assert sum(row["count"] for row in rows) == 15
+    assert all(type(row["type"]) is str and type(row["count"]) is int for row in rows)
 
 
 @pytest.mark.anyio
@@ -190,8 +195,9 @@ async def test_ac2_counts_grouped_by_mapping_include_null_group(root: Path):
 
 
 @pytest.mark.anyio
-async def test_ac2_sort_ties_put_nulls_last(root: Path):
-    assert await _counts(root, group_by=["value"], job_id=3) == [
+async def test_ac2_sort_ties_put_nulls_last(tmp_path: Path):
+    _populate(tmp_path, jobs={3: JOBS[3]}, staging={})
+    assert await _counts(tmp_path, group_by=["value"]) == [
         {"value": "ORG", "count": 1},
         {"value": "the", "count": 1},
         {"value": None, "count": 1},
@@ -222,27 +228,27 @@ async def test_ac2_sort_ties_on_second_group_by_column_are_ascending(tmp_path: P
 
 @pytest.mark.anyio
 async def test_ac2_sort_ties_follow_requested_group_by_order(root: Path):
-    by_job_then_type = await _counts(root, group_by=["job_id", "type"])
-    assert by_job_then_type == [
-        {"job_id": 1, "type": "entity", "count": 5},
-        {"job_id": 2, "type": "entity", "count": 3},
-        {"job_id": 2, "type": "token", "count": 3},
-        {"job_id": 1, "type": "token", "count": 1},
-        {"job_id": 3, "type": "entity", "count": 1},
-        {"job_id": 3, "type": "event", "count": 1},
-        {"job_id": 3, "type": "token", "count": 1},
+    # The count-1 tie is (event, None) vs (token, "a"): type-first puts event first, value-first puts "a" first
+    # (nulls last).
+    by_type_then_value = await _counts(root, group_by=["type", "value"])
+    assert by_type_then_value == [
+        {"type": "entity", "value": "PERSON", "count": 4},
+        {"type": "token", "value": "the", "count": 4},
+        {"type": "entity", "value": "ORG", "count": 3},
+        {"type": "entity", "value": "LOC", "count": 2},
+        {"type": "event", "value": None, "count": 1},
+        {"type": "token", "value": "a", "count": 1},
     ]
-    by_type_then_job = await _counts(root, group_by=["type", "job_id"])
-    assert by_type_then_job == [
-        {"type": "entity", "job_id": 1, "count": 5},
-        {"type": "entity", "job_id": 2, "count": 3},
-        {"type": "token", "job_id": 2, "count": 3},
-        {"type": "entity", "job_id": 3, "count": 1},
-        {"type": "event", "job_id": 3, "count": 1},
-        {"type": "token", "job_id": 1, "count": 1},
-        {"type": "token", "job_id": 3, "count": 1},
+    by_value_then_type = await _counts(root, group_by=["value", "type"])
+    assert by_value_then_type == [
+        {"value": "PERSON", "type": "entity", "count": 4},
+        {"value": "the", "type": "token", "count": 4},
+        {"value": "ORG", "type": "entity", "count": 3},
+        {"value": "LOC", "type": "entity", "count": 2},
+        {"value": "a", "type": "token", "count": 1},
+        {"value": None, "type": "event", "count": 1},
     ]
-    assert [list(row) for row in by_type_then_job] == [["type", "job_id", "count"]] * 7
+    assert [list(row) for row in by_value_then_type] == [["value", "type", "count"]] * 6
 
 
 @pytest.mark.anyio
@@ -265,25 +271,17 @@ async def test_ac2_type_filter(root: Path):
 
 
 @pytest.mark.anyio
-async def test_ac2_job_id_filter(root: Path):
-    assert await _counts(root, group_by=["type"], job_id=2) == [
-        {"type": "entity", "count": 3},
-        {"type": "token", "count": 3},
-    ]
-
-
-@pytest.mark.anyio
-async def test_ac2_combined_filters(root: Path):
-    assert await _counts(root, group_by=["value"], type="token", job_id=2) == [
-        {"value": "the", "count": 2},
-        {"value": "a", "count": 1},
+async def test_ac2_type_filter_with_two_group_by_columns(root: Path):
+    assert await _counts(root, group_by=["value", "mapping"], type="token") == [
+        {"value": "the", "mapping": None, "count": 4},
+        {"value": "a", "mapping": None, "count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_filters_matching_nothing_return_no_rows(root: Path):
     assert await _counts(root, group_by=["type"], type="nope") == []
-    assert await _counts(root, group_by=["type"], job_id=42) == []
+    assert await _counts(root, group_by=["type", "value"], type="") == []
 
 
 @pytest.mark.anyio
@@ -297,19 +295,18 @@ async def test_ac2_limit_keeps_top_rows_after_sorting(root: Path):
 
 @pytest.mark.anyio
 async def test_ac2_unpublished_staging_files_are_not_counted(root: Path):
-    rows = await _counts(root, group_by=["job_id"])
-    assert 99 not in [row["job_id"] for row in rows]
-    assert await _counts(root, group_by=["type"], job_id=99) == []
+    rows = await _counts(root, group_by=["type"])
+    assert sum(row["count"] for row in rows) == 15
     assert {"value": "PERSON", "count": 4} in await _counts(root, group_by=["value"])
 
 
 @pytest.mark.anyio
 async def test_ac2_multiple_files_per_job_are_all_counted(root: Path):
-    _write_parquet(root / "annotations" / "job_id=3" / "extra.parquet", 3, [("event", "MEET", None, 2)])
-    assert await _counts(root, group_by=["type"], job_id=3) == [
+    _write_parquet(root / "annotations" / "job-3" / "extra.parquet", 3, [("event", "MEET", None, 2)])
+    assert await _counts(root, group_by=["type"]) == [
+        {"type": "entity", "count": 9},
+        {"type": "token", "count": 5},
         {"type": "event", "count": 3},
-        {"type": "entity", "count": 1},
-        {"type": "token", "count": 1},
     ]
 
 
@@ -338,8 +335,8 @@ def test_ac3_schema_defaults():
     query = AnnotationCountsQuery(group_by=["type"])
     assert query.group_by == ["type"]
     assert query.type is None
-    assert query.job_id is None
     assert query.limit == 100
+    assert "job_id" not in AnnotationCountsQuery.model_fields
 
 
 @pytest.mark.parametrize("limit", [1, 1000])
@@ -355,6 +352,9 @@ def test_ac3_schema_accepts_limit_bounds(limit: int):
         {"group_by": ["type; DROP TABLE x"]},
         {"group_by": ["type", "type"]},
         {"group_by": ["type", "value", "mapping", "job_id"]},
+        {"group_by": ["job_id"]},
+        {"group_by": ["type", "job_id"]},
+        {"group_by": ["type"], "job_id": 3},
         {"group_by": ["type"], "limit": 0},
         {"group_by": ["type"], "limit": 1001},
         {"group_by": ["type"], "limit": -1},
@@ -365,19 +365,11 @@ def test_ac3_schema_rejects_invalid_queries(kwargs: dict[str, Any]):
         AnnotationCountsQuery(**kwargs)
 
 
-PG_INT_MAX = 2**31 - 1
-"""Largest value of the Postgres ``Integer`` job id column; ``job_id`` is constrained to 1..PG_INT_MAX."""
-
-
-@pytest.mark.parametrize("job_id", [1, PG_INT_MAX])
-def test_ac3_schema_accepts_job_id_bounds(job_id: int):
-    assert AnnotationCountsQuery(group_by=["type"], job_id=job_id).job_id == job_id
-
-
-@pytest.mark.parametrize("job_id", [0, -1, PG_INT_MAX + 1, 10**30])
-def test_ac3_schema_rejects_out_of_range_job_id(job_id: int):
+@pytest.mark.parametrize("job_id", [1, 2**31 - 1, 0, -1, 10**30])
+def test_ac3_schema_rejects_any_job_id(job_id: int):
+    # Story 057: job_id is no longer a filter, whatever its value.
     with pytest.raises(ValidationError):
-        AnnotationCountsQuery(group_by=["type"], job_id=job_id)
+        AnnotationCountsQuery(group_by=["type"], job_id=job_id)  # type: ignore[call-arg]
 
 
 def test_ac3_schema_requires_group_by():
@@ -400,10 +392,10 @@ async def test_ac5_missing_annotations_dir_returns_no_rows(tmp_path: Path):
 
 @pytest.mark.anyio
 async def test_ac5_annotations_dir_without_parquet_returns_no_rows(tmp_path: Path):
-    job_dir = tmp_path / "annotations" / "job_id=1"
+    job_dir = tmp_path / "annotations" / "job-1"
     job_dir.mkdir(parents=True)
     (job_dir / ".abc.parquet.tmp").write_bytes(b"partial")
-    assert await _counts(tmp_path, group_by=["type", "job_id"]) == []
+    assert await _counts(tmp_path, group_by=["type", "value"]) == []
 
 
 @pytest.mark.anyio
@@ -424,9 +416,9 @@ def test_ac5_route_returns_200_with_empty_rows_when_no_files(tmp_path: Path):
 @pytest.mark.anyio
 async def test_ac6_concurrent_queries_on_one_repository_return_correct_results(root: Path):
     repo = AnalyticsRepository(root)
-    by_type, by_job, by_value = await asyncio.gather(
+    by_type, by_mapping, by_value = await asyncio.gather(
         repo.annotation_counts(_query(group_by=["type"])),
-        repo.annotation_counts(_query(group_by=["job_id"])),
+        repo.annotation_counts(_query(group_by=["mapping"])),
         repo.annotation_counts(_query(group_by=["value"], type="entity")),
     )
     assert by_type.rows == [
@@ -434,7 +426,11 @@ async def test_ac6_concurrent_queries_on_one_repository_return_correct_results(r
         {"type": "token", "count": 5},
         {"type": "event", "count": 1},
     ]
-    assert by_job.rows == [{"job_id": 1, "count": 6}, {"job_id": 2, "count": 6}, {"job_id": 3, "count": 3}]
+    assert by_mapping.rows == [
+        {"mapping": None, "count": 9},
+        {"mapping": "m1", "count": 4},
+        {"mapping": "m2", "count": 2},
+    ]
     assert by_value.rows == [
         {"value": "PERSON", "count": 4},
         {"value": "ORG", "count": 3},
@@ -507,18 +503,18 @@ def test_ac2_route_accepts_repeated_group_by_params(root: Path):
     }
 
 
-def test_ac2_route_job_id_values_are_json_ints(root: Path):
-    response = _client(root).get(URL, params={"group_by": "job_id"})
+def test_ac2_route_count_values_are_json_ints(root: Path):
+    response = _client(root).get(URL, params={"group_by": "mapping"})
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "rows": [{"job_id": 1, "count": 6}, {"job_id": 2, "count": 6}, {"job_id": 3, "count": 3}]
+        "rows": [{"mapping": None, "count": 9}, {"mapping": "m1", "count": 4}, {"mapping": "m2", "count": 2}]
     }
 
 
 def test_ac2_route_applies_filters(root: Path):
-    response = _client(root).get(URL, params={"group_by": "value", "type": "token", "job_id": "2"})
+    response = _client(root).get(URL, params={"group_by": "value", "type": "token"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"value": "the", "count": 2}, {"value": "a", "count": 1}]}
+    assert response.json() == {"rows": [{"value": "the", "count": 4}, {"value": "a", "count": 1}]}
 
 
 def _many_values_root(tmp_path: Path, n: int) -> Path:
@@ -550,7 +546,7 @@ def test_ac2_route_is_in_app_openapi_with_operation_id():
     operation = spec["paths"]["/analytics/annotations/counts"]["get"]
     assert operation["operationId"] == "analyticsAnnotationCounts"
     params = {p["name"] for p in operation.get("parameters", [])}
-    assert {"group_by", "type", "job_id", "limit"} <= params
+    assert params == {"group_by", "type", "limit"}
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -574,6 +570,9 @@ def test_ac2_route_is_in_app_openapi_with_operation_id():
         [("group_by", "type"), ("job_id", "-1")],
         [("group_by", "type"), ("job_id", str(2**31))],
         [("group_by", "type"), ("job_id", str(10**30))],
+        [("group_by", "type"), ("job_id", "3")],
+        [("group_by", "job_id")],
+        [("group_by", "type"), ("group_by", "job_id")],
     ],
 )
 def test_ac3_route_rejects_invalid_query_with_error_detail(root: Path, params: list[tuple[str, str]]):

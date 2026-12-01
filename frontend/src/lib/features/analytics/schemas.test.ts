@@ -7,29 +7,23 @@ import {
 } from "#lib/features/analytics/schemas.ts";
 
 // Story 054-analytics-counts-test-page.
-//   criterion 3: the four group_by options are `type`, `mapping`, `value` and `job_id`.
-//   criterion 4: a zod schema in `src/lib/features/analytics/schemas.ts` validates the optional `type` filter,
-//                the optional `job_id` filter (whole number 1..2147483647) and `limit` (1..1000, default 100).
-//   criterion 5: `group_by` values are sent in the fixed order `type`, `mapping`, `value`, `job_id`.
-
-const MAX_JOB_ID = 2147483647;
+//   criterion 3: the group_by options are `type`, `mapping` and `value`.
+//   criterion 4: a zod schema in `src/lib/features/analytics/schemas.ts` validates the optional `type` filter
+//                and `limit` (1..1000, default 100).
+//   criterion 5: `group_by` values are sent in the fixed order `type`, `mapping`, `value`.
+// Story 057-analytics-drop-job-id, criterion 4: `job_id` is offered neither as a group_by option nor as a filter.
 
 const parse = (input: { type?: string; job_id?: string; limit?: string }) =>
 	annotationCountsFiltersSchema.safeParse({
 		type: "",
-		job_id: "",
 		limit: "100",
 		...input,
 	});
 
 describe("GROUP_BY_OPTIONS", () => {
-	it("lists the four options in the fixed order", () => {
-		expect([...GROUP_BY_OPTIONS]).toEqual([
-			"type",
-			"mapping",
-			"value",
-			"job_id",
-		]);
+	it("lists the three options in the fixed order, without job_id (story 057)", () => {
+		expect([...GROUP_BY_OPTIONS]).toEqual(["type", "mapping", "value"]);
+		expect(GROUP_BY_OPTIONS).not.toContain("job_id");
 	});
 });
 
@@ -39,14 +33,14 @@ describe("orderGroupBy", () => {
 	});
 
 	it("puts a selection made in reverse order back into the fixed order", () => {
-		expect(orderGroupBy(["job_id", "mapping"])).toEqual([
+		expect(orderGroupBy(["value", "mapping"])).toEqual([
 			"mapping",
-			"job_id",
-		]);
-		expect(orderGroupBy(["job_id", "value", "type"])).toEqual([
-			"type",
 			"value",
-			"job_id",
+		]);
+		expect(orderGroupBy(["value", "mapping", "type"])).toEqual([
+			"type",
+			"mapping",
+			"value",
 		]);
 	});
 
@@ -66,7 +60,7 @@ describe("orderGroupBy", () => {
 	});
 
 	it("does not mutate its input", () => {
-		const selected = ["job_id", "type"] as const;
+		const selected = ["value", "type"] as const;
 		const copy = [...selected];
 		orderGroupBy(selected);
 		expect([...selected]).toEqual(copy);
@@ -78,12 +72,30 @@ describe("orderGroupBy", () => {
 });
 
 describe("annotationCountsFiltersSchema", () => {
-	it("accepts the defaults: no type, no job_id, limit 100", () => {
+	it("accepts the defaults: no type, limit 100", () => {
 		const result = parse({});
 		expect(result.success).toBe(true);
 		expect(result.data).toEqual({ limit: 100 });
 		expect(result.data?.type).toBeUndefined();
-		expect(result.data?.job_id).toBeUndefined();
+	});
+
+	describe("job_id (story 057)", () => {
+		it("has only the type and limit fields", () => {
+			expect(Object.keys(annotationCountsFiltersSchema.shape)).toEqual([
+				"type",
+				"limit",
+			]);
+		});
+
+		it.each(["42", "1", "0", "abc"])(
+			"ignores a job_id of %j: no job_id in the output and no job_id issue",
+			(raw) => {
+				const result = parse({ job_id: raw });
+				expect(result.success).toBe(true);
+				expect(result.data).toEqual({ limit: 100 });
+				expect(Object.keys(result.data ?? {})).not.toContain("job_id");
+			},
+		);
 	});
 
 	describe("type", () => {
@@ -106,35 +118,6 @@ describe("annotationCountsFiltersSchema", () => {
 		});
 	});
 
-	describe("job_id", () => {
-		it("treats an empty job_id as no filter", () => {
-			const result = parse({ job_id: "" });
-			expect(result.success).toBe(true);
-			expect(result.data?.job_id).toBeUndefined();
-		});
-
-		it.each([
-			["1", 1],
-			["42", 42],
-			[String(MAX_JOB_ID), MAX_JOB_ID],
-		])("accepts %s as the number %d", (raw, expected) => {
-			const result = parse({ job_id: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.job_id).toBe(expected);
-		});
-
-		it.each(["0", "-1", String(MAX_JOB_ID + 1), "1.5", "abc", "1e3x"])(
-			"rejects %s",
-			(raw) => {
-				const result = parse({ job_id: raw });
-				expect(result.success).toBe(false);
-				expect(
-					result.error?.issues.some((i) => i.path[0] === "job_id"),
-				).toBe(true);
-			},
-		);
-	});
-
 	describe("limit", () => {
 		it.each([
 			["1", 1],
@@ -155,14 +138,6 @@ describe("annotationCountsFiltersSchema", () => {
 		});
 	});
 
-	it("uses the exact job_id message (review T3)", () => {
-		const result = parse({ job_id: "0" });
-		const issue = result.error?.issues.find((i) => i.path[0] === "job_id");
-		expect(issue?.message).toBe(
-			"Job ID must be a whole number from 1 to 2147483647.",
-		);
-	});
-
 	it("uses the exact limit message (review T3)", () => {
 		const result = parse({ limit: "1001" });
 		const issue = result.error?.issues.find((i) => i.path[0] === "limit");
@@ -171,11 +146,10 @@ describe("annotationCountsFiltersSchema", () => {
 		);
 	});
 
-	it("reports every invalid field at once", () => {
+	it("reports only limit when an old job_id value is also passed (story 057)", () => {
 		const result = parse({ job_id: "0", limit: "1001" });
 		expect(result.success).toBe(false);
 		const fields = result.error?.issues.map((i) => i.path[0]);
-		expect(fields).toContain("job_id");
-		expect(fields).toContain("limit");
+		expect(fields).toEqual(["limit"]);
 	});
 });
