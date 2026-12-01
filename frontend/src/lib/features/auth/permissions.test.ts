@@ -54,6 +54,7 @@ const API_KEY = ["create", "update", "delete"];
 const JOB = ["list", "get", "delete", "create"];
 const METADATA = ["edit"];
 const ONTOLOGY = ["edit"];
+const ANALYTICS = ["rebuild"];
 
 describe("UserRoles", () => {
 	it("lists exactly the five roles in order", () => {
@@ -101,6 +102,7 @@ describe("Permissions", () => {
 			"job:create",
 			"metadata:edit",
 			"ontology:edit",
+			"analytics:rebuild",
 		]);
 	});
 });
@@ -114,6 +116,7 @@ describe("access control statements by asset", () => {
 			job: JOB,
 			metadata: METADATA,
 			ontology: ONTOLOGY,
+			analytics: ANALYTICS,
 		});
 	});
 
@@ -134,10 +137,12 @@ describe("role statements", () => {
 			job: JOB,
 			metadata: METADATA,
 			ontology: ONTOLOGY,
+			analytics: ANALYTICS,
 			...adminAc.statements,
 		});
 		expect(Object.keys(admin.statements).sort()).toEqual(
 			[
+				"analytics",
 				"apiKey",
 				"job",
 				"metadata",
@@ -204,6 +209,8 @@ const ASSET_GRANTS: [string, readonly string[], string[]][] = [
 	["job", JOB, ["admin", "modeller", "dataLoader"]],
 	["metadata", METADATA, ["admin", "modeller"]],
 	["ontology", ONTOLOGY, ["admin", "modeller"]],
+	// Story 059-analytics-rebuild-from-postgres AC7: only admin may rebuild the analytics snapshot.
+	["analytics", ANALYTICS, ["admin"]],
 	["user", adminAc.statements.user, ["admin"]],
 	["session", ["list", "revoke", "delete"], ["admin"]],
 ];
@@ -246,5 +253,36 @@ describe("authorize per asset", () => {
 		expect(admin.authorize({ user: ["impersonate-admins"] }).success).toBe(
 			false,
 		);
+	});
+});
+
+// Story 059-analytics-rebuild-from-postgres AC7: a new `analytics:rebuild` permission, granted to admin only.
+describe("analytics:rebuild permission", () => {
+	it("is a known permission", () => {
+		expect(Permissions).toContain("analytics:rebuild");
+	});
+
+	it("is the only analytics action", () => {
+		expect(Permissions.filter((p) => p.startsWith("analytics:"))).toEqual([
+			"analytics:rebuild",
+		]);
+	});
+
+	it("admin holds it", () => {
+		expect(
+			(admin.statements as Record<string, readonly string[]>).analytics,
+		).toEqual(["rebuild"]);
+		expect(admin.authorize({ analytics: ["rebuild"] }).success).toBe(true);
+	});
+
+	it.each([
+		["user", user],
+		["analyst", analyst],
+		["modeller", modeller],
+		["dataLoader", dataLoader],
+	] as const)("%s does not hold it", (_name, role) => {
+		const statements = role.statements as Record<string, readonly string[]>;
+		expect(statements.analytics).toBeUndefined();
+		expect(authorized(role, "analytics", ["rebuild"])).toBe(false);
 	});
 });

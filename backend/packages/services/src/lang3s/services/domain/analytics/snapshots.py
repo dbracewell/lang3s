@@ -75,12 +75,22 @@ def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path 
     if not columns["annotation_id"]:
         return None
 
-    table = pa.Table.from_pydict(columns, schema=ANNOTATION_SCHEMA)
-    staging = _staging_dir(root, job_id)
-    staging.mkdir(parents=True, exist_ok=True)
+    return write_annotation_file(_staging_dir(root, job_id), pa.Table.from_pydict(columns, schema=ANNOTATION_SCHEMA))
+
+
+def write_annotation_file(directory: Path, table: pa.Table) -> Path:
+    """Write ``table`` to a new ``<directory>/<uuid>.parquet``, creating ``directory`` if needed.
+
+    The file is written under a temporary name and renamed into place, so a crash never leaves a partial
+    ``.parquet`` file behind.
+
+    Returns:
+        The path of the new file.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
     file_id = uuid.uuid4()
-    path = staging / f"{file_id}.parquet"
-    tmp_path = staging / f".{file_id}.parquet.tmp"
+    path = directory / f"{file_id}.parquet"
+    tmp_path = directory / f".{file_id}.parquet.tmp"
     try:
         pq.write_table(table, tmp_path)
         os.replace(tmp_path, path)
@@ -101,6 +111,15 @@ def _publish_generation_dir(root: Path) -> Path:
         if annotations_dir is None:
             raise ValueError(f"analytics {generations.CURRENT_FILE} in {root} does not name a generation")
         return annotations_dir.parent
+    return migrate_legacy_root(root)
+
+
+def migrate_legacy_root(root: Path) -> Path:
+    """Move a root without ``CURRENT`` into ``gen-0001`` and return that generation's directory.
+
+    The root ``annotations/`` (if any) is renamed to ``gen-0001/annotations/``, then ``CURRENT`` is written to name
+    ``gen-0001``.
+    """
     generation = root / FIRST_GENERATION
     generation.mkdir(parents=True, exist_ok=True)
     legacy = root / "annotations"

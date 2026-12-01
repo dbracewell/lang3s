@@ -112,6 +112,7 @@ describe("RolePermissions", () => {
 				...JOB_ALL,
 				"metadata:edit",
 				"ontology:edit",
+				"analytics:rebuild",
 				...ADMIN_USER_AND_SESSION,
 			]),
 		);
@@ -528,6 +529,47 @@ describe("roleHasPermissions with a missing role", () => {
 			} finally {
 				RolePermissions.user = original;
 			}
+		},
+	);
+});
+
+// Story 059-analytics-rebuild-from-postgres AC7: `analytics:rebuild` is held by admin only.
+describe("analytics:rebuild permission", () => {
+	it("is a known permission", () => {
+		expect(Permissions).toContain("analytics:rebuild");
+	});
+
+	it("is granted to admin", () => {
+		expect(RolePermissions.admin).toContain("analytics:rebuild");
+		expect(
+			roleHasPermissions({
+				role: "admin",
+				permissions: ["analytics:rebuild"],
+			}),
+		).toBe(true);
+	});
+
+	it.each(["user", "analyst", "modeller", "dataLoader"] as const)(
+		"is not granted to %s",
+		(role) => {
+			expect(RolePermissions[role] as readonly string[]).not.toContain(
+				"analytics:rebuild",
+			);
+			expect(
+				roleHasPermissions({
+					role,
+					permissions: ["analytics:rebuild"],
+				}),
+			).toBe(false);
+		},
+	);
+
+	it.each(UserRoles.filter((role): role is UserRole => role !== "admin"))(
+		"%s holds no analytics permission",
+		(role) => {
+			expect(
+				RolePermissions[role].filter((p) => p.startsWith("analytics:")),
+			).toEqual([]);
 		},
 	);
 });

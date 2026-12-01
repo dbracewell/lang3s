@@ -53,6 +53,7 @@ const EXPECTED_PERMISSIONS: Record<UserRole, Permission[]> = {
 		...JOB_ALL,
 		"metadata:edit",
 		"ontology:edit",
+		"analytics:rebuild",
 		"user:create",
 		"user:list",
 		"user:set-role",

@@ -1,0 +1,290 @@
+"""Rebuild the analytics snapshot from the annotations stored in Postgres.
+
+A rebuild streams every document's annotations from Postgres, in batches of documents, into a new generation
+``gen-N+1`` (one ``<gen>/annotations/rebuild/<uuid>.parquet`` file per non-empty batch), then replaces ``CURRENT`` to
+point at it. Queries that started before the switch keep reading the old generation, which is kept until the next
+rebuild; older generations are deleted. Documents whose annotation job is still running (a batch file in
+``_staging/``) are left out, so they are counted once when that job publishes.
+
+Rebuilds and annotation job publishes hold the same Redis lock (``ANALYTICS_LOCK_KEY``), so a publish never lands in
+a generation that is being replaced.
+"""
+
+import asyncio
+import shutil
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from pathlib import Path
+from typing import Any, Protocol
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from lang3s.core import config, get_logger
+from lang3s.core.schema import Job, JobStatus, JobUpdateRequest
+from lang3s.services.common.db import async_db_session
+from lang3s.services.common.event import EventType, publish_event
+from lang3s.services.domain.job.repository import JobRepository
+
+from . import export, generations, snapshots
+
+logger = get_logger(__name__)
+
+ANALYTICS_LOCK_KEY = "lang3s:analytics:snapshot-lock"
+"""Redis key of the lock held by analytics rebuilds and annotation job publishes."""
+
+LOCK_TIMEOUT = 300.0
+"""Seconds the analytics lock lives unless extended. A rebuild extends it after every batch."""
+
+REBUILD_DIR = "rebuild"
+"""Directory under ``<gen>/annotations/`` that holds the files written by a rebuild."""
+
+type Row = dict[str, str | None]
+
+
+class AnnotationSource(Protocol):
+    """Where a rebuild reads annotations from."""
+
+    def document_id_batches(self, batch_size: int) -> AsyncIterator[list[str]]: ...
+
+    async def annotation_rows(self, document_ids: list[str]) -> list[Row]: ...
+
+    async def document_count(self) -> int: ...
+
+
+type SessionFactory = Callable[[], AbstractAsyncContextManager[Any]]
+
+
+class PostgresAnnotationSource:
+    """``AnnotationSource`` over the Postgres tables.
+
+    Every query runs in its own short-lived session from ``session_factory``, so a long rebuild never holds one
+    connection or transaction open, and only one session is open at a time.
+    """
+
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    async def document_id_batches(self, batch_size: int) -> AsyncIterator[list[str]]:
+        last: str | None = None
+        while True:
+            async with self._session_factory() as session:
+                ids = await export.document_id_page(session, batch_size, after=last)
+            if not ids:
+                return
+            yield ids
+            if len(ids) < batch_size:
+                return
+            last = ids[-1]
+
+    async def annotation_rows(self, document_ids: list[str]) -> list[Row]:
+        async with self._session_factory() as session:
+            return await export.annotation_rows(session, document_ids)
+
+    async def document_count(self) -> int:
+        async with self._session_factory() as session:
+            return await export.document_count(session)
+
+
+def _prepare_root(root: Path) -> str | None:
+    """Create ``root``, migrate a legacy root into ``gen-0001``, and return the current generation (``None`` if empty).
+
+    Raises:
+        ValueError: If ``CURRENT`` is invalid or names a missing generation directory.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    if not (root / generations.CURRENT_FILE).exists():
+        if not (root / "annotations").is_dir():
+            return None
+        snapshots.migrate_legacy_root(root)
+    annotations_dir = generations.current_annotations_dir(root)
+    if annotations_dir is None:
+        raise ValueError(f"analytics {generations.CURRENT_FILE} in {root} does not name a generation")
+    return annotations_dir.parent.name
+
+
+def _staged_document_ids(root: Path) -> set[str]:
+    """Return the ids of the documents that have a batch file in ``<root>/_staging/*/``."""
+    ids: set[str] = set()
+    for path in (root / "_staging").glob("*/*.parquet"):
+        if path.name.startswith("."):
+            continue
+        try:
+            column = pq.read_table(path, columns=["document_id"]).column("document_id")
+        except FileNotFoundError:
+            continue
+        ids.update(str(v) for v in column.to_pylist() if v is not None)
+    return ids
+
+
+type WrittenFile = tuple[Path, set[str]]
+"""A file written by a rebuild and the ids of the documents it holds."""
+
+
+def _write_rows(directory: Path, rows: list[Row], excluded: set[str]) -> WrittenFile | None:
+    kept = [row for row in rows if row["document_id"] not in excluded]
+    if not kept:
+        return None
+    table = pa.Table.from_pylist(kept, schema=snapshots.ANNOTATION_SCHEMA)
+    path = snapshots.write_annotation_file(directory, table)
+    return path, {str(row["document_id"]) for row in kept}
+
+
+def _drop_documents(written: list[WrittenFile], excluded: set[str]) -> list[WrittenFile]:
+    """Remove the rows of ``excluded`` documents from the files that hold them, deleting files left empty.
+
+    Only the files whose recorded document ids include an excluded one are read and rewritten.
+
+    Returns:
+        The written files after the change.
+    """
+    result: list[WrittenFile] = []
+    for path, document_ids in written:
+        if document_ids.isdisjoint(excluded):
+            result.append((path, document_ids))
+            continue
+        rewritten = _write_rows(path.parent, pq.read_table(path).to_pylist(), excluded)
+        path.unlink()
+        if rewritten is not None:
+            result.append(rewritten)
+    return result
+
+
+def _delete_partial_generation(generation: Path) -> None:
+    def log_error(_function: Callable[..., Any], path: str, exc: BaseException) -> None:
+        logger.error("Failed to delete %s of a failed analytics rebuild: %s", path, exc)
+
+    try:
+        shutil.rmtree(generation, onexc=log_error)
+    except OSError:
+        logger.exception("Failed to delete the partial analytics generation %s", generation.name)
+
+
+def _delete_generations(root: Path, keep: set[str]) -> None:
+    for name in generations.list_generations(root):
+        if name not in keep:
+            try:
+                shutil.rmtree(root / name)
+            except OSError:
+                logger.exception("Failed to delete old analytics generation %s", name)
+
+
+async def rebuild_generation(
+    root: Path,
+    source: AnnotationSource,
+    batch_size: int,
+    on_progress: Callable[[int], Awaitable[None]] | None = None,
+) -> str:
+    """Write every annotation of ``source`` to a new generation, switch ``CURRENT`` to it and return its name.
+
+    Args:
+        root: The analytics data directory. A root without ``CURRENT`` is migrated into ``gen-0001`` first.
+        source: Where the annotations are read from.
+        batch_size: The most documents read (and written to one file) per batch.
+        on_progress: Awaited with the number of documents of each batch once it is written.
+
+    Raises:
+        Exception: Whatever reading, writing or switching raised. The new generation is deleted first, and ``CURRENT``
+            and the other generations are left as they were.
+    """
+    previous = await asyncio.to_thread(_prepare_root, root)
+    name = await asyncio.to_thread(generations.next_generation_name, root)
+    generation = root / name
+    rebuild_dir = generation / "annotations" / REBUILD_DIR
+    try:
+        await asyncio.to_thread(rebuild_dir.mkdir, parents=True)
+        staged = await asyncio.to_thread(_staged_document_ids, root)
+        written: list[WrittenFile] = []
+        async for document_ids in source.document_id_batches(batch_size):
+            rows = await source.annotation_rows(document_ids)
+            file = await asyncio.to_thread(_write_rows, rebuild_dir, rows, staged)
+            if file is not None:
+                written.append(file)
+            if on_progress is not None:
+                await on_progress(len(document_ids))
+        # Jobs may have staged more documents while the rebuild was streaming.
+        late = await asyncio.to_thread(_staged_document_ids, root) - staged
+        if late:
+            written = await asyncio.to_thread(_drop_documents, written, late)
+        await asyncio.to_thread(generations.write_current, root, name)
+    except BaseException:
+        await asyncio.shield(asyncio.to_thread(_delete_partial_generation, generation))
+        raise
+    keep = {name} if previous is None else {name, previous}
+    await asyncio.to_thread(_delete_generations, root, keep)
+    return name
+
+
+async def run_rebuild(
+    job: Job,
+    lock: Any,
+    *,
+    root: Path,
+    batch_size: int,
+    session_factory: SessionFactory,
+    redis_client: Any = None,
+) -> None:
+    """Run a rebuild for ``job`` while holding ``lock`` (already acquired), and always release the lock.
+
+    The job is set Running with the document count as ``total``, gains ``completed`` per batch, and ends Completed or
+    Failed. Every job update uses a fresh session from ``session_factory`` and is followed by a ``JOB_UPDATE`` event.
+    The lock is extended after every batch. Only a failure before or during the switch marks the job Failed; a failure
+    to record Completed afterwards is logged. Errors are logged, not raised.
+    """
+
+    async def update(request: JobUpdateRequest) -> None:
+        async with session_factory() as session:
+            updated = await JobRepository(session).update(request)
+        await publish_event(
+            event_type=EventType.JOB_UPDATE,
+            user_id=updated.user_id,
+            payload=updated.model_dump(mode="json"),
+            client=redis_client,
+        )
+
+    async def on_progress(n_documents: int) -> None:
+        await update(JobUpdateRequest(id=job.id, completed=n_documents))
+        await lock.extend(LOCK_TIMEOUT, replace_ttl=True)
+
+    try:
+        source = PostgresAnnotationSource(session_factory)
+        try:
+            total = await source.document_count()
+            await update(JobUpdateRequest(id=job.id, status=JobStatus.Running, total=total))
+            name = await rebuild_generation(root, source, batch_size, on_progress=on_progress)
+        except Exception:
+            logger.exception("Analytics rebuild job %s failed", job.id)
+            try:
+                await update(JobUpdateRequest(id=job.id, status=JobStatus.Failed))
+            except Exception:
+                logger.exception("Analytics rebuild job %s could not be marked failed", job.id)
+            return
+        logger.info("Analytics rebuild job %s switched to %s", job.id, name)
+        try:
+            await update(JobUpdateRequest(id=job.id, status=JobStatus.Completed))
+        except Exception:
+            logger.exception("Analytics rebuild job %s switched to %s but could not be marked completed", job.id, name)
+    finally:
+        try:
+            await lock.release()
+        except Exception:
+            logger.exception("Failed to release the analytics lock after rebuild job %s", job.id)
+
+
+_background_tasks: set[asyncio.Task[None]] = set()
+
+
+def start_rebuild(job: Job, lock: Any) -> asyncio.Task[None]:
+    """Run ``run_rebuild`` for ``job`` in a background task, with the configured data directory and batch size."""
+    task = asyncio.create_task(
+        run_rebuild(
+            job,
+            lock,
+            root=config.analytics_data_dir,
+            batch_size=config.analytics_rebuild_batch_size,
+            session_factory=async_db_session,
+        )
+    )
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task

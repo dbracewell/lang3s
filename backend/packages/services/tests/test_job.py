@@ -59,6 +59,22 @@ SERVICES_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_INI = SERVICES_DIR / "alembic.ini"
 
 
+class _NoopLock:
+    """Stand-in for redis-py's async ``Lock``: story 059 holds the analytics lock around the snapshot publish."""
+
+    async def acquire(self, *_a: Any, **_kw: Any) -> bool:
+        return True
+
+    async def release(self) -> None:
+        return None
+
+    async def __aenter__(self) -> "_NoopLock":
+        return self
+
+    async def __aexit__(self, *_exc: object) -> bool:
+        return False
+
+
 def _make_job(
     *,
     job_id: int = 1,
@@ -735,6 +751,9 @@ async def test_on_annotation_job_complete_subscribes_before_enqueue_and_no_magic
             call_order.append(f"subscribe:{channel}")
             return FakePubSub(self._uid)
 
+        def lock(self, *_a: Any, **_kw: Any) -> _NoopLock:
+            return _NoopLock()
+
         async def enqueue(self, queue_name: str, item: Any) -> int:
             call_order.append(f"enqueue:{queue_name}")
             return 1
@@ -807,6 +826,9 @@ class _RecordingRedis:
     async def enqueue_many(self, queue_name: str, items: list[Any]) -> int:
         _RecordingRedis.enqueued.append(queue_name)
         return len(items)
+
+    def lock(self, *_a: Any, **_kw: Any) -> _NoopLock:
+        return _NoopLock()
 
     async def subscribe(self, channel: str) -> Any:
         uid = self._uid
