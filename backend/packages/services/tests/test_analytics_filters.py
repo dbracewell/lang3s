@@ -2,8 +2,8 @@
 
 Interface under test (agreed design), package ``lang3s.services.domain.analytics``:
 
-- ``schemas.AnnotationFilter(BaseModel)``: ``type: str | None = None`` and
-  ``job_id: int | None = Field(None, ge=1, le=2**31 - 1)``. ``schemas.AnnotationCountsQuery`` subclasses it and adds
+- ``schemas.AnnotationFilter(BaseModel)``: ``type: str | None = None`` (story 057 removed the ``job_id`` filter).
+  ``schemas.AnnotationCountsQuery`` subclasses it and adds
   ``group_by`` and ``limit``. ``AnnotationCountsQuery.annotation_filter()`` returns a plain ``AnnotationFilter``
   (exactly that class) holding only the filter fields.
 - ``sources.annotations(con, root, filters: AnnotationFilter | None = None)``: for every field in
@@ -13,7 +13,7 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
 - ``repository.AnalyticsRepository.annotation_counts`` passes ``query.annotation_filter()`` to
   ``sources.annotations`` and applies no filters of its own.
 
-Fixture data (``annotations/job_id=N/part.parquet``; tuples are ``(type, value, mapping)`` x count)::
+Fixture data (``annotations/job-N/part.parquet``; tuples are ``(type, value, mapping)`` x count)::
 
     job 1: (entity, PERSON, m1) x3, (entity, ORG, None) x2, (token, the, None) x1   -> 6 rows
     job 2: (entity, LOC, m2) x2, (token, the, None) x2                             -> 4 rows
@@ -31,7 +31,6 @@ import ibis.expr.types as ir
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from pydantic import ValidationError
 
 from lang3s.services.apps.main import app as main_app
 from lang3s.services.domain.analytics import schemas
@@ -46,7 +45,7 @@ JOBS: dict[int, Spec] = {
 }
 TOTAL_ROWS = 10
 
-# OpenAPI parameters of analyticsAnnotationCounts, captured from main before this story.
+# OpenAPI parameters of analyticsAnnotationCounts, captured from main before story 056, minus ``job_id`` (story 057).
 EXPECTED_OPENAPI_PARAMETERS: list[dict[str, Any]] = [
     {
         "name": "group_by",
@@ -67,15 +66,6 @@ EXPECTED_OPENAPI_PARAMETERS: list[dict[str, Any]] = [
         "schema": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Type"},
     },
     {
-        "name": "job_id",
-        "in": "query",
-        "required": False,
-        "schema": {
-            "anyOf": [{"type": "integer", "maximum": 2147483647, "minimum": 1}, {"type": "null"}],
-            "title": "Job Id",
-        },
-    },
-    {
         "name": "limit",
         "in": "query",
         "required": False,
@@ -93,7 +83,7 @@ def anyio_backend() -> str:
 # Fixture helpers
 # --------------------------------------------------------------------------------------------------------------------
 def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
-    """Write one Parquet file with the snapshot schema (no ``job_id`` column: it comes from the Hive partition)."""
+    """Write one Parquet file with the snapshot schema; the job number is baked into the ids (``j<job>-a<i>``)."""
     columns: dict[str, list[Any]] = {name: [] for name in ANNOTATION_SCHEMA.names}
     i = 0
     for type_, value, mapping, n in spec:
@@ -114,7 +104,7 @@ def _write_parquet(path: Path, job_id: int, spec: Spec) -> None:
 
 def _populate(root: Path, jobs: dict[int, Spec] = JOBS) -> Path:
     for job_id, spec in jobs.items():
-        _write_parquet(root / "annotations" / f"job_id={job_id}" / "part.parquet", job_id, spec)
+        _write_parquet(root / "annotations" / f"job-{job_id}" / "part.parquet", job_id, spec)
     return root
 
 
@@ -143,7 +133,7 @@ def _scan(con: Any, root: Path, filters: Any) -> ir.Table:
 def _triples(table: ir.Table) -> list[tuple[int, str | None, str | None, str | None]]:
     rows = table.to_pyarrow().to_pylist()
     return sorted(
-        ((int(r["job_id"]), r["type"], r["value"], r["mapping"]) for r in rows),
+        ((int(r["annotation_id"].split("-")[0][1:]), r["type"], r["value"], r["mapping"]) for r in rows),
         key=lambda t: (t[0], str(t[1]), str(t[2]), str(t[3])),
     )
 
@@ -158,70 +148,48 @@ def _openapi_parameters() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC1: AnnotationFilter model, AnnotationCountsQuery extends it, OpenAPI unchanged
+# AC1: AnnotationFilter model, AnnotationCountsQuery extends it, OpenAPI unchanged apart from story 057
 # --------------------------------------------------------------------------------------------------------------------
 def test_ac1_annotation_filter_defaults_are_none():
     f = _filter()
     assert f.type is None
-    assert f.job_id is None
 
 
-def test_ac1_annotation_filter_has_exactly_type_and_job_id_fields():
-    assert set(schemas.AnnotationFilter.model_fields) == {"type", "job_id"}
+def test_ac1_annotation_filter_has_exactly_the_type_field():
+    # Story 057: job_id is no longer a filter.
+    assert set(schemas.AnnotationFilter.model_fields) == {"type"}
 
 
 def test_ac1_annotation_filter_accepts_type_alone():
     f = _filter(type="entity")
     assert f.type == "entity"
-    assert f.job_id is None
-
-
-@pytest.mark.parametrize("job_id", [1, 2, 2**31 - 2, 2**31 - 1])
-def test_ac1_annotation_filter_accepts_job_id_bounds(job_id: int):
-    assert _filter(job_id=job_id).job_id == job_id
-
-
-@pytest.mark.parametrize("job_id", [0, -1, 2**31, 2**63])
-def test_ac1_annotation_filter_rejects_out_of_range_job_id(job_id: int):
-    with pytest.raises(ValidationError):
-        _filter(job_id=job_id)
-
-
-def test_ac1_annotation_filter_rejects_non_integer_job_id():
-    with pytest.raises(ValidationError):
-        _filter(job_id="abc")
+    assert f.model_dump() == {"type": "entity"}
 
 
 def test_ac1_annotation_counts_query_extends_annotation_filter():
     assert issubclass(schemas.AnnotationCountsQuery, schemas.AnnotationFilter)
 
 
-def test_ac1_annotation_counts_query_keeps_filter_validation():
-    with pytest.raises(ValidationError):
-        schemas.AnnotationCountsQuery(group_by=["type"], job_id=0)
-    with pytest.raises(ValidationError):
-        schemas.AnnotationCountsQuery(group_by=["type"], job_id=2**31)
-    query = schemas.AnnotationCountsQuery(group_by=["type"], job_id=2**31 - 1, type="entity")
-    assert query.job_id == 2**31 - 1
+def test_ac1_annotation_counts_query_keeps_filter_fields():
+    query = schemas.AnnotationCountsQuery(group_by=["type"], type="entity")
     assert query.type == "entity"
 
 
 def test_ac1_annotation_filter_projection_is_a_plain_annotation_filter():
-    query = schemas.AnnotationCountsQuery(group_by=["type", "value"], type="entity", job_id=7, limit=5)
+    query = schemas.AnnotationCountsQuery(group_by=["type", "value"], type="entity", limit=5)
 
     f = query.annotation_filter()
 
     assert type(f) is schemas.AnnotationFilter
     assert f.type == "entity"
-    assert f.job_id == 7
-    assert f.model_dump() == {"type": "entity", "job_id": 7}
+    assert f.model_dump() == {"type": "entity"}
 
 
 def test_ac1_annotation_filter_projection_without_filters_is_all_none():
     f = schemas.AnnotationCountsQuery(group_by=["type"]).annotation_filter()
 
     assert type(f) is schemas.AnnotationFilter
-    assert f.model_dump() == {"type": None, "job_id": None}
+    assert f.model_dump() == {"type": None}
 
 
 def test_ac1_annotation_filter_projection_is_defined_on_the_base_and_inherited():
@@ -230,12 +198,11 @@ def test_ac1_annotation_filter_projection_is_defined_on_the_base_and_inherited()
 
     assert "annotation_filter" in schemas.AnnotationFilter.__dict__
 
-    f = _OtherQuery(type="entity", job_id=3, top=9).annotation_filter()
+    f = _OtherQuery(type="entity", top=9).annotation_filter()
 
     assert type(f) is schemas.AnnotationFilter
     assert f.type == "entity"
-    assert f.job_id == 3
-    assert f.model_dump() == {"type": "entity", "job_id": 3}
+    assert f.model_dump() == {"type": "entity"}
     assert not hasattr(f, "top")
 
 
@@ -280,14 +247,14 @@ async def test_ac2_repository_passes_the_query_filters_to_sources(root: Path, mo
         return real(con, root_, *args, **kwargs)
 
     monkeypatch.setattr(sources_module, "annotations", spy)
-    query = schemas.AnnotationCountsQuery(group_by=["type"], type="entity", job_id=1)
+    query = schemas.AnnotationCountsQuery(group_by=["type"], type="entity")
 
     await AnalyticsRepository(root).annotation_counts(query)
 
     assert len(seen) == 1
     assert type(seen[0]) is schemas.AnnotationFilter
     assert seen[0] == query.annotation_filter()
-    assert seen[0].model_dump() == {"type": "entity", "job_id": 1}
+    assert seen[0].model_dump() == {"type": "entity"}
 
 
 @pytest.mark.anyio
@@ -299,7 +266,7 @@ async def test_ac2_repository_does_not_filter_rows_itself(root: Path, monkeypatc
         return real(con, root_)
 
     monkeypatch.setattr(sources_module, "annotations", unfiltered)
-    query = schemas.AnnotationCountsQuery(group_by=["type"], type="entity", job_id=1)
+    query = schemas.AnnotationCountsQuery(group_by=["type"], type="entity")
 
     response = await AnalyticsRepository(root).annotation_counts(query)
 
@@ -331,18 +298,6 @@ def test_ac3_type_filter_alone(root: Path, con: Any):
     assert _triples(table) == [(1, "token", "the", None)] + [(2, "token", "the", None)] * 2
 
 
-def test_ac3_job_id_filter_alone(root: Path, con: Any):
-    table = _scan(con, root, _filter(job_id=2))
-
-    assert _triples(table) == [(2, "entity", "LOC", "m2")] * 2 + [(2, "token", "the", None)] * 2
-
-
-def test_ac3_type_and_job_id_filters_together(root: Path, con: Any):
-    table = _scan(con, root, _filter(type="entity", job_id=1))
-
-    assert _triples(table) == [(1, "entity", "ORG", None)] * 2 + [(1, "entity", "PERSON", "m1")] * 3
-
-
 def test_ac3_no_filter_with_none_returns_every_row(root: Path, con: Any):
     assert _scan(con, root, None).count().execute() == TOTAL_ROWS
 
@@ -352,22 +307,22 @@ def test_ac3_no_filter_with_empty_annotation_filter_returns_every_row(root: Path
 
 
 def test_ac3_filters_argument_is_keyword_compatible(root: Path, con: Any):
-    table = sources_module.annotations(con, root, filters=_filter(job_id=1))
+    table = sources_module.annotations(con, root, filters=_filter(type="token"))
 
     assert table is not None
-    assert table.count().execute() == 6
+    assert table.count().execute() == 3
 
 
 def test_ac3_filtered_table_keeps_all_columns(root: Path, con: Any):
-    table = _scan(con, root, _filter(type="entity", job_id=1))
+    table = _scan(con, root, _filter(type="entity"))
 
-    assert set(ANNOTATION_SCHEMA.names) <= set(table.columns)
-    assert "job_id" in table.columns
+    assert list(table.columns) == ANNOTATION_SCHEMA.names
+    assert "job_id" not in table.columns
 
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"type": "missing"}, {"job_id": 3}, {"type": "token", "job_id": 99}, {"type": "Entity"}],
+    [{"type": "missing"}, {"type": "Entity"}, {"type": ""}],
 )
 def test_ac3_filters_matching_nothing_return_an_empty_table(root: Path, con: Any, kwargs: dict[str, Any]):
     table = sources_module.annotations(con, root, _filter(**kwargs))
@@ -376,7 +331,7 @@ def test_ac3_filters_matching_nothing_return_an_empty_table(root: Path, con: Any
     assert table.count().execute() == 0
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"type": "entity"}, {"job_id": 1}, {"type": "entity", "job_id": 1}])
+@pytest.mark.parametrize("kwargs", [{}, {"type": "entity"}])
 def test_ac3_no_published_files_returns_none_whatever_the_filters(tmp_path: Path, con: Any, kwargs: dict[str, Any]):
     assert sources_module.annotations(con, tmp_path, _filter(**kwargs)) is None
 
@@ -419,9 +374,9 @@ def test_ac4_subclass_field_is_combined_with_inherited_filters(root: Path, con: 
     class _WithValue(schemas.AnnotationFilter):
         value: str | None = None
 
-    table = _scan(con, root, _WithValue(value="the", job_id=2))
+    table = _scan(con, root, _WithValue(value="the", type="token"))
 
-    assert _triples(table) == [(2, "token", "the", None)] * 2
+    assert _triples(table) == [(1, "token", "the", None)] + [(2, "token", "the", None)] * 2
 
 
 def test_ac4_subclass_field_with_column_and_none_value_does_not_filter(root: Path, con: Any):

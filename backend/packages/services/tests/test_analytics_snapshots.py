@@ -7,8 +7,9 @@ Interface under test (agreed design), module ``lang3s.services.domain.analytics.
   ``sentence_id``, ``type``, ``value``, ``mapping``, ``content`` (coref content), ``normalized`` (coref normalized)
   and ``metadata_json`` (``json.dumps`` of the annotation's metadata). No docs -> returns ``None``, writes nothing.
 - ``publish_job_snapshot(root, job_id) -> Path | None`` moves ``root/_staging/job_id=N`` to
-  ``root/annotations/job_id=N`` with a single ``os.rename``. No staged files -> returns ``None`` and creates no
-  ``annotations/job_id=N`` directory.
+  ``root/annotations/job-N`` (story 057: published snapshots are no longer Hive-partitioned by job) with a single
+  ``os.rename``. No staged files -> returns ``None`` and creates no ``annotations/job-N`` directory. The staging
+  directory name is unchanged.
 
 Every test uses ``tmp_path`` as ``analytics_data_dir``. Documents are built by hand (no models, GPU or network).
 """
@@ -107,6 +108,11 @@ def _staging_dir(root: Path, job_id: int) -> Path:
 
 
 def _published_dir(root: Path, job_id: int) -> Path:
+    return root / "annotations" / f"job-{job_id}"
+
+
+def _legacy_published_dir(root: Path, job_id: int) -> Path:
+    """Where jobs were published before story 057 (Hive-partitioned by job)."""
     return root / "annotations" / f"job_id={job_id}"
 
 
@@ -255,8 +261,11 @@ def test_ac4_publish_moves_staging_dir_to_annotations(tmp_path: Path):
 
     assert dest is not None
     assert Path(dest) == _published_dir(tmp_path, 42)
+    assert Path(dest) == tmp_path / "annotations" / "job-42"
     assert sorted(p.name for p in _files_under(_published_dir(tmp_path, 42))) == names
     assert not _staging_dir(tmp_path, 42).exists()
+    assert not _legacy_published_dir(tmp_path, 42).exists()
+    assert [p.name for p in (tmp_path / "annotations").iterdir()] == ["job-42"]
 
 
 def test_ac4_publish_uses_a_single_directory_rename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -352,11 +361,12 @@ def test_ac5_staging_with_only_leftover_tmp_file_publishes_nothing(tmp_path: Pat
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC7: DuckDB reads every completed job's annotations with job_id as a hive partition column
+# AC7 / story 057 AC2: DuckDB reads every completed job's annotations from annotations/*/*.parquet without Hive
+# partitioning
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_ac7_duckdb_counts_only_published_annotations_with_job_id_column(
+def test_ac7_duckdb_counts_only_published_annotations_without_job_id_column(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     import duckdb  # imported here so the other tests in this module don't depend on it
@@ -378,15 +388,18 @@ def test_ac7_duckdb_counts_only_published_annotations_with_job_id_column(
     con = duckdb.connect()
     try:
         total = con.execute(
-            "SELECT count(*) FROM read_parquet('annotations/*/*.parquet', hive_partitioning = true)"
+            "SELECT count(*) FROM read_parquet('annotations/*/*.parquet', hive_partitioning = false)"
         ).fetchone()
-        per_job = con.execute(
-            "SELECT CAST(job_id AS INTEGER) AS job_id, count(*) "
-            "FROM read_parquet('annotations/*/*.parquet', hive_partitioning = true) GROUP BY 1 ORDER BY 1"
-        ).fetchall()
+        columns = [
+            row[0]
+            for row in con.execute(
+                "DESCRIBE SELECT * FROM read_parquet('annotations/*/*.parquet', hive_partitioning = false)"
+            ).fetchall()
+        ]
     finally:
         con.close()
 
     assert total is not None
     assert total[0] == count(job1) + count(job2)
-    assert per_job == [(1, count(job1)), (2, count(job2))]
+    assert columns == COLUMNS
+    assert sorted(p.name for p in (tmp_path / "annotations").iterdir()) == ["job-1", "job-2"]

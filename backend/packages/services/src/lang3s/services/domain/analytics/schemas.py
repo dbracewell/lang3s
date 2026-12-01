@@ -2,9 +2,9 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-type AnnotationGroupBy = Literal["type", "mapping", "value", "job_id"]
+type AnnotationGroupBy = Literal["type", "mapping", "value"]
 """Annotation columns that counts may be grouped by. Only these names ever reach the query as column names."""
 
 
@@ -16,7 +16,6 @@ class AnnotationFilter(BaseModel):
     """
 
     type: str | None = None
-    job_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
 
     def annotation_filter(self) -> "AnnotationFilter":
         """Return only the base filter fields, as a plain ``AnnotationFilter``.
@@ -27,9 +26,10 @@ class AnnotationFilter(BaseModel):
         return AnnotationFilter.model_validate(self.model_dump(include=set(AnnotationFilter.model_fields)))
 
 
-class AnnotationCountsQuery(AnnotationFilter):
+class _AnnotationGrouping(BaseModel):
+    """The required ``group_by`` field, in a base listed last so it comes first in the query's fields and OpenAPI."""
+
     group_by: list[AnnotationGroupBy] = Field(min_length=1, max_length=3)
-    limit: int = Field(default=100, ge=1, le=1000)
 
     @field_validator("group_by")
     @classmethod
@@ -37,6 +37,14 @@ class AnnotationCountsQuery(AnnotationFilter):
         if len(set(value)) != len(value):
             raise ValueError("group_by values must not repeat")
         return value
+
+
+class AnnotationCountsQuery(AnnotationFilter, _AnnotationGrouping):
+    """Query parameters of ``GET /analytics/annotations/counts``; unknown parameters such as ``job_id`` are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=100, ge=1, le=1000)
 
 
 class AnnotationCountsResponse(BaseModel):

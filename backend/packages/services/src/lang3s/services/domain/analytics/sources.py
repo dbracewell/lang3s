@@ -8,11 +8,12 @@ from ibis.backends.duckdb import Backend as DuckDBBackend
 
 from .schemas import AnnotationFilter
 
-_ANNOTATIONS_GLOB = "annotations/job_id=*/*.parquet"
-
 
 def annotations(con: DuckDBBackend, root: Path, filters: AnnotationFilter | None = None) -> ir.Table | None:
-    """Return the published annotations under ``<root>/annotations/job_id=N/`` (with a ``job_id`` column).
+    """Return all published annotations under ``<root>/annotations/*/`` as one corpus table.
+
+    Every job directory is read (``job-N/`` and the older ``job_id=N/``) without Hive partitioning, so the table has
+    no ``job_id`` column.
 
     Each non-``None`` field of ``filters`` keeps only the rows whose column of the same name equals it.
 
@@ -22,9 +23,10 @@ def annotations(con: DuckDBBackend, root: Path, filters: AnnotationFilter | None
     Raises:
         ValueError: If a field of ``filters`` names no column of the table, even when its value is ``None``.
     """
-    if not any(root.glob(_ANNOTATIONS_GLOB)):
+    annotations_dir = root / "annotations"
+    if not any(annotations_dir.glob("*/*.parquet")):
         return None
-    t = con.read_parquet(str(root / _ANNOTATIONS_GLOB), hive_partitioning=True)
+    t = con.read_parquet(str(annotations_dir / "*" / "*.parquet"), hive_partitioning=False)
     if filters is None:
         return t
     for name in type(filters).model_fields:

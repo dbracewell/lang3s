@@ -5,12 +5,10 @@ export const GROUP_BY_OPTIONS = [
 	"type",
 	"mapping",
 	"value",
-	"job_id",
 ] as const satisfies readonly AnnotationGroupBy[];
 export type GroupBy = (typeof GROUP_BY_OPTIONS)[number];
 
 export const MAX_GROUP_BY = 3;
-const MAX_JOB_ID = 2147483647;
 const MAX_LIMIT = 1000;
 
 /** Returns the selected options in the fixed order of `GROUP_BY_OPTIONS`, without duplicates. */
@@ -26,13 +24,6 @@ export const annotationCountsFiltersSchema = z.object({
 		.string()
 		.trim()
 		.transform((value) => value || undefined),
-	job_id: z
-		.string()
-		.refine(
-			(value) => value === "" || isWholeNumberInRange(value, MAX_JOB_ID),
-			`Job ID must be a whole number from 1 to ${MAX_JOB_ID}.`,
-		)
-		.transform((value) => (value === "" ? undefined : Number(value))),
 	limit: z
 		.string()
 		.refine(
