@@ -5,11 +5,15 @@ Loads application settings from environment variables, an optional dotenv file n
 constraints at import time to prevent misconfigured runtimes from starting up.
 """
 
+import re
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, computed_field, model_validator
+from pydantic import Field, SecretStr, computed_field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# DuckDB memory limit: a number (integer or decimal) followed by a DuckDB unit.
+_DUCKDB_MEMORY_LIMIT = re.compile(r"([0-9]+(?:\.[0-9]+)?)(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)")
 
 # Standard directory where Docker secrets are mounted inside containers; absent in local dev.
 secrets_dir = Path("/run/secrets")
@@ -113,6 +117,18 @@ class Config(BaseSettings):
             values["_env_file"] = _lang3s_env_file()
         super().__init__(**values)
 
+    @field_validator("analytics_duckdb_memory_limit")
+    @classmethod
+    def _check_duckdb_memory_limit(cls, value: str) -> str:
+        """Accept only a positive number followed by a DuckDB memory unit; the value is stored as given."""
+        match = _DUCKDB_MEMORY_LIMIT.fullmatch(value)
+        if match is None or float(match.group(1)) <= 0:
+            raise ValueError(
+                "analytics_duckdb_memory_limit must be a positive number followed by one of "
+                "B, KB, MB, GB, TB, KiB, MiB, GiB, TiB (for example 1GB)"
+            )
+        return value
+
     @model_validator(mode="after")
     def finalize(self) -> "Config":
         """Post-validation hook to inspect or finalize the loaded settings instance.
@@ -168,6 +184,16 @@ class Config(BaseSettings):
     analytics_data_dir: Path = Field(default=Path("data/analytics"), validation_alias="ANALYTICS_DATA_DIR")
     """Root directory for analytics files: per-batch Parquet files are staged under ``_staging/job_id=N/`` and
     published to ``annotations/job_id=N/`` when the job completes. Relative paths resolve from the working directory."""
+
+    analytics_duckdb_threads: int = Field(default=2, gt=0, validation_alias="ANALYTICS_DUCKDB_THREADS")
+    """Number of threads each analytics DuckDB connection may use. Must be positive."""
+
+    analytics_duckdb_memory_limit: str = Field(default="1GB", validation_alias="ANALYTICS_DUCKDB_MEMORY_LIMIT")
+    """Memory limit for each analytics DuckDB connection: a positive number followed by a DuckDB unit
+    (``B, KB, MB, GB, TB, KiB, MiB, GiB, TiB``), for example ``1GB`` or ``512MiB``."""
+
+    analytics_max_concurrent_queries: int = Field(default=4, gt=0, validation_alias="ANALYTICS_MAX_CONCURRENT_QUERIES")
+    """Maximum number of analytics queries that run at the same time in one API process. Must be positive."""
 
     events_channel: str = Field(default="lang3s-events", validation_alias="EVENTS_CHANNEL")
     """Name of the Redis pub/sub channel used to publish application events."""
