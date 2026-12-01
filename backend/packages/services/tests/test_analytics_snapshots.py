@@ -7,9 +7,10 @@ Interface under test (agreed design), module ``lang3s.services.domain.analytics.
   ``sentence_id``, ``type``, ``value``, ``mapping``, ``content`` (coref content), ``normalized`` (coref normalized)
   and ``metadata_json`` (``json.dumps`` of the annotation's metadata). No docs -> returns ``None``, writes nothing.
 - ``publish_job_snapshot(root, job_id) -> Path | None`` moves ``root/_staging/job_id=N`` to
-  ``root/annotations/job-N`` (story 057: published snapshots are no longer Hive-partitioned by job) with a single
-  ``os.rename``. No staged files -> returns ``None`` and creates no ``annotations/job-N`` directory. The staging
-  directory name is unchanged.
+  ``root/<gen>/annotations/job-N`` (story 057: published snapshots are no longer Hive-partitioned by job; story 058:
+  ``annotations/`` lives in the current generation, ``gen-0001`` for a fresh root) with a single ``os.rename``. No
+  staged files -> returns ``None`` and creates no ``annotations/job-N`` directory. The staging directory name is
+  unchanged.
 
 Every test uses ``tmp_path`` as ``analytics_data_dir``. Documents are built by hand (no models, GPU or network).
 """
@@ -108,7 +109,14 @@ def _staging_dir(root: Path, job_id: int) -> Path:
 
 
 def _published_dir(root: Path, job_id: int) -> Path:
-    return root / "annotations" / f"job-{job_id}"
+    """Story 058: a fresh root (no ``CURRENT``) publishes into the first generation, ``gen-0001``."""
+    return root / "gen-0001" / "annotations" / f"job-{job_id}"
+
+
+def _set_current_gen_0001(root: Path) -> None:
+    """Give ``root`` a valid ``CURRENT`` so publishing does no first-generation setup or legacy migration."""
+    (root / "gen-0001").mkdir(parents=True, exist_ok=True)
+    (root / "CURRENT").write_text("gen-0001\n")
 
 
 def _legacy_published_dir(root: Path, job_id: int) -> Path:
@@ -261,14 +269,16 @@ def test_ac4_publish_moves_staging_dir_to_annotations(tmp_path: Path):
 
     assert dest is not None
     assert Path(dest) == _published_dir(tmp_path, 42)
-    assert Path(dest) == tmp_path / "annotations" / "job-42"
+    assert Path(dest) == tmp_path / "gen-0001" / "annotations" / "job-42"
     assert sorted(p.name for p in _files_under(_published_dir(tmp_path, 42))) == names
     assert not _staging_dir(tmp_path, 42).exists()
     assert not _legacy_published_dir(tmp_path, 42).exists()
-    assert [p.name for p in (tmp_path / "annotations").iterdir()] == ["job-42"]
+    assert not (tmp_path / "gen-0001" / "annotations" / "job_id=42").exists()
+    assert [p.name for p in (tmp_path / "gen-0001" / "annotations").iterdir()] == ["job-42"]
 
 
 def test_ac4_publish_uses_a_single_directory_rename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _set_current_gen_0001(tmp_path)
     snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d1")])
     snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d2")])
     calls: list[tuple[Any, Any]] = []
@@ -388,12 +398,12 @@ def test_ac7_duckdb_counts_only_published_annotations_without_job_id_column(
     con = duckdb.connect()
     try:
         total = con.execute(
-            "SELECT count(*) FROM read_parquet('annotations/*/*.parquet', hive_partitioning = false)"
+            "SELECT count(*) FROM read_parquet('gen-0001/annotations/*/*.parquet', hive_partitioning = false)"
         ).fetchone()
         columns = [
             row[0]
             for row in con.execute(
-                "DESCRIBE SELECT * FROM read_parquet('annotations/*/*.parquet', hive_partitioning = false)"
+                "DESCRIBE SELECT * FROM read_parquet('gen-0001/annotations/*/*.parquet', hive_partitioning = false)"
             ).fetchall()
         ]
     finally:
@@ -402,4 +412,4 @@ def test_ac7_duckdb_counts_only_published_annotations_without_job_id_column(
     assert total is not None
     assert total[0] == count(job1) + count(job2)
     assert columns == COLUMNS
-    assert sorted(p.name for p in (tmp_path / "annotations").iterdir()) == ["job-1", "job-2"]
+    assert sorted(p.name for p in (tmp_path / "gen-0001" / "annotations").iterdir()) == ["job-1", "job-2"]

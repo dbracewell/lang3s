@@ -19,7 +19,10 @@ logger = get_logger(__name__)
 
 
 class AnalyticsRepository:
-    """Runs analytics queries against the published Parquet files under ``<root>/annotations/``."""
+    """Runs analytics queries against the published Parquet files under ``<root>/<gen>/annotations/``.
+
+    ``<root>/CURRENT`` names the generation and is read once per query (see ``generations``).
+    """
 
     def __init__(self, root: Path) -> None:
         self.root = root

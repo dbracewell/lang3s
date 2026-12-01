@@ -1,0 +1,90 @@
+"""Snapshot generations of the analytics data directory.
+
+``<root>/CURRENT`` holds the name of the current generation (``gen-`` followed by four or more digits, for example
+``gen-0003``), and analytics reads only ``<root>/<gen>/annotations/``. ``CURRENT`` is only ever replaced with
+``os.replace`` of a fully written temporary file, so a reader sees either the old or the new name, never a partial
+one. A root without ``CURRENT`` uses the layout from before generations, with ``annotations/`` at the root.
+"""
+
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from lang3s.core import get_logger
+
+logger = get_logger(__name__)
+
+CURRENT_FILE = "CURRENT"
+"""Name of the file in the analytics data directory that holds the current generation's name."""
+
+_GENERATION_PATTERN = re.compile(r"gen-[0-9]{4,}")
+
+
+def _is_generation_name(name: str) -> bool:
+    return _GENERATION_PATTERN.fullmatch(name) is not None
+
+
+def read_current(root: Path) -> str | None:
+    """Read ``<root>/CURRENT`` once and return the generation name it holds.
+
+    Returns:
+        The stripped name, or ``None`` when ``CURRENT`` is missing (not logged), or is unreadable (a directory, not
+        permitted, or not UTF-8) or does not hold a valid generation name (logged as an error).
+    """
+    try:
+        content = (root / CURRENT_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (IsADirectoryError, PermissionError, UnicodeDecodeError) as exc:
+        logger.error("Cannot read analytics %s file in %s: %s", CURRENT_FILE, root, type(exc).__name__)
+        return None
+    name = content.strip()
+    if not _is_generation_name(name):
+        logger.error("Ignoring invalid analytics %s file in %s", CURRENT_FILE, root)
+        return None
+    return name
+
+
+def write_current(root: Path, name: str) -> None:
+    """Atomically point ``<root>/CURRENT`` at generation ``name``.
+
+    The name is written to a temporary file in ``root``, flushed to disk, and moved onto ``CURRENT`` with
+    ``os.replace``. The file is UTF-8 with mode ``0o644``.
+
+    Raises:
+        ValueError: If ``name`` is not ``gen-`` followed by four or more digits. Nothing is written.
+    """
+    if not _is_generation_name(name):
+        raise ValueError(f"invalid generation name {name!r}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{CURRENT_FILE}.", suffix=".tmp", dir=root)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o644)
+            f.write(f"{name}\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, root / CURRENT_FILE)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def current_annotations_dir(root: Path) -> Path | None:
+    """Return the ``annotations/`` directory that analytics reads, reading ``CURRENT`` once.
+
+    Returns:
+        ``<root>/annotations`` when there is no ``CURRENT``; ``<root>/<gen>/annotations`` when ``CURRENT`` names an
+        existing generation directory; otherwise ``None`` (logged as an error). Never a path outside ``root``.
+    """
+    if not (root / CURRENT_FILE).exists():
+        return root / "annotations"
+    name = read_current(root)
+    if name is None:
+        return None
+    generation = root / name
+    if not generation.is_dir():
+        logger.error("Analytics %s names missing generation directory %s", CURRENT_FILE, name)
+        return None
+    return generation / "annotations"
