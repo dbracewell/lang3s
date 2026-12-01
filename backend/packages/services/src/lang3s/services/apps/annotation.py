@@ -44,6 +44,7 @@ from lang3s.services.common.db import async_db_session, create_indexes, drop_ind
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.exceptions import NotFoundException
 from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, DocumentModel, TextAnnotationModel
+from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT
 from lang3s.services.domain.analytics.snapshots import publish_job_snapshot, write_batch_snapshot
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
@@ -572,7 +573,14 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
 
     logger.info("Publishing analytics snapshot")
     try:
-        published = await asyncio.to_thread(publish_job_snapshot, config.analytics_data_dir, event.job_id)
+        # Hold the lock that analytics rebuilds hold, so a publish never lands in a generation being replaced.
+        async with RedisAsyncClient() as redis_client:
+            lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
+            await lock.acquire()
+            try:
+                published = await asyncio.to_thread(publish_job_snapshot, config.analytics_data_dir, event.job_id)
+            finally:
+                await lock.release()
         if published is None:
             logger.info("No analytics snapshot to publish (job_id=%s)", event.job_id)
         else:

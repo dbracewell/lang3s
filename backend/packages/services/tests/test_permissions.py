@@ -1,5 +1,7 @@
 """Backend permission actions must match the claims the frontend's better-auth roles grant."""
 
+import pytest
+
 from lang3s.services.common.permissions import PermissionAction, Permissions
 from lang3s.services.common.security import AuthedUser
 
@@ -43,3 +45,58 @@ def test_impersonate_admin_uses_better_auths_impersonate_admins_action():
 def test_impersonate_admins_claim_grants_impersonate_admin():
     user = AuthedUser(user_id="u5", role="admin", permissions={"user": ["impersonate-admins"]})
     assert user.has_permission(Permissions.user.impersonate_admin)
+
+
+# Story 059-analytics-rebuild-from-postgres AC7: a new `analytics:rebuild` permission, granted only to the admin role
+# on the frontend. The backend checks the JWT claim, never the role name.
+ADMIN_CLAIMS: dict[str, list[str]] = {
+    "project": ["create", "share", "update", "delete"],
+    "apiKey": ["create", "update", "delete"],
+    "job": ["list", "get", "delete", "create"],
+    "metadata": ["edit"],
+    "ontology": ["edit"],
+    "analytics": ["rebuild"],
+}
+NON_ADMIN_CLAIMS: dict[str, dict[str, list[str]]] = {
+    "user": {},
+    "analyst": {"project": ["create", "share", "update", "delete"]},
+    "modeller": {
+        "project": ["create", "share", "update", "delete"],
+        "apiKey": ["create", "update", "delete"],
+        "job": ["list", "get", "delete", "create"],
+        "metadata": ["edit"],
+        "ontology": ["edit"],
+    },
+    "dataLoader": {
+        "project": ["create", "share", "update", "delete"],
+        "apiKey": ["create", "update", "delete"],
+        "job": ["list", "get", "delete", "create"],
+    },
+}
+
+
+def test_ac7_analytics_rebuild_checks_the_analytics_category():
+    assert Permissions.analytics.rebuild == PermissionAction("analytics", "rebuild")
+
+
+def test_ac7_admin_claims_grant_analytics_rebuild():
+    user = AuthedUser(user_id="a1", role="admin", permissions=ADMIN_CLAIMS)
+    assert user.has_permission(Permissions.analytics.rebuild)
+
+
+@pytest.mark.parametrize("role", sorted(NON_ADMIN_CLAIMS))
+def test_ac7_non_admin_role_claims_do_not_grant_analytics_rebuild(role: str):
+    user = AuthedUser(user_id=f"u-{role}", role=role, permissions=NON_ADMIN_CLAIMS[role])
+    assert not user.has_permission(Permissions.analytics.rebuild)
+
+
+def test_ac7_admin_role_name_without_the_claim_does_not_grant_analytics_rebuild():
+    claims = {k: v for k, v in ADMIN_CLAIMS.items() if k != "analytics"}
+    user = AuthedUser(user_id="a2", role="admin", permissions=claims)
+    assert not user.has_permission(Permissions.analytics.rebuild)
+
+
+@pytest.mark.parametrize("claims", [{"analytics": []}, {"analytics": ["read"]}, {"analytic": ["rebuild"]}])
+def test_ac7_other_analytics_claims_do_not_grant_rebuild(claims: dict[str, list[str]]):
+    user = AuthedUser(user_id="u9", role="user", permissions=claims)
+    assert not user.has_permission(Permissions.analytics.rebuild)

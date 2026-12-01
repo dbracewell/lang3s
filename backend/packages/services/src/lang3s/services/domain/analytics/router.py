@@ -1,14 +1,27 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 
-from lang3s.services.common.exceptions import ErrorDetail
+from lang3s.core import get_logger
+from lang3s.core.schema import Job, JobCreateRequest, JobType
+from lang3s.services.common.deps import RedisDep
+from lang3s.services.common.event import EventType, publish_event
+from lang3s.services.common.exceptions import ConflictException, ErrorDetail, ForbiddenException
+from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.security import AuthenticatedUserDep
+from lang3s.services.domain.job.repository import JobRepository
+from lang3s.services.domain.job.router import get_jobs_repository
 
+from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, start_rebuild
 from .repository import AnalyticsRepository, get_analytics_repository
 from .schemas import AnnotationCountsQuery, AnnotationCountsResponse
 
+logger = get_logger(__name__)
+
 type AnalyticsRepositoryDep = Annotated[AnalyticsRepository, Depends(get_analytics_repository)]
+type JobRepositoryDep = Annotated[JobRepository, Depends(get_jobs_repository)]
+
+REBUILD_JOB_NAME = "Analytics rebuild"
 
 analytics_router = APIRouter(
     prefix="/analytics",
@@ -32,3 +45,46 @@ async def annotation_counts(
 ) -> AnnotationCountsResponse:
     # Documents are shared by all account holders, so any authenticated user may read the counts.
     return await repository.annotation_counts(query)
+
+
+@analytics_router.post(
+    "/rebuild",
+    operation_id="analyticsRebuild",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=Job,
+    responses={
+        403: {"model": ErrorDetail, "description": "Forbidden"},
+        409: {"model": ErrorDetail, "description": "A rebuild or job publish holds the analytics lock"},
+    },
+)
+async def rebuild(
+    repository: JobRepositoryDep,
+    user: AuthenticatedUserDep,
+    redis: RedisDep,
+) -> Job:
+    """Start rebuilding the analytics snapshot from Postgres as an ``analyticsupdate`` job, run in the background."""
+    if not user.has_permission(Permissions.analytics.rebuild):
+        raise ForbiddenException()
+    # The lock is built on the request-scoped RedisDep client and the background task keeps using it after the
+    # request ends. This works because RedisAsyncClient uses the shared connection pool, which closing the client
+    # does not disconnect.
+    lock = redis.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=0)
+    if not await lock.acquire(blocking=False):
+        raise ConflictException("An analytics rebuild is already running")
+    try:
+        request = JobCreateRequest(name=REBUILD_JOB_NAME, type_=JobType.AnalyticsUpdate)
+        job = await repository.create(request, user.user_id)
+        try:
+            await publish_event(
+                event_type=EventType.JOB_UPDATE,
+                user_id=job.user_id,
+                payload=job.model_dump(mode="json"),
+                client=redis,
+            )
+        except Exception:
+            logger.warning("Could not publish the event for analytics rebuild job %s", job.id, exc_info=True)
+        start_rebuild(job, lock)
+    except BaseException:
+        await lock.release()
+        raise
+    return job

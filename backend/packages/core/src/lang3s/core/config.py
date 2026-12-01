@@ -195,6 +195,10 @@ class Config(BaseSettings):
     analytics_max_concurrent_queries: int = Field(default=4, gt=0, validation_alias="ANALYTICS_MAX_CONCURRENT_QUERIES")
     """Maximum number of analytics queries that run at the same time in one API process. Must be positive."""
 
+    analytics_rebuild_batch_size: int = Field(default=500, gt=0, validation_alias="ANALYTICS_REBUILD_BATCH_SIZE")
+    """Most documents an analytics rebuild reads from Postgres and writes to one Parquet file per batch. Must be
+    positive."""
+
     events_channel: str = Field(default="lang3s-events", validation_alias="EVENTS_CHANNEL")
     """Name of the Redis pub/sub channel used to publish application events."""
 

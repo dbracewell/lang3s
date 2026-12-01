@@ -22,6 +22,7 @@ const permissionsByAsset = {
 	job: ["list", "get", "delete", "create"],
 	metadata: ["edit"],
 	ontology: ["edit"],
+	analytics: ["rebuild"],
 } as const;
 
 type Statements = typeof permissionsByAsset;
@@ -55,6 +56,7 @@ export const admin = ac.newRole({
 	job: ["list", "get", "delete", "create"],
 	metadata: ["edit"],
 	ontology: ["edit"],
+	analytics: ["rebuild"],
 	...adminAc.statements,
 });
 

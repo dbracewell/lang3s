@@ -499,12 +499,15 @@ describe("AC5: every permission the backend checks exists in the frontend defini
 		expect(missing).toEqual([]);
 	});
 
-	it.each(["user:impersonate-admins", "job:list", "job:get"])(
-		"the backend checks %s",
-		(permission) => {
-			expect(backendPermissions()).toContain(permission);
-		},
-	);
+	// Story 059-analytics-rebuild-from-postgres AC7: the backend checks analytics:rebuild.
+	it.each([
+		"user:impersonate-admins",
+		"job:list",
+		"job:get",
+		"analytics:rebuild",
+	])("the backend checks %s", (permission) => {
+		expect(backendPermissions()).toContain(permission);
+	});
 });
 
 describe("AC4 (review T3): the UI check is compared over every permission name either side uses", () => {

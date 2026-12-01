@@ -67,6 +67,11 @@ class OntologyPermissions(PermissionCategory):
     edit = PermissionAction("ontology", "edit")
 
 
+@dataclass(frozen=True)
+class AnalyticsPermissions(PermissionCategory):
+    rebuild = PermissionAction("analytics", "rebuild")
+
+
 class Permissions:
     job = JobPermissions()
     apiKey = ApiKeyPermissions()
@@ -75,3 +80,4 @@ class Permissions:
     project = ProjectPermissions()
     metadata = MetadataPermissions()
     ontology = OntologyPermissions()
+    analytics = AnalyticsPermissions()

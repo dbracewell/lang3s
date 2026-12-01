@@ -20,6 +20,7 @@ import redis.asyncio as async_redis
 from pydantic import BaseModel
 from redis.asyncio import ConnectionPool as AsyncConnectionPool
 from redis.asyncio.client import PubSub as AsyncPubSub
+from redis.asyncio.lock import Lock as AsyncLock
 from redis.asyncio.retry import Retry as AsyncRetry
 from redis.backoff import ExponentialBackoff
 from redis.retry import Retry
@@ -271,6 +272,21 @@ class RedisAsyncClient:
         p = self._client.pubsub()
         await p.subscribe(channel)
         return p
+
+    def lock(self, name: str, timeout: float, blocking_timeout: float | None = None) -> AsyncLock:
+        """Build a distributed lock on the key ``name`` (redis-py's ``redis.asyncio.lock.Lock``).
+
+        Building the lock sends no command; acquire it with ``await lock.acquire()`` or ``async with lock``.
+
+        Args:
+            name: Redis key of the lock.
+            timeout: Seconds after which the lock expires unless extended.
+            blocking_timeout: Most seconds ``acquire`` waits; ``None`` waits indefinitely and ``0`` does not wait.
+
+        Returns:
+            The lock, not yet acquired.
+        """
+        return self._client.lock(name, timeout=timeout, blocking_timeout=blocking_timeout)
 
     async def close(self) -> None:
         """Close the underlying client connection."""
