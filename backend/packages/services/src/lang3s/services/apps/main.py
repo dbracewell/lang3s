@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from lang3s.core import config, get_logger
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
 from lang3s.services.common.db import session_manager
+from lang3s.services.common.errors import UnhandledExceptionMiddleware
 from lang3s.services.common.exceptions import CodedException, ErrorDetail
 from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.job.router import jobs_router
@@ -25,6 +26,8 @@ from lang3s.services.domain.text.router import document_router
 from lang3s.services.domain.topic.worker import topic_model_worker
 
 logger = get_logger(__name__)
+
+OPENAPI_OPERATION_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 
 
 @asynccontextmanager
@@ -72,9 +75,21 @@ def openapi_schema():
     if "ErrorDetail" not in openapi_schema["components"]["schemas"]:
         openapi_schema["components"]["schemas"]["ErrorDetail"] = ErrorDetail.model_json_schema()
 
-    for path, methods in openapi_schema["paths"].items():
-        for method, operation in methods.items():
-            if "responses" in operation and "422" in operation["responses"]:
+    for path_item in openapi_schema["paths"].values():
+        for method, operation in path_item.items():
+            if method not in OPENAPI_OPERATION_METHODS:
+                continue
+            operation.setdefault("responses", {})["500"] = {
+                "description": "Internal Server Error",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/ErrorDetail",
+                        },
+                    },
+                },
+            }
+            if "422" in operation["responses"]:
                 operation["responses"]["422"] = {
                     "description": "Validation Error",
                     "content": {
@@ -95,6 +110,8 @@ def openapi_schema():
 
 app.openapi = openapi_schema  # type:ignore
 
+# Added before CORS so CORS stays outermost and generic 500 responses still carry CORS headers.
+app.add_middleware(UnhandledExceptionMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.cors_allowed_origins or ["http://localhost:5173"],
