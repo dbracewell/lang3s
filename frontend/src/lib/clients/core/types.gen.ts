@@ -5,6 +5,20 @@ export type ClientOptions = {
 };
 
 /**
+ * AnnotationCountsResponse
+ */
+export type AnnotationCountsResponse = {
+	/**
+	 * Rows
+	 */
+	rows: Array<{
+		[key: string]: string | number | null;
+	}>;
+};
+
+export type AnnotationGroupBy = "type" | "mapping" | "value" | "job_id";
+
+/**
  * DataType
  */
 export type DataType =
@@ -768,6 +782,10 @@ export type OntologyNameExistsErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type OntologyNameExistsError =
@@ -807,6 +825,10 @@ export type OntologyGetErrors = {
 	 * Not Found
 	 */
 	404: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type OntologyGetError = OntologyGetErrors[keyof OntologyGetErrors];
@@ -853,6 +875,10 @@ export type OntologyCreateConceptErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type OntologyCreateConceptError =
@@ -905,6 +931,10 @@ export type OntologyDeleteConceptErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type OntologyDeleteConceptError =
@@ -957,6 +987,10 @@ export type OntologyUpdateConceptErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type OntologyUpdateConceptError =
@@ -1000,6 +1034,10 @@ export type MetadataCreateErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type MetadataCreateError =
@@ -1039,6 +1077,10 @@ export type MetadataGetBySourceErrors = {
 	 * Not found
 	 */
 	404: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type MetadataGetBySourceError =
@@ -1078,6 +1120,10 @@ export type MetadataProbeErrors = {
 	 * Not found
 	 */
 	404: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type MetadataProbeError = MetadataProbeErrors[keyof MetadataProbeErrors];
@@ -1125,6 +1171,10 @@ export type MetadataDeleteErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type MetadataDeleteError =
@@ -1175,6 +1225,10 @@ export type MetadataUpdateErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type MetadataUpdateError =
@@ -1225,6 +1279,10 @@ export type DocumentsGetAllErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type DocumentsGetAllError =
@@ -1269,6 +1327,10 @@ export type DocumentsGetOneErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type DocumentsGetOneError =
@@ -1317,6 +1379,10 @@ export type JobsDeleteJobErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type JobsDeleteJobError = JobsDeleteJobErrors[keyof JobsDeleteJobErrors];
@@ -1364,6 +1430,10 @@ export type JobsGetJobErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type JobsGetJobError = JobsGetJobErrors[keyof JobsGetJobErrors];
@@ -1407,6 +1477,10 @@ export type JobsGetRunningCountErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type JobsGetRunningCountError =
@@ -1461,6 +1535,10 @@ export type JobsListJobsErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type JobsListJobsError = JobsListJobsErrors[keyof JobsListJobsErrors];
@@ -1503,6 +1581,10 @@ export type JobsCreateJobErrors = {
 	 * Validation Error
 	 */
 	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type JobsCreateJobError = JobsCreateJobErrors[keyof JobsCreateJobErrors];
@@ -1549,6 +1631,10 @@ export type JobsUpdateJobErrors = {
 	 * Too Many Requests
 	 */
 	429: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type JobsUpdateJobError = JobsUpdateJobErrors[keyof JobsUpdateJobErrors];
@@ -1595,6 +1681,10 @@ export type JobsAnnotateErrors = {
 	 * Too Many Requests
 	 */
 	429: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
 };
 
 export type JobsAnnotateError = JobsAnnotateErrors[keyof JobsAnnotateErrors];
@@ -1608,3 +1698,59 @@ export type JobsAnnotateResponses = {
 
 export type JobsAnnotateResponse =
 	JobsAnnotateResponses[keyof JobsAnnotateResponses];
+
+export type AnalyticsAnnotationCountsData = {
+	body?: never;
+	path?: never;
+	query: {
+		/**
+		 * Group By
+		 */
+		group_by: Array<AnnotationGroupBy>;
+		/**
+		 * Type
+		 */
+		type?: string | null;
+		/**
+		 * Job Id
+		 */
+		job_id?: number | null;
+		/**
+		 * Limit
+		 */
+		limit?: number;
+	};
+	url: "/analytics/annotations/counts";
+};
+
+export type AnalyticsAnnotationCountsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
+};
+
+export type AnalyticsAnnotationCountsError =
+	AnalyticsAnnotationCountsErrors[keyof AnalyticsAnnotationCountsErrors];
+
+export type AnalyticsAnnotationCountsResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: AnnotationCountsResponse;
+};
+
+export type AnalyticsAnnotationCountsResponse =
+	AnalyticsAnnotationCountsResponses[keyof AnalyticsAnnotationCountsResponses];

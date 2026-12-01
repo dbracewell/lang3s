@@ -3,6 +3,22 @@
 import * as z from "zod";
 
 /**
+ * AnnotationCountsResponse
+ */
+export const zAnnotationCountsResponse = z.object({
+	rows: z.array(
+		z.record(z.string(), z.union([z.string(), z.int()]).nullable()),
+	),
+});
+
+export const zAnnotationGroupBy = z.enum([
+	"type",
+	"mapping",
+	"value",
+	"job_id",
+]);
+
+/**
  * DataType
  */
 export const zDataType = z.enum([
@@ -64,7 +80,7 @@ export const zErrorDetail = z.object({
 export const zFile = z.object({
 	content: z.string(),
 	path: z.string().nullish(),
-	doc_id: z.string().nullish(),
+	doc_id: z.string().max(255).nullish(),
 	mime_type: z.string().optional().default("text/plain"),
 	metadata: z.record(z.string(), z.unknown()).optional(),
 });
@@ -565,3 +581,15 @@ export const zJobsAnnotateBody = zJobAnnotateRequest;
  * Successful Response
  */
 export const zJobsAnnotateResponse = zJob;
+
+export const zAnalyticsAnnotationCountsQuery = z.object({
+	group_by: z.array(zAnnotationGroupBy).min(1).max(3),
+	type: z.string().nullish(),
+	job_id: z.int().gte(1).lte(2147483647).nullish(),
+	limit: z.int().gte(1).lte(1000).optional().default(100),
+});
+
+/**
+ * Successful Response
+ */
+export const zAnalyticsAnnotationCountsResponse = zAnnotationCountsResponse;
