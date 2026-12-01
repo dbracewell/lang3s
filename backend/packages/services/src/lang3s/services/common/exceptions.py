@@ -108,3 +108,15 @@ class TooManyRequestsException(CodedException):
 
     def __init__(self, message: str = "Too Many Requests") -> None:
         super().__init__(429, message)
+
+
+class ServiceUnavailableException(CodedException):
+    """Exception raised when the service is temporarily unable to handle a request (HTTP 503)."""
+
+    def __init__(self, message: str = "Service temporarily unavailable") -> None:
+        """Initialize with an optional custom message defaulting to 'Service temporarily unavailable'.
+
+        Args:
+            message: Generic explanation safe to return to clients.
+        """
+        super().__init__(503, message)
