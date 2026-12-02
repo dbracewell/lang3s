@@ -152,7 +152,8 @@ def test_ac1_group_by_values_are_type_mapping_value_and_source():
 
 
 def test_ac1_annotation_filter_has_no_job_id():
-    assert set(schemas.AnnotationFilter.model_fields) == {"type"}
+    # Story 065 added the ``node`` filter.
+    assert set(schemas.AnnotationFilter.model_fields) == {"type", "node"}
     assert "job_id" not in schemas.AnnotationCountsQuery.model_fields
 
 
@@ -206,7 +207,7 @@ def test_ac1_route_still_accepts_the_remaining_params(root: Path):
 def test_ac1_openapi_parameters_have_no_job_id():
     operation = _openapi_operation()
     assert operation["operationId"] == "analyticsAnnotationCounts"
-    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "limit"]
+    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit"]
 
 
 def test_ac1_openapi_group_by_enum_has_no_job_id():

@@ -162,10 +162,13 @@ class SpyAnalyticsRepository(AnalyticsRepository):
         self.events = events
         self.received: list[Any] = []
 
-    async def annotation_counts(self, query: Any, mapping_nodes: Sequence[Any] = ()) -> Any:
+    async def annotation_counts(
+        self, query: Any, mapping_nodes: Sequence[Any] = (), node_mappings: Sequence[str] | None = None
+    ) -> Any:
+        # Story 065: the route may also pass ``node_mappings``.
         self.events.append("annotation_counts")
         self.received.append(list(mapping_nodes))
-        return await super().annotation_counts(query, mapping_nodes)
+        return await super().annotation_counts(query, mapping_nodes, node_mappings=node_mappings)
 
 
 def _client(
@@ -239,7 +242,8 @@ def test_ac1_openapi_group_by_enum_lists_node():
 
 def test_ac1_openapi_parameters_do_not_expose_the_ontology_repository():
     operation = main_app.openapi()["paths"][URL]["get"]
-    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "limit"]
+    # Story 065 added the ``node`` filter.
+    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit"]
 
 
 # --------------------------------------------------------------------------------------------------------------------

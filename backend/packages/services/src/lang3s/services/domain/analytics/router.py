@@ -6,7 +6,12 @@ from lang3s.core import get_logger
 from lang3s.core.schema import Job, JobCreateRequest, JobType
 from lang3s.services.common.deps import RedisDep
 from lang3s.services.common.event import EventType, publish_event
-from lang3s.services.common.exceptions import ConflictException, ErrorDetail, ForbiddenException
+from lang3s.services.common.exceptions import (
+    ConflictException,
+    ErrorDetail,
+    ForbiddenException,
+    NotFoundException,
+)
 from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.security import AuthenticatedUserDep
 from lang3s.services.domain.job.repository import JobRepository
@@ -36,6 +41,7 @@ analytics_router = APIRouter(
     "/annotations/counts",
     operation_id="analyticsAnnotationCounts",
     response_model=AnnotationCountsResponse,
+    responses={404: {"model": ErrorDetail, "description": "Ontology node not found"}},
 )
 async def annotation_counts(
     query: Annotated[AnnotationCountsQuery, Query()],
@@ -44,9 +50,15 @@ async def annotation_counts(
     _: AuthenticatedUserDep,
 ) -> AnnotationCountsResponse:
     # Documents are shared by all account holders, so any authenticated user may read the counts.
-    # The mappings are read from the database before the DuckDB query starts, and only when ``node`` is requested.
+    # The ontology is read from the database before the DuckDB query starts, and only when ``node`` is requested
+    # (as a filter, a group, or both).
+    node_mappings: list[str] | None = None
+    if query.node is not None:
+        node_mappings = await ontology.subtree_mappings(query.node)
+        if node_mappings is None:
+            raise NotFoundException("Ontology node not found")
     mapping_nodes = await ontology.mapping_nodes() if "node" in query.group_by else []
-    return await repository.annotation_counts(query, mapping_nodes)
+    return await repository.annotation_counts(query, mapping_nodes, node_mappings=node_mappings)
 
 
 @analytics_router.post(
