@@ -17,5 +17,4 @@ export { default as OntologyEditorInformationPanel } from "./components/ontology
 export { default as OntologySelectorDialog } from "./components/ontology-selector-dialog.svelte";
 export { default as OntologyViewer } from "./components/ontology-viewer.svelte";
 export { default as OntologyViewerInformationPanel } from "./components/ontology-viewer-information-panel.svelte";
-export * from "./errors.ts";
 export * from "./schemas.ts";
