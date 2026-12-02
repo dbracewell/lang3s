@@ -9,7 +9,7 @@
 	import * as Field from "#lib/components/ui/field/index.ts";
 	import { Input } from "#lib/components/ui/input/index.ts";
 	import { Textarea } from "#lib/components/ui/textarea/index.ts";
-	import { isConflictError } from "#lib/features/ontology/errors.ts";
+	import { isConflictError } from "#lib/features/common/errors.ts";
 	import { OntologyConceptSchema } from "#lib/features/ontology/schemas.ts";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import PlusIcon from "@lucide/svelte/icons/plus";

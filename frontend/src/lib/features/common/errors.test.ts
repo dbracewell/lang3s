@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isConflictError } from "#lib/features/ontology/errors.ts";
+import { isConflictError } from "#lib/features/common/errors.ts";
 
+// Story 063-reannotate-ui-action moved `isConflictError` to `features/common` so the documents feature can share it.
 // Story 028-ontology-add-delete-concept, criterion 5 (a failed save shows an error toast, not a success toast).
 // The generated client throws whatever the server sent: a parsed `ErrorDetail` object for JSON bodies, the raw
 // text for non-JSON bodies (for example a proxy's "Internal Server Error"), or a `TypeError` for network failures.

@@ -16,7 +16,7 @@
 		AnnotationColors,
 		ONTOLOGY_ROOT,
 	} from "#lib/features/common/constants.ts";
-	import { isConflictError } from "#lib/features/ontology/errors.ts";
+	import { isConflictError } from "#lib/features/common/errors.ts";
 	import { cn } from "#lib/utils.ts";
 	import { resolve } from "$app/paths";
 	import ArrowUpFromLineIcon from "@lucide/svelte/icons/arrow-up-from-line";

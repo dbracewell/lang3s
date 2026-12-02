@@ -3,7 +3,7 @@
 	import { documentsGetAllInfiniteOptions } from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
 	import InfiniteScroll from "#lib/components/infinite-scroll.svelte";
 	import * as ScrollableBox from "#lib/components/scrollable-box/index.ts";
-	import { resolve } from "$app/paths";
+	import { DocumentList } from "#lib/features/documents/index.ts";
 	import { createInfiniteQuery } from "@tanstack/svelte-query";
 
 	const documents = createInfiniteQuery(() => ({
@@ -14,6 +14,10 @@
 		initialPageParam: 1,
 	}));
 	const totalDocuments = $derived(documents.data?.pages[0]?.total ?? 0);
+	const documentItems = $derived(
+		documents.data?.pages.flatMap((documentPage) => documentPage.items) ??
+			[],
+	);
 </script>
 
 <ScrollableBox.Container class="m-1 gap-2">
@@ -29,23 +33,10 @@
 		outerClass="border-0!"
 		class="space-y-6"
 	>
-		{#each documents.data?.pages ?? [] as documentPage, i (documents.data?.pageParams[i] ?? i)}
-			{#each documentPage.items as document (document.id)}
-				<div>
-					<a
-						href={resolve(`/(main)/documents/[id]`, {
-							id: document.id,
-						})}
-						class="link w-full"
-					>
-						<div class="font-bold">{document.title}</div>
-					</a>
-					<div class="text-sm text-muted-foreground">
-						{document.snippet}
-					</div>
-				</div>
-			{/each}
-		{/each}
+		<DocumentList
+			documents={documentItems}
+			total={totalDocuments}
+		/>
 		<InfiniteScroll
 			hasNextPage={documents.hasNextPage}
 			isFetchingNextPage={documents.isFetchingNextPage}
