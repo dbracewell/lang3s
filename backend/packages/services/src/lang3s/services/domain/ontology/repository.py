@@ -11,7 +11,7 @@ from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 from lang3s.services.common.db import sync_db_session
 from lang3s.services.common.exceptions import ConflictException, NotFoundException
 from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
-from lang3s.services.domain.ontology.schemas import OntologyConceptCreate, OntologyConceptUpdate
+from lang3s.services.domain.ontology.schemas import MappingNode, OntologyConceptCreate, OntologyConceptUpdate
 
 # Transaction-scoped advisory lock key that serialises concurrent mapping writes.
 MAPPING_LOCK_KEY = 0x4C334D41
@@ -52,6 +52,16 @@ class OntologyRepository:
         result = await self.session.scalars(stmt)
         _ontology = _build_schema(result.all())
         return _ontology
+
+    async def mapping_nodes(self) -> list[MappingNode]:
+        """Return every annotation mapping with the ID and path of the ontology node it is mapped to."""
+        stmt = select(
+            AnnotationOntologyMappingModel.mapping,
+            OntologyModel.id,
+            OntologyModel.path,
+        ).join(OntologyModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
+        result = await self.session.execute(stmt)
+        return [MappingNode(mapping, node_id, str(path)) for mapping, node_id, path in result.all()]
 
     async def name_exists(self, name: str) -> bool:
         stmt = select(OntologyModel.name).where(OntologyModel.name == name)

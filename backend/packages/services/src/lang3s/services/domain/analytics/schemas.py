@@ -4,8 +4,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-type AnnotationGroupBy = Literal["type", "mapping", "value", "source"]
-"""Annotation columns that counts may be grouped by. Only these names ever reach the query as column names."""
+type AnnotationGroupBy = Literal["type", "mapping", "value", "source", "node"]
+"""Annotation columns that counts may be grouped by. Only these names ever reach the query as column names.
+
+``node`` is not stored in the snapshots: it is the ontology path of the node that the annotation's ``mapping`` is mapped
+to, joined in at query time (see ``queries.with_node``).
+"""
 
 
 class AnnotationFilter(BaseModel):

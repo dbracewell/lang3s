@@ -35,6 +35,15 @@ from lang3s.services.domain.analytics import schemas, snapshots
 from lang3s.services.domain.analytics.repository import AnalyticsRepository, get_analytics_repository
 from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.ontology.router import get_ontology_repository
+
+
+class _NoMappingsOntologyRepository:
+    """Stands in for the ontology repository the counts route injects (story 064); there are no mappings."""
+
+    async def mapping_nodes(self) -> list[tuple[str, int, str]]:
+        return []
+
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
 URL = "/analytics/annotations/counts"
@@ -110,6 +119,7 @@ def _client(root: Path) -> TestClient:
     app.include_router(analytics_router)
     app.dependency_overrides[require_auth] = lambda: USER
     app.dependency_overrides[get_analytics_repository] = lambda: AnalyticsRepository(root)
+    app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -137,8 +147,8 @@ def root(tmp_path: Path) -> Path:
 # AC1 / AC5: job_id is neither a group_by value nor a filter -> 422 with ErrorDetail
 # --------------------------------------------------------------------------------------------------------------------
 def test_ac1_group_by_values_are_type_mapping_value_and_source():
-    # Story 060 added ``source``; ``job_id`` is still not a group_by value.
-    assert set(get_args(schemas.AnnotationGroupBy.__value__)) == {"type", "mapping", "value", "source"}
+    # Story 060 added ``source`` and story 064 added ``node``; ``job_id`` is still not a group_by value.
+    assert set(get_args(schemas.AnnotationGroupBy.__value__)) == {"type", "mapping", "value", "source", "node"}
 
 
 def test_ac1_annotation_filter_has_no_job_id():
@@ -204,7 +214,7 @@ def test_ac1_openapi_group_by_enum_has_no_job_id():
     (group_by,) = [p for p in _openapi_operation()["parameters"] if p["name"] == "group_by"]
     ref = group_by["schema"]["items"]["$ref"]
     enum = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]["enum"]
-    assert sorted(enum) == ["mapping", "source", "type", "value"]
+    assert sorted(enum) == ["mapping", "node", "source", "type", "value"]
 
 
 # --------------------------------------------------------------------------------------------------------------------

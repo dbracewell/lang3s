@@ -1,5 +1,5 @@
 import math
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -10,6 +10,14 @@ from lang3s.nlp.ontology.core import IsolatedOntologyEntry, OntologyProperty
 MAX_PROPERTIES = 64
 MAX_MAPPINGS = 64
 MAX_PROPERTY_KEY_LENGTH = 64
+
+
+class MappingNode(NamedTuple):
+    """An annotation mapping with the ID and ltree path of the ontology node it is mapped to."""
+
+    mapping: str
+    node_id: int
+    path: str
 
 
 class OntologyNameExists(BaseModel):
