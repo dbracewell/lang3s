@@ -557,7 +557,8 @@ def test_ac2_route_is_in_app_openapi_with_operation_id():
     operation = spec["paths"]["/analytics/annotations/counts"]["get"]
     assert operation["operationId"] == "analyticsAnnotationCounts"
     params = {p["name"] for p in operation.get("parameters", [])}
-    assert params == {"group_by", "type", "limit"}
+    # Story 065 added the ``node`` filter.
+    assert params == {"group_by", "type", "node", "limit"}
 
 
 # --------------------------------------------------------------------------------------------------------------------

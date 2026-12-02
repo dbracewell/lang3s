@@ -29,12 +29,16 @@ class AnalyticsRepository:
         self.root = root
 
     async def annotation_counts(
-        self, query: AnnotationCountsQuery, mapping_nodes: Sequence[tuple[str, int, str]] = ()
+        self,
+        query: AnnotationCountsQuery,
+        mapping_nodes: Sequence[tuple[str, int, str]] = (),
+        node_mappings: Sequence[str] | None = None,
     ) -> AnnotationCountsResponse:
         """Count annotations grouped by ``query.group_by``, through the shared ``DuckDBRunner``.
 
         ``mapping_nodes`` holds ``(mapping, node_id, path)`` rows from the ontology. They are used only when ``node`` is
-        in ``query.group_by`` (see ``queries.with_node``).
+        in ``query.group_by`` (see ``queries.with_node``). ``node_mappings`` holds the mappings of the ``query.node``
+        subtree and is passed on to ``sources.annotations``; it is required when ``query.node`` is set.
 
         Raises:
             ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
@@ -42,7 +46,7 @@ class AnalyticsRepository:
         columns: list[str] = list(query.group_by)
 
         def fn(con: DuckDBBackend) -> list[dict[str, Any]]:
-            t = sources.annotations(con, self.root, query.annotation_filter())
+            t = sources.annotations(con, self.root, query.annotation_filter(), node_mappings)
             if t is None:
                 return []
             if "node" in columns:

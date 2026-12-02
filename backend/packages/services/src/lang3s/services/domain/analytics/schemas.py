@@ -15,11 +15,16 @@ to, joined in at query time (see ``queries.with_node``).
 class AnnotationFilter(BaseModel):
     """Optional filters shared by every annotation analytics query.
 
-    Every field must name an annotation column: ``sources.annotations`` applies each non-``None`` field as an equality
-    filter and rejects a field with no matching column, so a new filter cannot be silently ignored.
+    Every field except ``node`` must name an annotation column: ``sources.annotations`` applies each non-``None`` field
+    as an equality filter and rejects a field with no matching column, so a new filter cannot be silently ignored.
+
+    ``node`` is the one field with no column. It holds an ontology path, such as ``ALL.Entity.Person``, and matches the
+    annotations mapped to that node or to any of its descendants. The route resolves it to those mappings before the
+    query runs (see ``sources.annotations``).
     """
 
     type: str | None = None
+    node: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$")
 
     def annotation_filter(self) -> "AnnotationFilter":
         """Return only the base filter fields, as a plain ``AnnotationFilter``.

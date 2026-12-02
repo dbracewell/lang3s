@@ -2,7 +2,8 @@
 
 Interface under test (agreed design), package ``lang3s.services.domain.analytics``:
 
-- ``schemas.AnnotationFilter(BaseModel)``: ``type: str | None = None`` (story 057 removed the ``job_id`` filter).
+- ``schemas.AnnotationFilter(BaseModel)``: ``type: str | None = None`` (story 057 removed the ``job_id`` filter) and
+  ``node: str | None = None`` (story 065; an ontology path with no column, see ``test_analytics_subtree_filter.py``).
   ``schemas.AnnotationCountsQuery`` subclasses it and adds
   ``group_by`` and ``limit``. ``AnnotationCountsQuery.annotation_filter()`` returns a plain ``AnnotationFilter``
   (exactly that class) holding only the filter fields.
@@ -45,7 +46,8 @@ JOBS: dict[int, Spec] = {
 }
 TOTAL_ROWS = 10
 
-# OpenAPI parameters of analyticsAnnotationCounts, captured from main before story 056, minus ``job_id`` (story 057).
+# OpenAPI parameters of analyticsAnnotationCounts, captured from main before story 056, minus ``job_id`` (story 057),
+# plus ``node`` (story 065).
 EXPECTED_OPENAPI_PARAMETERS: list[dict[str, Any]] = [
     {
         "name": "group_by",
@@ -64,6 +66,18 @@ EXPECTED_OPENAPI_PARAMETERS: list[dict[str, Any]] = [
         "in": "query",
         "required": False,
         "schema": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Type"},
+    },
+    {
+        "name": "node",
+        "in": "query",
+        "required": False,
+        "schema": {
+            "anyOf": [
+                {"type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$"},
+                {"type": "null"},
+            ],
+            "title": "Node",
+        },
     },
     {
         "name": "limit",
@@ -156,15 +170,15 @@ def test_ac1_annotation_filter_defaults_are_none():
     assert f.type is None
 
 
-def test_ac1_annotation_filter_has_exactly_the_type_field():
-    # Story 057: job_id is no longer a filter.
-    assert set(schemas.AnnotationFilter.model_fields) == {"type"}
+def test_ac1_annotation_filter_has_exactly_the_type_and_node_fields():
+    # Story 057: job_id is no longer a filter. Story 065 added node.
+    assert set(schemas.AnnotationFilter.model_fields) == {"type", "node"}
 
 
 def test_ac1_annotation_filter_accepts_type_alone():
     f = _filter(type="entity")
     assert f.type == "entity"
-    assert f.model_dump() == {"type": "entity"}
+    assert f.model_dump() == {"type": "entity", "node": None}
 
 
 def test_ac1_annotation_counts_query_extends_annotation_filter():
@@ -183,14 +197,14 @@ def test_ac1_annotation_filter_projection_is_a_plain_annotation_filter():
 
     assert type(f) is schemas.AnnotationFilter
     assert f.type == "entity"
-    assert f.model_dump() == {"type": "entity"}
+    assert f.model_dump() == {"type": "entity", "node": None}
 
 
 def test_ac1_annotation_filter_projection_without_filters_is_all_none():
     f = schemas.AnnotationCountsQuery(group_by=["type"]).annotation_filter()
 
     assert type(f) is schemas.AnnotationFilter
-    assert f.model_dump() == {"type": None}
+    assert f.model_dump() == {"type": None, "node": None}
 
 
 def test_ac1_annotation_filter_projection_is_defined_on_the_base_and_inherited():
@@ -203,7 +217,7 @@ def test_ac1_annotation_filter_projection_is_defined_on_the_base_and_inherited()
 
     assert type(f) is schemas.AnnotationFilter
     assert f.type == "entity"
-    assert f.model_dump() == {"type": "entity"}
+    assert f.model_dump() == {"type": "entity", "node": None}
     assert not hasattr(f, "top")
 
 
@@ -255,7 +269,7 @@ async def test_ac2_repository_passes_the_query_filters_to_sources(root: Path, mo
     assert len(seen) == 1
     assert type(seen[0]) is schemas.AnnotationFilter
     assert seen[0] == query.annotation_filter()
-    assert seen[0].model_dump() == {"type": "entity"}
+    assert seen[0].model_dump() == {"type": "entity", "node": None}
 
 
 @pytest.mark.anyio
