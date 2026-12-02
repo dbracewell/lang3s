@@ -9,9 +9,10 @@ import threading
 from typing import Iterable
 
 from lang3s.nlp.pipeline.ner import TextAnnotation
-from lang3s.nlp.schema import Metadata
+from lang3s.nlp.schema import Metadata, format_source
 
 from ..typedefs import PipelineDocument
+from ..versioning import package_version
 from ._extractor import EventExtractor
 
 _event_extractor: EventExtractor | None = None
@@ -93,7 +94,7 @@ def event_extraction_step(
                 e.location = text.attach_annotation(e.location, True)
 
             new_frame = text.add_annotation(
-                source="event",
+                source=format_source("event", package_version()),
                 type_="event",
                 start=e.trigger.start,
                 end=e.trigger.end,

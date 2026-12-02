@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable
 
 from lang3s.core.extra.typing import SingletonMeta
+from lang3s.nlp.schema import format_source
 
+from ..versioning import package_version
 from .multi_task_transformer import MultiTaskTransformer
 
 if TYPE_CHECKING:
@@ -90,7 +92,7 @@ class HeavyTagger(metaclass=SingletonMeta):
                 end=end + sentence.start,
                 sentence_index=sentence.sentence_index,
                 type_=annotation_type,
-                source=source_name,
+                source=format_source(source_name, package_version()),
                 value=label,
             )
 

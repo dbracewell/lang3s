@@ -29,6 +29,7 @@ from lang3s.core import config
 from lang3s.core.extra.collections import binary_search
 from lang3s.nlp.language import get_language
 
+from ._source import source_component
 from .annotation_types import AnnotationTypes
 from .metadata import Metadata
 from .validator import NumpyArray
@@ -698,14 +699,15 @@ class Text(TextObject):
         """Remove annotations matching specified sources or types and clear dependent caches.
 
         Args:
-            sources: Optional list of component source names to purge.
+            sources: Optional list of component names to purge. An annotation matches on the component of its
+                source (``"ner"`` matches ``"ner@<model>"`` and a legacy ``"ner"``).
             types: Optional list of annotation type names to purge.
         """
         source_set = set(sources or [])
         types_set = set(types or [])
         remaining: list[TextAnnotation] = []
         for ann in self.annotations:
-            if ann.source in source_set or ann.type_ in types_set:
+            if source_component(ann.source) in source_set or ann.type_ in types_set:
                 ann.detach()
                 del ann
             else:
@@ -895,7 +897,11 @@ class Text(TextObject):
             return None
 
     def get_annotation_sources(self) -> set[str]:
-        """Return the set of unique component source strings that generated annotations."""
+        """Return the set of unique annotation sources.
+
+        These are full source strings: ``component@version`` for annotations created since story 060, and the bare
+        component (for example ``"ner"``) for legacy annotations. Use ``source_component`` to get the component.
+        """
         return {a.source for a in self.annotations}
 
 

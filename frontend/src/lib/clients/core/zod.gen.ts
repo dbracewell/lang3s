@@ -11,7 +11,12 @@ export const zAnnotationCountsResponse = z.object({
 	),
 });
 
-export const zAnnotationGroupBy = z.enum(["type", "mapping", "value"]);
+export const zAnnotationGroupBy = z.enum([
+	"type",
+	"mapping",
+	"value",
+	"source",
+]);
 
 /**
  * DataType
@@ -587,3 +592,8 @@ export const zAnalyticsAnnotationCountsQuery = z.object({
  * Successful Response
  */
 export const zAnalyticsAnnotationCountsResponse = zAnnotationCountsResponse;
+
+/**
+ * Successful Response
+ */
+export const zAnalyticsRebuildResponse = zJob;

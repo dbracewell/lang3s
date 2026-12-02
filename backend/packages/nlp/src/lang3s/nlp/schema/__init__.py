@@ -7,8 +7,10 @@ Provides foundational schemas for text representation:
 - `AnnotationTypes`: Standard annotation type identifier strings.
 - `Metadata`: Enumeration of recognized metadata keys (POS, lemma, dependency relations, coref).
 - `Event`: Semantic event structure with trigger, agent, patient, time, and location roles.
+- `format_source` / `source_component`: Build and split annotation sources of the form ``component@version``.
 """
 
+from ._source import format_source, source_component
 from .annotation_types import AnnotationTypes
 from .metadata import Metadata
 from .text import Document, Event, Text, TextAnnotation
@@ -20,4 +22,6 @@ __all__ = [
     "TextAnnotation",
     "Document",
     "Event",
+    "format_source",
+    "source_component",
 ]

@@ -19,7 +19,7 @@ from lang3s.core.extra.typing import SingletonMeta
 from lang3s.core.logger import get_logger
 from lang3s.nlp.language import get_language
 from lang3s.nlp.ontology import OntologyEntry, get_ontology
-from lang3s.nlp.schema import Document, TextAnnotation
+from lang3s.nlp.schema import Document, TextAnnotation, format_source
 
 from .typedefs import PipelineDocument
 
@@ -57,27 +57,32 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
     heuristic title detection and pooled token embeddings.
     """
 
+    _source: str
+    """The annotation source of every entity, ``ner@<model>``, set by ``__init__`` from the model id it loads."""
+
     def __init__(self) -> None:
         """Initialize the GLiNER model, encode ontology labels, and load person titles."""
+        model_name = config.ner_model
+        self._source = format_source("ner", model_name)
         try:
             self._ner_model = GLiNER.from_pretrained(
-                config.ner_model,
+                model_name,
                 map_location=config.ner_inference_device,
                 compile_torch_model=False,
                 local_files_only=True,
             )
         except Exception:
-            logger.info("Local files for NER model '%s' not found. Attempting download...", config.ner_model)
+            logger.info("Local files for NER model '%s' not found. Attempting download...", model_name)
             try:
                 self._ner_model = GLiNER.from_pretrained(
-                    config.ner_model,
+                    model_name,
                     map_location=config.ner_inference_device,
                     compile_torch_model=False,
                     local_files_only=False,
                 )
             except Exception as e:
                 raise RuntimeError(
-                    f"NER model '{config.ner_model}' could not be loaded. "
+                    f"NER model '{model_name}' could not be loaded. "
                     "Run 'python -m lang3s.nlp download' to download it beforehand."
                 ) from e
         self._label_lock = threading.Lock()
@@ -344,7 +349,7 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
                     value=entity["label"],
                     start=start_token.start,
                     end=end_token.end,
-                    source="ner",
+                    source=self._source,
                     metadata_json={"confidence": entity["score"]},
                     sentence_index=start_token.sentence_index,
                 )

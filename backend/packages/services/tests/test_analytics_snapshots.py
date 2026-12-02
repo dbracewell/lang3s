@@ -39,6 +39,7 @@ COLUMNS = [
     "content",
     "normalized",
     "metadata_json",
+    "source",
 ]
 
 
@@ -99,6 +100,7 @@ def _expected_rows(docs: list[Document]) -> list[dict[str, Any]]:
                     "content": a.coref.content,
                     "normalized": a.coref.normalized,
                     "metadata_json": json.dumps(a.metadata_json),
+                    "source": a.source,
                 }
             )
     return rows

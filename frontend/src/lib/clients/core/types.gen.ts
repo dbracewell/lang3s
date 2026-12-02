@@ -16,7 +16,7 @@ export type AnnotationCountsResponse = {
 	}>;
 };
 
-export type AnnotationGroupBy = "type" | "mapping" | "value";
+export type AnnotationGroupBy = "type" | "mapping" | "value" | "source";
 
 /**
  * DataType
@@ -1750,3 +1750,46 @@ export type AnalyticsAnnotationCountsResponses = {
 
 export type AnalyticsAnnotationCountsResponse =
 	AnalyticsAnnotationCountsResponses[keyof AnalyticsAnnotationCountsResponses];
+
+export type AnalyticsRebuildData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: "/analytics/rebuild";
+};
+
+export type AnalyticsRebuildErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * A rebuild or job publish holds the analytics lock
+	 */
+	409: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
+};
+
+export type AnalyticsRebuildError =
+	AnalyticsRebuildErrors[keyof AnalyticsRebuildErrors];
+
+export type AnalyticsRebuildResponses = {
+	/**
+	 * Successful Response
+	 */
+	202: Job;
+};
+
+export type AnalyticsRebuildResponse =
+	AnalyticsRebuildResponses[keyof AnalyticsRebuildResponses];

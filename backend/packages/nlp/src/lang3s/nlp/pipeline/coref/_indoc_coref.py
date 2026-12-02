@@ -16,8 +16,9 @@ import torch
 
 from lang3s.core import config
 from lang3s.nlp.language import get_language
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation, format_source
 
+from ..versioning import package_version
 from ._coref_ranker import (
     REVERSE_POS_MAP,
     FastCorefRanker,
@@ -393,7 +394,7 @@ class InDocumentCoref:
                         sentence_index=canonical_mention.sentence_index,
                         type_="entity",
                         value=canonical_type,
-                        source="coref",
+                        source=format_source("coref", package_version()),
                         embedding=canonical_mention.embedding,
                     )
                     mention_id_map[canonical_id] = canonical_mention
@@ -414,7 +415,7 @@ class InDocumentCoref:
                             sentence_index=mention.sentence_index,
                             type_="entity",
                             value=canonical_type,
-                            source="coref",
+                            source=format_source("coref", package_version()),
                             embedding=mention.embedding,
                             metadata_json={
                                 Metadata.COREF: canonical_mention.id,

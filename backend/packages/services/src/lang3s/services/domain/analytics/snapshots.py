@@ -36,6 +36,7 @@ ANNOTATION_SCHEMA = pa.schema(
         pa.field("content", pa.string()),
         pa.field("normalized", pa.string()),
         pa.field("metadata_json", pa.string()),
+        pa.field("source", pa.string()),
     ]
 )
 """Columns of every annotation snapshot file, in order."""
@@ -72,6 +73,7 @@ def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path 
             columns["content"].append(coref.content)
             columns["normalized"].append(coref.normalized)
             columns["metadata_json"].append(json.dumps(annotation.metadata_json))
+            columns["source"].append(annotation.source)
     if not columns["annotation_id"]:
         return None
 

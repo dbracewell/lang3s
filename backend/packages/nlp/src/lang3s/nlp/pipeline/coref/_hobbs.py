@@ -17,13 +17,14 @@ import numpy as np
 
 from lang3s.nlp.language import get_language
 from lang3s.nlp.ontology import Ontology, get_ontology
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation, format_source
 from lang3s.nlp.utils.constituent_tree import (
     ConstituentNode,
     build_constituent_tree,
     get_grammatical_role,
 )
 
+from ..versioning import package_version
 from ._helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
 
 # Grammatical role salience ranking (lower index = higher priority/salience)
@@ -1712,7 +1713,7 @@ class HobbsCoref:
                     sentence_index=ant_node.sentence_index,
                     type_=AnnotationTypes.ENTITY.value,
                     value=canonical_type,
-                    source="coref",
+                    source=format_source("coref", package_version()),
                     embedding=emb,
                 )
                 entity_by_span[(ant_start, ant_end)] = canonical_mention
@@ -1750,7 +1751,7 @@ class HobbsCoref:
                         sentence_index=pron_node.sentence_index,
                         type_=AnnotationTypes.ENTITY.value,
                         value=canonical_type,
-                        source="coref",
+                        source=format_source("coref", package_version()),
                         embedding=p_emb,
                         metadata_json={
                             Metadata.COREF: canonical_mention.id,
