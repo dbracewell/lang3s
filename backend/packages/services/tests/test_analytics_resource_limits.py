@@ -49,6 +49,15 @@ from lang3s.services.domain.analytics.repository import AnalyticsRepository, get
 from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.analytics.schemas import AnnotationCountsQuery
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.ontology.router import get_ontology_repository
+
+
+class _NoMappingsOntologyRepository:
+    """Stands in for the ontology repository the counts route injects (story 064); there are no mappings."""
+
+    async def mapping_nodes(self) -> list[tuple[str, int, str]]:
+        return []
+
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
 URL = "/analytics/annotations/counts"
@@ -320,6 +329,7 @@ def _client(repository: AnalyticsRepository) -> TestClient:
     app.include_router(analytics_router)
     app.dependency_overrides[require_auth] = lambda: USER
     app.dependency_overrides[get_analytics_repository] = lambda: repository
+    app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
     return TestClient(app, raise_server_exceptions=False)
 
 

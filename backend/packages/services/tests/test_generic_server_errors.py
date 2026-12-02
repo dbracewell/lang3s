@@ -35,9 +35,19 @@ from lang3s.services.common.errors import UnhandledExceptionMiddleware
 from lang3s.services.common.exceptions import NotFoundException
 from lang3s.services.common.security import AuthedUser, require_auth
 from lang3s.services.domain.analytics.repository import AnalyticsRepository, get_analytics_repository
+from lang3s.services.domain.ontology.router import get_ontology_repository
 
 GENERIC_500 = {"code": 500, "detail": "Internal server error", "reason": "internal_error"}
 SECRET_MESSAGE = "boom /srv/secret/path.py"
+
+
+class _NoMappingsOntologyRepository:
+    """Stands in for the ontology repository the counts route injects (story 064); there are no mappings."""
+
+    async def mapping_nodes(self) -> list[tuple[str, int, str]]:
+        return []
+
+
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
 PREFIX = "/__test_052"
 HTTP_METHODS = {"get", "put", "post", "delete", "patch", "options", "head", "trace"}
@@ -309,6 +319,7 @@ def test_ac6_corrupt_parquet_returns_generic_500_without_path(
     bad.write_bytes(b"this is not a parquet file \x00\x01\x02 PAR1 garbage")
     app.dependency_overrides[require_auth] = lambda: USER
     app.dependency_overrides[get_analytics_repository] = lambda: AnalyticsRepository(tmp_path)
+    app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
 
     response = client.get("/analytics/annotations/counts", params={"group_by": "type"})
 

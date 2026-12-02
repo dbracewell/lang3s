@@ -17,3 +17,25 @@ def counts(table: ir.Table, group_by: Sequence[str], limit: int) -> ir.Table:
     return grouped.order_by([ibis.desc("count"), *(ibis.asc(column, nulls_first=False) for column in columns)]).limit(
         limit
     )
+
+
+def with_node(table: ir.Table, rows: Sequence[tuple[str, int, str]]) -> ir.Table:
+    """Add a string ``node`` column to ``table``: the ontology path that each row's ``mapping`` is mapped to.
+
+    ``rows`` are ``(mapping, node_id, path)`` tuples. They are joined in as an ``ibis.memtable`` with a left join on
+    ``mapping``, so every row of ``table`` is kept and ``node`` is null when its mapping is not mapped. Only the first
+    row for each mapping is used, so repeated mappings never duplicate rows of ``table``.
+    """
+    unique: dict[str, tuple[str, int, str]] = {}
+    for mapping, node_id, path in rows:
+        unique.setdefault(mapping, (mapping, node_id, path))
+    nodes = ibis.memtable(
+        {
+            "node_mapping": [row[0] for row in unique.values()],
+            "node_id": [row[1] for row in unique.values()],
+            "node": [row[2] for row in unique.values()],
+        },
+        schema={"node_mapping": "string", "node_id": "int64", "node": "string"},
+    )
+    joined = table.left_join(nodes, table.mapping == nodes.node_mapping)
+    return joined.select(*table.columns, "node")

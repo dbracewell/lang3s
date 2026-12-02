@@ -3,6 +3,7 @@
 # Unused here, but test_analytics_counts patches the shared ``asyncio`` module through ``repository.asyncio`` to
 # observe the runner's worker thread.
 import asyncio  # noqa: F401
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,13 @@ class AnalyticsRepository:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    async def annotation_counts(self, query: AnnotationCountsQuery) -> AnnotationCountsResponse:
+    async def annotation_counts(
+        self, query: AnnotationCountsQuery, mapping_nodes: Sequence[tuple[str, int, str]] = ()
+    ) -> AnnotationCountsResponse:
         """Count annotations grouped by ``query.group_by``, through the shared ``DuckDBRunner``.
+
+        ``mapping_nodes`` holds ``(mapping, node_id, path)`` rows from the ontology. They are used only when ``node`` is
+        in ``query.group_by`` (see ``queries.with_node``).
 
         Raises:
             ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
@@ -39,6 +45,8 @@ class AnalyticsRepository:
             t = sources.annotations(con, self.root, query.annotation_filter())
             if t is None:
                 return []
+            if "node" in columns:
+                t = queries.with_node(t, mapping_nodes)
             return queries.counts(t, columns, query.limit).to_pyarrow().to_pylist()
 
         records = await DuckDBRunner(logger=logger).run(fn)

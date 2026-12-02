@@ -11,6 +11,7 @@ from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.security import AuthenticatedUserDep
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository
+from lang3s.services.domain.ontology.router import OntologyRepositoryDep
 
 from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, start_rebuild
 from .repository import AnalyticsRepository, get_analytics_repository
@@ -39,10 +40,13 @@ analytics_router = APIRouter(
 async def annotation_counts(
     query: Annotated[AnnotationCountsQuery, Query()],
     repository: AnalyticsRepositoryDep,
+    ontology: OntologyRepositoryDep,
     _: AuthenticatedUserDep,
 ) -> AnnotationCountsResponse:
     # Documents are shared by all account holders, so any authenticated user may read the counts.
-    return await repository.annotation_counts(query)
+    # The mappings are read from the database before the DuckDB query starts, and only when ``node`` is requested.
+    mapping_nodes = await ontology.mapping_nodes() if "node" in query.group_by else []
+    return await repository.annotation_counts(query, mapping_nodes)
 
 
 @analytics_router.post(
