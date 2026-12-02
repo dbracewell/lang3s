@@ -22,7 +22,7 @@ from lang3s.services.domain.job.router import jobs_router
 from lang3s.services.domain.metadata.router import metadata_router
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.ontology.router import ontology_router
-from lang3s.services.domain.text.router import document_router
+from lang3s.services.domain.text.router import document_router, documents_router
 from lang3s.services.domain.topic.worker import topic_model_worker
 
 logger = get_logger(__name__)
@@ -165,6 +165,7 @@ async def validation_exception_handler(
 app.include_router(ontology_router)
 app.include_router(metadata_router)
 app.include_router(document_router)
+app.include_router(documents_router)
 app.include_router(jobs_router)
 app.include_router(analytics_router)
 

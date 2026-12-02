@@ -54,6 +54,7 @@ const EXPECTED_PERMISSIONS: Record<UserRole, Permission[]> = {
 		"metadata:edit",
 		"ontology:edit",
 		"analytics:rebuild",
+		"document:reannotate",
 		"user:create",
 		"user:list",
 		"user:set-role",
@@ -77,8 +78,14 @@ const EXPECTED_PERMISSIONS: Record<UserRole, Permission[]> = {
 		...JOB_ALL,
 		"metadata:edit",
 		"ontology:edit",
+		"document:reannotate",
 	],
-	dataLoader: [...PROJECT_ALL, ...API_KEY_ALL, ...JOB_ALL],
+	dataLoader: [
+		...PROJECT_ALL,
+		...API_KEY_ALL,
+		...JOB_ALL,
+		"document:reannotate",
+	],
 };
 
 function userWithRole(role: unknown) {

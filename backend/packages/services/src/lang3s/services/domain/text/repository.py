@@ -1,3 +1,5 @@
+import datetime
+
 import numpy as np
 from sqlalchemy import Boolean, cast, func, not_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,6 +55,52 @@ class TextRepository:
             total=total_docs,
             next_cursor=next_cursor,
         )
+
+    async def database_now(self) -> datetime.datetime:
+        """Return the database clock's current time (``now()``), the clock ``created_at`` is set from."""
+        now = await self.session.scalar(select(func.now()))
+        if now is None:
+            raise RuntimeError("The database returned no current time")
+        return now
+
+    async def missing_document_ids(self, document_ids: list[str]) -> list[str]:
+        """Return the ids in ``document_ids`` that no stored document has, in the order given."""
+        result = await self.session.scalars(select(DocumentModel.id).where(DocumentModel.id.in_(document_ids)))
+        stored = set(result.all())
+        return [document_id for document_id in document_ids if document_id not in stored]
+
+    async def count_documents(self, created_before: datetime.datetime | None = None) -> int:
+        """Return the number of stored documents, only counting those created at or before ``created_before``."""
+        stmt = select(func.count(DocumentModel.id))
+        if created_before is not None:
+            stmt = stmt.where(DocumentModel.created_at <= created_before)
+        return await self.session.scalar(stmt) or 0
+
+    async def reannotation_documents(
+        self,
+        *,
+        after_id: str | None,
+        limit: int,
+        document_ids: list[str] | None = None,
+        created_before: datetime.datetime | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """Return a keyset page of ``(id, title, content)`` rows ordered by document id.
+
+        Args:
+            after_id: Only documents whose id sorts after this one (``None`` for the first page).
+            limit: The most rows returned.
+            document_ids: Only these documents, when given.
+            created_before: Only documents created at or before this time, when given.
+        """
+        stmt = select(DocumentModel.id, DocumentModel.title, TextModel.content).join(TextModel)
+        if after_id is not None:
+            stmt = stmt.where(DocumentModel.id > after_id)
+        if document_ids is not None:
+            stmt = stmt.where(DocumentModel.id.in_(document_ids))
+        if created_before is not None:
+            stmt = stmt.where(DocumentModel.created_at <= created_before)
+        result = await self.session.execute(stmt.order_by(DocumentModel.id).limit(limit))
+        return [(doc_id, title, content) for doc_id, title, content in result.all()]
 
     async def get_semantically_similar_sentences(
         self,

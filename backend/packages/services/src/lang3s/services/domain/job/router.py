@@ -143,6 +143,9 @@ async def create_job(
     redis: RedisDep,
 ) -> Job:
     _require_permission(user, Permissions.job.create)
+    if payload.type_ == JobType.Reannotation:
+        # Reannotation jobs only come from POST /documents/reannotate, which checks document:reannotate.
+        raise ForbiddenException()
     new_job = await repository.create(payload, user.user_id)
     await publish_event(
         event_type=EventType.JOB_UPDATE,
@@ -171,7 +174,7 @@ async def update_job(
     _require_permission(user, Permissions.job.create)
     job = await repository.get(payload.id)
     _require_job_access(user, job)
-    if user.role != "admin" and job.type_ == JobType.Annotation:
+    if user.role != "admin" and job.type_ in (JobType.Annotation, JobType.Reannotation):
         if (
             payload.total > 0
             or payload.completed > 0

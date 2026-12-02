@@ -647,6 +647,32 @@ export type OntologyProperty = {
 	definedBy?: string | null;
 };
 
+export type ReannotateDocumentId = string;
+
+export type ReannotateReason =
+	"model_upgrade" | "new_model" | "ontology_change" | "other";
+
+/**
+ * ReannotateRequest
+ *
+ * Start a reannotation of either the listed documents or (``all: true``) every stored document.
+ */
+export type ReannotateRequest = {
+	/**
+	 * Document Ids
+	 */
+	document_ids?: Array<ReannotateDocumentId> | null;
+	/**
+	 * All
+	 */
+	all?: true | null;
+	reason: ReannotateReason;
+	/**
+	 * Note
+	 */
+	note?: string | null;
+};
+
 /**
  * Text
  *
@@ -1346,6 +1372,53 @@ export type DocumentsGetOneResponses = {
 
 export type DocumentsGetOneResponse =
 	DocumentsGetOneResponses[keyof DocumentsGetOneResponses];
+
+export type DocumentsReannotateData = {
+	body: ReannotateRequest;
+	path?: never;
+	query?: never;
+	url: "/documents/reannotate";
+};
+
+export type DocumentsReannotateErrors = {
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Forbidden
+	 */
+	403: ErrorDetail;
+	/**
+	 * A requested document does not exist
+	 */
+	404: ErrorDetail;
+	/**
+	 * A reannotation job is already queued or running
+	 */
+	409: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
+};
+
+export type DocumentsReannotateError =
+	DocumentsReannotateErrors[keyof DocumentsReannotateErrors];
+
+export type DocumentsReannotateResponses = {
+	/**
+	 * Successful Response
+	 */
+	202: Job;
+};
+
+export type DocumentsReannotateResponse =
+	DocumentsReannotateResponses[keyof DocumentsReannotateResponses];
 
 export type JobsDeleteJobData = {
 	body?: never;

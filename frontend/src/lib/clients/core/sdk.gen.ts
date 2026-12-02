@@ -23,6 +23,9 @@ import type {
 	DocumentsGetOneData,
 	DocumentsGetOneErrors,
 	DocumentsGetOneResponses,
+	DocumentsReannotateData,
+	DocumentsReannotateErrors,
+	DocumentsReannotateResponses,
 	JobsAnnotateData,
 	JobsAnnotateErrors,
 	JobsAnnotateResponses,
@@ -83,6 +86,8 @@ import {
 	zDocumentsGetAllResponse,
 	zDocumentsGetOnePath,
 	zDocumentsGetOneResponse,
+	zDocumentsReannotateBody,
+	zDocumentsReannotateResponse,
 	zJobsAnnotateBody,
 	zJobsAnnotateResponse,
 	zJobsCreateJobBody,
@@ -603,6 +608,43 @@ export class ApiClient extends HeyApiClient {
 			security: [{ scheme: "bearer", type: "http" }],
 			url: "/doc/{document_id}",
 			...options,
+		});
+	}
+
+	/**
+	 * Reannotate
+	 *
+	 * Start reannotating the selected documents, or every stored document, from their stored title and text.
+	 */
+	public documentsReannotate<ThrowOnError extends boolean = false>(
+		options: Options<DocumentsReannotateData, ThrowOnError>,
+	): RequestResult<
+		DocumentsReannotateResponses,
+		DocumentsReannotateErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).post<
+			DocumentsReannotateResponses,
+			DocumentsReannotateErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: zDocumentsReannotateBody,
+						path: z.never().optional(),
+						query: z.never().optional(),
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zDocumentsReannotateResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/documents/reannotate",
+			...options,
+			headers: {
+				"Content-Type": "application/json",
+				...options.headers,
+			},
 		});
 	}
 

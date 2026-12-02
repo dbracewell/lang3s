@@ -501,6 +501,21 @@ async def _fail_idle_job(job_id: int) -> None:
         )
 
 
+async def _mark_running(job_id: int) -> None:
+    """Set a Waiting job Running and publish the update; a job in any other status is left alone."""
+    async with async_db_session() as session:
+        repository = JobRepository(session)
+        job = await repository.get(job_id)
+        if job.status != JobStatus.Waiting:
+            return
+        updated_job = await repository.update(JobUpdateRequest(id=job_id, status=JobStatus.Running))
+    await publish_event(
+        event_type=EventType.JOB_UPDATE,
+        user_id=updated_job.user_id,
+        payload=updated_job.model_dump(mode="json"),
+    )
+
+
 @dataclass
 class _JobTracker:
     """Poller-side state for annotation jobs whose HNSW indexes are dropped.
@@ -557,6 +572,10 @@ class _JobTracker:
 
     def activate(self, job_id: int) -> None:
         if job_id not in self.active_jobs:
+            try:
+                run_sync(_mark_running(job_id))
+            except Exception as exc:
+                _log_error(self.logger, f"Marking job {job_id} running failed", exc)
             try:
                 run_sync(drop_indexes(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES)))
             except Exception as exc:

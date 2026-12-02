@@ -72,6 +72,11 @@ class AnalyticsPermissions(PermissionCategory):
     rebuild = PermissionAction("analytics", "rebuild")
 
 
+@dataclass(frozen=True)
+class DocumentPermissions(PermissionCategory):
+    reannotate = PermissionAction("document", "reannotate")
+
+
 class Permissions:
     job = JobPermissions()
     apiKey = ApiKeyPermissions()
@@ -81,3 +86,4 @@ class Permissions:
     metadata = MetadataPermissions()
     ontology = OntologyPermissions()
     analytics = AnalyticsPermissions()
+    document = DocumentPermissions()

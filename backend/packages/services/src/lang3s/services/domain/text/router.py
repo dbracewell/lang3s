@@ -1,16 +1,28 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.exc import IntegrityError
 
 from lang3s.core.logger import get_logger
+from lang3s.core.schema import Job, JobCreateRequest, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.schema import Document
-from lang3s.services.common.deps import DBSessionDep
-from lang3s.services.common.exceptions import ErrorDetail
+from lang3s.services.common.deps import DBSessionDep, RedisDep
+from lang3s.services.common.event import EventType, publish_event
+from lang3s.services.common.exceptions import (
+    ConflictException,
+    ErrorDetail,
+    ForbiddenException,
+    NotFoundException,
+)
+from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.security import AuthenticatedUserDep
+from lang3s.services.domain.job.repository import JobRepository
+from lang3s.services.domain.job.router import get_jobs_repository
 
+from .reannotation import start_reannotation
 from .repository import TextRepository
-from .schemas import DocumentListResponse
+from .schemas import DocumentListResponse, ReannotateRequest
 
 logger = get_logger(__name__)
 
@@ -20,6 +32,7 @@ def get_text_repository(session: DBSessionDep):
 
 
 type TextRepositoryDep = Annotated[TextRepository, Depends(get_text_repository)]
+type JobRepositoryDep = Annotated[JobRepository, Depends(get_jobs_repository)]
 type PaginatedQueryDep = Annotated[PaginatedQuery, Depends(PaginatedQuery)]
 
 document_router = APIRouter(
@@ -62,3 +75,111 @@ async def get_document(
     _: AuthenticatedUserDep,
 ) -> Document:
     return await repository.get_document(document_id)
+
+
+REANNOTATION_JOB_NAME = "Reannotation"
+"""Name of the ``Reannotation`` job that tracks a reannotation."""
+
+SINGLE_ACTIVE_REANNOTATION_INDEX = "uq_jobs_single_active_reannotation"
+"""The partial unique index allowing one queued or running reannotation job (``JobModel.__table_args__``)."""
+
+_REANNOTATION_CONFLICT = "A reannotation job is already queued or running"
+
+documents_router = APIRouter(
+    prefix="/documents",
+    tags=["documents"],
+    responses={
+        401: {"model": ErrorDetail, "description": "Unauthorized"},
+    },
+)
+
+
+@documents_router.post(
+    "/reannotate",
+    operation_id="documentsReannotate",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=Job,
+    responses={
+        403: {"model": ErrorDetail, "description": "Forbidden"},
+        404: {"model": ErrorDetail, "description": "A requested document does not exist"},
+        409: {"model": ErrorDetail, "description": "A reannotation job is already queued or running"},
+        422: {"model": ErrorDetail, "description": "Validation Error"},
+    },
+)
+async def reannotate(
+    request: ReannotateRequest,
+    jobs: JobRepositoryDep,
+    texts: TextRepositoryDep,
+    user: AuthenticatedUserDep,
+    redis: RedisDep,
+) -> Job:
+    """Start reannotating the selected documents, or every stored document, from their stored title and text."""
+    if not user.has_permission(Permissions.document.reannotate):
+        raise ForbiddenException()
+    if await jobs.get_active_count(JobType.Reannotation) > 0:
+        raise ConflictException(_REANNOTATION_CONFLICT)
+    document_ids = request.document_ids
+    if document_ids is not None and await texts.missing_document_ids(document_ids):
+        raise NotFoundException("One or more documents do not exist")
+
+    # The database clock sets documents.created_at, so `all` covers exactly the documents stored by now.
+    requested_at = await texts.database_now()
+    total = len(document_ids) if document_ids is not None else await texts.count_documents(created_before=requested_at)
+    create = JobCreateRequest(
+        name=REANNOTATION_JOB_NAME,
+        type_=JobType.Reannotation,
+        metadata_json={
+            "reason": request.reason,
+            "note": request.note,
+            "selection": "all" if document_ids is None else "document_ids",
+            "requested_at": requested_at.isoformat(),
+        },
+    )
+    try:
+        job = await jobs.create(create, user.user_id)
+    except IntegrityError as exc:
+        if _is_single_active_reannotation_violation(exc):
+            # Another request created a reannotation job between the active-count check and this insert.
+            raise ConflictException(_REANNOTATION_CONFLICT) from None
+        raise
+
+    try:
+        job = await jobs.update(JobUpdateRequest(id=job.id, total=total))
+        try:
+            await publish_event(
+                event_type=EventType.JOB_UPDATE,
+                user_id=job.user_id,
+                payload=job.model_dump(mode="json"),
+                client=redis,
+            )
+        except Exception:
+            logger.warning("Could not publish the event for reannotation job %s", job.id, exc_info=True)
+        start_reannotation(job, document_ids, requested_at)
+    except Exception:
+        await _mark_failed(jobs, job.id)
+        raise
+    return job
+
+
+def _is_single_active_reannotation_violation(exc: IntegrityError) -> bool:
+    """Whether ``exc`` comes from the partial unique index that allows one queued or running reannotation job."""
+    diag = getattr(exc.orig, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None)
+    if constraint_name is not None:
+        return constraint_name == SINGLE_ACTIVE_REANNOTATION_INDEX
+    return SINGLE_ACTIVE_REANNOTATION_INDEX in str(exc.orig)
+
+
+async def _mark_failed(jobs: JobRepository, job_id: int) -> None:
+    """Best effort: mark a reannotation job Failed after the request failed past its creation.
+
+    The failure may have left the request session needing a rollback, so it is rolled back first.
+    """
+    try:
+        await jobs.rollback()
+    except Exception:
+        logger.exception("Could not roll back the session before marking reannotation job %s failed", job_id)
+    try:
+        await jobs.update(JobUpdateRequest(id=job_id, status=JobStatus.Failed))
+    except Exception:
+        logger.exception("Reannotation job %s could not be marked failed", job_id)

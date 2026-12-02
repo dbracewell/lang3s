@@ -500,11 +500,13 @@ describe("AC5: every permission the backend checks exists in the frontend defini
 	});
 
 	// Story 059-analytics-rebuild-from-postgres AC7: the backend checks analytics:rebuild.
+	// Story 062-reannotate-api: the backend checks document:reannotate.
 	it.each([
 		"user:impersonate-admins",
 		"job:list",
 		"job:get",
 		"analytics:rebuild",
+		"document:reannotate",
 	])("the backend checks %s", (permission) => {
 		expect(backendPermissions()).toContain(permission);
 	});
