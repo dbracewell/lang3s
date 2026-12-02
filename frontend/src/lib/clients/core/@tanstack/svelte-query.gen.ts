@@ -22,6 +22,9 @@ import type {
 	DocumentsGetOneData,
 	DocumentsGetOneError,
 	DocumentsGetOneResponse,
+	DocumentsReannotateData,
+	DocumentsReannotateError,
+	DocumentsReannotateResponse,
 	JobsAnnotateData,
 	JobsAnnotateError,
 	JobsAnnotateResponse,
@@ -581,6 +584,37 @@ export const documentsGetOneOptions = (options: Options<DocumentsGetOneData>) =>
 		},
 		queryKey: documentsGetOneQueryKey(options),
 	});
+
+/**
+ * Reannotate
+ *
+ * Start reannotating the selected documents, or every stored document, from their stored title and text.
+ */
+export const documentsReannotateMutation = (
+	options?: Partial<Options<DocumentsReannotateData>>,
+): MutationOptions<
+	DocumentsReannotateResponse,
+	DocumentsReannotateError,
+	Options<DocumentsReannotateData>
+> => {
+	const mutationOptions: MutationOptions<
+		DocumentsReannotateResponse,
+		DocumentsReannotateError,
+		Options<DocumentsReannotateData>
+	> = {
+		mutationFn: async (fnOptions) => {
+			const { data } = await ApiClient.__registry
+				.get()
+				.documentsReannotate({
+					...options,
+					...fnOptions,
+					throwOnError: true,
+				});
+			return data;
+		},
+	};
+	return mutationOptions;
+};
 
 /**
  * Delete Job

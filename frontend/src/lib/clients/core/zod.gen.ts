@@ -356,6 +356,27 @@ export const zOntologyFrontEnd = z.object({
 	nodes: z.record(z.string(), zIsolatedOntologyEntry),
 });
 
+export const zReannotateDocumentId = z.string().min(1).max(255);
+
+export const zReannotateReason = z.enum([
+	"model_upgrade",
+	"new_model",
+	"ontology_change",
+	"other",
+]);
+
+/**
+ * ReannotateRequest
+ *
+ * Start a reannotation of either the listed documents or (``all: true``) every stored document.
+ */
+export const zReannotateRequest = z.object({
+	document_ids: z.array(zReannotateDocumentId).min(1).max(10000).nullish(),
+	all: z.literal(true).nullish(),
+	reason: zReannotateReason,
+	note: z.string().max(500).nullish(),
+});
+
 /**
  * TextAnnotation
  *
@@ -522,6 +543,13 @@ export const zDocumentsGetOnePath = z.object({
  * Successful Response
  */
 export const zDocumentsGetOneResponse = zDocument;
+
+export const zDocumentsReannotateBody = zReannotateRequest;
+
+/**
+ * Successful Response
+ */
+export const zDocumentsReannotateResponse = zJob;
 
 export const zJobsDeleteJobPath = z.object({
 	job_id: z.int(),

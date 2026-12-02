@@ -100,3 +100,38 @@ def test_ac7_admin_role_name_without_the_claim_does_not_grant_analytics_rebuild(
 def test_ac7_other_analytics_claims_do_not_grant_rebuild(claims: dict[str, list[str]]):
     user = AuthedUser(user_id="u9", role="user", permissions=claims)
     assert not user.has_permission(Permissions.analytics.rebuild)
+
+
+# Story 062-reannotate-api: a new `document:reannotate` permission, granted on the frontend to the admin, modeller and
+# dataLoader roles. The backend checks the JWT claim, never the role name.
+REANNOTATE_CLAIMS: dict[str, dict[str, list[str]]] = {
+    "admin": {**ADMIN_CLAIMS, "document": ["reannotate"]},
+    "modeller": {**NON_ADMIN_CLAIMS["modeller"], "document": ["reannotate"]},
+    "dataLoader": {**NON_ADMIN_CLAIMS["dataLoader"], "document": ["reannotate"]},
+}
+NO_REANNOTATE_CLAIMS: dict[str, dict[str, list[str]]] = {
+    "user": NON_ADMIN_CLAIMS["user"],
+    "analyst": NON_ADMIN_CLAIMS["analyst"],
+}
+
+
+def test_story_062_document_reannotate_checks_the_document_category():
+    assert Permissions.document.reannotate == PermissionAction("document", "reannotate")
+
+
+@pytest.mark.parametrize("role", sorted(REANNOTATE_CLAIMS))
+def test_story_062_reannotate_roles_claims_grant_document_reannotate(role: str):
+    user = AuthedUser(user_id=f"u-{role}", role=role, permissions=REANNOTATE_CLAIMS[role])
+    assert user.has_permission(Permissions.document.reannotate)
+
+
+@pytest.mark.parametrize("role", sorted(NO_REANNOTATE_CLAIMS))
+def test_story_062_user_and_analyst_claims_do_not_grant_document_reannotate(role: str):
+    user = AuthedUser(user_id=f"u-{role}", role=role, permissions=NO_REANNOTATE_CLAIMS[role])
+    assert not user.has_permission(Permissions.document.reannotate)
+
+
+@pytest.mark.parametrize("claims", [{"document": []}, {"document": ["read"]}, {"documents": ["reannotate"]}])
+def test_story_062_other_document_claims_do_not_grant_reannotate(claims: dict[str, list[str]]):
+    user = AuthedUser(user_id="u10", role="admin", permissions=claims)
+    assert not user.has_permission(Permissions.document.reannotate)

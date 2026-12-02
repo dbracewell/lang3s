@@ -37,10 +37,22 @@ class JobRepository:
             raise NotFoundException()
         return Job.model_validate(job)
 
+    async def rollback(self) -> None:
+        """Roll back the session's current transaction, so it can be used again after a failed statement."""
+        await self._session.rollback()
+
     async def get_running_count(self, job_type: JobType) -> int:
         stmt = select(func.count(JobModel.id)).where(
             JobModel.type_ == job_type,
             JobModel.status == JobStatus.Running,
+        )
+        return await self._session.scalar(stmt) or 0
+
+    async def get_active_count(self, job_type: JobType) -> int:
+        """Return the number of ``job_type`` jobs that are waiting or running."""
+        stmt = select(func.count(JobModel.id)).where(
+            JobModel.type_ == job_type,
+            JobModel.status.in_([JobStatus.Waiting, JobStatus.Running]),
         )
         return await self._session.scalar(stmt) or 0
 
@@ -79,7 +91,11 @@ class JobRepository:
             started_at=None,
         )
         self._session.add(job)
-        await self._session.commit()
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            await self._session.rollback()
+            raise
         await self._session.refresh(job)
         return Job.model_validate(job)
 

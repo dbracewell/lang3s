@@ -113,6 +113,7 @@ describe("RolePermissions", () => {
 				"metadata:edit",
 				"ontology:edit",
 				"analytics:rebuild",
+				"document:reannotate",
 				...ADMIN_USER_AND_SESSION,
 			]),
 		);
@@ -141,13 +142,19 @@ describe("RolePermissions", () => {
 				...JOB_ALL,
 				"metadata:edit",
 				"ontology:edit",
+				"document:reannotate",
 			]),
 		);
 	});
 
 	it("grants dataLoader exactly its permissions, without metadata:edit or ontology:edit", () => {
 		expect(sorted(RolePermissions.dataLoader)).toEqual(
-			sorted([...PROJECT_ALL, ...API_KEY_ALL, ...JOB_ALL]),
+			sorted([
+				...PROJECT_ALL,
+				...API_KEY_ALL,
+				...JOB_ALL,
+				"document:reannotate",
+			]),
 		);
 	});
 });
@@ -572,4 +579,45 @@ describe("analytics:rebuild permission", () => {
 			).toEqual([]);
 		},
 	);
+});
+
+// Story 062-reannotate-api: `document:reannotate` is held by admin, modeller and dataLoader.
+describe("document:reannotate permission", () => {
+	it("is a known permission", () => {
+		expect(Permissions).toContain("document:reannotate");
+	});
+
+	it.each(["admin", "modeller", "dataLoader"] as const)(
+		"is granted to %s",
+		(role) => {
+			expect(RolePermissions[role]).toContain("document:reannotate");
+			expect(
+				roleHasPermissions({
+					role,
+					permissions: ["document:reannotate"],
+				}),
+			).toBe(true);
+		},
+	);
+
+	it.each(["user", "analyst"] as const)("is not granted to %s", (role) => {
+		expect(RolePermissions[role] as readonly string[]).not.toContain(
+			"document:reannotate",
+		);
+		expect(
+			roleHasPermissions({
+				role,
+				permissions: ["document:reannotate"],
+			}),
+		).toBe(false);
+	});
+
+	it("an unknown role falls back to user and does not get it", () => {
+		expect(
+			roleHasPermissions({
+				role: "superuser",
+				permissions: ["document:reannotate"],
+			}),
+		).toBe(false);
+	});
 });

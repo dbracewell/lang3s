@@ -1043,7 +1043,10 @@ def _script() -> ScriptDirectory:
 
 def test_ac1_reannotation_revision_is_single_head_after_0003():
     script = _script()
-    assert script.get_heads() == [NEW_REVISION]
+    # Story 062 adds a later revision, so 0004 is no longer the head: it must still be in the single linear history.
+    heads = script.get_heads()
+    assert len(heads) == 1, heads
+    assert NEW_REVISION in {r.revision for r in script.walk_revisions()}
     rev = script.get_revision(NEW_REVISION)
     assert rev is not None
     assert rev.down_revision == PREVIOUS_REVISION
@@ -2253,3 +2256,121 @@ async def test_startup_recreates_indexes_when_neither_job_type_is_running(monkey
 
     assert {JobType.Annotation, JobType.Reannotation} <= set(asked)
     create_mock.assert_awaited_once_with(*INDEX_ARGS)
+
+
+# ====================================================================================================================
+# Story 062 phase 5: the poller marks a Waiting job Running when it first activates it.
+#
+# Pinned seam: ``annotation_app._mark_running(job_id)`` (a coroutine run with ``run_sync`` from
+# ``_JobTracker.activate`` the first time a job is activated). It loads the job with ``JobRepository(session).get`` and,
+# only when the job is Waiting, calls ``JobRepository(session).update(JobUpdateRequest(id=job_id,
+# status=JobStatus.Running))`` and publishes a ``JOB_UPDATE`` event with ``publish_event``.
+# ====================================================================================================================
+
+
+def _tracker(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, MagicMock, AsyncMock, AsyncMock]:
+    logger = MagicMock(name="logger")
+    mark_running = AsyncMock(name="_mark_running", return_value=None)
+    drop = AsyncMock(name="drop_indexes", return_value=None)
+    monkeypatch.setattr(annotation_app, "run_sync", lambda coro: asyncio.run(coro))
+    monkeypatch.setattr(annotation_app, "drop_indexes", drop)
+    monkeypatch.setattr(annotation_app, "_mark_running", mark_running, raising=False)
+    return annotation_app._JobTracker(logger=logger), logger, mark_running, drop
+
+
+def test_p5_first_activation_marks_the_job_running(monkeypatch: pytest.MonkeyPatch):
+    tracker, _logger, mark_running, drop = _tracker(monkeypatch)
+
+    tracker.activate(7)
+
+    mark_running.assert_awaited_once_with(7)
+    drop.assert_awaited_once()
+    assert 7 in tracker.active_jobs
+
+
+def test_p5_later_batches_of_an_active_job_do_not_mark_it_running_again(monkeypatch: pytest.MonkeyPatch):
+    tracker, _logger, mark_running, _drop = _tracker(monkeypatch)
+
+    tracker.activate(7)
+    tracker.activate(7)
+    tracker.activate(7)
+
+    mark_running.assert_awaited_once_with(7)
+
+
+def test_p5_each_newly_activated_job_is_marked_running(monkeypatch: pytest.MonkeyPatch):
+    tracker, _logger, mark_running, _drop = _tracker(monkeypatch)
+
+    tracker.activate(7)
+    tracker.activate(8)
+
+    assert [c.args[0] for c in mark_running.await_args_list] == [7, 8]
+
+
+def test_p5_mark_running_failure_is_logged_and_activation_proceeds(monkeypatch: pytest.MonkeyPatch):
+    tracker, logger, mark_running, drop = _tracker(monkeypatch)
+    mark_running.side_effect = OperationalError("UPDATE jobs", {}, Exception("db down"))
+
+    tracker.activate(7)  # does not raise
+
+    assert 7 in tracker.active_jobs
+    drop.assert_awaited_once()
+    assert logger.error.called or logger.exception.called or logger.warning.called
+
+
+def _mark_running_fakes(monkeypatch: pytest.MonkeyPatch, status: JobStatus) -> tuple[MagicMock, AsyncMock]:
+    job = Job(
+        id=7,
+        name="Reannotation",
+        status=status,
+        type_=JobType.Reannotation,
+        user_id="owner-1",
+        total=3,
+        completed=0,
+        failed=0,
+        created_at=CREATED_AT,
+    )
+    repo = MagicMock(name="JobRepository()")
+    repo.get = AsyncMock(return_value=job)
+    repo.update = AsyncMock(side_effect=lambda r: job.model_copy(update={"status": r.status or job.status}))
+    publish = AsyncMock(return_value=1)
+
+    @asynccontextmanager
+    async def fake_db_ctx() -> AsyncIterator[Any]:
+        yield SimpleNamespace(name="session")
+
+    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
+    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo)
+    monkeypatch.setattr(annotation_app, "publish_event", publish)
+    return repo, publish
+
+
+@pytest.mark.anyio
+async def test_p5_mark_running_sets_a_waiting_job_running_and_publishes_the_update(monkeypatch: pytest.MonkeyPatch):
+    repo, publish = _mark_running_fakes(monkeypatch, JobStatus.Waiting)
+
+    await annotation_app._mark_running(7)  # pyright: ignore[reportAttributeAccessIssue]
+
+    repo.update.assert_awaited_once()
+    request = repo.update.await_args.args[0]
+    assert request.id == 7
+    assert request.status == JobStatus.Running
+    assert (request.total, request.completed, request.failed) == (0, 0, 0)
+    publish.assert_awaited_once()
+    kwargs = publish.await_args.kwargs
+    assert kwargs["event_type"] == EventType.JOB_UPDATE
+    assert kwargs["user_id"] == "owner-1"
+    assert kwargs["payload"]["status"] == JobStatus.Running.value
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [JobStatus.Running, JobStatus.Cancelled, JobStatus.Completed])
+async def test_p5_mark_running_leaves_a_job_that_is_not_waiting_alone(
+    monkeypatch: pytest.MonkeyPatch, status: JobStatus
+):
+    repo, publish = _mark_running_fakes(monkeypatch, status)
+
+    await annotation_app._mark_running(7)  # pyright: ignore[reportAttributeAccessIssue]
+
+    assert not [c for c in repo.update.await_args_list if c.args[0].status == JobStatus.Running]
+    publish.assert_not_awaited()

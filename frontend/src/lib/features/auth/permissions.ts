@@ -23,6 +23,7 @@ const permissionsByAsset = {
 	metadata: ["edit"],
 	ontology: ["edit"],
 	analytics: ["rebuild"],
+	document: ["reannotate"],
 } as const;
 
 type Statements = typeof permissionsByAsset;
@@ -57,6 +58,7 @@ export const admin = ac.newRole({
 	metadata: ["edit"],
 	ontology: ["edit"],
 	analytics: ["rebuild"],
+	document: ["reannotate"],
 	...adminAc.statements,
 });
 
@@ -71,6 +73,7 @@ export const modeller = ac.newRole({
 	job: ["list", "get", "delete", "create"],
 	metadata: ["edit"],
 	ontology: ["edit"],
+	document: ["reannotate"],
 	...userAc.statements,
 });
 
@@ -78,6 +81,7 @@ export const dataLoader = ac.newRole({
 	project: ["create", "share", "update", "delete"],
 	apiKey: ["create", "update", "delete"],
 	job: ["list", "get", "delete", "create"],
+	document: ["reannotate"],
 	...userAc.statements,
 });
 

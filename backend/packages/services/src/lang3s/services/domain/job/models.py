@@ -1,7 +1,7 @@
 import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Enum, Index, Integer, String, and_, func
+from sqlalchemy import DateTime, Enum, Index, Integer, String, and_, func, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
@@ -90,6 +90,15 @@ class JobModel(Base):
             postgresql_where=and_(
                 type_ == JobType.Annotation,
                 status == JobStatus.Running,
+            ),
+        ),
+        Index(
+            "uq_jobs_single_active_reannotation",
+            "type",
+            unique=True,
+            postgresql_where=and_(
+                type_ == JobType.Reannotation,
+                or_(status == JobStatus.Waiting, status == JobStatus.Running),
             ),
         ),
     )

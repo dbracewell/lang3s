@@ -55,6 +55,7 @@ const JOB = ["list", "get", "delete", "create"];
 const METADATA = ["edit"];
 const ONTOLOGY = ["edit"];
 const ANALYTICS = ["rebuild"];
+const DOCUMENT = ["reannotate"];
 
 describe("UserRoles", () => {
 	it("lists exactly the five roles in order", () => {
@@ -103,6 +104,7 @@ describe("Permissions", () => {
 			"metadata:edit",
 			"ontology:edit",
 			"analytics:rebuild",
+			"document:reannotate",
 		]);
 	});
 });
@@ -117,6 +119,7 @@ describe("access control statements by asset", () => {
 			metadata: METADATA,
 			ontology: ONTOLOGY,
 			analytics: ANALYTICS,
+			document: DOCUMENT,
 		});
 	});
 
@@ -138,12 +141,14 @@ describe("role statements", () => {
 			metadata: METADATA,
 			ontology: ONTOLOGY,
 			analytics: ANALYTICS,
+			document: DOCUMENT,
 			...adminAc.statements,
 		});
 		expect(Object.keys(admin.statements).sort()).toEqual(
 			[
 				"analytics",
 				"apiKey",
+				"document",
 				"job",
 				"metadata",
 				"ontology",
@@ -166,22 +171,24 @@ describe("role statements", () => {
 		});
 	});
 
-	it("modeller has project, apiKey, job, metadata and ontology plus user statements", () => {
+	it("modeller has project, apiKey, job, metadata, ontology and document plus user statements", () => {
 		expect(modeller.statements).toEqual({
 			project: PROJECT,
 			apiKey: API_KEY,
 			job: JOB,
 			metadata: METADATA,
 			ontology: ONTOLOGY,
+			document: DOCUMENT,
 			...userAc.statements,
 		});
 	});
 
-	it("dataLoader has project, apiKey and job plus user statements", () => {
+	it("dataLoader has project, apiKey, job and document plus user statements", () => {
 		expect(dataLoader.statements).toEqual({
 			project: PROJECT,
 			apiKey: API_KEY,
 			job: JOB,
+			document: DOCUMENT,
 			...userAc.statements,
 		});
 	});
@@ -211,6 +218,8 @@ const ASSET_GRANTS: [string, readonly string[], string[]][] = [
 	["ontology", ONTOLOGY, ["admin", "modeller"]],
 	// Story 059-analytics-rebuild-from-postgres AC7: only admin may rebuild the analytics snapshot.
 	["analytics", ANALYTICS, ["admin"]],
+	// Story 062-reannotate-api: admin, modeller and dataLoader may start a reannotation.
+	["document", DOCUMENT, ["admin", "modeller", "dataLoader"]],
 	["user", adminAc.statements.user, ["admin"]],
 	["session", ["list", "revoke", "delete"], ["admin"]],
 ];
@@ -284,5 +293,37 @@ describe("analytics:rebuild permission", () => {
 		const statements = role.statements as Record<string, readonly string[]>;
 		expect(statements.analytics).toBeUndefined();
 		expect(authorized(role, "analytics", ["rebuild"])).toBe(false);
+	});
+});
+
+// Story 062-reannotate-api: a new `document:reannotate` permission, granted to admin, modeller and dataLoader.
+describe("document:reannotate permission", () => {
+	it("is a known permission", () => {
+		expect(Permissions).toContain("document:reannotate");
+	});
+
+	it("is the only document action", () => {
+		expect(Permissions.filter((p) => p.startsWith("document:"))).toEqual([
+			"document:reannotate",
+		]);
+	});
+
+	it.each([
+		["admin", admin],
+		["modeller", modeller],
+		["dataLoader", dataLoader],
+	] as const)("%s holds it", (_name, role) => {
+		const statements = role.statements as Record<string, readonly string[]>;
+		expect(statements.document).toEqual(["reannotate"]);
+		expect(authorized(role, "document", ["reannotate"])).toBe(true);
+	});
+
+	it.each([
+		["user", user],
+		["analyst", analyst],
+	] as const)("%s does not hold it", (_name, role) => {
+		const statements = role.statements as Record<string, readonly string[]>;
+		expect(statements.document).toBeUndefined();
+		expect(authorized(role, "document", ["reannotate"])).toBe(false);
 	});
 });
