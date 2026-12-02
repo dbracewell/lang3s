@@ -36,6 +36,9 @@ ANALYTICS_LOCK_KEY = "lang3s:analytics:snapshot-lock"
 LOCK_TIMEOUT = 300.0
 """Seconds the analytics lock lives unless extended. A rebuild extends it after every batch."""
 
+REBUILD_JOB_NAME = "Analytics rebuild"
+"""Name of the ``AnalyticsUpdate`` job that tracks a rebuild."""
+
 REBUILD_DIR = "rebuild"
 """Directory under ``<gen>/annotations/`` that holds the files written by a rebuild."""
 

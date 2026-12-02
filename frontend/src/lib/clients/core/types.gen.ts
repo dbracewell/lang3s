@@ -483,7 +483,8 @@ export type JobStatus =
 /**
  * JobType
  */
-export type JobType = "annotation" | "update" | "analyticsupdate" | "other";
+export type JobType =
+	"annotation" | "update" | "analyticsupdate" | "reannotation" | "other";
 
 /**
  * JobUpdateRequest

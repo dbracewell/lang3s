@@ -112,6 +112,7 @@ export const zJobType = z.enum([
 	"annotation",
 	"update",
 	"analyticsupdate",
+	"reannotation",
 	"other",
 ]);
 

@@ -5,7 +5,7 @@ Interface under test (agreed design):
 - ``lang3s.core.schema.MAX_DOC_ID_LENGTH = 255``. ``File.doc_id`` has ``max_length=MAX_DOC_ID_LENGTH`` (``None`` is
   still allowed), so ``POST /job/annotate`` with a longer ID returns 422.
 - ``DocumentModel.id`` is ``String(255)``; ``texts.document_id`` and ``text_annotations.document_id`` follow it.
-- Alembic revision ``0003_widen_document_id`` (``down_revision = "0002_add_jobs_table"``) is the single head. Its
+- Alembic revision ``0003_widen_document_id`` (``down_revision = "0002_add_jobs_table"``), the head until story 061. Its
   ``upgrade()`` emits ``ALTER TABLE ... ALTER COLUMN ... TYPE VARCHAR(255)`` for ``documents.id``,
   ``texts.document_id`` and ``text_annotations.document_id`` without dropping tables or deleting rows; ``downgrade()``
   emits ``VARCHAR(22)`` for the same three columns.
@@ -195,9 +195,10 @@ def _script() -> ScriptDirectory:
     return ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
 
 
-def test_ac1_widen_document_id_revision_is_single_head_after_0002():
+def test_ac1_widen_document_id_revision_follows_0002():
     script = _script()
-    assert script.get_heads() == [NEW_REVISION]
+    # Story 061 adds 0004_add_reannotation_job_type on top, so 0003 is in the history rather than the head.
+    assert NEW_REVISION in {r.revision for r in script.walk_revisions()}
     rev = script.get_revision(NEW_REVISION)
     assert rev is not None
     assert rev.down_revision == "0002_add_jobs_table"
