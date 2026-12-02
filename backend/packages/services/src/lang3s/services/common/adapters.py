@@ -5,6 +5,27 @@ from lang3s.nlp.schema import Document, Text
 from .text_models import DocumentModel, TextAnnotationModel, TextModel
 
 
+def annotations_to_db(text: Text) -> list[TextAnnotationModel]:
+    """Convert a text's annotations to rows, ordered sentences, then non-token spans, then tokens.
+
+    That order avoids ``sentence_id`` foreign key violations on insert.
+    """
+    models = [
+        TextAnnotationModel(
+            **annotation.model_dump(exclude_unset=True, exclude={"embedding"}),
+            embedding=annotation.embedding,
+            cleaned=annotation.cleaned,
+            normalized=annotation.normalized,
+            mapping=annotation.mapping,
+            sentence_id=annotation.sentence_id,
+            is_stopword=annotation.is_stopword,
+        )
+        for annotation in text.annotations
+    ]
+    models.sort(key=lambda x: 0 if x.type_ == "sentence" else (2 if x.type_ == "token" else 1))
+    return models
+
+
 def document_to_db(document: Document) -> DocumentModel:
     text = TextModel(
         **document.text.model_dump(
@@ -13,20 +34,7 @@ def document_to_db(document: Document) -> DocumentModel:
         ),
         embedding=document.text.embedding,
     )
-    for annotation in document.text.annotations:
-        text.annotations.append(
-            TextAnnotationModel(
-                **annotation.model_dump(exclude_unset=True, exclude={"embedding"}),
-                embedding=annotation.embedding,
-                cleaned=annotation.cleaned,
-                normalized=annotation.normalized,
-                mapping=annotation.mapping,
-                sentence_id=annotation.sentence_id,
-                is_stopword=annotation.is_stopword,
-            )
-        )
-    # Insert sentences first, then non-token spans, then tokens to avoid sentence_id FK violations
-    text.annotations.sort(key=lambda x: 0 if x.type_ == "sentence" else (2 if x.type_ == "token" else 1))
+    text.annotations.extend(annotations_to_db(document.text))
     return DocumentModel(
         id=document.id,
         title=document.title,

@@ -12,7 +12,7 @@ from lang3s.services.common.security import AuthenticatedUserDep
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository
 
-from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, start_rebuild
+from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, start_rebuild
 from .repository import AnalyticsRepository, get_analytics_repository
 from .schemas import AnnotationCountsQuery, AnnotationCountsResponse
 
@@ -20,8 +20,6 @@ logger = get_logger(__name__)
 
 type AnalyticsRepositoryDep = Annotated[AnalyticsRepository, Depends(get_analytics_repository)]
 type JobRepositoryDep = Annotated[JobRepository, Depends(get_jobs_repository)]
-
-REBUILD_JOB_NAME = "Analytics rebuild"
 
 analytics_router = APIRouter(
     prefix="/analytics",

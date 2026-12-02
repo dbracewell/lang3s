@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +29,7 @@ from lang3s.core.parallel import (
 )
 from lang3s.core.parallel.core import JobCompleteEvent
 from lang3s.core.redis import RedisAsyncClient, RedisClient
-from lang3s.core.schema import File, Job, JobStatus, JobType, JobUpdateRequest
+from lang3s.core.schema import File, Job, JobCreateRequest, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
 from lang3s.nlp.pipeline.core import build_pipeline
 from lang3s.nlp.pipeline.coref import coref_pipeline_step
@@ -39,12 +39,17 @@ from lang3s.nlp.pipeline.keyword import keyphrase_extraction_step
 from lang3s.nlp.pipeline.ner import get_ner_model, ner_pipeline_step
 from lang3s.nlp.pipeline.typedefs import Pipeline
 from lang3s.nlp.schema import Document
-from lang3s.services.common.adapters import document_to_db
+from lang3s.services.common.adapters import annotations_to_db, document_to_db
 from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes, session_manager
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.exceptions import NotFoundException
-from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, DocumentModel, TextAnnotationModel
-from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT
+from lang3s.services.common.text_models import (
+    ANNOTATION_HNSW_INDEXES,
+    DocumentModel,
+    TextAnnotationModel,
+    TextModel,
+)
+from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, run_rebuild
 from lang3s.services.domain.analytics.snapshots import publish_job_snapshot, write_batch_snapshot
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
@@ -243,6 +248,82 @@ async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> SaveRe
     return save_result
 
 
+async def _replace_one(doc: Document, text_id: str, session: AsyncSession) -> None:
+    """Replace one stored document's annotations and text embedding, and touch its ``updated_at``."""
+    await session.execute(delete(TextAnnotationModel).where(TextAnnotationModel.owner_id == text_id))
+    for model in annotations_to_db(doc.text):
+        model.owner_id = text_id
+        model.document_id = doc.id
+        session.add(model)
+    await session.flush()
+    await session.execute(update(TextModel).where(TextModel.id == text_id).values(embedding=doc.text.embedding))
+    result = await session.execute(
+        update(DocumentModel).where(DocumentModel.id == doc.id).values(updated_at=func.now())
+    )
+    if getattr(result, "rowcount", 0) == 0:
+        raise LookupError("Document was deleted while it was being replaced")
+    await session.commit()
+
+
+async def replace_docs_in_db(docs: list[Document], session: AsyncSession) -> SaveResult:
+    """Replace the annotations of existing documents, committing each document on its own.
+
+    In-batch duplicates (after the first) and IDs that are not stored are failed and nothing is written for them. A
+    document whose replacement fails is rolled back, keeps its previous annotations and is failed; the rest continue.
+    The stored document and text rows (ID, title, content, metadata, ``created_at``) are kept.
+    """
+    logger = get_local_logger()
+    start_time = time.perf_counter()
+    rejected: set[int] = set()
+    seen: set[str] = set()
+    candidates: list[tuple[int, Document]] = []
+    for idx, doc in enumerate(docs):
+        if doc.id in seen:
+            rejected.add(idx)
+        else:
+            seen.add(doc.id)
+            candidates.append((idx, doc))
+
+    text_ids: dict[str, str] = {}
+    if candidates:
+        candidate_ids = [doc.id for _, doc in candidates]
+        result = await session.execute(
+            select(TextModel.document_id, TextModel.id).where(TextModel.document_id.in_(candidate_ids))
+        )
+        text_ids = {document_id: text_id for document_id, text_id in result.all()}
+
+    for idx, doc in candidates:
+        text_id = text_ids.get(doc.id)
+        if text_id is None:
+            rejected.add(idx)
+            continue
+        try:
+            await _replace_one(doc, text_id, session)
+        except Exception as exc:
+            _log_error(logger, f"Replacing document {doc.id!r} failed (WORKER {os.getpid()})", exc)
+            await session.rollback()
+            rejected.add(idx)
+
+    save_result = SaveResult(
+        saved=[doc for idx, doc in enumerate(docs) if idx not in rejected],
+        failed=[doc for idx, doc in enumerate(docs) if idx in rejected],
+    )
+    if save_result.failed:
+        logger.warning(
+            "Failed to replace %d documents (duplicate, unknown or failing IDs): %s (WORKER %d)",
+            len(save_result.failed),
+            _format_rejected_ids(save_result.failed),
+            os.getpid(),
+        )
+    logger.info(
+        "Replaced %d documents in the database: %s (WORKER %d)",
+        len(save_result.saved),
+        format_duration(start_time, time.perf_counter()),
+        os.getpid(),
+    )
+    return save_result
+
+
 async def send_to_topic_model(docs: list[Document]) -> None:
     tasks: list[Task] = []
     for doc in docs:
@@ -324,7 +405,11 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
                 pid,
             )
 
-            save_result = await save_docs_to_db(docs, session)
+            reannotation = job.type_ == JobType.Reannotation
+            if reannotation:
+                save_result = await replace_docs_in_db(docs, session)
+            else:
+                save_result = await save_docs_to_db(docs, session)
         except KeyboardInterrupt:
             logger.info("KeyboardInterrupt in annotation_worker (WORKER %d)", pid)
             return Event(payload=WorkerResult())
@@ -342,14 +427,16 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
         # Documents are committed from here on: later errors are logged and never turn saved files into failures.
         failed = len(save_result.failed)
         completed = len(task.files) - failed
-        try:
-            await asyncio.to_thread(write_batch_snapshot, config.analytics_data_dir, job.id, save_result.saved)
-        except Exception as exc:
-            _log_error(logger, f"Failed to write analytics snapshot for job {job.id} (WORKER {pid})", exc)
-        try:
-            await send_to_topic_model(save_result.saved)
-        except Exception as exc:
-            _log_error(logger, f"Failed to send documents to topic model for job {job.id} (WORKER {pid})", exc)
+        # Reannotation jobs leave topics alone and refresh analytics with a rebuild once the job completes.
+        if not reannotation:
+            try:
+                await asyncio.to_thread(write_batch_snapshot, config.analytics_data_dir, job.id, save_result.saved)
+            except Exception as exc:
+                _log_error(logger, f"Failed to write analytics snapshot for job {job.id} (WORKER {pid})", exc)
+            try:
+                await send_to_topic_model(save_result.saved)
+            except Exception as exc:
+                _log_error(logger, f"Failed to send documents to topic model for job {job.id} (WORKER {pid})", exc)
 
         for doc in docs:
             doc.detach()
@@ -558,19 +645,16 @@ def poll_redis(
         return
 
 
-async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
-    logger = get_local_logger()
-
-    logger.info("Constructing Indexes")
+async def _get_completed_job(logger: Any, job_id: int) -> Job | None:
     try:
-        await create_indexes(
-            TextAnnotationModel,
-            list(ANNOTATION_HNSW_INDEXES),
-        )
-        logger.info("Indexes created")
+        async with async_db_session() as session:
+            return await JobRepository(session).get(job_id)
     except Exception as exc:
-        _log_error(logger, f"Index creation failed for job {event.job_id}", exc)
+        _log_error(logger, f"Loading completed job {job_id} failed", exc)
+        return None
 
+
+async def _publish_analytics_snapshot(logger: Any, job_id: int) -> None:
     logger.info("Publishing analytics snapshot")
     try:
         # Hold the lock that analytics rebuilds hold, so a publish never lands in a generation being replaced.
@@ -578,16 +662,18 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
             lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
             await lock.acquire()
             try:
-                published = await asyncio.to_thread(publish_job_snapshot, config.analytics_data_dir, event.job_id)
+                published = await asyncio.to_thread(publish_job_snapshot, config.analytics_data_dir, job_id)
             finally:
                 await lock.release()
         if published is None:
-            logger.info("No analytics snapshot to publish (job_id=%s)", event.job_id)
+            logger.info("No analytics snapshot to publish (job_id=%s)", job_id)
         else:
-            logger.info("Published analytics snapshot (job_id=%s)", event.job_id)
+            logger.info("Published analytics snapshot (job_id=%s)", job_id)
     except Exception as exc:
-        _log_error(logger, f"Failed to publish analytics snapshot (job_id={event.job_id})", exc)
+        _log_error(logger, f"Failed to publish analytics snapshot (job_id={job_id})", exc)
 
+
+async def _finalize_topics(logger: Any, job_id: int) -> None:
     logger.info("Finalizing Topics")
     try:
         async with RedisAsyncClient() as redis_client:
@@ -608,7 +694,7 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
                     if remaining <= 0:
                         logger.warning(
                             "Timed out waiting for topic model finalization (job_id=%s, uid=%s)",
-                            event.job_id,
+                            job_id,
                             uid,
                         )
                         break
@@ -626,8 +712,84 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
                 await pubsub.aclose()
         logger.info("Topics finalized")
     except Exception as exc:
-        _log_error(logger, f"Topic finalization failed (job_id={event.job_id})", exc)
+        _log_error(logger, f"Topic finalization failed (job_id={job_id})", exc)
 
+
+async def _rebuild_analytics(logger: Any, job: Job) -> None:
+    """Run an analytics rebuild owned by ``job``'s user, waiting for a running rebuild to finish first."""
+    logger.info("Rebuilding analytics after reannotation job %s", job.id)
+    try:
+        async with RedisAsyncClient() as redis_client:
+            lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
+            await lock.acquire()
+            # Until run_rebuild takes over the lock (it always releases it), any error or cancellation releases it.
+            try:
+                async with async_db_session() as session:
+                    rebuild_job = await JobRepository(session).create(
+                        JobCreateRequest(name=REBUILD_JOB_NAME, type_=JobType.AnalyticsUpdate), job.user_id
+                    )
+                try:
+                    await publish_event(
+                        event_type=EventType.JOB_UPDATE,
+                        user_id=rebuild_job.user_id,
+                        payload=rebuild_job.model_dump(mode="json"),
+                        client=redis_client,
+                    )
+                except Exception as exc:
+                    _log_error(logger, f"Failed to publish the event for analytics rebuild job {rebuild_job.id}", exc)
+            except BaseException:
+                await lock.release()
+                raise
+            await run_rebuild(
+                rebuild_job,
+                lock,
+                root=config.analytics_data_dir,
+                batch_size=config.analytics_rebuild_batch_size,
+                session_factory=async_db_session,
+                redis_client=redis_client,
+            )
+    except Exception as exc:
+        _log_error(logger, f"Analytics rebuild after reannotation job {job.id} failed", exc)
+
+
+_background_tasks: set[asyncio.Task[None]] = set()
+"""Strong references to running background rebuild tasks, so they are not garbage collected mid-run."""
+
+
+def _schedule_rebuild(logger: Any, job: Job) -> None:
+    """Start the analytics rebuild in the background on the running loop and return at once.
+
+    The job-complete handler runs inside the workers' barrier, which must not wait for the lock or the rebuild.
+    The handler runs on the persistent ``run_sync`` loop, which outlives the call, so the task keeps running.
+    """
+    task = asyncio.get_running_loop().create_task(_rebuild_analytics(logger, job))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
+    logger = get_local_logger()
+    job = await _get_completed_job(logger, event.job_id)
+
+    logger.info("Constructing Indexes")
+    try:
+        await create_indexes(
+            TextAnnotationModel,
+            list(ANNOTATION_HNSW_INDEXES),
+        )
+        logger.info("Indexes created")
+    except Exception as exc:
+        _log_error(logger, f"Index creation failed for job {event.job_id}", exc)
+
+    # Reannotation jobs leave topics alone and refresh analytics with a full rebuild instead of a snapshot. When the
+    # job could not be loaded, publishing is harmless (a reannotation job has no snapshot) but FINALIZE is skipped.
+    reannotation = job is not None and job.type_ == JobType.Reannotation
+    if not reannotation:
+        await _publish_analytics_snapshot(logger, event.job_id)
+    if job is not None and not reannotation:
+        await _finalize_topics(logger, event.job_id)
+
+    completed_job: Job | None = None
     try:
         async with async_db_session() as session:
             repository = JobRepository(session)
@@ -637,6 +799,7 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
                     status=JobStatus.Completed,
                 ),
             )
+            completed_job = updated_job
             await publish_event(
                 event_type=EventType.JOB_UPDATE,
                 user_id=updated_job.user_id,
@@ -647,15 +810,26 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
 
     logger.info("Job completed %s", event.job_id)
 
+    rebuild_for = job if job is not None else completed_job
+    if rebuild_for is not None and rebuild_for.type_ == JobType.Reannotation:
+        _schedule_rebuild(logger, rebuild_for)
+
+
+_INDEX_HOLDING_JOB_TYPES = (JobType.Annotation, JobType.Reannotation)
+"""Job types whose running jobs keep the HNSW indexes dropped."""
+
 
 async def recover_indexes_on_startup() -> None:
-    """Recreate any missing HNSW index left dropped by a previous run when no annotation job is running."""
+    """Recreate any missing HNSW index left dropped by a previous run when no (re)annotation job is running."""
     logger = get_local_logger()
     try:
         async with async_db_session() as session:
-            running = await JobRepository(session).get_running_count(JobType.Annotation)
+            repository = JobRepository(session)
+            running = 0
+            for job_type in _INDEX_HOLDING_JOB_TYPES:
+                running += await repository.get_running_count(job_type)
         if running == 0:
-            logger.info("No annotation job running; ensuring HNSW indexes exist")
+            logger.info("No annotation or reannotation job running; ensuring HNSW indexes exist")
             await create_indexes(TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES))
     except Exception as exc:
         _log_error(logger, "Startup index recovery failed", exc)

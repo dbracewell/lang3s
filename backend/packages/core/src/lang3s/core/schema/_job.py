@@ -25,6 +25,7 @@ class JobType(enum.StrEnum):
     Annotation = enum.auto()
     Update = enum.auto()
     AnalyticsUpdate = enum.auto()
+    Reannotation = enum.auto()
     Other = enum.auto()
 
 

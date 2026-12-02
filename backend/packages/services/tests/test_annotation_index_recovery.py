@@ -651,13 +651,24 @@ def _patch_startup(monkeypatch: pytest.MonkeyPatch, running_count: int) -> tuple
     return repo_mock, create_mock
 
 
+def _asked_running_annotation(repo_mock: AsyncMock) -> bool:
+    """Whether any ``get_running_count`` call asked about annotation jobs (alone, or with other job types)."""
+    for call in repo_mock.get_running_count.await_args_list:
+        for arg in [*call.args, *call.kwargs.values()]:
+            values = arg if isinstance(arg, (list, tuple, set, frozenset)) else [arg]
+            if JobType.Annotation in values:
+                return True
+    return False
+
+
 @pytest.mark.anyio
 async def test_ac4_startup_recreates_indexes_when_no_annotation_job_running(monkeypatch: pytest.MonkeyPatch):
     repo_mock, create_mock = _patch_startup(monkeypatch, running_count=0)
 
     await annotation_app.recover_indexes_on_startup()
 
-    repo_mock.get_running_count.assert_awaited_once_with(JobType.Annotation)
+    # Story 061: recovery also asks about reannotation jobs, so only require that annotation jobs are counted.
+    assert _asked_running_annotation(repo_mock)
     create_mock.assert_awaited_once_with(*INDEX_ARGS)
 
 
@@ -667,7 +678,8 @@ async def test_ac4_startup_leaves_indexes_when_an_annotation_job_is_running(monk
 
     await annotation_app.recover_indexes_on_startup()
 
-    repo_mock.get_running_count.assert_awaited_once_with(JobType.Annotation)
+    # Story 061: recovery also asks about reannotation jobs, so only require that annotation jobs are counted.
+    assert _asked_running_annotation(repo_mock)
     create_mock.assert_not_awaited()
 
 
