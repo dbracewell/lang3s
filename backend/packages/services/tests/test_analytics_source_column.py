@@ -7,7 +7,9 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
 - ``export.annotation_rows_query`` selects ``a.source AS source`` and ``export.annotation_rows`` returns it, so a
   rebuild from Postgres writes the column too.
 - ``schemas.AnnotationGroupBy`` gains ``"source"``: ``GET /analytics/annotations/counts?group_by=source`` counts per
-  source, and the OpenAPI ``group_by`` enum lists it.
+  source, and the OpenAPI ``group_by`` enum lists it. Count rows hold the group columns then ``mention_count``,
+  ``sentence_count`` and ``document_count``; row ``i`` of a ``_rows(prefix, ...)`` fixture sits in sentence
+  ``prefix-s{i}`` of document ``prefix-d{i % 2}``.
 - Parquet files written before this story have no ``source`` column. They are read as ``null`` for it: a generation
   mixing old and new files counts every row (old rows group under ``source: null``), and a corpus of only old files
   can still be grouped by ``source``.
@@ -363,9 +365,14 @@ async def test_ac4_counts_group_by_source(tmp_path: Path):
     rows = await _counts(root, group_by=["source"])
 
     assert rows == [
-        {"source": "ner@knowledgator/gliner-bi-base-v2.0", "count": 3},
-        {"source": "core@en_core_web_trf-3.8.0", "count": 2},
-        {"source": "event@0.1.0", "count": 1},
+        {
+            "source": "ner@knowledgator/gliner-bi-base-v2.0",
+            "mention_count": 3,
+            "sentence_count": 3,
+            "document_count": 2,
+        },
+        {"source": "core@en_core_web_trf-3.8.0", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -377,8 +384,20 @@ async def test_ac4_counts_group_by_type_and_source_with_type_filter(tmp_path: Pa
     rows = await _counts(root, group_by=["value", "source"], type="entity")
 
     assert rows == [
-        {"value": "PERSON", "source": "ner@knowledgator/gliner-bi-base-v2.0", "count": 2},
-        {"value": "ORG", "source": "ner@knowledgator/gliner-bi-base-v2.0", "count": 1},
+        {
+            "value": "PERSON",
+            "source": "ner@knowledgator/gliner-bi-base-v2.0",
+            "mention_count": 2,
+            "sentence_count": 2,
+            "document_count": 2,
+        },
+        {
+            "value": "ORG",
+            "source": "ner@knowledgator/gliner-bi-base-v2.0",
+            "mention_count": 1,
+            "sentence_count": 1,
+            "document_count": 1,
+        },
     ]
 
 
@@ -390,9 +409,14 @@ def test_ac4_route_counts_group_by_source(tmp_path: Path):
 
     assert response.status_code == 200, response.text
     assert response.json()["rows"] == [
-        {"source": "ner@knowledgator/gliner-bi-base-v2.0", "count": 3},
-        {"source": "core@en_core_web_trf-3.8.0", "count": 2},
-        {"source": "event@0.1.0", "count": 1},
+        {
+            "source": "ner@knowledgator/gliner-bi-base-v2.0",
+            "mention_count": 3,
+            "sentence_count": 3,
+            "document_count": 2,
+        },
+        {"source": "core@en_core_web_trf-3.8.0", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -404,10 +428,15 @@ async def test_ac4_mixed_old_and_new_files_group_old_rows_under_null_source(mixe
     rows = await _counts(mixed_root, group_by=["source"])
 
     assert rows == [
-        {"source": None, "count": 4},
-        {"source": "ner@knowledgator/gliner-bi-base-v2.0", "count": 3},
-        {"source": "core@en_core_web_trf-3.8.0", "count": 2},
-        {"source": "event@0.1.0", "count": 1},
+        {"source": None, "mention_count": 4, "sentence_count": 4, "document_count": 2},
+        {
+            "source": "ner@knowledgator/gliner-bi-base-v2.0",
+            "mention_count": 3,
+            "sentence_count": 3,
+            "document_count": 2,
+        },
+        {"source": "core@en_core_web_trf-3.8.0", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -416,9 +445,9 @@ async def test_ac4_mixed_old_and_new_files_are_all_counted_by_type(mixed_root: P
     rows = await _counts(mixed_root, group_by=["type"])
 
     assert rows == [
-        {"type": "entity", "count": 6},
-        {"type": "token", "count": 3},
-        {"type": "event", "count": 1},
+        {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
+        {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -427,11 +456,23 @@ def test_ac4_route_mixed_old_and_new_files_group_by_source(mixed_root: Path):
 
     assert response.status_code == 200, response.text
     assert response.json()["rows"] == [
-        {"type": "entity", "source": "ner@knowledgator/gliner-bi-base-v2.0", "count": 3},
-        {"type": "entity", "source": None, "count": 3},
-        {"type": "token", "source": "core@en_core_web_trf-3.8.0", "count": 2},
-        {"type": "event", "source": "event@0.1.0", "count": 1},
-        {"type": "token", "source": None, "count": 1},
+        {
+            "type": "entity",
+            "source": "ner@knowledgator/gliner-bi-base-v2.0",
+            "mention_count": 3,
+            "sentence_count": 3,
+            "document_count": 2,
+        },
+        {"type": "entity", "source": None, "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {
+            "type": "token",
+            "source": "core@en_core_web_trf-3.8.0",
+            "mention_count": 2,
+            "sentence_count": 2,
+            "document_count": 2,
+        },
+        {"type": "event", "source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "token", "source": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -439,14 +480,17 @@ def test_ac4_route_mixed_old_and_new_files_group_by_source(mixed_root: Path):
 async def test_ac4_only_old_files_group_by_source_is_all_null(old_only_root: Path):
     rows = await _counts(old_only_root, group_by=["source"])
 
-    assert rows == [{"source": None, "count": 4}]
+    assert rows == [{"source": None, "mention_count": 4, "sentence_count": 4, "document_count": 2}]
 
 
 @pytest.mark.anyio
 async def test_ac4_only_old_files_still_count_by_type(old_only_root: Path):
     rows = await _counts(old_only_root, group_by=["type"])
 
-    assert rows == [{"type": "entity", "count": 3}, {"type": "token", "count": 1}]
+    assert rows == [
+        {"type": "entity", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"type": "token", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+    ]
 
 
 def test_ac4_sources_table_of_only_old_files_has_a_null_source_column(old_only_root: Path):

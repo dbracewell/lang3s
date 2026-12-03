@@ -347,9 +347,9 @@ def generations_root(tmp_path: Path) -> Path:
 @pytest.mark.anyio
 async def test_ac1_counts_read_only_the_current_generation(generations_root: Path):
     assert await _counts(generations_root, group_by=["type", "value"]) == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 3},
-        {"type": "entity", "value": "ORG", "count": 2},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "entity", "value": "ORG", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -357,14 +357,21 @@ def test_ac1_route_counts_read_only_the_current_generation(generations_root: Pat
     response = _client(generations_root).get(URL, params={"group_by": "type"})
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"type": "entity", "count": 6}, {"type": "token", "count": 3}]}
+    assert response.json() == {
+        "rows": [
+            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
+            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        ]
+    }
 
 
 @pytest.mark.anyio
 async def test_ac1_switching_current_switches_the_corpus(generations_root: Path):
     _set_current(generations_root, "gen-0002")
 
-    assert await _counts(generations_root, group_by=["type"]) == [{"type": "decoy", "count": 7}]
+    assert await _counts(generations_root, group_by=["type"]) == [
+        {"type": "decoy", "mention_count": 7, "sentence_count": 7, "document_count": 2}
+    ]
 
 
 @pytest.mark.anyio
@@ -405,7 +412,10 @@ async def test_ac1_sources_resolve_the_generation_once_per_query(
 
     rows = await _counts(generations_root, group_by=["type"])
 
-    assert rows == [{"type": "entity", "count": 6}, {"type": "token", "count": 3}]
+    assert rows == [
+        {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
+        {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+    ]
     assert calls == [generations_root]
 
 
@@ -634,13 +644,16 @@ async def test_ac1_ac3_published_job_is_counted_in_current_generation(tmp_path: 
     _set_current(tmp_path, "gen-0002")
     snapshots.write_batch_snapshot(tmp_path, 5, [_doc("d1", ["PERSON", "ORG"])])
 
-    assert await _counts(tmp_path, group_by=["value"], type="entity") == [{"value": "PERSON", "count": 2}]
+    assert await _counts(tmp_path, group_by=["value"], type="entity") == [
+        {"value": "PERSON", "mention_count": 2, "sentence_count": 2, "document_count": 2}
+    ]
 
     snapshots.publish_job_snapshot(tmp_path, 5)
 
+    # The published document d1 is one sentence holding PERSON and ORG.
     assert await _counts(tmp_path, group_by=["value"], type="entity") == [
-        {"value": "PERSON", "count": 3},
-        {"value": "ORG", "count": 1},
+        {"value": "PERSON", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"value": "ORG", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -668,9 +681,9 @@ def legacy_root(tmp_path: Path) -> Path:
 async def test_ac4_migration_moves_legacy_annotations_and_writes_current(legacy_root: Path):
     before = await _counts(legacy_root, group_by=["type", "value"])
     assert before == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 3},
-        {"type": "entity", "value": "ORG", "count": 2},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "entity", "value": "ORG", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
     legacy_files = {p.relative_to(legacy_root / "annotations"): p.read_bytes() for p in _files_under(legacy_root)}
     snapshots.write_batch_snapshot(legacy_root, 3, [_doc("d1", ["LOC"])])
@@ -698,14 +711,17 @@ async def test_ac4_counts_before_and_after_migration_match(legacy_root: Path):
     assert (legacy_root / "CURRENT").exists()
     after = await _counts(legacy_root, group_by=["type", "value"])
     assert after == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 3},
-        {"type": "entity", "value": "ORG", "count": 2},
-        {"type": "entity", "value": "LOC", "count": 1},
-        {"type": "sentence", "value": "sentence", "count": 1},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "entity", "value": "ORG", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"type": "entity", "value": "LOC", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "sentence", "value": "sentence", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
     # The legacy rows are unchanged: removing the new job's rows from ``after`` gives ``before``.
-    new_job = [{"type": "entity", "value": "LOC", "count": 1}, {"type": "sentence", "value": "sentence", "count": 1}]
+    new_job = [
+        {"type": "entity", "value": "LOC", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "sentence", "value": "sentence", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+    ]
     assert [row for row in after if row not in new_job] == before
 
 
@@ -720,9 +736,18 @@ def test_ac4_route_counts_before_and_after_migration_match(legacy_root: Path):
     after = client.get(URL, params={"group_by": "type"})
     assert (legacy_root / "CURRENT").exists()
     assert after.status_code == 200, after.text
-    assert before.json() == {"rows": [{"type": "entity", "count": 6}, {"type": "token", "count": 3}]}
+    assert before.json() == {
+        "rows": [
+            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
+            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        ]
+    }
     assert after.json() == {
-        "rows": [{"type": "entity", "count": 7}, {"type": "token", "count": 3}, {"type": "sentence", "count": 1}]
+        "rows": [
+            {"type": "entity", "mention_count": 7, "sentence_count": 7, "document_count": 5},
+            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+            {"type": "sentence", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        ]
     }
 
 
@@ -800,8 +825,8 @@ async def test_ac4_ac5_first_publish_on_empty_root_creates_gen_0001_and_current(
     assert (tmp_path / "CURRENT").read_text().strip() == "gen-0001"
     assert not (tmp_path / "annotations").exists()
     assert await _counts(tmp_path, group_by=["type"]) == [
-        {"type": "entity", "count": 1},
-        {"type": "sentence", "count": 1},
+        {"type": "entity", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "sentence", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 

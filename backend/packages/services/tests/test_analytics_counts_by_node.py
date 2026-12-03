@@ -7,11 +7,15 @@ Interface under test (agreed design), under ``lang3s.services.domain``:
 - ``ontology.repository.OntologyRepository.mapping_nodes() -> list[MappingNode]``: one SQLAlchemy ``Select`` of
   ``AnnotationOntologyMappingModel.mapping``, ``OntologyModel.id`` and ``OntologyModel.path`` (joined), run through
   ``self.session.execute``; the Ltree path comes back as ``str``.
-- ``analytics.queries.with_node(table, rows) -> ir.Table``: left joins an ``ibis.memtable`` of ``(mapping, node_id,
-  path)`` rows on ``mapping`` and adds a ``node`` column holding the path (``null`` when unmapped). Keeps every
-  original column and every original row; duplicate mapping rows never inflate counts; empty ``rows`` works.
-- ``analytics.repository.AnalyticsRepository.annotation_counts(query, mapping_nodes=())``: applies ``with_node``
-  before ``queries.counts`` when ``"node"`` is in ``query.group_by``.
+- ``analytics.queries.with_node(table, rows) -> ir.Table``: inner joins an ``ibis.memtable`` of ``(mapping, node_id,
+  path)`` rows on ``mapping`` and adds a string ``node`` column holding the path. Rows whose mapping is null or not
+  in ``rows`` are dropped. Keeps every original column in order, then ``node``; duplicate mapping rows never inflate
+  counts; empty ``rows`` gives an empty table.
+- ``analytics.repository.AnalyticsRepository.annotation_counts(query, mapping_nodes=())``: when ``"node"`` is in
+  ``query.group_by``, applies ``with_node`` before ``queries.counts``, so annotations whose mapping is unmapped (or
+  null) are dropped and no row has a null ``node``. With no mapping rows at all, a
+  ``node`` grouping returns no rows. Each row holds the group columns then ``mention_count``, ``sentence_count`` and
+  ``document_count``.
 - ``analytics.router``: the counts route also injects the ontology repository through
   ``ontology.router.get_ontology_repository`` and, only when ``node`` is requested, awaits ``mapping_nodes()`` before
   the DuckDB query and passes the plain rows to ``annotation_counts``.
@@ -23,7 +27,8 @@ Fixture data (``annotations/job-N/part.parquet``; tuples are ``(type, value, map
     job 2: (entity, Bob, entity:person, gliner) x1, (event, None, None, None) x1                 -> 2 rows
 
 Default ontology mappings: ``entity:person -> ALL.Entity.Person``, ``entity:org -> ALL.Entity.Organization`` and an
-unused ``unused:thing -> ALL.Other``. ``entity:loc`` is not mapped.
+unused ``unused:thing -> ALL.Other``. ``entity:loc`` is not mapped. Row ``i`` of job ``N`` sits in sentence ``jN-s{i}``
+of document ``jN-d{i % 2}``, so every row is its own sentence (``sentence_count == mention_count``).
 
 Parquet files live in ``tmp_path``; the ontology repository and the database session are fakes. No models, GPU,
 network or database are used.
@@ -250,22 +255,22 @@ def test_ac1_openapi_parameters_do_not_expose_the_ontology_repository():
 # AC1: mapped and unmapped annotations (repository)
 # --------------------------------------------------------------------------------------------------------------------
 @pytest.mark.anyio
-async def test_ac1_mapped_annotations_get_their_node_path_and_unmapped_are_null_last(root: Path):
-    # entity:loc is not mapped and the token/event rows have no mapping: all four count under node null. The tie on
-    # count 4 puts null last.
+async def test_ac1_mapped_annotations_get_their_node_path_and_unmapped_are_dropped(root: Path):
+    # entity:loc is not mapped and the token/event rows have no mapping: those four rows are dropped, not counted
+    # under a null node. PERSON is job 1 rows 0-2 (both documents) and job 2 row 0; ORG is job 1 rows 3-4.
     assert await _counts(root, group_by=["node"]) == [
-        {"node": PERSON, "count": 4},
-        {"node": None, "count": 4},
-        {"node": ORG, "count": 2},
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
 @pytest.mark.anyio
-async def test_ac1_node_values_are_strings_or_none_and_counts_are_ints(root: Path):
+async def test_ac1_node_values_are_strings_and_counts_are_ints(root: Path):
     rows = await _counts(root, group_by=["node"])
-    assert all(row["node"] is None or type(row["node"]) is str for row in rows)
-    assert all(type(row["count"]) is int for row in rows)
-    assert sum(row["count"] for row in rows) == 10
+    assert all(type(row["node"]) is str for row in rows)
+    assert all(type(row[key]) is int for row in rows for key in ("mention_count", "sentence_count", "document_count"))
+    # Only the 6 mapped annotations of the 10 are counted.
+    assert sum(row["mention_count"] for row in rows) == 6
 
 
 @pytest.mark.anyio
@@ -275,12 +280,10 @@ async def test_ac1_unused_mappings_produce_no_rows(root: Path):
 
 
 @pytest.mark.anyio
-async def test_ac1_null_and_unknown_mappings_both_count_as_null_node(root: Path):
+async def test_ac1_null_and_unknown_mappings_are_both_dropped(root: Path):
     assert await _counts(root, group_by=["node", "mapping"]) == [
-        {"node": PERSON, "mapping": "entity:person", "count": 4},
-        {"node": None, "mapping": None, "count": 3},
-        {"node": ORG, "mapping": "entity:org", "count": 2},
-        {"node": None, "mapping": "entity:loc", "count": 1},
+        {"node": PERSON, "mapping": "entity:person", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mapping": "entity:org", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -288,9 +291,9 @@ async def test_ac1_null_and_unknown_mappings_both_count_as_null_node(root: Path)
 async def test_ac1_mapping_matches_exactly_not_case_insensitively(tmp_path: Path):
     spec: Spec = [("entity", "Alice", "Entity:Person", None, 2), ("entity", "Bob", "entity:person", None, 1)]
     _populate(tmp_path, {1: spec})
+    # The two Entity:Person rows match no mapping and are dropped.
     assert await _counts(tmp_path, group_by=["node"]) == [
-        {"node": None, "count": 2},
-        {"node": PERSON, "count": 1},
+        {"node": PERSON, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -299,14 +302,14 @@ async def test_ac1_injection_style_mapping_is_matched_literally(tmp_path: Path):
     evil = "x'; DROP TABLE annotations; --\""
     _populate(tmp_path, {1: [("entity", "A", evil, None, 2), ("entity", "B", "x", None, 1)]})
     rows = await _counts(tmp_path, [(evil, 7, "ALL.Evil")], group_by=["node"])
-    assert rows == [{"node": "ALL.Evil", "count": 2}, {"node": None, "count": 1}]
+    assert rows == [{"node": "ALL.Evil", "mention_count": 2, "sentence_count": 2, "document_count": 2}]
 
 
 @pytest.mark.anyio
 async def test_ac1_node_path_with_quotes_is_returned_verbatim(tmp_path: Path):
     _populate(tmp_path, {1: [("entity", "A", "m", None, 1)]})
     rows = await _counts(tmp_path, [("m", 1, "ALL.It's")], group_by=["node"])
-    assert rows == [{"node": "ALL.It's", "count": 1}]
+    assert rows == [{"node": "ALL.It's", "mention_count": 1, "sentence_count": 1, "document_count": 1}]
 
 
 @pytest.mark.anyio
@@ -321,48 +324,37 @@ async def test_ac1_no_published_files_return_no_rows_when_grouping_by_node(tmp_p
 async def test_ac1_node_then_type(root: Path):
     rows = await _counts(root, group_by=["node", "type"])
     assert rows == [
-        {"node": PERSON, "type": "entity", "count": 4},
-        {"node": ORG, "type": "entity", "count": 2},
-        {"node": None, "type": "token", "count": 2},
-        {"node": None, "type": "entity", "count": 1},
-        {"node": None, "type": "event", "count": 1},
+        {"node": PERSON, "type": "entity", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "type": "entity", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
-    assert all(list(row) == ["node", "type", "count"] for row in rows)
+    assert all(list(row) == ["node", "type", "mention_count", "sentence_count", "document_count"] for row in rows)
 
 
 @pytest.mark.anyio
 async def test_ac1_type_then_node_keeps_the_requested_key_order(root: Path):
     rows = await _counts(root, group_by=["type", "node"])
     assert rows == [
-        {"type": "entity", "node": PERSON, "count": 4},
-        {"type": "entity", "node": ORG, "count": 2},
-        {"type": "token", "node": None, "count": 2},
-        {"type": "entity", "node": None, "count": 1},
-        {"type": "event", "node": None, "count": 1},
+        {"type": "entity", "node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "entity", "node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
-    assert all(list(row) == ["type", "node", "count"] for row in rows)
+    assert all(list(row) == ["type", "node", "mention_count", "sentence_count", "document_count"] for row in rows)
 
 
 @pytest.mark.anyio
 async def test_ac1_node_and_value(root: Path):
     assert await _counts(root, group_by=["node", "value"]) == [
-        {"node": PERSON, "value": "Alice", "count": 3},
-        {"node": ORG, "value": "Acme", "count": 2},
-        {"node": None, "value": "the", "count": 2},
-        {"node": PERSON, "value": "Bob", "count": 1},
-        {"node": None, "value": "Paris", "count": 1},
-        {"node": None, "value": None, "count": 1},
+        {"node": PERSON, "value": "Alice", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"node": ORG, "value": "Acme", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"node": PERSON, "value": "Bob", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac1_node_and_source(root: Path):
     assert await _counts(root, group_by=["node", "source"]) == [
-        {"node": PERSON, "source": "ner", "count": 3},
-        {"node": None, "source": None, "count": 3},
-        {"node": ORG, "source": "ner", "count": 2},
-        {"node": PERSON, "source": "gliner", "count": 1},
-        {"node": None, "source": "ner", "count": 1},
+        {"node": PERSON, "source": "ner", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"node": ORG, "source": "ner", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"node": PERSON, "source": "gliner", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -370,22 +362,35 @@ async def test_ac1_node_and_source(root: Path):
 async def test_ac1_node_with_two_other_group_by_values(root: Path):
     rows = await _counts(root, group_by=["source", "node", "type"])
     assert rows == [
-        {"source": "ner", "node": PERSON, "type": "entity", "count": 3},
-        {"source": "ner", "node": ORG, "type": "entity", "count": 2},
-        {"source": None, "node": None, "type": "token", "count": 2},
-        {"source": "gliner", "node": PERSON, "type": "entity", "count": 1},
-        {"source": "ner", "node": None, "type": "entity", "count": 1},
-        {"source": None, "node": None, "type": "event", "count": 1},
+        {
+            "source": "ner",
+            "node": PERSON,
+            "type": "entity",
+            "mention_count": 3,
+            "sentence_count": 3,
+            "document_count": 2,
+        },
+        {"source": "ner", "node": ORG, "type": "entity", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {
+            "source": "gliner",
+            "node": PERSON,
+            "type": "entity",
+            "mention_count": 1,
+            "sentence_count": 1,
+            "document_count": 1,
+        },
     ]
-    assert all(list(row) == ["source", "node", "type", "count"] for row in rows)
+    assert all(
+        list(row) == ["source", "node", "type", "mention_count", "sentence_count", "document_count"] for row in rows
+    )
 
 
 @pytest.mark.anyio
 async def test_ac1_node_with_type_filter(root: Path):
+    # The unmapped entity:loc entity is dropped.
     assert await _counts(root, group_by=["node"], type="entity") == [
-        {"node": PERSON, "count": 4},
-        {"node": ORG, "count": 2},
-        {"node": None, "count": 1},
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -396,9 +401,8 @@ async def test_ac1_node_with_type_filter_matching_nothing(root: Path):
 
 @pytest.mark.anyio
 async def test_ac1_node_with_limit_keeps_top_rows_after_sorting(root: Path):
-    assert await _counts(root, group_by=["node"], limit=2) == [
-        {"node": PERSON, "count": 4},
-        {"node": None, "count": 4},
+    assert await _counts(root, group_by=["node"], limit=1) == [
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
     ]
 
 
@@ -411,27 +415,26 @@ async def test_ac1_counts_without_node_ignore_the_mapping_rows(root: Path):
         with_rows
         == without_rows
         == [
-            {"type": "entity", "count": 7},
-            {"type": "token", "count": 2},
-            {"type": "event", "count": 1},
+            {"type": "entity", "mention_count": 7, "sentence_count": 7, "document_count": 3},
+            {"type": "token", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+            {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
         ]
     )
 
 
 @pytest.mark.anyio
-async def test_ac1_mapping_nodes_defaults_to_empty(root: Path):
+async def test_ac1_mapping_nodes_defaults_to_empty_so_a_node_grouping_has_no_rows(root: Path):
     query = schemas.AnnotationCountsQuery(group_by=["node"])  # pyright: ignore[reportArgumentType]
     response = await AnalyticsRepository(root).annotation_counts(query)
-    assert response.rows == [{"node": None, "count": 10}]
+    assert response.rows == []
 
 
 @pytest.mark.anyio
 async def test_ac1_duplicate_mapping_rows_do_not_inflate_counts(root: Path):
     rows = await _counts(root, [*MAPPINGS, MAPPINGS[0], MAPPINGS[0], MAPPINGS[1]], group_by=["node"])
     assert rows == [
-        {"node": PERSON, "count": 4},
-        {"node": None, "count": 4},
-        {"node": ORG, "count": 2},
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -445,11 +448,11 @@ MANY_TO_ONE: list[MappingRow] = [
 
 @pytest.mark.anyio
 async def test_ac1_two_mappings_on_one_node_aggregate_into_one_row(root: Path):
-    # entity:person (4) + entity:loc (1) both map to PERSON: one row with the sum, not one row per mapping.
+    # entity:person (4) + entity:loc (1) both map to PERSON: one row with the sum, not one row per mapping. The
+    # unmapped token and event rows are dropped.
     assert await _counts(root, MANY_TO_ONE, group_by=["node"]) == [
-        {"node": PERSON, "count": 5},
-        {"node": None, "count": 3},
-        {"node": ORG, "count": 2},
+        {"node": PERSON, "mention_count": 5, "sentence_count": 5, "document_count": 3},
+        {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -457,59 +460,69 @@ async def test_ac1_two_mappings_on_one_node_aggregate_into_one_row(root: Path):
 async def test_ac1_repository_accepts_mapping_node_tuples(root: Path):
     nodes = [ontology_schemas.MappingNode(*row) for row in MAPPINGS]
     assert await _counts(root, nodes, group_by=["node"]) == [
-        {"node": PERSON, "count": 4},
-        {"node": None, "count": 4},
-        {"node": ORG, "count": 2},
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC5: no mappings -> one row per group with node null
+# AC5: no mappings -> every annotation is unmapped, so a node grouping has no rows
 # --------------------------------------------------------------------------------------------------------------------
 @pytest.mark.anyio
-async def test_ac5_no_mappings_node_alone_is_one_null_row_with_the_total(root: Path):
-    assert await _counts(root, [], group_by=["node"]) == [{"node": None, "count": 10}]
+async def test_ac5_no_mappings_node_alone_returns_no_rows(root: Path):
+    assert await _counts(root, [], group_by=["node"]) == []
 
 
 @pytest.mark.anyio
-async def test_ac5_no_mappings_gives_one_row_per_other_group_with_null_node(root: Path):
-    assert await _counts(root, [], group_by=["type", "node"]) == [
-        {"type": "entity", "node": None, "count": 7},
-        {"type": "token", "node": None, "count": 2},
-        {"type": "event", "node": None, "count": 1},
-    ]
+async def test_ac5_no_mappings_with_another_group_returns_no_rows(root: Path):
+    assert await _counts(root, [], group_by=["type", "node"]) == []
 
 
-def test_ac5_route_with_no_mappings_returns_null_node(root: Path):
+def test_ac5_route_with_no_mappings_returns_no_rows(root: Path):
     response = _client(root, FakeOntologyRepository([])).get(URL, params={"group_by": "node"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"node": None, "count": 10}]}
+    assert response.json() == {"rows": []}
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC3: queries.with_node joins an ibis.memtable (left join on mapping)
+# AC3: queries.with_node joins an ibis.memtable (inner join on mapping)
 # --------------------------------------------------------------------------------------------------------------------
-def test_ac3_with_node_adds_node_and_keeps_every_column_and_row():
+def test_ac3_with_node_gives_mapped_rows_their_path_and_drops_unmapped_and_null_mappings():
     table = _annotation_table(["entity:person", "entity:loc", None, "entity:org"])
     result = queries.with_node(table, MAPPINGS)
 
-    assert set(table.columns) <= set(result.columns)
-    assert "node" in result.columns
     rows = sorted(_execute(result), key=lambda r: r["annotation_id"])
+    # entity:loc is not in MAPPINGS and a2 has no mapping: both are dropped.
     assert [(r["annotation_id"], r["mapping"], r["node"]) for r in rows] == [
         ("a0", "entity:person", PERSON),
-        ("a1", "entity:loc", None),
-        ("a2", None, None),
         ("a3", "entity:org", ORG),
     ]
 
 
-def test_ac3_with_node_accepts_empty_rows():
+def test_ac3_with_node_keeps_the_table_columns_in_order_then_node():
+    table = _annotation_table(["entity:person"])
+    result = queries.with_node(table, MAPPINGS)
+    assert list(result.columns) == [*table.columns, "node"]
+    assert list(result.columns) == ["annotation_id", "type", "mapping", "node"]
+
+
+def test_ac3_with_node_has_no_null_node_values():
+    table = _annotation_table(["entity:person", "entity:loc", None, "unused:thing", "entity:org", None])
+    rows = _execute(queries.with_node(table, MAPPINGS))
+    assert len(rows) == 3
+    assert all(r["node"] is not None for r in rows)
+
+
+def test_ac3_with_node_with_empty_rows_gives_an_empty_table():
     table = _annotation_table(["entity:person", None])
     result = queries.with_node(table, [])
-    rows = _execute(result)
-    assert len(rows) == 2
-    assert all(r["node"] is None for r in rows)
+    assert list(result.columns) == [*table.columns, "node"]
+    assert _execute(result) == []
+
+
+def test_ac3_with_node_where_nothing_is_mapped_gives_an_empty_table():
+    table = _annotation_table(["entity:loc", None])
+    assert _execute(queries.with_node(table, MAPPINGS)) == []
 
 
 def test_ac3_with_node_node_column_is_a_string():
@@ -529,10 +542,11 @@ def test_ac3_with_node_does_no_io_and_returns_an_expression():
     assert isinstance(result, ibis.expr.types.Table)
 
 
-def test_ac3_queries_source_uses_memtable_and_left_join():
+def test_ac3_queries_source_uses_memtable_and_inner_join():
     source = inspect.getsource(queries.with_node)
     assert "ibis.memtable" in source
-    assert "left_join" in source or 'how="left"' in source
+    assert "inner_join" in source or 'how="inner"' in source
+    assert "left_join" not in source
 
 
 def test_ac3_analytics_query_code_never_connects_to_postgres_or_runs_raw_sql():
@@ -680,9 +694,8 @@ def test_ac2_route_groups_by_node_with_the_ontology_repository_rows(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"node": PERSON, "count": 4},
-            {"node": None, "count": 4},
-            {"node": ORG, "count": 2},
+            {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+            {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
         ]
     }
 
@@ -726,9 +739,8 @@ def test_ac2_route_aggregates_two_mappings_on_one_node_into_one_row(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"node": PERSON, "count": 5},
-            {"node": None, "count": 3},
-            {"node": ORG, "count": 2},
+            {"node": PERSON, "mention_count": 5, "sentence_count": 5, "document_count": 3},
+            {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
         ]
     }
 
@@ -740,8 +752,8 @@ def test_ac2_route_combines_node_with_type_filter_and_limit(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"node": PERSON, "source": "ner", "count": 3},
-            {"node": ORG, "source": "ner", "count": 2},
+            {"node": PERSON, "source": "ner", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+            {"node": ORG, "source": "ner", "mention_count": 2, "sentence_count": 2, "document_count": 2},
         ]
     }
 
@@ -769,9 +781,8 @@ def test_ac4_remapped_concept_changes_the_next_counts_response(root: Path):
     first = client.get(URL, params={"group_by": "node"})
     assert first.status_code == 200, first.text
     assert first.json()["rows"] == [
-        {"node": PERSON, "count": 4},
-        {"node": None, "count": 4},
-        {"node": ORG, "count": 2},
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
     # A concept's mappings change through the ontology API: entity:person moves to a new concept, and entity:loc is
@@ -784,25 +795,29 @@ def test_ac4_remapped_concept_changes_the_next_counts_response(root: Path):
     second = client.get(URL, params={"group_by": "node"})
     assert second.status_code == 200, second.text
     assert second.json()["rows"] == [
-        {"node": "ALL.Entity.Agent", "count": 4},
-        {"node": None, "count": 3},
-        {"node": ORG, "count": 2},
-        {"node": "ALL.Entity.Location", "count": 1},
+        {"node": "ALL.Entity.Agent", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"node": "ALL.Entity.Location", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
     assert ontology.calls == 2
     assert _snapshot_files(root) == before_files
 
 
-def test_ac4_removing_all_mappings_makes_every_node_null_on_the_next_request(root: Path):
+def test_ac4_removing_all_mappings_leaves_no_node_rows_on_the_next_request(root: Path):
     ontology = FakeOntologyRepository(MAPPINGS)
     client = _client(root, ontology)
-    assert client.get(URL, params={"group_by": "node"}).json()["rows"][0] == {"node": PERSON, "count": 4}
+    assert client.get(URL, params={"group_by": "node"}).json()["rows"][0] == {
+        "node": PERSON,
+        "mention_count": 4,
+        "sentence_count": 4,
+        "document_count": 3,
+    }
 
     ontology.rows = []
     response = client.get(URL, params={"group_by": "node"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"node": None, "count": 10}]}
+    assert response.json() == {"rows": []}
 
 
 @pytest.mark.anyio
@@ -813,5 +828,6 @@ async def test_ac4_remapped_rows_change_repository_counts_on_the_same_repository
     first = await repo.annotation_counts(query, MAPPINGS)
     second = await repo.annotation_counts(query, [("entity:org", 3, PERSON)])
 
-    assert first.rows[0] == {"node": PERSON, "count": 4}
-    assert second.rows == [{"node": None, "count": 8}, {"node": PERSON, "count": 2}]
+    assert first.rows[0] == {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3}
+    # Only entity:org (job 1 rows 3-4) is mapped now; every other annotation is dropped.
+    assert second.rows == [{"node": PERSON, "mention_count": 2, "sentence_count": 2, "document_count": 2}]

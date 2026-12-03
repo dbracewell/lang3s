@@ -295,7 +295,11 @@ async def test_ac2_repository_does_not_filter_rows_itself(root: Path, monkeypatc
 
     response = await AnalyticsRepository(root).annotation_counts(query)
 
-    assert response.rows == [{"type": "entity", "count": 7}, {"type": "token", "count": 3}]
+    # Row i of job N sits in sentence jN-s{i} of document jN-d{i % 2}.
+    assert response.rows == [
+        {"type": "entity", "mention_count": 7, "sentence_count": 7, "document_count": 4},
+        {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+    ]
 
 
 @pytest.mark.parametrize(
