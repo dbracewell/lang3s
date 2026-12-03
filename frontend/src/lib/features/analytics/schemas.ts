@@ -5,11 +5,15 @@ export const GROUP_BY_OPTIONS = [
 	"type",
 	"mapping",
 	"value",
+	"node",
 ] as const satisfies readonly AnnotationGroupBy[];
 export type GroupBy = (typeof GROUP_BY_OPTIONS)[number];
 
 export const MAX_GROUP_BY = 3;
 const MAX_LIMIT = 1000;
+const MAX_DEPTH = 10;
+const MAX_NODE_LENGTH = 255;
+const NODE_PATH = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
 
 /** Returns the selected options in the fixed order of `GROUP_BY_OPTIONS`, without duplicates. */
 export function orderGroupBy(selected: readonly GroupBy[]): GroupBy[] {
@@ -31,6 +35,23 @@ export const annotationCountsFiltersSchema = z.object({
 			`Limit must be a whole number from 1 to ${MAX_LIMIT}.`,
 		)
 		.transform(Number),
+	node: z
+		.string()
+		.trim()
+		.refine(
+			(value) =>
+				value === "" ||
+				(value.length <= MAX_NODE_LENGTH && NODE_PATH.test(value)),
+			`Node must be labels of letters, digits and _ separated by ., at most ${MAX_NODE_LENGTH} characters.`,
+		)
+		.transform((value) => value || undefined),
+	depth: z
+		.string()
+		.refine(
+			(value) => value === "" || isWholeNumberInRange(value, MAX_DEPTH),
+			`Depth must be a whole number from 1 to ${MAX_DEPTH}.`,
+		)
+		.transform((value) => (value ? Number(value) : undefined)),
 });
 
 export type AnnotationCountsFiltersInput = z.input<

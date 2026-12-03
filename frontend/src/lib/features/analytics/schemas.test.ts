@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	annotationCountsFiltersSchema,
 	GROUP_BY_OPTIONS,
+	MAX_GROUP_BY,
 	orderGroupBy,
 } from "#lib/features/analytics/schemas.ts";
 
@@ -12,18 +13,52 @@ import {
 //                and `limit` (1..1000, default 100).
 //   criterion 5: `group_by` values are sent in the fixed order `type`, `mapping`, `value`.
 // Story 057-analytics-drop-job-id, criterion 4: `job_id` is offered neither as a group_by option nor as a filter.
+// Story 067-analytics-counts-page-ontology.
+//   criterion 1: `node` is a new group_by option, placed last in the API's fixed order; `source` is not offered;
+//                at most three options (MAX_GROUP_BY) still applies.
+//   criterion 2: the optional `node` filter follows the API path rule (labels of letters, digits and `_`
+//                separated by `.`, at most 255 characters); empty or whitespace-only means no filter.
+//   criterion 3: the optional `depth` filter is a whole number from 1 to 10.
+//   criterion 4: both fields are validated by `annotationCountsFiltersSchema`, with exact messages.
+// Review-driven edge cases (Phase 5): T6 non-ASCII letters (for example "ALL.Café", "ÄLL") are rejected with the
+// node message, matching the API's ASCII-only path rule (criterion 2).
 
-const parse = (input: { type?: string; job_id?: string; limit?: string }) =>
+const NODE_MESSAGE =
+	"Node must be labels of letters, digits and _ separated by ., at most 255 characters.";
+const DEPTH_MESSAGE = "Depth must be a whole number from 1 to 10.";
+
+const parse = (input: {
+	type?: string;
+	job_id?: string;
+	limit?: string;
+	node?: string;
+	depth?: string;
+}) =>
 	annotationCountsFiltersSchema.safeParse({
 		type: "",
 		limit: "100",
+		node: "",
+		depth: "",
 		...input,
 	});
 
+const issuesFor = (result: ReturnType<typeof parse>, field: string) =>
+	result.error?.issues.filter((i) => i.path[0] === field) ?? [];
+
 describe("GROUP_BY_OPTIONS", () => {
-	it("lists the three options in the fixed order, without job_id (story 057)", () => {
-		expect([...GROUP_BY_OPTIONS]).toEqual(["type", "mapping", "value"]);
+	it("lists the four options in the fixed order with node last, without job_id or source (stories 057, 067)", () => {
+		expect([...GROUP_BY_OPTIONS]).toEqual([
+			"type",
+			"mapping",
+			"value",
+			"node",
+		]);
 		expect(GROUP_BY_OPTIONS).not.toContain("job_id");
+		expect(GROUP_BY_OPTIONS).not.toContain("source");
+	});
+
+	it("still allows at most three group_by options (story 067)", () => {
+		expect(MAX_GROUP_BY).toBe(3);
 	});
 });
 
@@ -69,6 +104,16 @@ describe("orderGroupBy", () => {
 	it("returns an empty list for an empty selection", () => {
 		expect(orderGroupBy([])).toEqual([]);
 	});
+
+	it("places node after type, mapping and value (story 067)", () => {
+		expect(orderGroupBy(["node", "type"])).toEqual(["type", "node"]);
+		expect(orderGroupBy(["node", "value", "mapping"])).toEqual([
+			"mapping",
+			"value",
+			"node",
+		]);
+		expect(orderGroupBy(["node"])).toEqual(["node"]);
+	});
 });
 
 describe("annotationCountsFiltersSchema", () => {
@@ -80,11 +125,10 @@ describe("annotationCountsFiltersSchema", () => {
 	});
 
 	describe("job_id (story 057)", () => {
-		it("has only the type and limit fields", () => {
-			expect(Object.keys(annotationCountsFiltersSchema.shape)).toEqual([
-				"type",
-				"limit",
-			]);
+		it("has only the type, limit, node and depth fields (story 067 adds node and depth)", () => {
+			expect(
+				[...Object.keys(annotationCountsFiltersSchema.shape)].sort(),
+			).toEqual(["depth", "limit", "node", "type"]);
 		});
 
 		it.each(["42", "1", "0", "abc"])(
@@ -151,5 +195,138 @@ describe("annotationCountsFiltersSchema", () => {
 		expect(result.success).toBe(false);
 		const fields = result.error?.issues.map((i) => i.path[0]);
 		expect(fields).toEqual(["limit"]);
+	});
+
+	describe("node (story 067, criteria 2 and 4)", () => {
+		it.each(["", "   ", "\t \n"])("treats %j as no node filter", (raw) => {
+			const result = parse({ node: raw });
+			expect(result.success).toBe(true);
+			expect(result.data?.node).toBeUndefined();
+		});
+
+		it.each([
+			"ALL",
+			"ALL.Entity.Person",
+			"a",
+			"_",
+			"a_b.C9.0",
+			"x".repeat(255),
+			`${"a.".repeat(127)}b`,
+		])("accepts the path %j", (raw) => {
+			const result = parse({ node: raw });
+			expect(result.success).toBe(true);
+			expect(result.data?.node).toBe(raw);
+		});
+
+		it("trims surrounding whitespace from a valid path", () => {
+			const result = parse({ node: "  ALL.Entity  " });
+			expect(result.success).toBe(true);
+			expect(result.data?.node).toBe("ALL.Entity");
+		});
+
+		it.each([
+			"a.",
+			".a",
+			"a..b",
+			".",
+			"a-b",
+			"a b",
+			"ALL.Entity/Person",
+			"a.b!",
+			"x".repeat(256),
+			`${"a.".repeat(127)}bc`,
+		])("rejects %j with the node message", (raw) => {
+			const result = parse({ node: raw });
+			expect(result.success).toBe(false);
+			const issues = issuesFor(result, "node");
+			expect(issues.length).toBeGreaterThan(0);
+			expect(issues.every((i) => i.message === NODE_MESSAGE)).toBe(true);
+		});
+
+		it.each(["ALL.Café", "ÄLL", "ALL.Ñame"])(
+			"rejects the non-ASCII path %j with the node message (review T6)",
+			(raw) => {
+				const result = parse({ node: raw });
+				expect(result.success).toBe(false);
+				const issues = issuesFor(result, "node");
+				expect(issues.length).toBeGreaterThan(0);
+				expect(issues.every((i) => i.message === NODE_MESSAGE)).toBe(
+					true,
+				);
+			},
+		);
+
+		it("accepts a 255-character path and rejects a 256-character one", () => {
+			expect(parse({ node: "n".repeat(255) }).success).toBe(true);
+			expect(parse({ node: "n".repeat(256) }).success).toBe(false);
+		});
+
+		it("reports only node when only node is invalid", () => {
+			const result = parse({ node: "a..b" });
+			expect(result.error?.issues.map((i) => i.path[0])).toEqual([
+				"node",
+			]);
+		});
+	});
+
+	describe("depth (story 067, criteria 3 and 4)", () => {
+		it("treats an empty depth as no depth", () => {
+			const result = parse({ depth: "" });
+			expect(result.success).toBe(true);
+			expect(result.data?.depth).toBeUndefined();
+		});
+
+		it.each([
+			["1", 1],
+			["5", 5],
+			["10", 10],
+		])("accepts %s as the number %d", (raw, expected) => {
+			const result = parse({ depth: raw });
+			expect(result.success).toBe(true);
+			expect(result.data?.depth).toBe(expected);
+		});
+
+		it.each(["0", "11", "1.5", "-1", "abc", "1e1", "100"])(
+			"rejects %j with the depth message",
+			(raw) => {
+				const result = parse({ depth: raw });
+				expect(result.success).toBe(false);
+				const issues = issuesFor(result, "depth");
+				expect(issues.length).toBeGreaterThan(0);
+				expect(issues.every((i) => i.message === DEPTH_MESSAGE)).toBe(
+					true,
+				);
+			},
+		);
+
+		it("reports only depth when only depth is invalid", () => {
+			const result = parse({ depth: "11" });
+			expect(result.error?.issues.map((i) => i.path[0])).toEqual([
+				"depth",
+			]);
+		});
+	});
+
+	it("parses all four fields together (story 067)", () => {
+		const result = parse({
+			type: "PERSON",
+			limit: "20",
+			node: "ALL.Entity",
+			depth: "2",
+		});
+		expect(result.success).toBe(true);
+		expect(result.data).toEqual({
+			type: "PERSON",
+			limit: 20,
+			node: "ALL.Entity",
+			depth: 2,
+		});
+	});
+
+	it("reports node, depth and limit issues at once (story 067)", () => {
+		const result = parse({ node: "a-b", depth: "0", limit: "0" });
+		expect(result.success).toBe(false);
+		const fields = new Set(result.error?.issues.map((i) => i.path[0]));
+		expect(fields).toEqual(new Set(["limit", "node", "depth"]));
 	});
 });
