@@ -11,6 +11,9 @@ import type {
 } from "./client";
 import { client } from "./client.gen";
 import type {
+	AnalyticsAnnotationCooccurrenceData,
+	AnalyticsAnnotationCooccurrenceErrors,
+	AnalyticsAnnotationCooccurrenceResponses,
 	AnalyticsAnnotationCountsData,
 	AnalyticsAnnotationCountsErrors,
 	AnalyticsAnnotationCountsResponses,
@@ -79,6 +82,8 @@ import type {
 	OntologyUpdateConceptResponses,
 } from "./types.gen";
 import {
+	zAnalyticsAnnotationCooccurrenceQuery,
+	zAnalyticsAnnotationCooccurrenceResponse,
 	zAnalyticsAnnotationCountsQuery,
 	zAnalyticsAnnotationCountsResponse,
 	zAnalyticsRebuildResponse,
@@ -892,6 +897,39 @@ export class ApiClient extends HeyApiClient {
 				await zAnalyticsAnnotationCountsResponse.parseAsync(data),
 			security: [{ scheme: "bearer", type: "http" }],
 			url: "/analytics/annotations/counts",
+			...options,
+		});
+	}
+
+	/**
+	 * Annotation Cooccurrence
+	 */
+	public analyticsAnnotationCooccurrence<
+		ThrowOnError extends boolean = false,
+	>(
+		options: Options<AnalyticsAnnotationCooccurrenceData, ThrowOnError>,
+	): RequestResult<
+		AnalyticsAnnotationCooccurrenceResponses,
+		AnalyticsAnnotationCooccurrenceErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).get<
+			AnalyticsAnnotationCooccurrenceResponses,
+			AnalyticsAnnotationCooccurrenceErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: z.never().optional(),
+						query: zAnalyticsAnnotationCooccurrenceQuery,
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zAnalyticsAnnotationCooccurrenceResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/analytics/annotations/cooccurrence",
 			...options,
 		});
 	}
