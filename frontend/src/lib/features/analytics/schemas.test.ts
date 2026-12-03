@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	annotationCooccurrenceFiltersSchema,
 	annotationCountsFiltersSchema,
+	COOCCURRENCE_BY_OPTIONS,
 	GROUP_BY_OPTIONS,
 	MAX_GROUP_BY,
 	orderGroupBy,
@@ -328,5 +330,162 @@ describe("annotationCountsFiltersSchema", () => {
 		expect(result.success).toBe(false);
 		const fields = new Set(result.error?.issues.map((i) => i.path[0]));
 		expect(fields).toEqual(new Set(["limit", "node", "depth"]));
+	});
+});
+
+// Story 069-analytics-cooccurrence-heatmap-page.
+//   criterion 2: a zod schema in `features/analytics/schemas.ts` validates the page inputs: `by` (`type`,
+//                `mapping` or `value`), `top` (1 to 200), `min_count` (at least 1) and an optional `type`;
+//                each invalid value has an exact message for its inline alert. The UI defaults are by `value`,
+//                top "50", min_count "1" and an empty type.
+describe("COOCCURRENCE_BY_OPTIONS (story 069, criterion 2)", () => {
+	it("lists type, mapping and value in that order", () => {
+		expect([...COOCCURRENCE_BY_OPTIONS]).toEqual([
+			"type",
+			"mapping",
+			"value",
+		]);
+	});
+});
+
+describe("annotationCooccurrenceFiltersSchema (story 069, criterion 2)", () => {
+	const TOP_MESSAGE = "Top must be a whole number from 1 to 200.";
+	const MIN_COUNT_MESSAGE = "Min count must be a whole number of at least 1.";
+
+	const parseCooc = (input: {
+		by?: string;
+		top?: string;
+		min_count?: string;
+		type?: string;
+	}) =>
+		annotationCooccurrenceFiltersSchema.safeParse({
+			by: "value",
+			top: "50",
+			min_count: "1",
+			type: "",
+			...input,
+		});
+
+	const fieldsOf = (result: ReturnType<typeof parseCooc>) =>
+		result.error?.issues.map((i) => i.path[0]) ?? [];
+
+	it("has exactly the by, top, min_count and type fields (no node)", () => {
+		expect(
+			[...Object.keys(annotationCooccurrenceFiltersSchema.shape)].sort(),
+		).toEqual(["by", "min_count", "top", "type"]);
+	});
+
+	it("parses the UI defaults to by value, top 50, min_count 1 and no type", () => {
+		const result = parseCooc({});
+		expect(result.success).toBe(true);
+		expect(result.data).toEqual({ by: "value", top: 50, min_count: 1 });
+		expect(result.data?.type).toBeUndefined();
+	});
+
+	describe("by", () => {
+		it.each(["type", "mapping", "value"])("accepts %s", (by) => {
+			const result = parseCooc({ by });
+			expect(result.success).toBe(true);
+			expect(result.data?.by).toBe(by);
+		});
+
+		it.each(["node", "job_id", "source", "", "VALUE", " value"])(
+			"rejects %j",
+			(by) => {
+				const result = parseCooc({ by });
+				expect(result.success).toBe(false);
+				expect(fieldsOf(result)).toEqual(["by"]);
+			},
+		);
+	});
+
+	describe("top", () => {
+		it.each([
+			["1", 1],
+			["50", 50],
+			["199", 199],
+			["200", 200],
+		])("accepts %s as the number %d", (raw, expected) => {
+			const result = parseCooc({ top: raw });
+			expect(result.success).toBe(true);
+			expect(result.data?.top).toBe(expected);
+		});
+
+		it.each(["0", "201", "-1", "1.5", "1e2", "abc", "", " "])(
+			"rejects %j with the exact top message",
+			(raw) => {
+				const result = parseCooc({ top: raw });
+				expect(result.success).toBe(false);
+				expect(fieldsOf(result)).toEqual(["top"]);
+				expect(result.error?.issues[0]?.message).toBe(TOP_MESSAGE);
+			},
+		);
+	});
+
+	describe("min_count", () => {
+		it.each([
+			["1", 1],
+			["2", 2],
+			["1000000", 1000000],
+			["9007199254740991", Number.MAX_SAFE_INTEGER],
+		])("accepts %s as the number %d", (raw, expected) => {
+			const result = parseCooc({ min_count: raw });
+			expect(result.success).toBe(true);
+			expect(result.data?.min_count).toBe(expected);
+		});
+
+		it.each(["0", "-1", "2.5", "1e3", "abc", "", " ", "9007199254740992"])(
+			"rejects %j with the exact min count message",
+			(raw) => {
+				const result = parseCooc({ min_count: raw });
+				expect(result.success).toBe(false);
+				expect(fieldsOf(result)).toEqual(["min_count"]);
+				expect(result.error?.issues[0]?.message).toBe(
+					MIN_COUNT_MESSAGE,
+				);
+			},
+		);
+	});
+
+	describe("type", () => {
+		it("keeps a non-empty type", () => {
+			const result = parseCooc({ type: "PERSON" });
+			expect(result.success).toBe(true);
+			expect(result.data?.type).toBe("PERSON");
+		});
+
+		it("trims surrounding whitespace", () => {
+			const result = parseCooc({ type: "  PERSON  " });
+			expect(result.success).toBe(true);
+			expect(result.data?.type).toBe("PERSON");
+		});
+
+		it.each(["", "   "])("treats %j as no filter", (type) => {
+			const result = parseCooc({ type });
+			expect(result.success).toBe(true);
+			expect(result.data).toEqual({ by: "value", top: 50, min_count: 1 });
+		});
+	});
+
+	it("parses all four fields together", () => {
+		const result = parseCooc({
+			by: "mapping",
+			top: "10",
+			min_count: "3",
+			type: "ORG",
+		});
+		expect(result.success).toBe(true);
+		expect(result.data).toEqual({
+			by: "mapping",
+			top: 10,
+			min_count: 3,
+			type: "ORG",
+		});
+	});
+
+	it("reports top and min_count issues at once", () => {
+		const result = parseCooc({ top: "201", min_count: "0" });
+		expect(result.success).toBe(false);
+		expect(fieldsOf(result).sort()).toEqual(["min_count", "top"]);
 	});
 });

@@ -1,4 +1,7 @@
-import type { AnnotationGroupBy } from "#lib/clients/core/types.gen.ts";
+import type {
+	AnnotationCooccurrenceBy,
+	AnnotationGroupBy,
+} from "#lib/clients/core/types.gen.ts";
 import { z } from "zod";
 
 export const GROUP_BY_OPTIONS = [
@@ -59,4 +62,42 @@ export type AnnotationCountsFiltersInput = z.input<
 >;
 export type AnnotationCountsFilters = z.output<
 	typeof annotationCountsFiltersSchema
+>;
+
+export const COOCCURRENCE_BY_OPTIONS = [
+	"type",
+	"mapping",
+	"value",
+] as const satisfies readonly AnnotationCooccurrenceBy[];
+export type CooccurrenceBy = (typeof COOCCURRENCE_BY_OPTIONS)[number];
+
+const MAX_TOP = 200;
+
+export const annotationCooccurrenceFiltersSchema = z.object({
+	by: z.enum(COOCCURRENCE_BY_OPTIONS),
+	top: z
+		.string()
+		.refine(
+			(value) => isWholeNumberInRange(value, MAX_TOP),
+			`Top must be a whole number from 1 to ${MAX_TOP}.`,
+		)
+		.transform(Number),
+	min_count: z
+		.string()
+		.refine(
+			(value) => isWholeNumberInRange(value, Number.MAX_SAFE_INTEGER),
+			"Min count must be a whole number of at least 1.",
+		)
+		.transform(Number),
+	type: z
+		.string()
+		.trim()
+		.transform((value) => value || undefined),
+});
+
+export type AnnotationCooccurrenceFiltersInput = z.input<
+	typeof annotationCooccurrenceFiltersSchema
+>;
+export type AnnotationCooccurrenceFilters = z.output<
+	typeof annotationCooccurrenceFiltersSchema
 >;

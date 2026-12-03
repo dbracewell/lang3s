@@ -4,6 +4,36 @@ export type ClientOptions = {
 	baseUrl: `${string}://${string}/api/py` | (string & {});
 };
 
+export type AnnotationCooccurrenceBy = "type" | "mapping" | "value";
+
+/**
+ * AnnotationCooccurrenceResponse
+ */
+export type AnnotationCooccurrenceResponse = {
+	/**
+	 * Rows
+	 */
+	rows: Array<AnnotationCooccurrenceRow>;
+};
+
+/**
+ * AnnotationCooccurrenceRow
+ */
+export type AnnotationCooccurrenceRow = {
+	/**
+	 * Item A
+	 */
+	item_a: string;
+	/**
+	 * Item B
+	 */
+	item_b: string;
+	/**
+	 * Count
+	 */
+	count: number;
+};
+
 /**
  * AnnotationCountsResponse
  */
@@ -1837,6 +1867,67 @@ export type AnalyticsAnnotationCountsResponses = {
 
 export type AnalyticsAnnotationCountsResponse =
 	AnalyticsAnnotationCountsResponses[keyof AnalyticsAnnotationCountsResponses];
+
+export type AnalyticsAnnotationCooccurrenceData = {
+	body?: never;
+	path?: never;
+	query: {
+		by: AnnotationCooccurrenceBy;
+		/**
+		 * Type
+		 */
+		type?: string | null;
+		/**
+		 * Node
+		 */
+		node?: string | null;
+		/**
+		 * Top
+		 */
+		top?: number;
+		/**
+		 * Min Count
+		 */
+		min_count?: number;
+	};
+	url: "/analytics/annotations/cooccurrence";
+};
+
+export type AnalyticsAnnotationCooccurrenceErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Ontology node not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
+};
+
+export type AnalyticsAnnotationCooccurrenceError =
+	AnalyticsAnnotationCooccurrenceErrors[keyof AnalyticsAnnotationCooccurrenceErrors];
+
+export type AnalyticsAnnotationCooccurrenceResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: AnnotationCooccurrenceResponse;
+};
+
+export type AnalyticsAnnotationCooccurrenceResponse =
+	AnalyticsAnnotationCooccurrenceResponses[keyof AnalyticsAnnotationCooccurrenceResponses];
 
 export type AnalyticsRebuildData = {
 	body?: never;
