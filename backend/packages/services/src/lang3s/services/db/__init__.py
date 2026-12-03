@@ -3,13 +3,15 @@
 Meant for new or development databases. It creates what is missing and never migrates or drops anything, then
 stamps the database at the Alembic head so ``alembic upgrade head`` has nothing to apply.
 ``push`` also loads the default ontology; ``seed-ontology`` loads only the ontology.
-``nuke --yes`` drops and recreates the ``public`` schema, deleting every table and row in it.
+``nuke --yes`` drops and recreates the ``public`` schema, deleting every table and row in it, then deletes the
+analytics data directory.
 """
 
 import argparse
 import importlib
 import importlib.util
 import pkgutil
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -140,7 +142,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("push", help="create the extensions, tables and partitions, then load the ontology")
     commands.add_parser("seed-ontology", help="load the missing default ontology nodes and mappings")
-    nuke_parser = commands.add_parser("nuke", help="drop and recreate the public schema, deleting all data")
+    nuke_parser = commands.add_parser(
+        "nuke", help="drop and recreate the public schema and delete the analytics data directory"
+    )
     nuke_parser.add_argument("--yes", action="store_true", help="confirm that every table and row may be deleted")
     args = parser.parse_args(argv)
     if args.command == "push":
@@ -149,7 +153,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_seed()
     if args.command == "nuke":
         if not args.yes:
-            logger.error("nuke deletes every table and row in the public schema. Pass --yes to confirm.")
+            logger.error(
+                "nuke deletes every table and row in the public schema and the analytics data directory. "
+                "Pass --yes to confirm."
+            )
             return 1
         return _run_nuke()
     parser.error(f"unknown command {args.command!r}")  # pragma: no cover - argparse rejects unknown subcommands first
@@ -262,4 +269,22 @@ def _run_nuke() -> int:
     finally:
         engine.dispose()
     logger.info("Database public schema wiped")
+    return _delete_analytics_data()
+
+
+def _delete_analytics_data() -> int:
+    """Delete ``config.analytics_data_dir`` with everything in it, after the database was wiped.
+
+    A missing directory is not an error. Any other ``OSError``, including a ``FileNotFoundError`` for a file that
+    vanished mid-walk while the directory still exists, is logged by class name only, never the path or message.
+    """
+    try:
+        shutil.rmtree(config.analytics_data_dir)
+    except OSError as error:
+        if isinstance(error, FileNotFoundError) and not config.analytics_data_dir.exists():
+            logger.info("No analytics data directory to delete")
+            return 0
+        logger.error("Could not delete the analytics data: %s. The database was already wiped.", type(error).__name__)
+        return 1
+    logger.info("Analytics data deleted")
     return 0

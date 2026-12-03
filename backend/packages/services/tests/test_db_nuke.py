@@ -130,7 +130,7 @@ class FakeTransaction:
 
 
 @pytest.fixture
-def cli(monkeypatch: pytest.MonkeyPatch):
+def cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Patch the CLI's engine factory and config, and hand back a runner plus what it touched."""
 
     def setup(
@@ -158,7 +158,11 @@ def cli(monkeypatch: pytest.MonkeyPatch):
         create_engine = MagicMock(name="create_engine", return_value=engine)
         require_database_url = MagicMock(name="require_database_url", return_value=FAKE_DB_URL)
         monkeypatch.setattr(db, "create_engine", create_engine)
-        monkeypatch.setattr(db, "config", SimpleNamespace(require_database_url=require_database_url))
+        monkeypatch.setattr(
+            db,
+            "config",
+            SimpleNamespace(require_database_url=require_database_url, analytics_data_dir=tmp_path / "analytics"),
+        )
 
         def run(argv: list[str]) -> int:
             try:
@@ -478,12 +482,17 @@ def test_c3_commit_failure_exits_non_zero_with_one_safe_error(
 
 
 def test_c3_real_refused_connection_is_reported_without_the_url(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ):
     """criterion 3: with SQLAlchemy's own create_engine and a refused loopback connection, `nuke --yes` exits
     non-zero quickly, logs one error naming `connect` and OperationalError, and leaks no part of the URL."""
     db = _db()
-    monkeypatch.setattr(db, "config", SimpleNamespace(require_database_url=lambda: REAL_URL))
+    monkeypatch.setattr(
+        db, "config", SimpleNamespace(require_database_url=lambda: REAL_URL, analytics_data_dir=tmp_path / "analytics")
+    )
     started = time.monotonic()
     with caplog.at_level(logging.DEBUG):
         try:
@@ -503,7 +512,7 @@ def test_c3_real_refused_connection_is_reported_without_the_url(
 def test_c3_python_dash_m_nuke_yes_with_a_refused_connection_leaks_nothing(tmp_path: Path):
     """criterion 3: `python -m lang3s.services.db nuke --yes` against a refused loopback connection exits non-zero
     with no traceback, and neither stdout nor stderr contains the URL, user or password."""
-    env = {**os.environ, "DATABASE_URL": REAL_URL}
+    env = {**os.environ, "DATABASE_URL": REAL_URL, "ANALYTICS_DATA_DIR": str(tmp_path / "analytics")}
     env.pop("LANG3S_ENV_FILE", None)
     result = subprocess.run(
         [sys.executable, "-m", "lang3s.services.db", "nuke", "--yes"],
