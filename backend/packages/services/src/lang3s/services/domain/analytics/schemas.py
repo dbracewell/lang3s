@@ -19,12 +19,13 @@ class AnnotationFilter(BaseModel):
     as an equality filter and rejects a field with no matching column, so a new filter cannot be silently ignored.
 
     ``node`` is the one field with no column. It holds an ontology path, such as ``ALL.Entity.Person``, and matches the
-    annotations mapped to that node or to any of its descendants. The route resolves it to those mappings before the
-    query runs (see ``sources.annotations``).
+    annotations mapped to that node or to any of its descendants. Its labels use the characters that ontology node names
+    allow (letters, digits, ``_`` and ``-``), separated by ``.``, and the whole path is at most 255 characters. The
+    route resolves it to those mappings before the query runs (see ``sources.annotations``).
     """
 
     type: str | None = None
-    node: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$")
+    node: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
 
     def annotation_filter(self) -> "AnnotationFilter":
         """Return only the base filter fields, as a plain ``AnnotationFilter``.

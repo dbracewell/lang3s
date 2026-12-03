@@ -1,9 +1,14 @@
 """Story 065-analytics-ontology-subtree-filter: restrict analytics to annotations under one ontology node.
 
+Story 070-analytics-node-filter-hyphen-labels widens the ``node`` label grammar to letters, digits, ``_`` and ``-``
+(the characters ``OntologyConceptCreate.name`` and the ontology seeder allow), so ``ALL.Entity.Pre-Med`` is a valid
+filter. Its tests are the ``test_s070_*`` functions near the end of this module, over the separate ``HYPHEN_*``
+fixture described below.
+
 Interface under test (agreed design), under ``lang3s.services.domain``:
 
 - ``analytics.schemas.AnnotationFilter`` gains ``node: str | None = None``: at most 255 characters and matching
-  ``^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$``. ``AnnotationCountsQuery`` inherits it, so
+  ``^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$`` (story 070 added ``-``). ``AnnotationCountsQuery`` inherits it, so
   ``GET /analytics/annotations/counts`` takes a ``node`` query parameter. Any other value answers 422 with an
   ``ErrorDetail``.
 - ``ontology.repository.OntologyRepository.subtree_mappings(path: str) -> list[str] | None``: ``None`` when no ontology
@@ -44,6 +49,17 @@ entity:loc 1, null mapping 3; 17 rows in total.
 A second, separate fixture covers a node with several mappings (``MULTI_ONTOLOGY`` / ``MULTI_JOBS``): it is
 ``ONTOLOGY`` with ``ALL.Entity.Person -> [entity:person, entity:human]``, and ``JOBS`` plus job 3:
 ``(entity, Hank, entity:human, ner) x2``. The shared fixtures above, and their expected counts, are unchanged.
+
+Story 070 adds a third, separate fixture with hyphenated labels (``HYPHEN_ONTOLOGY`` / ``HYPHEN_JOBS``): it is
+``ONTOLOGY`` plus::
+
+    ALL.Entity.Pre                -> [entity:pre]         (sibling that is a string prefix of Pre-Med)
+    ALL.Entity.Pre-Med            -> [entity:pre-med]
+    ALL.Entity.Pre-Med.Resident   -> [entity:resident]    (descendant of Pre-Med)
+    ALL.Entity.Pre-Med-School     -> [entity:school]      (sibling whose name starts like Pre-Med)
+
+and ``JOBS`` plus job 4: ``(entity, Paula, entity:pre, ner) x2, (entity, Mia, entity:pre-med, ner) x3,
+(entity, Rex, entity:resident, gliner) x1, (entity, Sam, entity:school, ner) x4``.
 
 Parquet files live in ``tmp_path``; the ontology repository and the database session are fakes. No models, GPU,
 network or database are used.
@@ -133,7 +149,7 @@ TOTAL_ROWS = 17
 
 MULTI_JOBS: dict[int, Spec] = {**JOBS, 3: [("entity", "Hank", "entity:human", "ner", 2)]}
 
-VALID_PATTERN = r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$"
+VALID_PATTERN = r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$"
 
 INVALID_NODES = [
     "",
@@ -141,7 +157,6 @@ INVALID_NODES = [
     ".ALL",
     "ALL.",
     ".",
-    "ALL.Ent-ity",
     "ALL Entity",
     " ALL",
     "ALL.Entity.*",
@@ -155,6 +170,22 @@ INVALID_NODES = [
     "ALL.Entity.\u0662",
     "A" * 256,
     "A" * 128 + "." + "B" * 127,
+    # Story 070: a hyphen does not make an otherwise invalid path valid.
+    "Pre-Med.",
+    "ALL..Pre-Med",
+    ".Pre-Med",
+    "ALL.Pre-Med.",
+    "-.",
+    ".-",
+    "ALL.Pre Med",
+    "ALL.Pre-Med*",
+    "ALL.Pre-Med|x",
+    "ALL.Pre-Med;DROP",
+    "ALL.Pre-Med'",
+    'ALL.Pre-Med"',
+    "ALL.Pr\u00e9-Med",
+    "ALL.Pre\u2013Med",
+    "A-" * 128,
 ]
 """Values that break the label grammar or are longer than 255 characters."""
 
@@ -168,6 +199,48 @@ VALID_NODES = [
     "A" * 255,
     "A" * 127 + "." + "B" * 127,
 ]
+
+HYPHEN_VALID_NODES = [
+    "ALL.Entity.Pre-Med",
+    "ALL.Entity.Pre-Med.Resident",
+    "-",
+    "-a",
+    "a-",
+    "ALL.-Med",
+    "ALL.Pre-",
+    "ALL.-.-",
+    "a-b_c-1",
+    "--",
+    "A-" * 127 + "A",
+    "-" * 127 + "." + "-" * 127,
+]
+"""Story 070: labels of letters, digits, ``_`` and ``-`` (the last two are exactly 255 characters)."""
+
+PRE = "ALL.Entity.Pre"
+PRE_MED = "ALL.Entity.Pre-Med"
+RESIDENT = "ALL.Entity.Pre-Med.Resident"
+SCHOOL = "ALL.Entity.Pre-Med-School"
+NO_SUCH = "ALL.Entity.No-Such"
+
+HYPHEN_ONTOLOGY: dict[str, list[str]] = {
+    **ONTOLOGY,
+    PRE: ["entity:pre"],
+    PRE_MED: ["entity:pre-med"],
+    RESIDENT: ["entity:resident"],
+    SCHOOL: ["entity:school"],
+}
+"""``ONTOLOGY`` plus hyphenated nodes (story 070)."""
+
+HYPHEN_JOBS: dict[int, Spec] = {
+    **JOBS,
+    4: [
+        ("entity", "Paula", "entity:pre", "ner", 2),
+        ("entity", "Mia", "entity:pre-med", "ner", 3),
+        ("entity", "Rex", "entity:resident", "gliner", 1),
+        ("entity", "Sam", "entity:school", "ner", 4),
+    ],
+}
+PRE_MED_SUBTREE = ["entity:pre-med", "entity:resident"]
 
 
 @pytest.fixture
@@ -1012,3 +1085,237 @@ async def test_ac1_subtree_mappings_uses_ltree_descendant_match_with_a_bound_pat
         assert PERSON not in sql, f"the path must be a bound parameter, not formatted into SQL: {sql}"
         assert PERSON in {str(v) for v in c.params.values() if isinstance(v, (str, Ltree))}, sql
     assert any("ontology.path" in sql.lower() for sql in sqls)
+
+
+# ====================================================================================================================
+# Story 070-analytics-node-filter-hyphen-labels
+# ====================================================================================================================
+@pytest.fixture
+def hyphen_root(tmp_path: Path) -> Path:
+    return _populate(tmp_path, HYPHEN_JOBS)
+
+
+def _hyphen_client(root: Path, ontology: FakeOntologyRepository | None = None, analytics: Any = None) -> TestClient:
+    fake = ontology if ontology is not None else FakeOntologyRepository(ontology=HYPHEN_ONTOLOGY)
+    return _client(root, fake, analytics)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# AC1: the node filter accepts labels of letters, digits, _ and -, at most 255 characters
+# --------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("value", HYPHEN_VALID_NODES)
+def test_s070_ac1_schema_accepts_hyphenated_labels(value: str):
+    assert _filter(node=value).node == value
+    assert schemas.AnnotationCountsQuery(group_by=["type"], node=value).node == value
+    assert schemas.AnnotationCooccurrenceQuery(by="value", node=value).node == value
+
+
+def test_s070_ac1_255_characters_with_hyphens_is_the_exact_length_limit():
+    at_limit = "A-" * 127 + "A"
+    over_limit = "A-" * 128
+    assert len(at_limit) == 255
+    assert len(over_limit) == 256
+    assert _filter(node=at_limit).node == at_limit
+    with pytest.raises(ValidationError):
+        _filter(node=over_limit)
+
+
+def test_s070_ac1_node_pattern_on_the_field_allows_hyphens():
+    field = schemas.AnnotationFilter.model_fields["node"]
+    patterns = [getattr(m, "pattern", None) for m in field.metadata if getattr(m, "pattern", None)]
+    assert patterns == [VALID_PATTERN]
+    max_lengths = [getattr(m, "max_length", None) for m in field.metadata if getattr(m, "max_length", None)]
+    assert max_lengths == [255]
+
+
+def test_s070_ac1_openapi_cooccurrence_node_parameter_allows_hyphens():
+    operation = main_app.openapi()["paths"]["/analytics/annotations/cooccurrence"]["get"]
+    (node,) = [p for p in operation["parameters"] if p["name"] == "node"]
+    (string_schema,) = [s for s in node["schema"]["anyOf"] if s.get("type") == "string"]
+    assert string_schema["maxLength"] == 255
+    assert string_schema["pattern"] == VALID_PATTERN
+
+
+@pytest.mark.parametrize("value", HYPHEN_VALID_NODES)
+def test_s070_ac1_route_accepts_hyphenated_labels_and_looks_them_up(root: Path, value: str):
+    # Valid, so it is looked up; the default fake ontology has none of these nodes, so 404 rather than 422.
+    ontology = FakeOntologyRepository()
+    _assert_error_detail(_get(_client(root, ontology), ["type"], node=value), 404)
+    assert ontology.subtree_calls == [value]
+
+
+def test_s070_ac1_route_rejects_256_characters_with_hyphens(root: Path):
+    events: list[str] = []
+    ontology = FakeOntologyRepository(events)
+    body = _assert_error_detail(_get(_client(root, ontology), ["type"], node="A-" * 128), 422)
+    assert body["reason"] == "validation_error"
+    assert events == []
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# AC2: a hyphenated node matches itself and its descendants; an unknown hyphenated path is 404
+# --------------------------------------------------------------------------------------------------------------------
+def test_s070_ac2_sources_keeps_the_hyphenated_node_and_its_descendants(hyphen_root: Path, con: Any):
+    rows = _scan(con, hyphen_root, _filter(node=PRE_MED), PRE_MED_SUBTREE)
+    assert _mapping_counts(rows) == Counter({"entity:pre-med": 3, "entity:resident": 1})
+
+
+def test_s070_ac2_route_hyphenated_node_matches_itself_and_its_descendants(hyphen_root: Path):
+    events: list[str] = []
+    ontology = FakeOntologyRepository(events, HYPHEN_ONTOLOGY)
+    analytics = SpyAnalyticsRepository(hyphen_root, events)
+
+    response = _get(_hyphen_client(hyphen_root, ontology, analytics), ["mapping"], node=PRE_MED)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "rows": [
+            {"mapping": "entity:pre-med", "count": 3},
+            {"mapping": "entity:resident", "count": 1},
+        ]
+    }
+    assert ontology.subtree_calls == [PRE_MED]
+    assert events == ["subtree_mappings", "annotation_counts"]
+    assert analytics.received == [PRE_MED_SUBTREE]
+
+
+def test_s070_ac2_route_hyphenated_descendant_matches_only_its_own_subtree(hyphen_root: Path):
+    response = _get(_hyphen_client(hyphen_root), ["mapping"], node=RESIDENT)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"mapping": "entity:resident", "count": 1}]}
+
+
+def test_s070_ac2_route_hyphenated_node_with_group_by_node(hyphen_root: Path):
+    response = _get(_hyphen_client(hyphen_root), ["node"], node=PRE_MED)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"node": PRE_MED, "count": 3}, {"node": RESIDENT, "count": 1}]}
+
+
+def test_s070_ac2_route_hyphenated_node_combined_with_type(hyphen_root: Path):
+    response = _get(_hyphen_client(hyphen_root), ["type"], node=PRE_MED, type="entity")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"type": "entity", "count": 4}]}
+
+    response = _get(_hyphen_client(hyphen_root), ["type"], node=PRE_MED, type="mention")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": []}
+
+
+@pytest.mark.parametrize("value", [NO_SUCH, "ALL.Entity.Pre-", "ALL.Entity.Pre-Me", "ALL.Entity.Pre-Med.Res", "-"])
+def test_s070_ac2_route_unknown_hyphenated_node_is_404_with_error_detail(hyphen_root: Path, value: str):
+    events: list[str] = []
+    ontology = FakeOntologyRepository(events, HYPHEN_ONTOLOGY)
+    analytics = SpyAnalyticsRepository(hyphen_root, events)
+
+    body = _assert_error_detail(_get(_hyphen_client(hyphen_root, ontology, analytics), ["type"], node=value), 404)
+
+    assert body["reason"] != "validation_error"
+    assert ontology.subtree_calls == [value]
+    assert events == ["subtree_mappings"], "the DuckDB query must not run for an unknown node"
+
+
+def test_s070_ac2_route_unknown_hyphenated_node_with_group_by_node_is_404(hyphen_root: Path):
+    ontology = FakeOntologyRepository(ontology=HYPHEN_ONTOLOGY)
+    _assert_error_detail(_get(_hyphen_client(hyphen_root, ontology), ["node"], node=NO_SUCH), 404)
+    assert ontology.subtree_calls == [NO_SUCH]
+    assert ontology.mapping_calls == 0
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# AC3: empty labels and other characters are still 422 with an ErrorDetail (also covered by INVALID_NODES above)
+# --------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ALL..Entity",
+        ".ALL",
+        "ALL.",
+        "Pre-Med.",
+        "ALL..Pre-Med",
+        ".Pre-Med",
+        "ALL.Pre Med",
+        "ALL.Pre-Med*",
+        "ALL.Pre-Med|x",
+        "ALL.Pre-Med;",
+        "ALL.Pre-Med'",
+        "ALL.Pré-Med",
+        "ALL.Pre–Med",
+    ],
+)
+def test_s070_ac3_route_still_rejects_bad_paths_over_the_hyphen_fixture(hyphen_root: Path, value: str):
+    events: list[str] = []
+    ontology = FakeOntologyRepository(events, HYPHEN_ONTOLOGY)
+    analytics = SpyAnalyticsRepository(hyphen_root, events)
+
+    body = _assert_error_detail(_get(_hyphen_client(hyphen_root, ontology, analytics), ["type"], node=value), 422)
+
+    assert body["reason"] == "validation_error"
+    assert "node" in body["detail"]
+    assert events == [], "nothing is looked up for an invalid node"
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# AC4: Pre and Pre-Med (and Pre-Med-School) are siblings, never each other's subtree
+# --------------------------------------------------------------------------------------------------------------------
+def test_s070_ac4_route_pre_does_not_match_its_pre_med_sibling(hyphen_root: Path):
+    response = _get(_hyphen_client(hyphen_root), ["mapping"], node=PRE)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"mapping": "entity:pre", "count": 2}]}
+
+
+def test_s070_ac4_route_pre_med_does_not_match_pre_or_pre_med_school(hyphen_root: Path):
+    response = _get(_hyphen_client(hyphen_root), ["mapping"], node=PRE_MED)
+    assert response.status_code == 200, response.text
+    mappings = {row["mapping"] for row in response.json()["rows"]}
+    assert "entity:pre" not in mappings
+    assert "entity:school" not in mappings
+
+
+def test_s070_ac4_route_pre_med_school_does_not_match_pre_med(hyphen_root: Path):
+    response = _get(_hyphen_client(hyphen_root), ["mapping"], node=SCHOOL)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"mapping": "entity:school", "count": 4}]}
+
+
+def test_s070_ac4_route_parent_covers_both_siblings(hyphen_root: Path):
+    response = _get(_hyphen_client(hyphen_root), ["mapping"], node=ENTITY)
+    assert response.status_code == 200, response.text
+    mappings = {row["mapping"] for row in response.json()["rows"]}
+    assert {"entity:pre", "entity:pre-med", "entity:resident", "entity:school"} <= mappings
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (PRE, ["entity:pre"]),
+        (PRE_MED, ["entity:pre-med", "entity:resident"]),
+        (RESIDENT, ["entity:resident"]),
+        (SCHOOL, ["entity:school"]),
+    ],
+)
+async def test_s070_ac4_subtree_mappings_keeps_hyphen_siblings_apart(path: str, expected: list[str]):
+    result, _ = await _subtree_mappings(path, HYPHEN_ONTOLOGY)
+    assert result is not None
+    assert sorted(result) == expected
+
+
+@pytest.mark.anyio
+async def test_s070_ac2_subtree_mappings_unknown_hyphenated_path_is_none():
+    result, _ = await _subtree_mappings(NO_SUCH, HYPHEN_ONTOLOGY)
+    assert result is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", [PRE_MED, RESIDENT, "-", "a-b_c-1"])
+async def test_s070_ac4_subtree_mappings_binds_the_hyphenated_path_unchanged_with_ltree_descendant_of(path: str):
+    _, session = await _subtree_mappings(path, HYPHEN_ONTOLOGY)
+    assert session.statements, "subtree_mappings must query through self.session"
+    compiled = [stmt.compile(dialect=postgresql.dialect()) for stmt in session.statements]
+    sqls = [str(c) for c in compiled]
+    assert any("<@" in sql for sql in sqls), sqls
+    for c, sql in zip(compiled, sqls, strict=True):
+        assert path not in sql, f"the path must be a bound parameter, not formatted into SQL: {sql}"
+        bound = [v for v in c.params.values() if isinstance(v, (str, Ltree))]
+        assert path in {str(v) for v in bound}, sql
+        assert any(isinstance(v, Ltree) and str(v) == path for v in bound), "the path is passed through Ltree"
