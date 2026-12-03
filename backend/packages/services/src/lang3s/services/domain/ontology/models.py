@@ -8,7 +8,7 @@ from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy_utils import Ltree, LtreeType
 
-from lang3s.services.common.base_model import Base
+from lang3s.services.common.base_model import Base, LowerCaseString
 
 
 class OntologyModel(Base):
@@ -105,7 +105,7 @@ class AnnotationOntologyMappingModel(Base):
     )
     mapping: Mapped[str] = mapped_column(
         "mapping",
-        String,
+        LowerCaseString(),
         nullable=False,
         index=True,
     )

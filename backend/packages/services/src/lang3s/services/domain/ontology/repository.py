@@ -61,7 +61,7 @@ class OntologyRepository:
             OntologyModel.path,
         ).join(OntologyModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
         result = await self.session.execute(stmt)
-        return [MappingNode(mapping, node_id, str(path)) for mapping, node_id, path in result.all()]
+        return [MappingNode(mapping.lower(), node_id, str(path)) for mapping, node_id, path in result.all()]
 
     async def subtree_mappings(self, path: str) -> list[str] | None:
         """Return the annotation mappings of the ontology node at ``path`` and of every descendant.
@@ -77,7 +77,7 @@ class OntologyRepository:
         rows = (await self.session.execute(stmt)).all()
         if not rows:
             return None
-        return [mapping for _, mapping in rows if mapping is not None]
+        return [mapping.lower() for _, mapping in rows if mapping is not None]
 
     async def name_exists(self, name: str) -> bool:
         stmt = select(OntologyModel.name).where(OntologyModel.name == name)

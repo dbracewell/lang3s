@@ -166,15 +166,10 @@
             "name": "Replacement",
             "description": "Processes that remove one entity and substitute another.",
             "children": [],
-            "mappings": [
-              "event:REPLACING",
-              "event:TAKE_PLACE_OF"
-            ]
+            "mappings": ["event:REPLACING", "event:TAKE_PLACE_OF"]
           }
         ],
-        "mappings": [
-          "event:process:change"
-        ]
+        "mappings": ["event:process:change"]
       },
       {
         "name": "Interaction",
@@ -203,9 +198,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:process:interaction"
-        ]
+        "mappings": ["event:process:interaction"]
       },
       {
         "name": "Biological",
@@ -226,24 +219,16 @@
             "name": "Body_care",
             "description": "Actions maintaining bodily condition.",
             "children": [],
-            "mappings": [
-              "event:DRESSING",
-              "event:UNDRESSING"
-            ]
+            "mappings": ["event:DRESSING", "event:UNDRESSING"]
           },
           {
             "name": "Grooming",
             "description": "Maintenance of personal appearance.",
             "children": [],
-            "mappings": [
-              "event:GROOMING",
-              "event:BODY_DECORATION"
-            ]
+            "mappings": ["event:GROOMING", "event:BODY_DECORATION"]
           }
         ],
-        "mappings": [
-          "event:process:biological"
-        ]
+        "mappings": ["event:process:biological"]
       },
       {
         "name": "Motion",
@@ -273,9 +258,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:process:motion"
-        ]
+        "mappings": ["event:process:motion"]
       },
       {
         "name": "Social_judgment",
@@ -318,9 +301,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:process:competition"
-        ]
+        "mappings": ["event:process:competition"]
       },
       {
         "name": "Function",
@@ -338,17 +319,13 @@
             ]
           }
         ],
-        "mappings": [
-          "event:process:function"
-        ]
+        "mappings": ["event:process:function"]
       },
       {
         "name": "Weather",
         "description": "Environmental atmospheric processes.",
         "children": [],
-        "mappings": [
-          "event:process:weather"
-        ]
+        "mappings": ["event:process:weather"]
       },
       {
         "name": "Persuasion",
@@ -394,9 +371,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:process:task"
-        ]
+        "mappings": ["event:process:task"]
       }
     ],
     "mappings": []
@@ -453,9 +428,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:communication"
-        ]
+        "mappings": ["event:communication"]
       },
       {
         "name": "Emotion",
@@ -465,16 +438,10 @@
             "name": "Desire",
             "description": "Experiences of wanting.",
             "children": [],
-            "mappings": [
-              "event:DESIRING",
-              "event:NEEDING",
-              "event:PREFERENCE"
-            ]
+            "mappings": ["event:DESIRING", "event:NEEDING", "event:PREFERENCE"]
           }
         ],
-        "mappings": [
-          "event:emotion"
-        ]
+        "mappings": ["event:emotion"]
       },
       {
         "name": "Social",
@@ -496,10 +463,7 @@
             "name": "Dependence",
             "description": "Events of reliance or trust.",
             "children": [],
-            "mappings": [
-              "event:RELIANCE",
-              "event:TRUST"
-            ]
+            "mappings": ["event:RELIANCE", "event:TRUST"]
           },
           {
             "name": "Collaboration",
@@ -546,9 +510,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:social"
-        ]
+        "mappings": ["event:social"]
       },
       {
         "name": "Perception",
@@ -571,9 +533,7 @@
             "name": "Suspicion",
             "description": "Doubting or mistrusting.",
             "children": [],
-            "mappings": [
-              "event:SUSPICION"
-            ]
+            "mappings": ["event:SUSPICION"]
           },
           {
             "name": "Awareness",
@@ -609,10 +569,7 @@
             "name": "Categorization",
             "description": "Assigning items to categories.",
             "children": [],
-            "mappings": [
-              "event:CATEGORIZATION",
-              "event:LABELING"
-            ]
+            "mappings": ["event:CATEGORIZATION", "event:LABELING"]
           },
           {
             "name": "Mental_change",
@@ -629,15 +586,10 @@
             "name": "Seeking",
             "description": "Searching for information.",
             "children": [],
-            "mappings": [
-              "event:SEEKING",
-              "event:SEEKING_TO_ACHIEVE"
-            ]
+            "mappings": ["event:SEEKING", "event:SEEKING_TO_ACHIEVE"]
           }
         ],
-        "mappings": [
-          "event:cognition"
-        ]
+        "mappings": ["event:cognition"]
       },
       {
         "name": "Avoidance",
@@ -651,9 +603,7 @@
         ]
       }
     ],
-    "mappings": [
-      "event:entity:EVENT"
-    ]
+    "mappings": ["event:entity:EVENT"]
   },
   "Relation": {
     "name": "Relation",
@@ -685,11 +635,7 @@
         "name": "Composition",
         "description": "Relations based on composition.",
         "children": [],
-        "mappings": [
-          "event:PART_WHOLE",
-          "event:PART_PIECE",
-          "event:INGREDENTS"
-        ]
+        "mappings": ["event:PART_WHOLE", "event:PART_PIECE", "event:INGREDENTS"]
       },
       {
         "name": "Dependency",
@@ -733,9 +679,7 @@
             "name": "Commerce_billing",
             "description": "Issuing or processing bills.",
             "children": [],
-            "mappings": [
-              "event:BILLING"
-            ]
+            "mappings": ["event:BILLING"]
           },
           {
             "name": "Exchange",
@@ -758,9 +702,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:relation:commerce"
-        ]
+        "mappings": ["event:relation:commerce"]
       }
     ],
     "mappings": []
@@ -816,9 +758,7 @@
             ]
           }
         ],
-        "mappings": [
-          "event:state:location"
-        ]
+        "mappings": ["event:state:location"]
       }
     ],
     "mappings": []

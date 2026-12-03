@@ -28,9 +28,7 @@ def cooccurrence(table: ir.Table, by: str, top: int, min_count: int) -> ir.Table
     pairs with ``count >= min_count``, and is sorted by ``count`` descending, then ``item_a`` and ``item_b`` ascending.
     """
     items = (
-        table.filter(table[by].notnull())
-        .select("document_id", "sentence_id", item=table[by].cast("string"))
-        .distinct()
+        table.filter(table[by].notnull()).select("document_id", "sentence_id", item=table[by].cast("string")).distinct()
     )
     kept = (
         items.group_by("item")
