@@ -15,6 +15,7 @@
 		type AnnotationCountsFiltersInput,
 		type GroupBy,
 	} from "#lib/features/analytics/schemas.ts";
+	import { isNotFoundError } from "#lib/features/common/errors.ts";
 	import { createQuery } from "@tanstack/svelte-query";
 	import { z } from "zod";
 
@@ -24,9 +25,18 @@
 	let filters = $state<AnnotationCountsFiltersInput>({
 		type: "",
 		limit: "100",
+		node: "",
+		depth: "",
 	});
 
-	const parsed = $derived(annotationCountsFiltersSchema.safeParse(filters));
+	const nodeSelected = $derived(selected.includes("node"));
+	// Depth only applies while node is selected, so a stale depth never blocks other requests.
+	const parsed = $derived(
+		annotationCountsFiltersSchema.safeParse({
+			...filters,
+			depth: nodeSelected ? filters.depth : "",
+		}),
+	);
 	const fieldErrors = $derived(
 		parsed.success ? {} : z.flattenError(parsed.error).fieldErrors,
 	);
@@ -36,7 +46,12 @@
 
 	function apply() {
 		if (parsed.success) {
-			applied = { ...parsed.data, group_by: orderGroupBy(selected) };
+			const { depth, ...rest } = parsed.data;
+			applied = {
+				...rest,
+				node_depth: depth,
+				group_by: orderGroupBy(selected),
+			};
 		}
 	}
 
@@ -117,6 +132,36 @@
 			/>
 			{@render fieldError("counts-limit-error", fieldErrors.limit)}
 		</div>
+		<div class="flex flex-col gap-1">
+			<Label for="counts-node">Node</Label>
+			<Input
+				id="counts-node"
+				aria-invalid={fieldErrors.node ? true : undefined}
+				aria-describedby={fieldErrors.node
+					? "counts-node-error"
+					: undefined}
+				bind:value={
+					() => filters.node, (value) => setFilter("node", value)
+				}
+			/>
+			{@render fieldError("counts-node-error", fieldErrors.node)}
+		</div>
+		<div class="flex flex-col gap-1">
+			<Label for="counts-depth">Depth</Label>
+			<Input
+				id="counts-depth"
+				inputmode="numeric"
+				disabled={!nodeSelected}
+				aria-invalid={fieldErrors.depth ? true : undefined}
+				aria-describedby={fieldErrors.depth
+					? "counts-depth-error"
+					: undefined}
+				bind:value={
+					() => filters.depth, (value) => setFilter("depth", value)
+				}
+			/>
+			{@render fieldError("counts-depth-error", fieldErrors.depth)}
+		</div>
 	</div>
 
 	{#if countsQuery.isPending}
@@ -126,7 +171,9 @@
 			role="alert"
 			class="text-sm text-destructive"
 		>
-			Failed to load annotation counts.
+			{applied.node !== undefined && isNotFoundError(countsQuery.error)
+				? "No ontology node has that path."
+				: "Failed to load annotation counts."}
 		</p>
 	{:else if countsQuery.data.rows.length === 0}
 		<p class="text-sm text-muted-foreground">

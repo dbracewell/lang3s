@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { isConflictError } from "#lib/features/common/errors.ts";
+import {
+	isConflictError,
+	isNotFoundError,
+} from "#lib/features/common/errors.ts";
 
 // Story 063-reannotate-ui-action moved `isConflictError` to `features/common` so the documents feature can share it.
 // Story 028-ontology-add-delete-concept, criterion 5 (a failed save shows an error toast, not a success toast).
@@ -7,6 +10,9 @@ import { isConflictError } from "#lib/features/common/errors.ts";
 // text for non-JSON bodies (for example a proxy's "Internal Server Error"), or a `TypeError` for network failures.
 // `isConflictError` must tell a 409 `ErrorDetail` apart from all of these without ever throwing, so the error
 // toast handlers cannot crash on a string error (`"code" in "text"` throws a TypeError).
+// Story 067-analytics-counts-page-ontology, criterion 5 (a 404 shows "No ontology node has that path.").
+// Review-driven edge cases (Phase 5): D1 a shared `isNotFoundError` tells a 404 `ErrorDetail` apart from other
+// codes, string codes, plain-text bodies, network `TypeError`s, null and undefined without ever throwing.
 
 describe("isConflictError", () => {
 	it.each([[{ code: 409 }], [{ code: 409, message: "x" }]])(
@@ -37,5 +43,38 @@ describe("isConflictError", () => {
 		...nonConflicts.map(([, error]) => [error] as [unknown]),
 	])("never throws for %j", (error) => {
 		expect(() => isConflictError(error)).not.toThrow();
+	});
+});
+
+describe("isNotFoundError (story 067, review D1)", () => {
+	it.each([
+		[{ code: 404, detail: "Not Found" }],
+		[{ code: 404, detail: "Ontology node not found" }],
+		[{ code: 404 }],
+	])("returns true for the 404 error detail %j", (error) => {
+		expect(isNotFoundError(error)).toBe(true);
+	});
+
+	const nonNotFounds: [string, unknown][] = [
+		["a 409 error detail", { code: 409 }],
+		["a 500 error detail", { code: 500, detail: "Not Found" }],
+		["a string code", { code: "404" }],
+		["an empty object", {}],
+		["null", null],
+		["undefined", undefined],
+		["a plain-text body", "Not Found"],
+		["the bare number 404", 404],
+		["a network TypeError", new TypeError("Failed to fetch")],
+	];
+
+	it.each(nonNotFounds)("returns false for %s", (_label, error) => {
+		expect(isNotFoundError(error)).toBe(false);
+	});
+
+	it.each([
+		[{ code: 404, detail: "Not Found" }],
+		...nonNotFounds.map(([, error]) => [error] as [unknown]),
+	])("never throws for %j", (error) => {
+		expect(() => isNotFoundError(error)).not.toThrow();
 	});
 });

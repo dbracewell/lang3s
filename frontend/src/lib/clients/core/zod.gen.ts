@@ -16,6 +16,7 @@ export const zAnnotationGroupBy = z.enum([
 	"mapping",
 	"value",
 	"source",
+	"node",
 ]);
 
 /**
@@ -614,7 +615,13 @@ export const zJobsAnnotateResponse = zJob;
 export const zAnalyticsAnnotationCountsQuery = z.object({
 	group_by: z.array(zAnnotationGroupBy).min(1).max(3),
 	type: z.string().nullish(),
+	node: z
+		.string()
+		.max(255)
+		.regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/)
+		.nullish(),
 	limit: z.int().gte(1).lte(1000).optional().default(100),
+	node_depth: z.int().gte(1).lte(10).nullish(),
 });
 
 /**

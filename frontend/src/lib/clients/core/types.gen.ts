@@ -16,7 +16,8 @@ export type AnnotationCountsResponse = {
 	}>;
 };
 
-export type AnnotationGroupBy = "type" | "mapping" | "value" | "source";
+export type AnnotationGroupBy =
+	"type" | "mapping" | "value" | "source" | "node";
 
 /**
  * DataType
@@ -1786,9 +1787,17 @@ export type AnalyticsAnnotationCountsData = {
 		 */
 		type?: string | null;
 		/**
+		 * Node
+		 */
+		node?: string | null;
+		/**
 		 * Limit
 		 */
 		limit?: number;
+		/**
+		 * Node Depth
+		 */
+		node_depth?: number | null;
 	};
 	url: "/analytics/annotations/counts";
 };
@@ -1802,6 +1811,10 @@ export type AnalyticsAnnotationCountsErrors = {
 	 * Unauthorized
 	 */
 	401: ErrorDetail;
+	/**
+	 * Ontology node not found
+	 */
+	404: ErrorDetail;
 	/**
 	 * Validation Error
 	 */
