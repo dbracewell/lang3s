@@ -24,9 +24,12 @@ import {
 //   criterion 4: both fields are validated by `annotationCountsFiltersSchema`, with exact messages.
 // Review-driven edge cases (Phase 5): T6 non-ASCII letters (for example "ALL.Café", "ÄLL") are rejected with the
 // node message, matching the API's ASCII-only path rule (criterion 2).
+// Story 070-analytics-node-filter-hyphen-labels: the node path labels may also contain `-` (criterion 1), the
+// frontend follows the API rule, and the node message names `-`. Empty labels and any other character are still
+// rejected (criterion 3).
 
 const NODE_MESSAGE =
-	"Node must be labels of letters, digits and _ separated by ., at most 255 characters.";
+	"Node must be labels of letters, digits, _ and - separated by ., at most 255 characters.";
 const DEPTH_MESSAGE = "Depth must be a whole number from 1 to 10.";
 
 const parse = (input: {
@@ -231,7 +234,6 @@ describe("annotationCountsFiltersSchema", () => {
 			".a",
 			"a..b",
 			".",
-			"a-b",
 			"a b",
 			"ALL.Entity/Person",
 			"a.b!",
@@ -257,6 +259,56 @@ describe("annotationCountsFiltersSchema", () => {
 				);
 			},
 		);
+
+		it.each([
+			"ALL.Entity.Pre-Med",
+			"ALL.Entity.Pre-Med.Resident",
+			"a-b",
+			"-",
+			"-a",
+			"a-",
+			"--",
+			"a-b_c-1",
+			"ALL.-.-",
+			`${"A-".repeat(127)}A`,
+		])("accepts the hyphenated path %j (story 070, criterion 1)", (raw) => {
+			const result = parse({ node: raw });
+			expect(result.success).toBe(true);
+			expect(result.data?.node).toBe(raw);
+		});
+
+		it.each([
+			"Pre-Med.",
+			".Pre-Med",
+			"ALL..Pre-Med",
+			"-.",
+			".-",
+			"ALL.Pre Med",
+			"ALL.Pre-Med*",
+			"ALL.Pre-Med|x",
+			"ALL.Pre-Med;",
+			"ALL.Pre-Med'",
+			"ALL.Pré-Med",
+			"ALL.Pre\u2013Med",
+			"A-".repeat(128),
+		])(
+			"still rejects %j with the node message (story 070, criterion 3)",
+			(raw) => {
+				const result = parse({ node: raw });
+				expect(result.success).toBe(false);
+				const issues = issuesFor(result, "node");
+				expect(issues.length).toBeGreaterThan(0);
+				expect(issues.every((i) => i.message === NODE_MESSAGE)).toBe(
+					true,
+				);
+			},
+		);
+
+		it("trims surrounding whitespace from a hyphenated path (story 070)", () => {
+			const result = parse({ node: "  ALL.Entity.Pre-Med  " });
+			expect(result.success).toBe(true);
+			expect(result.data?.node).toBe("ALL.Entity.Pre-Med");
+		});
 
 		it("accepts a 255-character path and rejects a 256-character one", () => {
 			expect(parse({ node: "n".repeat(255) }).success).toBe(true);
@@ -326,7 +378,7 @@ describe("annotationCountsFiltersSchema", () => {
 	});
 
 	it("reports node, depth and limit issues at once (story 067)", () => {
-		const result = parse({ node: "a-b", depth: "0", limit: "0" });
+		const result = parse({ node: "a..b", depth: "0", limit: "0" });
 		expect(result.success).toBe(false);
 		const fields = new Set(result.error?.issues.map((i) => i.path[0]));
 		expect(fields).toEqual(new Set(["limit", "node", "depth"]));

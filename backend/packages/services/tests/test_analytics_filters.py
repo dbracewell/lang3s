@@ -3,7 +3,8 @@
 Interface under test (agreed design), package ``lang3s.services.domain.analytics``:
 
 - ``schemas.AnnotationFilter(BaseModel)``: ``type: str | None = None`` (story 057 removed the ``job_id`` filter) and
-  ``node: str | None = None`` (story 065; an ontology path with no column, see ``test_analytics_subtree_filter.py``).
+  ``node: str | None = None`` (story 065; an ontology path with no column, see ``test_analytics_subtree_filter.py``;
+  story 070 allows ``-`` in its labels).
   ``schemas.AnnotationCountsQuery`` subclasses it and adds
   ``group_by`` and ``limit``. ``AnnotationCountsQuery.annotation_filter()`` returns a plain ``AnnotationFilter``
   (exactly that class) holding only the filter fields.
@@ -73,7 +74,7 @@ EXPECTED_OPENAPI_PARAMETERS: list[dict[str, Any]] = [
         "required": False,
         "schema": {
             "anyOf": [
-                {"type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$"},
+                {"type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$"},
                 {"type": "null"},
             ],
             "title": "Node",

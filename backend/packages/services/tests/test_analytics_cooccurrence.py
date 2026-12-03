@@ -897,3 +897,94 @@ async def test_ac4_node_filter_applies_before_the_top_cutoff(tmp_path: Path):
     _populate(tmp_path, FILTER_BEFORE_TOP_ROWS)
     rows = await _rows(tmp_path, node_mappings=["m:person"], by="value", node=PERSON, top=2)
     assert rows == [{"item_a": "X", "item_b": "Y", "count": 2}]
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 070-analytics-node-filter-hyphen-labels: hyphenated ontology nodes (separate HYPHEN_* fixture)
+# --------------------------------------------------------------------------------------------------------------------
+PRE = "ALL.Entity.Pre"
+PRE_MED = "ALL.Entity.Pre-Med"
+RESIDENT = "ALL.Entity.Pre-Med.Resident"
+
+HYPHEN_ONTOLOGY: dict[str, list[str]] = {
+    **ONTOLOGY,
+    PRE: ["entity:pre"],
+    PRE_MED: ["entity:pre-med"],
+    RESIDENT: ["entity:resident"],
+}
+"""``ONTOLOGY`` plus ``ALL.Entity.Pre``, its sibling ``ALL.Entity.Pre-Med`` and the descendant ``RESIDENT``."""
+
+HYPHEN_ROWS: list[Row] = [
+    ("h1", "s1", "entity", "Mia", "entity:pre-med"),
+    ("h1", "s1", "entity", "Rex", "entity:resident"),
+    ("h1", "s1", "entity", "Paula", "entity:pre"),
+    ("h1", "s2", "entity", "Mia", "entity:pre-med"),
+    ("h1", "s2", "entity", "Rex", "entity:resident"),
+    ("h1", "s3", "entity", "Paula", "entity:pre"),
+    ("h1", "s3", "entity", "Pia", "entity:pre"),
+]
+"""By value: Pre-Med subtree pairs (Mia, Rex, 2); Pre pairs (Paula, Pia, 1)."""
+
+
+class HyphenOntologyRepository(FakeOntologyRepository):
+    """``FakeOntologyRepository`` over ``HYPHEN_ONTOLOGY`` (ltree ``<@``: the node or a descendant, label by label)."""
+
+    async def subtree_mappings(self, path: str) -> list[str] | None:
+        self.subtree_calls.append(path)
+        if path not in HYPHEN_ONTOLOGY:
+            return None
+        return [m for p, mappings in HYPHEN_ONTOLOGY.items() if p == path or p.startswith(path + ".") for m in mappings]
+
+
+@pytest.fixture
+def hyphen_root(tmp_path: Path) -> Path:
+    return _populate(tmp_path, HYPHEN_ROWS)
+
+
+def test_s070_ac2_route_hyphenated_node_matches_itself_and_its_descendants(hyphen_root: Path):
+    ontology = HyphenOntologyRepository()
+    analytics = SpyAnalyticsRepository(hyphen_root)
+
+    response = _client(hyphen_root, ontology=ontology, analytics=analytics).get(
+        URL, params={"by": "value", "node": PRE_MED}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"item_a": "Mia", "item_b": "Rex", "count": 2}]}
+    assert ontology.subtree_calls == [PRE_MED]
+    assert analytics.received == [["entity:pre-med", "entity:resident"]]
+
+
+def test_s070_ac2_route_unknown_hyphenated_node_returns_404_error_detail(hyphen_root: Path):
+    ontology = HyphenOntologyRepository()
+    analytics = SpyAnalyticsRepository(hyphen_root)
+
+    response = _client(hyphen_root, ontology=ontology, analytics=analytics).get(
+        URL, params={"by": "value", "node": "ALL.Entity.No-Such"}
+    )
+
+    _assert_error_detail(response, 404)
+    assert ontology.subtree_calls == ["ALL.Entity.No-Such"]
+    assert analytics.received == [], "the DuckDB query must not run for an unknown node"
+
+
+@pytest.mark.parametrize("node", ["Pre-Med.", "ALL..Pre-Med", "ALL.Pre Med", "ALL.Pre-Med*", "ALL.Pré-Med"])
+def test_s070_ac3_route_rejects_invalid_hyphenated_node_with_error_detail(hyphen_root: Path, node: str):
+    ontology = HyphenOntologyRepository()
+    response = _client(hyphen_root, ontology=ontology).get(URL, params={"by": "value", "node": node})
+    _assert_validation_error(response)
+    assert ontology.subtree_calls == []
+
+
+def test_s070_ac4_route_pre_does_not_match_its_pre_med_sibling(hyphen_root: Path):
+    response = _client(hyphen_root, ontology=HyphenOntologyRepository()).get(URL, params={"by": "value", "node": PRE})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"item_a": "Paula", "item_b": "Pia", "count": 1}]}
+
+
+def test_s070_ac4_route_pre_med_does_not_match_its_pre_sibling(hyphen_root: Path):
+    response = _client(hyphen_root, ontology=HyphenOntologyRepository()).get(
+        URL, params={"by": "mapping", "node": PRE_MED}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"rows": [{"item_a": "entity:pre-med", "item_b": "entity:resident", "count": 2}]}

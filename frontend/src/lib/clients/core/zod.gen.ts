@@ -636,7 +636,7 @@ export const zAnalyticsAnnotationCountsQuery = z.object({
 	node: z
 		.string()
 		.max(255)
-		.regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/)
+		.regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/)
 		.nullish(),
 	limit: z.int().gte(1).lte(1000).optional().default(100),
 	node_depth: z.int().gte(1).lte(10).nullish(),
@@ -653,7 +653,7 @@ export const zAnalyticsAnnotationCooccurrenceQuery = z.object({
 	node: z
 		.string()
 		.max(255)
-		.regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/)
+		.regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/)
 		.nullish(),
 	top: z.int().gte(1).lte(200).optional().default(50),
 	min_count: z.int().gte(1).lte(9223372036854776000).optional().default(1),

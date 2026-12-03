@@ -35,6 +35,10 @@ import { AnnotationCountsExplorer as BarrelExplorer } from "#lib/features/analyt
 // T1 unchecking and re-checking node keeps the typed Depth, hides and restores an invalid-depth alert, and never
 // sends an invalid node_depth (criteria 3, 4), T2 clearing Depth drops node_depth (criterion 3), T3 a plain-text
 // 502 and a network failure with a Node filter keep the generic message (criterion 5).
+// Story 070-analytics-node-filter-hyphen-labels: a Node path whose labels contain `-` (for example
+// `ALL.Entity.Pre-Med`) is sent as `node` with no alert (criterion 1; the real generated SDK runs, so its request
+// validator must accept it too); an empty label next to a hyphen is still rejected (criterion 3); the node message
+// names `-`.
 
 vi.mock("$app/env/public", () => ({
 	PUBLIC_BACKEND_URL: "http://backend.test/api/py",
@@ -52,7 +56,7 @@ const SECRET = "SECRET-psql-password-4f9a";
 const ERROR_TEXT = "Failed to load annotation counts.";
 const LIMIT_MESSAGE = "Limit must be a whole number from 1 to 1000.";
 const NODE_MESSAGE =
-	"Node must be labels of letters, digits and _ separated by ., at most 255 characters.";
+	"Node must be labels of letters, digits, _ and - separated by ., at most 255 characters.";
 const DEPTH_MESSAGE = "Depth must be a whole number from 1 to 10.";
 const NOT_FOUND_TEXT = "No ontology node has that path.";
 
@@ -657,7 +661,15 @@ describe("AnnotationCountsExplorer", () => {
 			expect(lastRequest()!.searchParams.has("node")).toBe(false);
 		});
 
-		it.each(["a..b", "a.", ".a", "a-b", "a b", "x".repeat(256)])(
+		it.each([
+			"a..b",
+			"a.",
+			".a",
+			"Pre-Med.",
+			"ALL..Pre-Med",
+			"a b",
+			"x".repeat(256),
+		])(
 			"shows the inline node message for %j and sends nothing until it is fixed",
 			async (bad) => {
 				const { container } = await renderExplorer();
@@ -703,6 +715,39 @@ describe("AnnotationCountsExplorer", () => {
 				).toBe(false);
 			},
 		);
+
+		it.each([
+			"ALL.Entity.Pre-Med",
+			"ALL.Entity.Pre-Med.Resident",
+			"a-b_c-1",
+			"-",
+		])(
+			"sends the hyphenated node path %j with no alert (story 070, criterion 1)",
+			async (path) => {
+				await renderExplorer();
+				await waitForFirstRequest();
+				await nodeInput().fill(path);
+				await expect
+					.poll(() => lastRequest()!.searchParams.get("node"))
+					.toBe(path);
+				expect(page.getByRole("alert").elements()).toHaveLength(0);
+				await expect
+					.element(nodeInput())
+					.not.toHaveAttribute("aria-invalid");
+				expect(groupBys(lastRequest()!)).toEqual(["type"]);
+			},
+		);
+
+		it("sends a 255-character hyphenated node path (story 070, criterion 1)", async () => {
+			await renderExplorer();
+			await waitForFirstRequest();
+			const path = `${"A-".repeat(127)}A`;
+			await nodeInput().fill(path);
+			await expect
+				.poll(() => lastRequest()!.searchParams.get("node"))
+				.toBe(path);
+			expect(page.getByRole("alert").elements()).toHaveLength(0);
+		});
 
 		it("accepts a 255-character node path", async () => {
 			await renderExplorer();
