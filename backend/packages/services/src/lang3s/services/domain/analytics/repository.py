@@ -14,7 +14,13 @@ from lang3s.core.config import config
 
 from . import queries, sources
 from .runner import DuckDBRunner
-from .schemas import AnnotationCountsQuery, AnnotationCountsResponse
+from .schemas import (
+    AnnotationCooccurrenceQuery,
+    AnnotationCooccurrenceResponse,
+    AnnotationCooccurrenceRow,
+    AnnotationCountsQuery,
+    AnnotationCountsResponse,
+)
 
 logger = get_logger(__name__)
 
@@ -62,6 +68,34 @@ class AnalyticsRepository:
             for record in records
         ]
         return AnnotationCountsResponse(rows=rows)
+
+    async def annotation_cooccurrence(
+        self,
+        query: AnnotationCooccurrenceQuery,
+        node_mappings: Sequence[str] | None = None,
+    ) -> AnnotationCooccurrenceResponse:
+        """Count how often pairs of ``query.by`` items share a sentence, through the shared ``DuckDBRunner``.
+
+        ``node_mappings`` holds the mappings of the ``query.node`` subtree and is passed on to ``sources.annotations``;
+        it is required when ``query.node`` is set. See ``queries.cooccurrence`` for the pairing rules.
+
+        Raises:
+            ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
+        """
+
+        def fn(con: DuckDBBackend) -> list[dict[str, Any]]:
+            t = sources.annotations(con, self.root, query.annotation_filter(), node_mappings)
+            if t is None:
+                return []
+            expr = queries.cooccurrence(t, query.by, query.top, query.min_count)
+            return expr.to_pyarrow().to_pylist()
+
+        records = await DuckDBRunner(logger=logger).run(fn)
+        rows = [
+            AnnotationCooccurrenceRow(item_a=str(r["item_a"]), item_b=str(r["item_b"]), count=int(r["count"]))
+            for r in records
+        ]
+        return AnnotationCooccurrenceResponse(rows=rows)
 
 
 def _cell(value: str | None) -> str | None:

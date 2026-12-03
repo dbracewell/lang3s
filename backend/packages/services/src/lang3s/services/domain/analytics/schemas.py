@@ -69,3 +69,40 @@ class AnnotationCountsQuery(AnnotationFilter, _AnnotationGrouping):
 
 class AnnotationCountsResponse(BaseModel):
     rows: list[dict[str, str | int | None]]
+
+
+INT64_MAX = 2**63 - 1
+"""The largest value of the int64 ``count`` columns that analytics queries compare against."""
+
+type AnnotationCooccurrenceBy = Literal["type", "mapping", "value"]
+"""Annotation columns whose values may be paired by co-occurrence. Only these names ever reach the query."""
+
+
+class _AnnotationCooccurrenceItem(BaseModel):
+    """The required ``by`` field, in a base listed last so it comes first in the query's fields and OpenAPI."""
+
+    by: AnnotationCooccurrenceBy
+
+
+class AnnotationCooccurrenceQuery(AnnotationFilter, _AnnotationCooccurrenceItem):
+    """Query parameters of ``GET /analytics/annotations/cooccurrence``; unknown parameters are rejected.
+
+    Only the ``top`` most frequent items are paired, and pairs seen in fewer than ``min_count`` sentences are dropped
+    (see ``queries.cooccurrence``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    top: int = Field(default=50, ge=1, le=200)
+    # Capped at the int64 maximum: Ibis cannot compare the int64 ``count`` column with a larger Python int.
+    min_count: int = Field(default=1, ge=1, le=INT64_MAX)
+
+
+class AnnotationCooccurrenceRow(BaseModel):
+    item_a: str
+    item_b: str
+    count: int
+
+
+class AnnotationCooccurrenceResponse(BaseModel):
+    rows: list[AnnotationCooccurrenceRow]
