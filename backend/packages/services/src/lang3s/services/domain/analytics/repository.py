@@ -37,7 +37,8 @@ class AnalyticsRepository:
         """Count annotations grouped by ``query.group_by``, through the shared ``DuckDBRunner``.
 
         ``mapping_nodes`` holds ``(mapping, node_id, path)`` rows from the ontology. They are used only when ``node`` is
-        in ``query.group_by`` (see ``queries.with_node``). ``node_mappings`` holds the mappings of the ``query.node``
+        in ``query.group_by`` (see ``queries.with_node``), and ``query.node_depth`` then rolls each path up to its first
+        labels (see ``queries.rollup_node``). ``node_mappings`` holds the mappings of the ``query.node``
         subtree and is passed on to ``sources.annotations``; it is required when ``query.node`` is set.
 
         Raises:
@@ -51,6 +52,8 @@ class AnalyticsRepository:
                 return []
             if "node" in columns:
                 t = queries.with_node(t, mapping_nodes)
+                if query.node_depth is not None:
+                    t = queries.rollup_node(t, query.node_depth)
             return queries.counts(t, columns, query.limit).to_pyarrow().to_pylist()
 
         records = await DuckDBRunner(logger=logger).run(fn)

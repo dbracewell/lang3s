@@ -47,7 +47,7 @@ JOBS: dict[int, Spec] = {
 TOTAL_ROWS = 10
 
 # OpenAPI parameters of analyticsAnnotationCounts, captured from main before story 056, minus ``job_id`` (story 057),
-# plus ``node`` (story 065).
+# plus ``node`` (story 065) and ``node_depth`` (story 066).
 EXPECTED_OPENAPI_PARAMETERS: list[dict[str, Any]] = [
     {
         "name": "group_by",
@@ -84,6 +84,15 @@ EXPECTED_OPENAPI_PARAMETERS: list[dict[str, Any]] = [
         "in": "query",
         "required": False,
         "schema": {"type": "integer", "maximum": 1000, "minimum": 1, "default": 100, "title": "Limit"},
+    },
+    {
+        "name": "node_depth",
+        "in": "query",
+        "required": False,
+        "schema": {
+            "anyOf": [{"type": "integer", "maximum": 10, "minimum": 1}, {"type": "null"}],
+            "title": "Node Depth",
+        },
     },
 ]
 

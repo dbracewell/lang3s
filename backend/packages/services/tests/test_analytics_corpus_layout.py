@@ -207,7 +207,7 @@ def test_ac1_route_still_accepts_the_remaining_params(root: Path):
 def test_ac1_openapi_parameters_have_no_job_id():
     operation = _openapi_operation()
     assert operation["operationId"] == "analyticsAnnotationCounts"
-    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit"]
+    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit", "node_depth"]
 
 
 def test_ac1_openapi_group_by_enum_has_no_job_id():
