@@ -387,9 +387,9 @@ class Config(BaseSettings):
     @computed_field
     @property
     def analytics_data_dir(self) -> Path:
-        """Root directory for analytics files: per-batch Parquet files are staged under ``_staging/job_id=N/`` and
-        published to ``annotations/job_id=N/`` when the job completes.
-        Relative paths resolve from the working directory."""
+        """Root directory for analytics files, resolving to ``<root_dir>/analytics``. Per-batch Parquet files are
+        staged under ``_staging/job_id=N/`` and published to ``<gen>/annotations/job-N/`` (the generation named in
+        ``CURRENT``) when the job completes."""
         return self.root_dir / "analytics"
 
     ####################################################################################

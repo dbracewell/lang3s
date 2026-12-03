@@ -1020,7 +1020,7 @@ async def test_ac1_start_rebuild_runs_run_rebuild_in_the_background_with_the_set
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     rebuild = _rebuild()
-    monkeypatch.setattr(config, "analytics_data_dir", tmp_path / "analytics")
+    monkeypatch.setattr(config, "root_dir", tmp_path)
     monkeypatch.setattr(config, "analytics_rebuild_batch_size", 7)
     started = asyncio.Event()
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
@@ -1108,7 +1108,7 @@ class _PublishLockRedis:
 def _patch_publish(monkeypatch: pytest.MonkeyPatch, publish: Callable[..., Any], tmp_path: Path) -> None:
     _PublishLockRedis.order = []
     _PublishLockRedis.lock_calls = []
-    monkeypatch.setattr(config, "analytics_data_dir", tmp_path / "analytics")
+    monkeypatch.setattr(config, "root_dir", tmp_path)
     monkeypatch.setattr(config, "topic_model_finalize_timeout", 0.0)
     monkeypatch.setattr(annotation_app, "RedisAsyncClient", _PublishLockRedis)
     monkeypatch.setattr(annotation_app.uuid, "uuid4", lambda: SimpleNamespace(hex="fixed-uid-059"))
@@ -1197,7 +1197,7 @@ class RouteHarness:
 
 @pytest.fixture
 def route(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RouteHarness:
-    monkeypatch.setattr(config, "analytics_data_dir", tmp_path / "analytics")
+    monkeypatch.setattr(config, "root_dir", tmp_path)
     return RouteHarness(monkeypatch)
 
 
@@ -1264,7 +1264,7 @@ def test_ac5_lock_is_acquired_before_the_job_is_created(route: RouteHarness):
 
 
 def test_ac5_second_rebuild_while_one_runs_returns_409_error_detail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    monkeypatch.setattr(config, "analytics_data_dir", tmp_path / "analytics")
+    monkeypatch.setattr(config, "root_dir", tmp_path)
     held = RouteHarness(monkeypatch, acquired=False)
 
     response = held.client().post(URL)

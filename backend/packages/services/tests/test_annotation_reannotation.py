@@ -1696,7 +1696,8 @@ async def test_ac6_reannotation_worker_writes_no_batch_snapshot(monkeypatch: pyt
 @pytest.mark.anyio
 async def test_ac6_reannotation_worker_creates_nothing_under_staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     root = tmp_path / "analytics"
-    monkeypatch.setattr(config, "analytics_data_dir", root)
+    monkeypatch.setattr(config, "root_dir", tmp_path)
+    assert config.analytics_data_dir == root
     docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("b", seed=0.2)]
     h = _WorkerHarness(
         monkeypatch, docs, AsyncMock(name="session"), job_type=JobType.Reannotation, patch_snapshot=False
@@ -1876,7 +1877,8 @@ class _CompleteHarness:
         self.create_indexes = AsyncMock(side_effect=fake_create_indexes)
         self.publish_snapshot = MagicMock(name="publish_job_snapshot", return_value=None)
 
-        monkeypatch.setattr(config, "analytics_data_dir", self.root)
+        # Story 073: analytics_data_dir is root_dir / "analytics" (== self.root).
+        monkeypatch.setattr(config, "root_dir", self.root.parent)
         monkeypatch.setattr(config, "topic_model_finalize_timeout", 0.0)
         monkeypatch.setattr(annotation_app, "RedisAsyncClient", lambda *_a, **_kw: self.redis)
         monkeypatch.setattr(annotation_app, "create_indexes", self.create_indexes)
