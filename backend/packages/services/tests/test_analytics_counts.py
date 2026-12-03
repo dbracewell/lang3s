@@ -154,9 +154,12 @@ def _assert_validation_error(response: Any) -> None:
 # --------------------------------------------------------------------------------------------------------------------
 @pytest.mark.anyio
 async def test_ac1_get_analytics_repository_reads_config_analytics_data_dir(
-    root: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(config, "analytics_data_dir", root)
+    # Story 073: analytics_data_dir is computed as root_dir / "analytics", so point root_dir at tmp_path.
+    root = _populate(tmp_path / "analytics")
+    monkeypatch.setattr(config, "root_dir", tmp_path)
+    assert config.analytics_data_dir == root
     repo = get_analytics_repository()
     assert isinstance(repo, AnalyticsRepository)
     response = await repo.annotation_counts(_query(group_by=["type"]))

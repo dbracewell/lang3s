@@ -15,7 +15,7 @@ Interface under test (``lang3s.services.db``):
 Patch points, as in ``test_db_nuke.py``: ``lang3s.services.db.create_engine`` and ``lang3s.services.db.config`` (with
 ``analytics_data_dir`` pointing at a temporary directory), and ``shutil.rmtree`` (the module attribute the CLI calls
 through ``lang3s.services.db.shutil.rmtree``). The connection is a ``MagicMock`` with the real PostgreSQL dialect, so no
-database is needed and the real ``data/analytics`` directory is never touched.
+database is needed and the real ``<root_dir>/analytics`` directory is never touched.
 """
 
 import importlib

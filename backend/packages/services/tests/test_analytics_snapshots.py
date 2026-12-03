@@ -187,7 +187,8 @@ def test_ac2_snapshot_resolves_coreference_and_serializes_metadata_as_json(tmp_p
     assert row["sentence_id"] == second_sentence.id
     assert row["type"] == "entity"
     assert row["value"] == "PERSON"
-    assert row["mapping"] == "entity:PERSON"
+    # TextAnnotation.mapping is lowercased (commit 6516c3f); value keeps its case.
+    assert row["mapping"] == "entity:person"
     assert row["content"] == "Alice"
     assert row["normalized"] == "ALICE"
     assert json.loads(row["metadata_json"]) == {Metadata.COREF: she.metadata_json[Metadata.COREF], "score": 0.9}

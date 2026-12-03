@@ -342,7 +342,9 @@ def test_c2_nuke_without_yes_does_not_log_success(cli: Any, caplog: pytest.LogCa
 def test_c2_python_dash_m_nuke_without_yes_exits_non_zero(tmp_path: Path):
     """criterion 2: `python -m lang3s.services.db nuke` without `--yes` exits non-zero and says to pass `--yes`, even
     with no DATABASE_URL configured (the refusal comes before any config is read)."""
-    env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "LANG3S_ENV_FILE")}
+    env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "LANG3S_ENV_FILE", "ANALYTICS_DATA_DIR")}
+    # Story 073: analytics files live under ROOT_DIR/analytics, so ROOT_DIR keeps the CLI inside tmp_path.
+    env["ROOT_DIR"] = str(tmp_path)
     result = subprocess.run(
         [sys.executable, "-m", "lang3s.services.db", "nuke"],
         capture_output=True,
@@ -512,7 +514,9 @@ def test_c3_real_refused_connection_is_reported_without_the_url(
 def test_c3_python_dash_m_nuke_yes_with_a_refused_connection_leaks_nothing(tmp_path: Path):
     """criterion 3: `python -m lang3s.services.db nuke --yes` against a refused loopback connection exits non-zero
     with no traceback, and neither stdout nor stderr contains the URL, user or password."""
-    env = {**os.environ, "DATABASE_URL": REAL_URL, "ANALYTICS_DATA_DIR": str(tmp_path / "analytics")}
+    # Story 073: analytics files live under ROOT_DIR/analytics, so ROOT_DIR keeps nuke inside tmp_path.
+    env = {**os.environ, "DATABASE_URL": REAL_URL, "ROOT_DIR": str(tmp_path)}
+    env.pop("ANALYTICS_DATA_DIR", None)
     env.pop("LANG3S_ENV_FILE", None)
     result = subprocess.run(
         [sys.executable, "-m", "lang3s.services.db", "nuke", "--yes"],
