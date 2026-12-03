@@ -257,15 +257,31 @@ def _row_key(row: Row) -> tuple[str | None, ...]:
     return tuple(row[name] for name in ANNOTATION_SCHEMA.names)
 
 
+COUNT_COLUMNS = ["mention_count", "sentence_count", "document_count"]
+
+
 async def _counts(root: Path, group_by: list[str], **kwargs: Any) -> list[tuple[Any, ...]]:
+    """The repository's rows as ``(*group values, mention_count, sentence_count, document_count)`` tuples, sorted."""
     query = schemas.AnnotationCountsQuery(group_by=group_by, limit=1000, **kwargs)  # pyright: ignore[reportArgumentType]
     response = await AnalyticsRepository(root).annotation_counts(query)
-    return sorted(tuple(row[c] for c in [*group_by, "count"]) for row in response.rows)
+    return sorted(tuple(row[c] for c in [*group_by, *COUNT_COLUMNS]) for row in response.rows)
 
 
 def _expected_counts(rows: list[Row], group_by: list[str]) -> list[tuple[Any, ...]]:
-    counter = Counter(tuple(row[c] for c in group_by) for row in rows)
-    return sorted((*key, n) for key, n in counter.items())
+    """Count ``rows`` per ``group_by`` group as Postgres would.
+
+    Each tuple holds the group values, the rows, the distinct ``(document_id, sentence_id)`` pairs and the distinct
+    documents.
+    """
+    mentions: Counter[tuple[Any, ...]] = Counter()
+    sentences: dict[tuple[Any, ...], set[tuple[Any, Any]]] = {}
+    documents: dict[tuple[Any, ...], set[Any]] = {}
+    for row in rows:
+        key = tuple(row[c] for c in group_by)
+        mentions[key] += 1
+        sentences.setdefault(key, set()).add((row["document_id"], row["sentence_id"]))
+        documents.setdefault(key, set()).add(row["document_id"])
+    return sorted((*key, n, len(sentences[key]), len(documents[key])) for key, n in mentions.items())
 
 
 async def _rebuild_generation(
@@ -525,7 +541,7 @@ async def test_ac3_after_050_documents_are_not_double_counted(tmp_path: Path):
     ids = [r["annotation_id"] for r in written]
     assert len(ids) == len(set(ids)) == len(POSTGRES_ROWS)
     total = await _counts(root, ["type"])
-    assert sum(row[-1] for row in total) == len(POSTGRES_ROWS)
+    assert sum(mentions for _type, mentions, _sentences, _documents in total) == len(POSTGRES_ROWS)
 
 
 @pytest.mark.anyio

@@ -68,14 +68,22 @@ GENERIC_503 = "Service temporarily unavailable"
 TINY_MEMORY_LIMIT = "2MB"
 LARGE_ROWS = 200_000
 
-# Small fixture: (type, value, mapping) x count per job.
+# Small fixture: (type, value, mapping) x count per job. Row i of job N sits in sentence jN-s{i} of document
+# jN-d{i % 2}.
 Spec = list[tuple[str | None, str | None, str | None, int]]
 SMALL_JOBS: dict[int, Spec] = {
     1: [("entity", "PERSON", "m1", 3), ("entity", "ORG", None, 2)],
     2: [("token", "the", None, 2)],
 }
-SMALL_BY_TYPE = [{"type": "entity", "count": 5}, {"type": "token", "count": 2}]
-SMALL_BY_VALUE = [{"value": "PERSON", "count": 3}, {"value": "ORG", "count": 2}, {"value": "the", "count": 2}]
+SMALL_BY_TYPE = [
+    {"type": "entity", "mention_count": 5, "sentence_count": 5, "document_count": 2},
+    {"type": "token", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+]
+SMALL_BY_VALUE = [
+    {"value": "PERSON", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+    {"value": "ORG", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+    {"value": "the", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+]
 
 
 @pytest.fixture
@@ -686,4 +694,7 @@ async def test_ac4_query_within_memory_limit_still_succeeds(large_root: Path, li
 
     response = await AnalyticsRepository(large_root).annotation_counts(_query(group_by=["type"]))
 
-    assert response.rows == [{"type": "x", "count": LARGE_ROWS}]
+    # Every large-fixture row has document_id and sentence_id "x": one sentence in one document.
+    assert response.rows == [
+        {"type": "x", "mention_count": LARGE_ROWS, "sentence_count": 1, "document_count": 1},
+    ]

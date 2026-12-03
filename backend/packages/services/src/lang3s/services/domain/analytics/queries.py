@@ -7,16 +7,28 @@ import ibis.expr.types as ir
 
 
 def counts(table: ir.Table, group_by: Sequence[str], limit: int) -> ir.Table:
-    """Count rows of ``table`` per ``group_by`` group.
+    """Count the mentions, sentences and documents of ``table`` per ``group_by`` group.
 
-    The result has the group columns then ``count``, sorted by ``count`` descending, then by the group columns
+    The result has the group columns then ``mention_count`` (rows), ``sentence_count`` (distinct ``document_id`` and
+    ``sentence_id`` pairs, since a ``sentence_id`` is unique only within its document) and ``document_count``
+    (distinct ``document_id`` values). It is sorted by ``mention_count`` descending, then by the group columns
     ascending in the given order with nulls last, and holds at most ``limit`` rows.
     """
     columns = list(group_by)
-    grouped = table.group_by(columns).aggregate(count=table.count())
-    return grouped.order_by([ibis.desc("count"), *(ibis.asc(column, nulls_first=False) for column in columns)]).limit(
-        limit
+    # Both ids are free-form strings, so the key leads with the length of ``document_id`` to stay unambiguous: without
+    # it, ("a:b", "c") and ("a", "b:c") would both become "a:b:c".
+    document = table["document_id"].cast("string")
+    sentence = document.length().cast("string").concat(":", document, ":", table["sentence_id"].cast("string"))
+    # Ibis types a string concatenation as a plain ``StringValue``; it is a ``Column`` at runtime.
+    assert isinstance(sentence, ir.Column)
+    grouped = table.group_by(columns).aggregate(
+        mention_count=table.count(),
+        sentence_count=sentence.nunique(),
+        document_count=table.document_id.nunique(),
     )
+    return grouped.order_by(
+        [ibis.desc("mention_count"), *(ibis.asc(column, nulls_first=False) for column in columns)]
+    ).limit(limit)
 
 
 def cooccurrence(table: ir.Table, by: str, top: int, min_count: int) -> ir.Table:
@@ -28,9 +40,7 @@ def cooccurrence(table: ir.Table, by: str, top: int, min_count: int) -> ir.Table
     pairs with ``count >= min_count``, and is sorted by ``count`` descending, then ``item_a`` and ``item_b`` ascending.
     """
     items = (
-        table.filter(table[by].notnull())
-        .select("document_id", "sentence_id", item=table[by].cast("string"))
-        .distinct()
+        table.filter(table[by].notnull()).select("document_id", "sentence_id", item=table[by].cast("string")).distinct()
     )
     kept = (
         items.group_by("item")
@@ -54,9 +64,9 @@ def cooccurrence(table: ir.Table, by: str, top: int, min_count: int) -> ir.Table
 def with_node(table: ir.Table, rows: Sequence[tuple[str, int, str]]) -> ir.Table:
     """Add a string ``node`` column to ``table``: the ontology path that each row's ``mapping`` is mapped to.
 
-    ``rows`` are ``(mapping, node_id, path)`` tuples. They are joined in as an ``ibis.memtable`` with a left join on
-    ``mapping``, so every row of ``table`` is kept and ``node`` is null when its mapping is not mapped. Only the first
-    row for each mapping is used, so repeated mappings never duplicate rows of ``table``.
+    ``rows`` are ``(mapping, node_id, path)`` tuples. They are joined in as an ``ibis.memtable`` with an inner join on
+    ``mapping``, so rows of ``table`` whose mapping is null or not mapped to a node are dropped. Only the first row for
+    each mapping is used, so repeated mappings never duplicate rows of ``table``.
     """
     unique: dict[str, tuple[str, int, str]] = {}
     for mapping, node_id, path in rows:
@@ -69,7 +79,7 @@ def with_node(table: ir.Table, rows: Sequence[tuple[str, int, str]]) -> ir.Table
         },
         schema={"node_mapping": "string", "node_id": "int64", "node": "string"},
     )
-    joined = table.left_join(nodes, table.mapping == nodes.node_mapping)
+    joined = table.inner_join(nodes, table.mapping == nodes.node_mapping)
     return joined.select(*table.columns, "node")
 
 

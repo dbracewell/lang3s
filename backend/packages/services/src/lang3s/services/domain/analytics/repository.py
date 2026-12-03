@@ -43,9 +43,12 @@ class AnalyticsRepository:
         """Count annotations grouped by ``query.group_by``, through the shared ``DuckDBRunner``.
 
         ``mapping_nodes`` holds ``(mapping, node_id, path)`` rows from the ontology. They are used only when ``node`` is
-        in ``query.group_by`` (see ``queries.with_node``), and ``query.node_depth`` then rolls each path up to its first
-        labels (see ``queries.rollup_node``). ``node_mappings`` holds the mappings of the ``query.node``
-        subtree and is passed on to ``sources.annotations``; it is required when ``query.node`` is set.
+        in ``query.group_by`` (see ``queries.with_node``, which drops unmapped annotations), and
+        ``query.node_depth`` rolls each path up to its first labels (see ``queries.rollup_node``). ``node_mappings``
+        holds the mappings of the ``query.node`` subtree and is passed on to ``sources.annotations``; it is required
+        when ``query.node`` is set.
+
+        Each row holds the group columns then ``mention_count``, ``sentence_count`` and ``document_count``.
 
         Raises:
             ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
@@ -64,7 +67,12 @@ class AnalyticsRepository:
 
         records = await DuckDBRunner(logger=logger).run(fn)
         rows = [
-            {**{column: _cell(record[column]) for column in columns}, "count": int(record["count"])}
+            {
+                **{column: _cell(record[column]) for column in columns},
+                "mention_count": int(record["mention_count"]),
+                "sentence_count": int(record["sentence_count"]),
+                "document_count": int(record["document_count"]),
+            }
             for record in records
         ]
         return AnnotationCountsResponse(rows=rows)

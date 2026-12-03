@@ -768,7 +768,7 @@ async def test_ac5_annotation_counts_runs_through_the_duckdb_runner(tmp_path: Pa
     response = await AnalyticsRepository(tmp_path).annotation_counts(AnnotationCountsQuery(group_by=["type"]))
 
     assert calls, "annotation_counts must run its query through DuckDBRunner.run"
-    assert response.rows == [{"type": "x", "count": 1}]
+    assert response.rows == [{"type": "x", "mention_count": 1, "sentence_count": 1, "document_count": 1}]
 
 
 @pytest.mark.anyio
@@ -800,5 +800,5 @@ async def test_ac5_repository_and_runner_share_the_same_slots(
         held.cancel()
         query.cancel()
 
-    assert response.rows == [{"type": "x", "count": 1}]
+    assert response.rows == [{"type": "x", "mention_count": 1, "sentence_count": 1, "document_count": 1}]
     assert spy.max_active == 1

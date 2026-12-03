@@ -7,7 +7,9 @@ Interface under test (agreed design), under ``lang3s.services.domain.analytics``
 - ``queries.rollup_node(table, depth) -> ir.Table``: a pure Ibis builder that replaces the ``node`` column with its
   first ``depth`` dot-separated labels. Shorter paths are unchanged and ``null`` stays ``null``. No I/O.
 - ``repository.AnalyticsRepository.annotation_counts`` applies ``rollup_node`` after ``queries.with_node`` and before
-  ``queries.counts`` when ``query.node_depth`` is set. The router is unchanged.
+  ``queries.counts`` when ``query.node_depth`` is set. ``with_node`` drops annotations with no node, so no row has a
+  null ``node``. Each row holds the group columns then ``mention_count``, ``sentence_count``
+  and ``document_count``. The router is unchanged.
 
 Fixture data (``annotations/job-N/part.parquet``; tuples are ``(type, value, mapping, source)`` x count)::
 
@@ -18,7 +20,9 @@ Fixture data (``annotations/job-N/part.parquet``; tuples are ``(type, value, map
 
 Mappings: ``entity:politician -> ALL.Entity.Person.Politician``, ``entity:person -> ALL.Entity.Person``,
 ``entity:org -> ALL.Entity.Organization``, ``event:attack -> ALL.Event.Attack`` and ``root:all -> ALL``.
-``entity:loc`` is not mapped, so it counts under the ``null`` node with the tokens.
+``entity:loc`` is not mapped, so it is dropped with the tokens when grouping by node. Row ``i`` of job ``N`` sits in
+sentence ``jN-s{i}`` of document ``jN-d{i % 2}``, so every row is its own sentence (``sentence_count ==
+mention_count``).
 
 Parquet files live in ``tmp_path``; the ontology repository is a fake. No models, GPU, network or database are used.
 """
@@ -84,14 +88,13 @@ MAPPINGS: list[MappingRow] = [
     ("event:attack", 5, ATTACK),
 ]
 
-# group_by=["node"] with no rollup: every full path, sorted by count desc then node asc with nulls last.
+# group_by=["node"] with no rollup: every full mapped path, sorted by mention_count desc then node asc.
 UNROLLED = [
-    {"node": ATTACK, "count": 3},
-    {"node": None, "count": 3},
-    {"node": PERSON, "count": 2},
-    {"node": POLITICIAN, "count": 2},
-    {"node": "ALL", "count": 1},
-    {"node": ORG, "count": 1},
+    {"node": ATTACK, "mention_count": 3, "sentence_count": 3, "document_count": 2},
+    {"node": PERSON, "mention_count": 2, "sentence_count": 2, "document_count": 2},
+    {"node": POLITICIAN, "mention_count": 2, "sentence_count": 2, "document_count": 2},
+    {"node": "ALL", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+    {"node": ORG, "mention_count": 1, "sentence_count": 1, "document_count": 1},
 ]
 
 
@@ -251,10 +254,9 @@ def test_ac1_route_accepts_node_depth_with_node(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"node": "ALL.Entity", "count": 5},
-            {"node": "ALL.Event", "count": 3},
-            {"node": None, "count": 3},
-            {"node": "ALL", "count": 1},
+            {"node": "ALL.Entity", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+            {"node": "ALL.Event", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+            {"node": "ALL", "mention_count": 1, "sentence_count": 1, "document_count": 1},
         ]
     }
 
@@ -319,33 +321,31 @@ async def test_ac2_without_node_depth_counts_are_unchanged(root: Path):
 
 
 @pytest.mark.anyio
-async def test_ac2_ac3_depth_one_sums_every_mapped_path_into_the_root_and_keeps_null(root: Path):
+async def test_ac2_ac3_depth_one_sums_every_mapped_path_into_the_root_and_drops_unmapped(root: Path):
+    # The 9 mapped rows span both documents of job 1 and both of job 2.
     assert await _counts(root, group_by=["node"], node_depth=1) == [
-        {"node": "ALL", "count": 9},
-        {"node": None, "count": 3},
+        {"node": "ALL", "mention_count": 9, "sentence_count": 9, "document_count": 4},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_ac3_depth_two_rolls_subtypes_into_their_category(root: Path):
     # Story example: Politician (2) and Person (2) both count as ALL.Entity, with Organization (1). ALL has one label
-    # so it keeps its path. The null group stays null and sorts after ALL.Event on the tie.
+    # so it keeps its path. The unmapped rows are dropped, so there is no null group.
     assert await _counts(root, group_by=["node"], node_depth=2) == [
-        {"node": "ALL.Entity", "count": 5},
-        {"node": "ALL.Event", "count": 3},
-        {"node": None, "count": 3},
-        {"node": "ALL", "count": 1},
+        {"node": "ALL.Entity", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+        {"node": "ALL.Event", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"node": "ALL", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac3_depth_three_merges_a_parent_node_with_its_descendants(root: Path):
     assert await _counts(root, group_by=["node"], node_depth=3) == [
-        {"node": PERSON, "count": 4},
-        {"node": ATTACK, "count": 3},
-        {"node": None, "count": 3},
-        {"node": "ALL", "count": 1},
-        {"node": ORG, "count": 1},
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ATTACK, "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"node": "ALL", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"node": ORG, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -356,21 +356,30 @@ async def test_ac2_depth_deeper_than_the_tree_keeps_every_path(root: Path, depth
 
 
 @pytest.mark.anyio
-async def test_ac3_rolled_up_counts_sum_to_the_total(root: Path):
+async def test_ac3_rolled_up_counts_sum_to_the_mapped_total(root: Path):
+    # 9 of the 12 annotations are mapped; the 3 unmapped ones are dropped at every depth.
     for depth in (1, 2, 3, 10):
         rows = await _counts(root, group_by=["node"], node_depth=depth)
-        assert sum(row["count"] for row in rows) == 12
-        assert all(type(row["count"]) is int for row in rows)
+        assert sum(row["mention_count"] for row in rows) == 9
+        assert all(
+            type(row[key]) is int for row in rows for key in ("mention_count", "sentence_count", "document_count")
+        )
+        assert all(row["node"] is not None for row in rows)
         assert len({row["node"] for row in rows}) == len(rows)
 
 
 @pytest.mark.anyio
 async def test_ac3_limit_applies_after_the_rollup(root: Path):
     # Unrolled, ALL.Event.Attack (3) ranks first; only after summing does ALL.Entity (5) take the top row.
-    assert (await _counts(root, group_by=["node"], limit=1))[0] == {"node": ATTACK, "count": 3}
+    assert (await _counts(root, group_by=["node"], limit=1))[0] == {
+        "node": ATTACK,
+        "mention_count": 3,
+        "sentence_count": 3,
+        "document_count": 2,
+    }
     assert await _counts(root, group_by=["node"], node_depth=2, limit=2) == [
-        {"node": "ALL.Entity", "count": 5},
-        {"node": "ALL.Event", "count": 3},
+        {"node": "ALL.Entity", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+        {"node": "ALL.Event", "mention_count": 3, "sentence_count": 3, "document_count": 2},
     ]
 
 
@@ -378,28 +387,26 @@ async def test_ac3_limit_applies_after_the_rollup(root: Path):
 async def test_ac3_rollup_combines_with_another_group_by_column(root: Path):
     rows = await _counts(root, group_by=["node", "type"], node_depth=2)
     assert rows == [
-        {"node": "ALL.Entity", "type": "entity", "count": 5},
-        {"node": "ALL.Event", "type": "event", "count": 3},
-        {"node": None, "type": "token", "count": 2},
-        {"node": "ALL", "type": "thing", "count": 1},
-        {"node": None, "type": "entity", "count": 1},
+        {"node": "ALL.Entity", "type": "entity", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+        {"node": "ALL.Event", "type": "event", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"node": "ALL", "type": "thing", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
-    assert all(list(row) == ["node", "type", "count"] for row in rows)
+    assert all(list(row) == ["node", "type", "mention_count", "sentence_count", "document_count"] for row in rows)
 
 
 @pytest.mark.anyio
 async def test_ac3_rollup_keeps_other_groups_apart(root: Path):
-    # Persons from two sources stay in separate rows even though they share the rolled-up node.
+    # Persons from two sources stay in separate rows even though they share the rolled-up node. The unmapped
+    # ner entity (Paris) is dropped.
     assert await _counts(root, group_by=["source", "node"], node_depth=2, type="entity") == [
-        {"source": "ner", "node": "ALL.Entity", "count": 3},
-        {"source": "gliner", "node": "ALL.Entity", "count": 2},
-        {"source": "ner", "node": None, "count": 1},
+        {"source": "ner", "node": "ALL.Entity", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"source": "gliner", "node": "ALL.Entity", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
 @pytest.mark.anyio
-async def test_ac2_no_mappings_with_node_depth_is_one_null_row(root: Path):
-    assert await _counts(root, [], group_by=["node"], node_depth=2) == [{"node": None, "count": 12}]
+async def test_ac2_no_mappings_with_node_depth_returns_no_rows(root: Path):
+    assert await _counts(root, [], group_by=["node"], node_depth=2) == []
 
 
 @pytest.mark.anyio
@@ -417,8 +424,8 @@ async def test_ac3_node_filter_then_rollup_keeps_only_the_subtree_rolled_up(root
     query = schemas.AnnotationCountsQuery(group_by=["node"], node=ENTITY, node_depth=3)  # pyright: ignore[reportArgumentType]
     response = await AnalyticsRepository(root).annotation_counts(query, MAPPINGS, node_mappings=ENTITY_SUBTREE)
     assert response.rows == [
-        {"node": PERSON, "count": 4},
-        {"node": ORG, "count": 1},
+        {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"node": ORG, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -426,7 +433,7 @@ async def test_ac3_node_filter_then_rollup_keeps_only_the_subtree_rolled_up(root
 async def test_ac3_node_filter_then_rollup_to_the_filter_depth_is_one_row(root: Path):
     query = schemas.AnnotationCountsQuery(group_by=["node"], node=ENTITY, node_depth=2)  # pyright: ignore[reportArgumentType]
     response = await AnalyticsRepository(root).annotation_counts(query, MAPPINGS, node_mappings=ENTITY_SUBTREE)
-    assert response.rows == [{"node": ENTITY, "count": 5}]
+    assert response.rows == [{"node": ENTITY, "mention_count": 5, "sentence_count": 5, "document_count": 3}]
 
 
 def test_ac3_route_node_filter_with_node_depth_rolls_up_the_subtree(root: Path):
@@ -435,8 +442,8 @@ def test_ac3_route_node_filter_with_node_depth_rolls_up_the_subtree(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"node": PERSON, "count": 4},
-            {"node": ORG, "count": 1},
+            {"node": PERSON, "mention_count": 4, "sentence_count": 4, "document_count": 3},
+            {"node": ORG, "mention_count": 1, "sentence_count": 1, "document_count": 1},
         ]
     }
     assert ontology.subtree_calls == [ENTITY]

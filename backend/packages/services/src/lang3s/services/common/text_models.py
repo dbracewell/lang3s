@@ -26,7 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from lang3s.core import config
 from lang3s.core.schema import MAX_DOC_ID_LENGTH
 
-from .base_model import Base
+from .base_model import Base, LowerCaseString
 
 ANNOTATION_HNSW_INDEXES: tuple[str, ...] = (
     "idx_text_annotations_embedding_hnsw",
@@ -86,7 +86,7 @@ class TextAnnotationModel(Base):
     )
     mapping: Mapped[str] = mapped_column(
         "mapping",
-        String,
+        LowerCaseString(),
         nullable=False,
         index=True,
     )

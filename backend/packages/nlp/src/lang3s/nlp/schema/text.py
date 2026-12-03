@@ -1143,7 +1143,7 @@ class TextAnnotation(TextObject):
     @property
     def mapping(self) -> str:
         """Format as `type:value` identifier string."""
-        return f"{self.type_}:{self.value}"
+        return f"{self.type_}:{self.value}".lower()
 
     @property
     def normalized(self) -> str:

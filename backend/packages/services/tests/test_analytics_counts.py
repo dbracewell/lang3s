@@ -8,9 +8,9 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
   ``schemas.AnnotationCountsResponse``: ``rows: list[dict[str, str | int | None]]``.
 - ``repository.AnalyticsRepository(root)``: ``await annotation_counts(query)`` reads ``root/annotations/*/*.parquet``
   (no Hive partitioning) with Ibis + DuckDB in a worker thread. Rows have one key per ``group_by`` column, in
-  requested order, plus ``count``; sorted by ``count`` desc, then the group-by columns ascending (nulls last); then
-  ``limit``. No published files -> ``rows == []``. ``repository.get_analytics_repository()`` builds one from
-  ``config.analytics_data_dir``.
+  requested order, plus ``mention_count``, ``sentence_count`` and ``document_count``; sorted by ``mention_count``
+  desc, then the group-by columns ascending (nulls last); then ``limit``. No published files -> ``rows == []``.
+  ``repository.get_analytics_repository()`` builds one from ``config.analytics_data_dir``.
 - ``router.analytics_router``: ``GET /analytics/annotations/counts`` (operation id ``analyticsAnnotationCounts``),
   authenticated, no permission check.
 
@@ -20,6 +20,9 @@ Fixture data (``annotations/job-N/part.parquet``; tuples are ``(type, value, map
     job 2: (entity, PERSON, m1) x1, (entity, LOC, m2) x2, (token, the, None) x2, (token, a, None) x1 -> 6 rows
     job 3: (entity, ORG, None) x1, (token, the, None) x1, (event, None, None) x1                -> 3 rows
     _staging/job_id=99: (entity, PERSON, m1) x10  (unpublished: must never be counted)
+
+Row ``i`` of job ``N`` sits in sentence ``jN-s{i}`` of document ``jN-d{i % 2}``, so every row is its own sentence
+(``sentence_count == mention_count``) and a run of two or more rows of one job spans both of its documents.
 
 No models, GPU, network or database are used.
 """
@@ -158,9 +161,9 @@ async def test_ac1_get_analytics_repository_reads_config_analytics_data_dir(
     assert isinstance(repo, AnalyticsRepository)
     response = await repo.annotation_counts(_query(group_by=["type"]))
     assert response.rows == [
-        {"type": "entity", "count": 9},
-        {"type": "token", "count": 5},
-        {"type": "event", "count": 1},
+        {"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5},
+        {"type": "token", "mention_count": 5, "sentence_count": 5, "document_count": 4},
+        {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -170,38 +173,39 @@ async def test_ac1_get_analytics_repository_reads_config_analytics_data_dir(
 @pytest.mark.anyio
 async def test_ac2_counts_grouped_by_type(root: Path):
     assert await _counts(root, group_by=["type"]) == [
-        {"type": "entity", "count": 9},
-        {"type": "token", "count": 5},
-        {"type": "event", "count": 1},
+        {"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5},
+        {"type": "token", "mention_count": 5, "sentence_count": 5, "document_count": 4},
+        {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_counts_grouped_by_type_and_value_with_ties_and_nulls(root: Path):
-    # Ties on count 4 and count 1 break on type ascending.
+    # Ties on mention_count 4 and mention_count 1 break on type ascending.
     assert await _counts(root, group_by=["type", "value"]) == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 4},
-        {"type": "entity", "value": "ORG", "count": 3},
-        {"type": "entity", "value": "LOC", "count": 2},
-        {"type": "event", "value": None, "count": 1},
-        {"type": "token", "value": "a", "count": 1},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 4, "sentence_count": 4, "document_count": 4},
+        {"type": "entity", "value": "ORG", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "entity", "value": "LOC", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"type": "event", "value": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "token", "value": "a", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_counts_span_every_published_job_and_are_ints(root: Path):
     rows = await _counts(root, group_by=["type"])
-    assert sum(row["count"] for row in rows) == 15
-    assert all(type(row["type"]) is str and type(row["count"]) is int for row in rows)
+    assert sum(row["mention_count"] for row in rows) == 15
+    assert all(type(row["type"]) is str for row in rows)
+    assert all(type(row[key]) is int for row in rows for key in ("mention_count", "sentence_count", "document_count"))
 
 
 @pytest.mark.anyio
 async def test_ac2_counts_grouped_by_mapping_include_null_group(root: Path):
     assert await _counts(root, group_by=["mapping"]) == [
-        {"mapping": None, "count": 9},
-        {"mapping": "m1", "count": 4},
-        {"mapping": "m2", "count": 2},
+        {"mapping": None, "mention_count": 9, "sentence_count": 9, "document_count": 6},
+        {"mapping": "m1", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"mapping": "m2", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -209,83 +213,106 @@ async def test_ac2_counts_grouped_by_mapping_include_null_group(root: Path):
 async def test_ac2_sort_ties_put_nulls_last(tmp_path: Path):
     _populate(tmp_path, jobs={3: JOBS[3]}, staging={})
     assert await _counts(tmp_path, group_by=["value"]) == [
-        {"value": "ORG", "count": 1},
-        {"value": "the", "count": 1},
-        {"value": None, "count": 1},
+        {"value": "ORG", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"value": "the", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"value": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_sort_ties_on_second_group_by_column_put_nulls_last(tmp_path: Path):
-    # count and the first group_by column (type) tie, so the second column (value) decides: non-null first.
+    # mention_count and the first group_by column (type) tie, so the second column (value) decides: non-null first.
     _populate(tmp_path, jobs={1: [("entity", None, None, 1), ("entity", "ORG", None, 1)]}, staging={})
     assert await _counts(tmp_path, group_by=["type", "value"]) == [
-        {"type": "entity", "value": "ORG", "count": 1},
-        {"type": "entity", "value": None, "count": 1},
+        {"type": "entity", "value": "ORG", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "entity", "value": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_sort_ties_on_second_group_by_column_are_ascending(tmp_path: Path):
-    # count and type tie; the non-null second column (value) breaks the tie ascending, with null still last.
+    # mention_count and type tie; the non-null second column (value) breaks the tie ascending, with null still last.
     spec: Spec = [("entity", "PERSON", None, 1), ("entity", None, None, 1), ("entity", "LOC", None, 1)]
     _populate(tmp_path, jobs={1: spec}, staging={})
     assert await _counts(tmp_path, group_by=["type", "value"]) == [
-        {"type": "entity", "value": "LOC", "count": 1},
-        {"type": "entity", "value": "PERSON", "count": 1},
-        {"type": "entity", "value": None, "count": 1},
+        {"type": "entity", "value": "LOC", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "entity", "value": "PERSON", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "entity", "value": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_sort_ties_follow_requested_group_by_order(root: Path):
-    # The count-1 tie is (event, None) vs (token, "a"): type-first puts event first, value-first puts "a" first
+    # The mention_count-1 tie is (event, None) vs (token, "a"): type-first puts event first, value-first puts "a" first
     # (nulls last).
     by_type_then_value = await _counts(root, group_by=["type", "value"])
     assert by_type_then_value == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 4},
-        {"type": "entity", "value": "ORG", "count": 3},
-        {"type": "entity", "value": "LOC", "count": 2},
-        {"type": "event", "value": None, "count": 1},
-        {"type": "token", "value": "a", "count": 1},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 4, "sentence_count": 4, "document_count": 4},
+        {"type": "entity", "value": "ORG", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "entity", "value": "LOC", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"type": "event", "value": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "token", "value": "a", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
     by_value_then_type = await _counts(root, group_by=["value", "type"])
     assert by_value_then_type == [
-        {"value": "PERSON", "type": "entity", "count": 4},
-        {"value": "the", "type": "token", "count": 4},
-        {"value": "ORG", "type": "entity", "count": 3},
-        {"value": "LOC", "type": "entity", "count": 2},
-        {"value": "a", "type": "token", "count": 1},
-        {"value": None, "type": "event", "count": 1},
+        {"value": "PERSON", "type": "entity", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"value": "the", "type": "token", "mention_count": 4, "sentence_count": 4, "document_count": 4},
+        {"value": "ORG", "type": "entity", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"value": "LOC", "type": "entity", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"value": "a", "type": "token", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"value": None, "type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
-    assert [list(row) for row in by_value_then_type] == [["value", "type", "count"]] * 6
+    assert [list(row) for row in by_value_then_type] == [
+        ["value", "type", "mention_count", "sentence_count", "document_count"]
+    ] * 6
 
 
 @pytest.mark.anyio
 async def test_ac2_three_group_by_columns(root: Path):
     rows = await _counts(root, group_by=["type", "value", "mapping"], type="entity")
     assert rows == [
-        {"type": "entity", "value": "PERSON", "mapping": "m1", "count": 4},
-        {"type": "entity", "value": "ORG", "mapping": None, "count": 3},
-        {"type": "entity", "value": "LOC", "mapping": "m2", "count": 2},
+        {
+            "type": "entity",
+            "value": "PERSON",
+            "mapping": "m1",
+            "mention_count": 4,
+            "sentence_count": 4,
+            "document_count": 3,
+        },
+        {
+            "type": "entity",
+            "value": "ORG",
+            "mapping": None,
+            "mention_count": 3,
+            "sentence_count": 3,
+            "document_count": 3,
+        },
+        {
+            "type": "entity",
+            "value": "LOC",
+            "mapping": "m2",
+            "mention_count": 2,
+            "sentence_count": 2,
+            "document_count": 2,
+        },
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_type_filter(root: Path):
     assert await _counts(root, group_by=["value"], type="entity") == [
-        {"value": "PERSON", "count": 4},
-        {"value": "ORG", "count": 3},
-        {"value": "LOC", "count": 2},
+        {"value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"value": "ORG", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"value": "LOC", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac2_type_filter_with_two_group_by_columns(root: Path):
     assert await _counts(root, group_by=["value", "mapping"], type="token") == [
-        {"value": "the", "mapping": None, "count": 4},
-        {"value": "a", "mapping": None, "count": 1},
+        {"value": "the", "mapping": None, "mention_count": 4, "sentence_count": 4, "document_count": 4},
+        {"value": "a", "mapping": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -298,26 +325,30 @@ async def test_ac2_filters_matching_nothing_return_no_rows(root: Path):
 @pytest.mark.anyio
 async def test_ac2_limit_keeps_top_rows_after_sorting(root: Path):
     assert await _counts(root, group_by=["type", "value"], limit=2) == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 4},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 4, "sentence_count": 4, "document_count": 4},
     ]
-    assert await _counts(root, group_by=["type"], limit=1) == [{"type": "entity", "count": 9}]
+    assert await _counts(root, group_by=["type"], limit=1) == [
+        {"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5}
+    ]
 
 
 @pytest.mark.anyio
 async def test_ac2_unpublished_staging_files_are_not_counted(root: Path):
     rows = await _counts(root, group_by=["type"])
-    assert sum(row["count"] for row in rows) == 15
-    assert {"value": "PERSON", "count": 4} in await _counts(root, group_by=["value"])
+    assert sum(row["mention_count"] for row in rows) == 15
+    assert {"value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3} in await _counts(
+        root, group_by=["value"]
+    )
 
 
 @pytest.mark.anyio
 async def test_ac2_multiple_files_per_job_are_all_counted(root: Path):
     _write_parquet(root / "annotations" / "job-3" / "extra.parquet", 3, [("event", "MEET", None, 2)])
     assert await _counts(root, group_by=["type"]) == [
-        {"type": "entity", "count": 9},
-        {"type": "token", "count": 5},
-        {"type": "event", "count": 3},
+        {"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5},
+        {"type": "token", "mention_count": 5, "sentence_count": 5, "document_count": 4},
+        {"type": "event", "mention_count": 3, "sentence_count": 3, "document_count": 2},
     ]
 
 
@@ -336,7 +367,9 @@ async def test_ac3_type_filter_is_a_literal_not_sql(root: Path, value: str):
 @pytest.mark.anyio
 async def test_ac3_type_filter_with_quote_matches_literally(tmp_path: Path):
     _populate(tmp_path, jobs={1: [("O'Brien", "x", None, 2), ("entity", "y", None, 1)]}, staging={})
-    assert await _counts(tmp_path, group_by=["type"], type="O'Brien") == [{"type": "O'Brien", "count": 2}]
+    assert await _counts(tmp_path, group_by=["type"], type="O'Brien") == [
+        {"type": "O'Brien", "mention_count": 2, "sentence_count": 2, "document_count": 2}
+    ]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -433,19 +466,19 @@ async def test_ac6_concurrent_queries_on_one_repository_return_correct_results(r
         repo.annotation_counts(_query(group_by=["value"], type="entity")),
     )
     assert by_type.rows == [
-        {"type": "entity", "count": 9},
-        {"type": "token", "count": 5},
-        {"type": "event", "count": 1},
+        {"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5},
+        {"type": "token", "mention_count": 5, "sentence_count": 5, "document_count": 4},
+        {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
     assert by_mapping.rows == [
-        {"mapping": None, "count": 9},
-        {"mapping": "m1", "count": 4},
-        {"mapping": "m2", "count": 2},
+        {"mapping": None, "mention_count": 9, "sentence_count": 9, "document_count": 6},
+        {"mapping": "m1", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"mapping": "m2", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
     assert by_value.rows == [
-        {"value": "PERSON", "count": 4},
-        {"value": "ORG", "count": 3},
-        {"value": "LOC", "count": 2},
+        {"value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"value": "ORG", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"value": "LOC", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -465,7 +498,7 @@ async def test_ac6_duckdb_connects_off_the_event_loop_thread(root: Path, monkeyp
 
     rows = await _counts(root, group_by=["type"], limit=1)
 
-    assert rows == [{"type": "entity", "count": 9}]
+    assert rows == [{"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5}]
     assert connect_threads, "the repository never opened a DuckDB connection"
     assert loop_thread not in connect_threads, "DuckDB was opened on the event loop thread"
 
@@ -483,7 +516,7 @@ async def test_ac6_query_runs_via_asyncio_to_thread(root: Path, monkeypatch: pyt
 
     rows = await _counts(root, group_by=["type"], limit=1)
 
-    assert rows == [{"type": "entity", "count": 9}]
+    assert rows == [{"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5}]
     assert calls, "annotation_counts did not hand the query to asyncio.to_thread"
 
 
@@ -495,9 +528,9 @@ def test_ac2_route_returns_rows_json(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"type": "entity", "count": 9},
-            {"type": "token", "count": 5},
-            {"type": "event", "count": 1},
+            {"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5},
+            {"type": "token", "mention_count": 5, "sentence_count": 5, "document_count": 4},
+            {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
         ]
     }
 
@@ -507,9 +540,9 @@ def test_ac2_route_accepts_repeated_group_by_params(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"type": "entity", "value": "PERSON", "count": 4},
-            {"type": "token", "value": "the", "count": 4},
-            {"type": "entity", "value": "ORG", "count": 3},
+            {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+            {"type": "token", "value": "the", "mention_count": 4, "sentence_count": 4, "document_count": 4},
+            {"type": "entity", "value": "ORG", "mention_count": 3, "sentence_count": 3, "document_count": 3},
         ]
     }
 
@@ -518,14 +551,23 @@ def test_ac2_route_count_values_are_json_ints(root: Path):
     response = _client(root).get(URL, params={"group_by": "mapping"})
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "rows": [{"mapping": None, "count": 9}, {"mapping": "m1", "count": 4}, {"mapping": "m2", "count": 2}]
+        "rows": [
+            {"mapping": None, "mention_count": 9, "sentence_count": 9, "document_count": 6},
+            {"mapping": "m1", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+            {"mapping": "m2", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        ]
     }
 
 
 def test_ac2_route_applies_filters(root: Path):
     response = _client(root).get(URL, params={"group_by": "value", "type": "token"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"value": "the", "count": 4}, {"value": "a", "count": 1}]}
+    assert response.json() == {
+        "rows": [
+            {"value": "the", "mention_count": 4, "sentence_count": 4, "document_count": 4},
+            {"value": "a", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        ]
+    }
 
 
 def _many_values_root(tmp_path: Path, n: int) -> Path:
@@ -540,8 +582,8 @@ def test_ac2_route_default_limit_is_100(tmp_path: Path):
     assert response.status_code == 200, response.text
     rows = response.json()["rows"]
     assert len(rows) == 100
-    assert rows[0] == {"value": "v0002", "count": 3}
-    assert [r["count"] for r in rows] == sorted((r["count"] for r in rows), reverse=True)
+    assert rows[0] == {"value": "v0002", "mention_count": 3, "sentence_count": 3, "document_count": 2}
+    assert [r["mention_count"] for r in rows] == sorted((r["mention_count"] for r in rows), reverse=True)
 
 
 def test_ac2_route_accepts_limit_1000(tmp_path: Path):
@@ -621,4 +663,6 @@ def test_ac4_any_authenticated_user_may_call_without_permissions(root: Path):
     # USER has no permissions at all; the route must still answer.
     response = _client(root).get(URL, params={"group_by": "type", "limit": "1"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"type": "entity", "count": 9}]}
+    assert response.json() == {
+        "rows": [{"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 5}]
+    }

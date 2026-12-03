@@ -11,6 +11,9 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
   ``test_analytics_generations.py``).
 - ``sources.annotations`` reads ``annotations/*/*.parquet`` with ``hive_partitioning=False``: no ``job_id`` column,
   and snapshots published before this story under ``annotations/job_id=N/`` are still counted.
+- Count rows hold the group columns then ``mention_count``, ``sentence_count`` and ``document_count``. Row ``i`` of a
+  ``_write_parquet`` job ``N`` sits in sentence ``jN-s{i}`` of document ``jN-d{i % 2}``; each ``_doc`` document is
+  one sentence.
 
 No models, GPU, network or database are used.
 """
@@ -201,7 +204,9 @@ def test_ac1_ac5_route_rejects_any_unknown_query_param_with_error_detail(root: P
 def test_ac1_route_still_accepts_the_remaining_params(root: Path):
     response = _client(root).get(URL, params=[("group_by", "type"), ("type", "entity"), ("limit", "5")])
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"type": "entity", "count": 6}]}
+    assert response.json() == {
+        "rows": [{"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4}]
+    }
 
 
 def test_ac1_openapi_parameters_have_no_job_id():
@@ -284,7 +289,7 @@ async def test_ac2_ac5_staged_but_unpublished_job_is_not_counted(tmp_path: Path)
     snapshots.write_batch_snapshot(tmp_path, 2, [_doc("d2", ["PERSON", "ORG", "ORG"])])
 
     assert await _counts(tmp_path, group_by=["type", "value"], type="entity") == [
-        {"type": "entity", "value": "PERSON", "count": 2},
+        {"type": "entity", "value": "PERSON", "mention_count": 2, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -294,9 +299,9 @@ async def test_ac2_ac5_staged_but_unpublished_job_is_not_counted(tmp_path: Path)
 @pytest.mark.anyio
 async def test_ac5_counts_sum_over_two_published_jobs_fixture(root: Path):
     assert await _counts(root, group_by=["type", "value"]) == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 3},
-        {"type": "entity", "value": "ORG", "count": 2},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "entity", "value": "ORG", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -309,21 +314,27 @@ async def test_ac5_counts_sum_over_two_jobs_published_by_the_snapshot_writer(tmp
     assert snapshots.publish_job_snapshot(tmp_path, 1) == tmp_path / "gen-0001" / "annotations" / "job-1"
     assert snapshots.publish_job_snapshot(tmp_path, 2) == tmp_path / "gen-0001" / "annotations" / "job-2"
 
+    # Each written document is one sentence: a1 (PERSON, ORG), a2 (PERSON) and b1 (PERSON, LOC).
     assert await _counts(tmp_path, group_by=["value"], type="entity") == [
-        {"value": "PERSON", "count": 3},
-        {"value": "LOC", "count": 1},
-        {"value": "ORG", "count": 1},
+        {"value": "PERSON", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"value": "LOC", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"value": "ORG", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
     assert await _counts(tmp_path, group_by=["type"]) == [
-        {"type": "entity", "count": 5},
-        {"type": "sentence", "count": 3},
+        {"type": "entity", "mention_count": 5, "sentence_count": 3, "document_count": 3},
+        {"type": "sentence", "mention_count": 3, "sentence_count": 3, "document_count": 3},
     ]
 
 
 def test_ac5_route_counts_sum_over_two_jobs(root: Path):
     response = _client(root).get(URL, params={"group_by": "type"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"type": "entity", "count": 6}, {"type": "token", "count": 3}]}
+    assert response.json() == {
+        "rows": [
+            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
+            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        ]
+    }
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -334,8 +345,8 @@ async def test_ac3_legacy_job_id_dir_alone_is_counted(tmp_path: Path):
     _write_parquet(tmp_path / "annotations" / "job_id=42" / "part.parquet", 42, JOB_2)
 
     assert await _counts(tmp_path, group_by=["type"]) == [
-        {"type": "entity", "count": 3},
-        {"type": "token", "count": 2},
+        {"type": "entity", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+        {"type": "token", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -345,9 +356,9 @@ async def test_ac3_ac5_old_and_new_dir_names_are_counted_together(tmp_path: Path
     _write_parquet(tmp_path / "annotations" / "job-43" / "part.parquet", 43, JOB_2)
 
     assert await _counts(tmp_path, group_by=["type", "value"]) == [
-        {"type": "entity", "value": "PERSON", "count": 4},
-        {"type": "token", "value": "the", "count": 3},
-        {"type": "entity", "value": "ORG", "count": 2},
+        {"type": "entity", "value": "PERSON", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+        {"type": "token", "value": "the", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"type": "entity", "value": "ORG", "mention_count": 2, "sentence_count": 2, "document_count": 2},
     ]
 
 
@@ -358,8 +369,8 @@ async def test_ac3_ac5_legacy_dir_and_newly_published_job_are_counted_together(t
     snapshots.publish_job_snapshot(tmp_path, 43)
 
     assert await _counts(tmp_path, group_by=["value"], type="entity") == [
-        {"value": "PERSON", "count": 3},
-        {"value": "ORG", "count": 1},
+        {"value": "PERSON", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        {"value": "ORG", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
     # Story 058: the publish first migrated the legacy root annotations/ into gen-0001/.
     assert not (tmp_path / "annotations").exists()
@@ -373,7 +384,12 @@ def test_ac3_ac5_route_counts_old_and_new_dir_names_together(tmp_path: Path):
     response = _client(tmp_path).get(URL, params={"group_by": "type"})
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"type": "entity", "count": 6}, {"type": "token", "count": 3}]}
+    assert response.json() == {
+        "rows": [
+            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
+            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        ]
+    }
 
 
 def test_ac3_mixed_layout_route_rejects_job_id_group_by(tmp_path: Path):

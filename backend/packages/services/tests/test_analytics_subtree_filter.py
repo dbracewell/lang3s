@@ -19,7 +19,8 @@ Interface under test (agreed design), under ``lang3s.services.domain``:
   ``node_mappings`` are kept (an empty list keeps nothing; a null mapping never matches). ``filters.node`` set with
   ``node_mappings`` ``None`` raises ``ValueError``. With ``node`` unset, ``node_mappings`` is ignored.
 - ``analytics.repository.AnalyticsRepository.annotation_counts(query, mapping_nodes=(), node_mappings=None)`` passes
-  ``node_mappings`` on to ``sources.annotations``.
+  ``node_mappings`` on to ``sources.annotations``. Each row holds the group columns then ``mention_count``,
+  ``sentence_count`` and ``document_count``.
 - ``analytics.router``: when ``query.node`` is set the counts route awaits ``ontology.subtree_mappings(query.node)``
   before the DuckDB query. ``None`` raises ``NotFoundException`` (404 with an ``ErrorDetail``); otherwise the list is
   passed as ``node_mappings``. With ``node`` unset, ``subtree_mappings`` is never called. The OpenAPI operation
@@ -44,7 +45,8 @@ Fixture data (``annotations/job-N/part.parquet``; tuples are ``(type, value, map
            (event, None, None, None) x1
 
 So by mapping: entity:person 5 (entity 4, mention 1), entity:actor 3, entity:group 4, entity:org 1, unmapped
-entity:loc 1, null mapping 3; 17 rows in total.
+entity:loc 1, null mapping 3; 17 rows in total. Row ``i`` of job ``N`` sits in sentence ``jN-s{i}`` of document
+``jN-d{i % 2}``, so every row is its own sentence (``sentence_count == mention_count``).
 
 A second, separate fixture covers a node with several mappings (``MULTI_ONTOLOGY`` / ``MULTI_JOBS``): it is
 ``ONTOLOGY`` with ``ALL.Entity.Person -> [entity:person, entity:human]``, and ``JOBS`` plus job 3:
@@ -588,23 +590,23 @@ async def test_ac1_repository_passes_node_mappings_to_sources(root: Path, monkey
     assert filters.node == PERSON
     assert list(node_mappings) == PERSON_SUBTREE
     assert response.rows == [
-        {"mapping": "entity:person", "count": 5},
-        {"mapping": "entity:actor", "count": 3},
+        {"mapping": "entity:person", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+        {"mapping": "entity:actor", "mention_count": 3, "sentence_count": 3, "document_count": 3},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac1_repository_node_filter_with_group_by_node(root: Path):
     assert await _counts(root, PERSON_SUBTREE, group_by=["node"], node=PERSON) == [
-        {"node": PERSON, "count": 5},
-        {"node": ACTOR, "count": 3},
+        {"node": PERSON, "mention_count": 5, "sentence_count": 5, "document_count": 3},
+        {"node": ACTOR, "mention_count": 3, "sentence_count": 3, "document_count": 3},
     ]
 
 
 @pytest.mark.anyio
 async def test_ac5_repository_node_and_type(root: Path):
     assert await _counts(root, PERSON_SUBTREE, group_by=["type"], node=PERSON, type="entity") == [
-        {"type": "entity", "count": 7},
+        {"type": "entity", "mention_count": 7, "sentence_count": 7, "document_count": 4},
     ]
 
 
@@ -617,10 +619,10 @@ async def test_ac5_repository_existing_node_without_mappings_gives_no_rows(root:
 async def test_ac1_repository_without_node_ignores_node_mappings(root: Path):
     rows = await _counts(root, ["entity:org"], group_by=["type"])
     assert rows == [
-        {"type": "entity", "count": 13},
-        {"type": "token", "count": 2},
-        {"type": "event", "count": 1},
-        {"type": "mention", "count": 1},
+        {"type": "entity", "mention_count": 13, "sentence_count": 13, "document_count": 4},
+        {"type": "token", "mention_count": 2, "sentence_count": 2, "document_count": 2},
+        {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        {"type": "mention", "mention_count": 1, "sentence_count": 1, "document_count": 1},
     ]
 
 
@@ -632,8 +634,8 @@ def test_ac1_route_node_matches_the_node_itself_and_its_descendants(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"mapping": "entity:person", "count": 5},
-            {"mapping": "entity:actor", "count": 3},
+            {"mapping": "entity:person", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+            {"mapping": "entity:actor", "mention_count": 3, "sentence_count": 3, "document_count": 3},
         ]
     }
 
@@ -641,7 +643,9 @@ def test_ac1_route_node_matches_the_node_itself_and_its_descendants(root: Path):
 def test_ac1_route_descendant_node_matches_only_its_own_subtree(root: Path):
     response = _get(_client(root), ["mapping"], node=ACTOR)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"mapping": "entity:actor", "count": 3}]}
+    assert response.json() == {
+        "rows": [{"mapping": "entity:actor", "mention_count": 3, "sentence_count": 3, "document_count": 3}]
+    }
 
 
 def test_ac1_route_ancestor_node_matches_every_mapped_descendant(root: Path):
@@ -650,10 +654,10 @@ def test_ac1_route_ancestor_node_matches_every_mapped_descendant(root: Path):
         assert response.status_code == 200, response.text
         assert response.json() == {
             "rows": [
-                {"mapping": "entity:person", "count": 5},
-                {"mapping": "entity:group", "count": 4},
-                {"mapping": "entity:actor", "count": 3},
-                {"mapping": "entity:org", "count": 1},
+                {"mapping": "entity:person", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+                {"mapping": "entity:group", "mention_count": 4, "sentence_count": 4, "document_count": 2},
+                {"mapping": "entity:actor", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+                {"mapping": "entity:org", "mention_count": 1, "sentence_count": 1, "document_count": 1},
             ]
         }
 
@@ -667,7 +671,9 @@ def test_ac4_route_person_does_not_match_the_person_group_sibling(root: Path):
 def test_ac4_route_person_group_does_not_match_person(root: Path):
     response = _get(_client(root), ["mapping"], node=GROUP)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"mapping": "entity:group", "count": 4}]}
+    assert response.json() == {
+        "rows": [{"mapping": "entity:group", "mention_count": 4, "sentence_count": 4, "document_count": 2}]
+    }
 
 
 def test_ac5_route_never_matches_unmapped_or_null_mapping_annotations(root: Path):
@@ -678,7 +684,7 @@ def test_ac5_route_never_matches_unmapped_or_null_mapping_annotations(root: Path
     assert None not in mappings
     assert "entity:loc" not in mappings
     assert {row["type"] for row in rows} == {"entity", "mention"}
-    assert sum(row["count"] for row in rows) == 13
+    assert sum(row["mention_count"] for row in rows) == 13
 
 
 def test_ac5_route_node_combined_with_type_applies_both(root: Path):
@@ -686,14 +692,16 @@ def test_ac5_route_node_combined_with_type_applies_both(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"mapping": "entity:person", "count": 4},
-            {"mapping": "entity:actor", "count": 3},
+            {"mapping": "entity:person", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+            {"mapping": "entity:actor", "mention_count": 3, "sentence_count": 3, "document_count": 3},
         ]
     }
 
     response = _get(_client(root), ["mapping"], node=PERSON, type="mention")
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"mapping": "entity:person", "count": 1}]}
+    assert response.json() == {
+        "rows": [{"mapping": "entity:person", "mention_count": 1, "sentence_count": 1, "document_count": 1}]
+    }
 
     response = _get(_client(root), ["mapping"], node=GROUP, type="mention")
     assert response.status_code == 200, response.text
@@ -704,7 +712,12 @@ def test_ac1_route_node_combined_with_group_by_node(root: Path):
     ontology = FakeOntologyRepository()
     response = _get(_client(root, ontology), ["node"], node=PERSON)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"node": PERSON, "count": 5}, {"node": ACTOR, "count": 3}]}
+    assert response.json() == {
+        "rows": [
+            {"node": PERSON, "mention_count": 5, "sentence_count": 5, "document_count": 3},
+            {"node": ACTOR, "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        ]
+    }
     assert ontology.subtree_calls == [PERSON]
     assert ontology.mapping_calls == 1
 
@@ -714,11 +727,11 @@ def test_ac1_route_node_with_group_by_node_and_type(root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"node": PERSON, "type": "entity", "count": 4},
-            {"node": GROUP, "type": "entity", "count": 4},
-            {"node": ACTOR, "type": "entity", "count": 3},
-            {"node": ORG, "type": "entity", "count": 1},
-            {"node": PERSON, "type": "mention", "count": 1},
+            {"node": PERSON, "type": "entity", "mention_count": 4, "sentence_count": 4, "document_count": 3},
+            {"node": GROUP, "type": "entity", "mention_count": 4, "sentence_count": 4, "document_count": 2},
+            {"node": ACTOR, "type": "entity", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+            {"node": ORG, "type": "entity", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+            {"node": PERSON, "type": "mention", "mention_count": 1, "sentence_count": 1, "document_count": 1},
         ]
     }
 
@@ -742,13 +755,17 @@ def test_ac1_route_awaits_subtree_mappings_once_before_counting(root: Path):
     assert analytics.received == [PERSON_SUBTREE]
 
 
-@pytest.mark.parametrize("group_by", [["type"], ["mapping"], ["node"]])
-def test_ac1_route_does_not_read_the_subtree_when_node_is_unset(root: Path, group_by: list[str]):
+@pytest.mark.parametrize(
+    ("group_by", "total"),
+    # Grouping by node drops the 4 annotations with an unmapped (entity:loc) or null mapping.
+    [(["type"], TOTAL_ROWS), (["mapping"], TOTAL_ROWS), (["node"], TOTAL_ROWS - 4)],
+)
+def test_ac1_route_does_not_read_the_subtree_when_node_is_unset(root: Path, group_by: list[str], total: int):
     ontology = FakeOntologyRepository()
     response = _get(_client(root, ontology), group_by)
     assert response.status_code == 200, response.text
     assert ontology.subtree_calls == []
-    assert sum(row["count"] for row in response.json()["rows"]) == TOTAL_ROWS
+    assert sum(row["mention_count"] for row in response.json()["rows"]) == total
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -839,9 +856,9 @@ def test_ac1_route_counts_rows_of_every_mapping_on_the_node(multi_root: Path):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"mapping": "entity:person", "count": 5},
-            {"mapping": "entity:actor", "count": 3},
-            {"mapping": "entity:human", "count": 2},
+            {"mapping": "entity:person", "mention_count": 5, "sentence_count": 5, "document_count": 3},
+            {"mapping": "entity:actor", "mention_count": 3, "sentence_count": 3, "document_count": 3},
+            {"mapping": "entity:human", "mention_count": 2, "sentence_count": 2, "document_count": 2},
         ]
     }
 
@@ -856,19 +873,31 @@ def test_ac1_route_passes_every_mapping_on_the_node_to_the_repository(multi_root
     assert response.status_code == 200, response.text
     assert len(analytics.received) == 1
     assert sorted(analytics.received[0]) == sorted(MULTI_PERSON_SUBTREE)
-    assert response.json() == {"rows": [{"type": "entity", "count": 9}, {"type": "mention", "count": 1}]}
+    assert response.json() == {
+        "rows": [
+            {"type": "entity", "mention_count": 9, "sentence_count": 9, "document_count": 6},
+            {"type": "mention", "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        ]
+    }
 
 
 def test_ac1_route_multi_mapping_node_with_group_by_node(multi_root: Path):
     response = _get(_multi_client(multi_root), ["node"], node=PERSON)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"node": PERSON, "count": 7}, {"node": ACTOR, "count": 3}]}
+    assert response.json() == {
+        "rows": [
+            {"node": PERSON, "mention_count": 7, "sentence_count": 7, "document_count": 5},
+            {"node": ACTOR, "mention_count": 3, "sentence_count": 3, "document_count": 3},
+        ]
+    }
 
 
 def test_ac1_route_descendant_of_a_multi_mapping_node_excludes_its_parent_mappings(multi_root: Path):
     response = _get(_multi_client(multi_root), ["mapping"], node=ACTOR)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"mapping": "entity:actor", "count": 3}]}
+    assert response.json() == {
+        "rows": [{"mapping": "entity:actor", "mention_count": 3, "sentence_count": 3, "document_count": 3}]
+    }
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -1170,8 +1199,8 @@ def test_s070_ac2_route_hyphenated_node_matches_itself_and_its_descendants(hyphe
     assert response.status_code == 200, response.text
     assert response.json() == {
         "rows": [
-            {"mapping": "entity:pre-med", "count": 3},
-            {"mapping": "entity:resident", "count": 1},
+            {"mapping": "entity:pre-med", "mention_count": 3, "sentence_count": 3, "document_count": 2},
+            {"mapping": "entity:resident", "mention_count": 1, "sentence_count": 1, "document_count": 1},
         ]
     }
     assert ontology.subtree_calls == [PRE_MED]
@@ -1182,19 +1211,28 @@ def test_s070_ac2_route_hyphenated_node_matches_itself_and_its_descendants(hyphe
 def test_s070_ac2_route_hyphenated_descendant_matches_only_its_own_subtree(hyphen_root: Path):
     response = _get(_hyphen_client(hyphen_root), ["mapping"], node=RESIDENT)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"mapping": "entity:resident", "count": 1}]}
+    assert response.json() == {
+        "rows": [{"mapping": "entity:resident", "mention_count": 1, "sentence_count": 1, "document_count": 1}]
+    }
 
 
 def test_s070_ac2_route_hyphenated_node_with_group_by_node(hyphen_root: Path):
     response = _get(_hyphen_client(hyphen_root), ["node"], node=PRE_MED)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"node": PRE_MED, "count": 3}, {"node": RESIDENT, "count": 1}]}
+    assert response.json() == {
+        "rows": [
+            {"node": PRE_MED, "mention_count": 3, "sentence_count": 3, "document_count": 2},
+            {"node": RESIDENT, "mention_count": 1, "sentence_count": 1, "document_count": 1},
+        ]
+    }
 
 
 def test_s070_ac2_route_hyphenated_node_combined_with_type(hyphen_root: Path):
     response = _get(_hyphen_client(hyphen_root), ["type"], node=PRE_MED, type="entity")
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"type": "entity", "count": 4}]}
+    assert response.json() == {
+        "rows": [{"type": "entity", "mention_count": 4, "sentence_count": 4, "document_count": 2}]
+    }
 
     response = _get(_hyphen_client(hyphen_root), ["type"], node=PRE_MED, type="mention")
     assert response.status_code == 200, response.text
@@ -1260,7 +1298,9 @@ def test_s070_ac3_route_still_rejects_bad_paths_over_the_hyphen_fixture(hyphen_r
 def test_s070_ac4_route_pre_does_not_match_its_pre_med_sibling(hyphen_root: Path):
     response = _get(_hyphen_client(hyphen_root), ["mapping"], node=PRE)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"mapping": "entity:pre", "count": 2}]}
+    assert response.json() == {
+        "rows": [{"mapping": "entity:pre", "mention_count": 2, "sentence_count": 2, "document_count": 2}]
+    }
 
 
 def test_s070_ac4_route_pre_med_does_not_match_pre_or_pre_med_school(hyphen_root: Path):
@@ -1274,7 +1314,9 @@ def test_s070_ac4_route_pre_med_does_not_match_pre_or_pre_med_school(hyphen_root
 def test_s070_ac4_route_pre_med_school_does_not_match_pre_med(hyphen_root: Path):
     response = _get(_hyphen_client(hyphen_root), ["mapping"], node=SCHOOL)
     assert response.status_code == 200, response.text
-    assert response.json() == {"rows": [{"mapping": "entity:school", "count": 4}]}
+    assert response.json() == {
+        "rows": [{"mapping": "entity:school", "mention_count": 4, "sentence_count": 4, "document_count": 2}]
+    }
 
 
 def test_s070_ac4_route_parent_covers_both_siblings(hyphen_root: Path):

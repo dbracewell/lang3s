@@ -181,10 +181,6 @@ class Config(BaseSettings):
     )
     """Name of the Redis queue used for analytics update tasks."""
 
-    analytics_data_dir: Path = Field(default=Path("data/analytics"), validation_alias="ANALYTICS_DATA_DIR")
-    """Root directory for analytics files: per-batch Parquet files are staged under ``_staging/job_id=N/`` and
-    published to ``annotations/job_id=N/`` when the job completes. Relative paths resolve from the working directory."""
-
     analytics_duckdb_threads: int = Field(default=2, gt=0, validation_alias="ANALYTICS_DUCKDB_THREADS")
     """Number of threads each analytics DuckDB connection may use. Must be positive."""
 
@@ -387,6 +383,14 @@ class Config(BaseSettings):
             Path resolving to `<root_dir>/models/adapters`.
         """
         return self.models_dir / "adapters"
+
+    @computed_field
+    @property
+    def analytics_data_dir(self) -> Path:
+        """Root directory for analytics files: per-batch Parquet files are staged under ``_staging/job_id=N/`` and
+        published to ``annotations/job_id=N/`` when the job completes.
+        Relative paths resolve from the working directory."""
+        return self.root_dir / "analytics"
 
     ####################################################################################
     # Service settings

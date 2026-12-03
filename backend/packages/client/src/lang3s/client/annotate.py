@@ -1,17 +1,20 @@
 import argparse
 import json
 import os
+from collections.abc import Iterable
 from pathlib import Path
 
 from lang3s.client.job import JobService
 from lang3s.core.io.format import FileFormat
 from lang3s.core.io.format.core import FileParameters
+from lang3s.core.schema import File
 
 
 def main(
     input_path: str,
     file_format: FileFormat,
     parameters: str,
+    limit: int = -1,
 ):
     print(input_path, file_format, parameters)
     api_host = os.getenv("LANG3S_API_HOST")
@@ -29,7 +32,12 @@ def main(
         with open(parameters) as fp:
             schema = FileParameters.model_validate(json.load(fp))
 
-    jobs.annotate(file_format.reader()(input_path, parameters=schema))
+    files: Iterable[File] = file_format.reader()(input_path, parameters=schema)
+
+    if limit > 0:
+        files = list(files)[:limit]
+
+    jobs.annotate(files)
 
 
 if __name__ == "__main__":
@@ -51,9 +59,16 @@ if __name__ == "__main__":
         type=str,
         help="Path to a JSON file containing schema information for the input file.",
     )
+    argument_parser.add_argument(
+        "--limit",
+        type=int,
+        help="Maximum number of items to process.",
+        default=-1,
+    )
     args = argument_parser.parse_args()
     main(
         input_path=args.input_path,
         file_format=args.file_format,
         parameters=args.parameters,
+        limit=args.limit,
     )

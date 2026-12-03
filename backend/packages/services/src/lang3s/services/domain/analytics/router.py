@@ -78,7 +78,10 @@ async def annotation_cooccurrence(
 ) -> AnnotationCooccurrenceResponse:
     # Documents are shared by all account holders, so any authenticated user may read the co-occurrences.
     node_mappings = await _node_mappings(query, ontology)
-    return await repository.annotation_cooccurrence(query, node_mappings=node_mappings)
+    return await repository.annotation_cooccurrence(
+        query,
+        node_mappings=node_mappings,
+    )
 
 
 async def _node_mappings(query: AnnotationFilter, ontology: OntologyRepository) -> list[str] | None:
