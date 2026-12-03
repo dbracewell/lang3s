@@ -19,6 +19,38 @@ def counts(table: ir.Table, group_by: Sequence[str], limit: int) -> ir.Table:
     )
 
 
+def cooccurrence(table: ir.Table, by: str, top: int, min_count: int) -> ir.Table:
+    """Count the sentences in which each pair of ``by`` items of ``table`` appears together.
+
+    A sentence is identified by ``document_id`` and ``sentence_id``, and an item counts once per sentence. Rows with a
+    null ``by`` are ignored. Only the ``top`` items found in the most sentences are paired, ties broken by item
+    ascending. The result has the columns ``item_a``, ``item_b`` and ``count``, with ``item_a < item_b``, holds only
+    pairs with ``count >= min_count``, and is sorted by ``count`` descending, then ``item_a`` and ``item_b`` ascending.
+    """
+    items = (
+        table.filter(table[by].notnull())
+        .select("document_id", "sentence_id", item=table[by].cast("string"))
+        .distinct()
+    )
+    kept = (
+        items.group_by("item")
+        .aggregate(frequency=items.count())
+        .order_by([ibis.desc("frequency"), ibis.asc("item")])
+        .limit(top)
+        .select("item")
+    )
+    a = items.semi_join(kept, "item")
+    b = a.view()
+    pairs = a.join(
+        b,
+        [a.document_id == b.document_id, a.sentence_id == b.sentence_id, a.item < b.item],
+    ).select(item_a=a.item, item_b=b.item)
+    grouped = pairs.group_by(["item_a", "item_b"]).aggregate(count=pairs.count())
+    return grouped.filter(ibis._["count"] >= min_count).order_by(
+        [ibis.desc("count"), ibis.asc("item_a"), ibis.asc("item_b")]
+    )
+
+
 def with_node(table: ir.Table, rows: Sequence[tuple[str, int, str]]) -> ir.Table:
     """Add a string ``node`` column to ``table``: the ontology path that each row's ``mapping`` is mapped to.
 
