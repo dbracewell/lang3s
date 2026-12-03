@@ -242,8 +242,8 @@ def test_ac1_openapi_group_by_enum_lists_node():
 
 def test_ac1_openapi_parameters_do_not_expose_the_ontology_repository():
     operation = main_app.openapi()["paths"][URL]["get"]
-    # Story 065 added the ``node`` filter.
-    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit"]
+    # Story 065 added the ``node`` filter and story 066 added ``node_depth``.
+    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit", "node_depth"]
 
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -39,3 +39,17 @@ def with_node(table: ir.Table, rows: Sequence[tuple[str, int, str]]) -> ir.Table
     )
     joined = table.left_join(nodes, table.mapping == nodes.node_mapping)
     return joined.select(*table.columns, "node")
+
+
+def rollup_node(table: ir.Table, depth: int) -> ir.Table:
+    """Replace the ``node`` column of ``table`` with its first ``depth`` dot-separated path labels.
+
+    Paths with no more than ``depth`` labels are unchanged and a null ``node`` stays null. The columns keep their
+    names and order.
+    """
+    node: ir.StringValue = table["node"].cast("string")
+    labels = node.split(".")[:depth]
+    # Ibis types an array slice as a plain ``Value``; it is an ``ArrayValue`` at runtime.
+    assert isinstance(labels, ir.ArrayValue)
+    rolled = labels.join(".")
+    return table.mutate(node=rolled)

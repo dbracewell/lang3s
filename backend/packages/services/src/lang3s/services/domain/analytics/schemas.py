@@ -1,8 +1,8 @@
 """Request and response models for the analytics endpoints (plain Pydantic, no Ibis or DuckDB)."""
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 type AnnotationGroupBy = Literal["type", "mapping", "value", "source", "node"]
 """Annotation columns that counts may be grouped by. Only these names ever reach the query as column names.
@@ -49,11 +49,22 @@ class _AnnotationGrouping(BaseModel):
 
 
 class AnnotationCountsQuery(AnnotationFilter, _AnnotationGrouping):
-    """Query parameters of ``GET /analytics/annotations/counts``; unknown parameters such as ``job_id`` are rejected."""
+    """Query parameters of ``GET /analytics/annotations/counts``; unknown parameters such as ``job_id`` are rejected.
+
+    ``node_depth`` rolls the ``node`` group up to its first ``node_depth`` path labels (see ``queries.rollup_node``).
+    It is allowed only when ``node`` is in ``group_by``.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     limit: int = Field(default=100, ge=1, le=1000)
+    node_depth: int | None = Field(default=None, ge=1, le=10)
+
+    @model_validator(mode="after")
+    def _node_depth_needs_node_group(self) -> Self:
+        if self.node_depth is not None and "node" not in self.group_by:
+            raise ValueError("node_depth requires node in group_by")
+        return self
 
 
 class AnnotationCountsResponse(BaseModel):

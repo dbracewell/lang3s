@@ -379,7 +379,7 @@ def _openapi_operation() -> dict[str, Any]:
 
 def test_ac1_openapi_documents_the_node_query_parameter():
     operation = _openapi_operation()
-    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit"]
+    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit", "node_depth"]
     (node,) = [p for p in operation["parameters"] if p["name"] == "node"]
     assert node["in"] == "query"
     assert node["required"] is False
