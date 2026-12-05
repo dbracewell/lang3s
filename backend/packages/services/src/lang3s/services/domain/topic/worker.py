@@ -19,7 +19,10 @@ READ_TOPICS_RETRY_DELAY = 5.0
 
 
 async def _finalize(topic_model: Lang3sTopicModel) -> None:
-    """Flush the model, save its topics, then save its reducer. Failures are logged so the caller can still publish."""
+    """Flush the model, save its topics and reducer, then recompute the sentence-topic assignments.
+
+    Failures are logged so the caller can still publish.
+    """
     logger.info("Finalizing topics (flushing and saving)")
     try:
         await asyncio.to_thread(topic_model.flush)
@@ -39,6 +42,11 @@ async def _finalize(topic_model: Lang3sTopicModel) -> None:
         await asyncio.to_thread(topic_model.save_reducer)
     except Exception:
         logger.exception("Failed to save the topic reducer")
+    try:
+        async with async_db_session() as session:
+            await TopicRepository(session).recompute_sentence_topics()
+    except Exception:
+        logger.exception("Failed to recompute the sentence-topic assignments")
 
 
 async def topic_model_worker():

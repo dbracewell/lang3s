@@ -1,13 +1,15 @@
 from collections.abc import Iterable
 
 import numpy as np
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import Float, String, cast, delete, func, insert, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lang3s.core import config
 from lang3s.nlp.pipeline.topic.typedefs import TopicInfo
 from lang3s.nlp.schema.topic import Topic
+from lang3s.services.common.text_models import TextAnnotationModel
 
-from .models import TopicModel
+from .models import SentenceTopicModel, TopicModel
 
 
 def _values(topic: TopicInfo) -> dict:
@@ -57,3 +59,54 @@ class TopicRepository:
             await self.session.rollback()
             raise
         return written
+
+    async def recompute_sentence_topics(self) -> None:
+        """Rebuild every sentence-topic assignment and the topic counts in one transaction."""
+        threshold = config.topic_model_similarity_threshold
+        similarity = 1 - TextAnnotationModel.embedding.cosine_distance(TopicModel.embedding)
+        # A zero-vector embedding makes `<=>` return NaN, and PostgreSQL orders NaN above every float, so
+        # `similarity >= threshold` alone would assign such sentences to every topic. Exclude NaN explicitly.
+        # The 'NaN' string is cast server-side so every driver (asyncpg included) binds it as plain text.
+        nan = cast(literal("NaN", String), Float)
+        assignments = select(
+            TextAnnotationModel.document_id,
+            TextAnnotationModel.id,
+            TopicModel.id,
+            similarity,
+        ).where(
+            TextAnnotationModel.type_ == "sentence",
+            TextAnnotationModel.is_stopword.is_(False),
+            similarity >= threshold,
+            similarity != nan,
+        )
+        sentence_count = (
+            select(func.count())
+            .select_from(SentenceTopicModel)
+            .where(SentenceTopicModel.topic_id == TopicModel.id)
+            .scalar_subquery()
+        )
+        document_count = (
+            select(func.count(SentenceTopicModel.document_id.distinct()))
+            .where(SentenceTopicModel.topic_id == TopicModel.id)
+            .scalar_subquery()
+        )
+        try:
+            await self.session.execute(delete(SentenceTopicModel))
+            await self.session.execute(
+                insert(SentenceTopicModel).from_select(
+                    [
+                        SentenceTopicModel.document_id,
+                        SentenceTopicModel.sentence_id,
+                        SentenceTopicModel.topic_id,
+                        SentenceTopicModel.similarity,
+                    ],
+                    assignments,
+                )
+            )
+            await self.session.execute(
+                update(TopicModel).values(sentence_count=sentence_count, document_count=document_count)
+            )
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise

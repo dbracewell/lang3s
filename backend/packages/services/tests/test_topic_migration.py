@@ -125,7 +125,10 @@ def test_ac1_embedding_has_the_hnsw_cosine_index():
 
 def test_ac1_topics_revision_is_the_single_head_after_0005():
     script = _script()
-    assert script.get_heads() == [NEW_REVISION]
+    # Story 083 adds 0007_add_sentence_topics_table on top, so 0006 is in the single linear history, not the head.
+    heads = script.get_heads()
+    assert len(heads) == 1, heads
+    assert NEW_REVISION in {r.revision for r in script.walk_revisions("base", heads[0])}
     rev = script.get_revision(NEW_REVISION)
     assert rev is not None
     assert rev.down_revision == PREVIOUS_REVISION
