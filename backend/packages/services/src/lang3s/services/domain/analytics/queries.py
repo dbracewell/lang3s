@@ -108,6 +108,42 @@ def unit_counts(units: ir.Table, items: Sequence[tuple[str, str]] | None = None)
     return grouped.order_by([ibis.desc("count"), ibis.asc("item")])
 
 
+def cooccurrence_cells(
+    row_units: ir.Table,
+    col_units: ir.Table,
+    row_items: Sequence[str],
+    col_items: Sequence[str],
+    min_count: int,
+) -> ir.Table:
+    """Count the units shared by each ``row_items`` item of ``row_units`` and ``col_items`` item of ``col_units``.
+
+    ``row_units`` and ``col_units`` are unit tables (see ``node_units``) of the same unit. ``row_items`` and
+    ``col_items`` must each hold distinct items, since a repeated item would duplicate its cells. Only the listed items
+    are paired, a unit counts once per cell, and only cells with ``count >= min_count`` are kept. The result has the
+    columns ``row``, ``column`` and ``count``, sorted by the position of ``row`` in ``row_items``, then of ``column`` in
+    ``col_items``. The positions are joined in as ``ibis.memtable`` tables.
+    """
+    row_positions = ibis.memtable(
+        {"row": list(row_items), "row_position": list(range(len(row_items)))},
+        schema={"row": "string", "row_position": "int64"},
+    )
+    col_positions = ibis.memtable(
+        {"column": list(col_items), "col_position": list(range(len(col_items)))},
+        schema={"column": "string", "col_position": "int64"},
+    )
+    rows = row_units.select(row=row_units["item"], unit_id=row_units["unit_id"]).distinct()
+    rows = rows.inner_join(row_positions, "row")
+    cols = col_units.select(column=col_units["item"], unit_id=col_units["unit_id"]).distinct()
+    cols = cols.inner_join(col_positions, "column")
+    pairs = rows.inner_join(cols, "unit_id")
+    grouped = pairs.group_by(["row", "row_position", "column", "col_position"]).aggregate(count=pairs.count())
+    return (
+        grouped.filter(ibis._["count"] >= min_count)
+        .order_by([ibis.asc("row_position"), ibis.asc("col_position")])
+        .select("row", "column", "count")
+    )
+
+
 def counts(table: ir.Table, group_by: Sequence[str], limit: int) -> ir.Table:
     """Count the mentions, sentences and documents of ``table`` per ``group_by`` group.
 

@@ -5,9 +5,11 @@
 import asyncio  # noqa: F401
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import ibis.expr.types as ir
 from ibis.backends.duckdb import Backend as DuckDBBackend
 
 from lang3s.core import get_logger
@@ -21,6 +23,10 @@ from .schemas import (
     AnnotationCooccurrenceRow,
     AnnotationCountsQuery,
     AnnotationCountsResponse,
+    CategorySpec,
+    CooccurrenceCell,
+    CooccurrenceQuery,
+    CooccurrenceResponse,
     CountItem,
     CountsQuery,
     CountsResponse,
@@ -93,27 +99,57 @@ class AnalyticsRepository:
         Raises:
             ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
         """
-        paths = list(dict.fromkeys(query.nodes)) if query.nodes is not None else None
-        names = {path: name for _, path, name, _ in ontology}
-        items = [(path, names[path]) for path in paths] if paths is not None else None
+        axis = _Axis(query, query.unit, ontology, query.cursor, query.limit)
 
-        def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
+        def fn(con: DuckDBBackend) -> _AxisPage:
             t = sources.annotations(con, self.root)
             if t is None:
-                return 0, []
-            counted = queries.unit_counts(queries.node_units(t, ontology, query.unit, paths), items)
-            total = int(counted.count().to_pyarrow().as_py())
-            page = counted.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
-            return total, page
+                return _AxisPage.empty()
+            return axis.page(t)
 
-        total, records = await DuckDBRunner(logger=logger).run(fn)
-        total_pages = math.ceil(total / query.limit)
-        return CountsResponse(
-            items=[CountItem(item=str(r["item"]), label=str(r["label"]), count=int(r["count"])) for r in records],
-            total=total,
-            total_pages=total_pages,
-            next_cursor=query.cursor + 1 if query.cursor < total_pages else None,
-            previous_cursor=min(query.cursor - 1, total_pages) if query.cursor > 1 and total_pages > 0 else None,
+        page = await DuckDBRunner(logger=logger).run(fn)
+        return axis.response(page)
+
+    async def cooccurrence(
+        self, query: CooccurrenceQuery, ontology: Sequence[queries.OntologyRow]
+    ) -> CooccurrenceResponse:
+        """Return one page of each axis and the co-occurrence cells between them, in one ``DuckDBRunner`` run.
+
+        ``ontology`` holds the ontology rows read before the query, and every path in ``query.row_nodes`` and
+        ``query.col_nodes`` must name one of its nodes; the route checks this. Each axis is counted and paged exactly
+        as ``counts`` does. See ``queries.cooccurrence_cells`` for the cells, which pair only the items of the two
+        pages.
+
+        Raises:
+            ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
+        """
+        rows = _Axis(query.row_spec, query.unit, ontology, query.row_cursor, query.row_limit)
+        cols = _Axis(query.col_spec, query.unit, ontology, query.col_cursor, query.col_limit)
+
+        def fn(con: DuckDBBackend) -> tuple[_AxisPage, _AxisPage, list[dict[str, Any]]]:
+            t = sources.annotations(con, self.root)
+            if t is None:
+                return _AxisPage.empty(), _AxisPage.empty(), []
+            row_page = rows.page(t)
+            col_page = cols.page(t)
+            if not row_page.records or not col_page.records:
+                return row_page, col_page, []
+            cells = queries.cooccurrence_cells(
+                rows.units(t),
+                cols.units(t),
+                [str(r["item"]) for r in row_page.records],
+                [str(r["item"]) for r in col_page.records],
+                query.min_count,
+            )
+            return row_page, col_page, cells.to_pyarrow().to_pylist()
+
+        row_page, col_page, records = await DuckDBRunner(logger=logger).run(fn)
+        return CooccurrenceResponse(
+            rows=rows.response(row_page),
+            columns=cols.response(col_page),
+            cells=[
+                CooccurrenceCell(row=str(r["row"]), column=str(r["column"]), count=int(r["count"])) for r in records
+            ],
         )
 
     async def annotation_cooccurrence(
@@ -143,6 +179,61 @@ class AnalyticsRepository:
             for r in records
         ]
         return AnnotationCooccurrenceResponse(rows=rows)
+
+
+@dataclass(frozen=True)
+class _AxisPage:
+    """The total item count of an axis and the records of its current page."""
+
+    total: int
+    records: list[dict[str, Any]]
+
+    @classmethod
+    def empty(cls) -> "_AxisPage":
+        return cls(0, [])
+
+
+class _Axis:
+    """One paged axis of node counts, shared by ``counts`` and both axes of ``cooccurrence`` so they cannot drift."""
+
+    def __init__(
+        self, spec: CategorySpec, unit: str, ontology: Sequence[queries.OntologyRow], cursor: int, limit: int
+    ) -> None:
+        self.unit = unit
+        self.ontology = ontology
+        self.cursor = cursor
+        self.limit = limit
+        self.paths = list(dict.fromkeys(spec.nodes)) if spec.nodes is not None else None
+        names = {path: name for _, path, name, _ in ontology}
+        self.items = [(path, names[path]) for path in self.paths] if self.paths is not None else None
+
+    def units(self, table: ir.Table) -> ir.Table:
+        """Return the unit table of this axis (see ``queries.node_units``)."""
+        return queries.node_units(table, self.ontology, self.unit, self.paths)
+
+    def page(self, table: ir.Table) -> _AxisPage:
+        """Count the items of this axis and fetch the current page. Runs inside the ``DuckDBRunner``."""
+        counted = queries.unit_counts(self.units(table), self.items)
+        total = int(counted.count().to_pyarrow().as_py())
+        records = counted.limit(self.limit, offset=(self.cursor - 1) * self.limit).to_pyarrow().to_pylist()
+        return _AxisPage(total, records)
+
+    def response(self, page: _AxisPage) -> CountsResponse:
+        """Build the paginated response of ``page``.
+
+        ``previous_cursor`` is clamped to ``total_pages`` and is ``None`` when there are no pages.
+        """
+        total_pages = math.ceil(page.total / self.limit)
+        cursor = self.cursor
+        return CountsResponse(
+            items=[
+                CountItem(item=str(r["item"]), label=str(r["label"]), count=int(r["count"])) for r in page.records
+            ],
+            total=page.total,
+            total_pages=total_pages,
+            next_cursor=cursor + 1 if cursor < total_pages else None,
+            previous_cursor=min(cursor - 1, total_pages) if cursor > 1 and total_pages > 0 else None,
+        )
 
 
 def _cell(value: str | None) -> str | None:

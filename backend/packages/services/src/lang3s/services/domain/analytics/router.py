@@ -27,6 +27,8 @@ from .schemas import (
     AnnotationCountsQuery,
     AnnotationCountsResponse,
     AnnotationFilter,
+    CooccurrenceQuery,
+    CooccurrenceResponse,
     CountsQuery,
     CountsResponse,
 )
@@ -65,6 +67,28 @@ async def counts(
     if query.nodes is not None and not set(query.nodes) <= {node.path for node in nodes}:
         raise NotFoundException("Ontology node not found")
     return await repository.counts(query, nodes)
+
+
+@analytics_router.get(
+    "/cooccurrence",
+    operation_id="analyticsCooccurrence",
+    response_model=CooccurrenceResponse,
+    responses={404: {"model": ErrorDetail, "description": "Ontology node not found"}},
+)
+async def cooccurrence(
+    query: Annotated[CooccurrenceQuery, Query()],
+    repository: AnalyticsRepositoryDep,
+    ontology: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> CooccurrenceResponse:
+    """Return one page of each axis, counting ``query.unit``, and the co-occurrence cells between the two pages."""
+    # Documents are shared by all account holders, so any authenticated user may read the co-occurrences.
+    # The ontology is read once from the database before the DuckDB query starts.
+    nodes = await ontology.nodes_with_mappings()
+    wanted = {*(query.row_nodes or []), *(query.col_nodes or [])}
+    if not wanted <= {node.path for node in nodes}:
+        raise NotFoundException("Ontology node not found")
+    return await repository.cooccurrence(query, nodes)
 
 
 @analytics_router.get(

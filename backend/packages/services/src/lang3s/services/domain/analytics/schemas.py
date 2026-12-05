@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lang3s.services.common.schemas import PaginatedQuery, PaginatedResponse
 
@@ -191,3 +191,72 @@ class CountItem(BaseModel):
 
 class CountsResponse(PaginatedResponse[CountItem]):
     pass
+
+
+class CooccurrenceQuery(BaseModel):
+    """Query parameters of ``GET /analytics/cooccurrence``; unknown parameters are rejected.
+
+    The row axis (``row_category``, ``row_key``, ``row_nodes``) and the column axis (``col_category``, ``col_key``,
+    ``col_nodes``) are each validated as a ``CategorySpec`` (see ``row_spec`` and ``col_spec``), and ``unit`` must be
+    one of the ``CATEGORY_UNITS`` of both categories. Each axis is paged on its own, with the bounds of
+    ``PaginatedQuery``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    row_category: AnalyticsCategory
+    row_key: str | None = Field(default=None, min_length=1, max_length=255)
+    row_nodes: list[NodePath] | None = Field(default=None, max_length=MAX_NODES)
+    col_category: AnalyticsCategory
+    col_key: str | None = Field(default=None, min_length=1, max_length=255)
+    col_nodes: list[NodePath] | None = Field(default=None, max_length=MAX_NODES)
+    unit: AnalyticsUnit
+    row_cursor: int = Field(default=1, ge=1, le=1_000_000)
+    row_limit: int = Field(default=25, ge=5, le=100)
+    col_cursor: int = Field(default=1, ge=1, le=1_000_000)
+    col_limit: int = Field(default=25, ge=5, le=100)
+    # Capped at the int64 maximum: Ibis cannot compare the int64 ``count`` column with a larger Python int.
+    min_count: int = Field(default=1, ge=1, le=INT64_MAX)
+
+    @model_validator(mode="after")
+    def _check_axes(self) -> Self:
+        for axis, category in (("row", self.row_category), ("col", self.col_category)):
+            try:
+                self._spec(axis)
+            except ValidationError as error:
+                messages = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in error.errors())
+                raise ValueError(f"{axis} axis: {messages}") from None
+            if self.unit not in CATEGORY_UNITS[category]:
+                raise ValueError(f"unit {self.unit} is not allowed with {axis}_category {category}")
+        return self
+
+    def _spec(self, axis: str) -> CategorySpec:
+        return CategorySpec(
+            category=getattr(self, f"{axis}_category"),
+            key=getattr(self, f"{axis}_key"),
+            nodes=getattr(self, f"{axis}_nodes"),
+        )
+
+    @property
+    def row_spec(self) -> CategorySpec:
+        """The row axis as a ``CategorySpec``."""
+        return self._spec("row")
+
+    @property
+    def col_spec(self) -> CategorySpec:
+        """The column axis as a ``CategorySpec``."""
+        return self._spec("col")
+
+
+class CooccurrenceCell(BaseModel):
+    """The number of units that contain both the ``row`` item and the ``column`` item."""
+
+    row: str
+    column: str
+    count: int
+
+
+class CooccurrenceResponse(BaseModel):
+    rows: CountsResponse
+    columns: CountsResponse
+    cells: list[CooccurrenceCell]
