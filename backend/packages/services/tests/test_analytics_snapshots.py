@@ -130,6 +130,14 @@ def _files_under(path: Path) -> list[Path]:
     return [p for p in path.rglob("*") if p.is_file()] if path.exists() else []
 
 
+def _annotation_files(path: Path) -> list[Path]:
+    """The annotation batch files directly in ``path``.
+
+    Story 076: a batch also writes ``documents/`` and ``sentences/`` files below the job directory.
+    """
+    return [p for p in path.iterdir() if p.is_file()] if path.exists() else []
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # AC2: one Parquet file per saved batch in _staging/job_id=N/
 # --------------------------------------------------------------------------------------------------------------------
@@ -145,7 +153,8 @@ def test_ac2_write_batch_snapshot_writes_one_uuid_named_parquet_file_in_staging(
     assert path.parent == _staging_dir(tmp_path, 42)
     assert path.suffix == ".parquet"
     uuid.UUID(path.stem)  # raises ValueError if the name is not a UUID
-    assert _files_under(tmp_path) == [path]
+    assert _annotation_files(_staging_dir(tmp_path, 42)) == [path]
+    assert all(_staging_dir(tmp_path, 42) in p.parents for p in _files_under(tmp_path))
 
 
 def test_ac2_snapshot_has_one_row_per_annotation_with_string_columns(tmp_path: Path):
@@ -212,7 +221,7 @@ def test_ac2_two_batches_for_the_same_job_create_two_distinct_files(tmp_path: Pa
 
     assert first is not None and second is not None
     assert Path(first) != Path(second)
-    assert sorted(_files_under(_staging_dir(tmp_path, 42))) == sorted([Path(first), Path(second)])
+    assert sorted(_annotation_files(_staging_dir(tmp_path, 42))) == sorted([Path(first), Path(second)])
 
 
 def test_ac2_batches_for_different_jobs_go_to_their_own_staging_dirs(tmp_path: Path):
@@ -273,7 +282,7 @@ def test_ac4_publish_moves_staging_dir_to_annotations(tmp_path: Path):
     assert dest is not None
     assert Path(dest) == _published_dir(tmp_path, 42)
     assert Path(dest) == tmp_path / "gen-0001" / "annotations" / "job-42"
-    assert sorted(p.name for p in _files_under(_published_dir(tmp_path, 42))) == names
+    assert sorted(p.name for p in _annotation_files(_published_dir(tmp_path, 42))) == names
     assert not _staging_dir(tmp_path, 42).exists()
     assert not _legacy_published_dir(tmp_path, 42).exists()
     assert not (tmp_path / "gen-0001" / "annotations" / "job_id=42").exists()
@@ -309,7 +318,7 @@ def test_ac4_publish_leaves_other_jobs_staged(tmp_path: Path):
 
     assert _published_dir(tmp_path, 1).is_dir()
     assert not _published_dir(tmp_path, 2).exists()
-    assert len(_files_under(_staging_dir(tmp_path, 2))) == 1
+    assert len(_annotation_files(_staging_dir(tmp_path, 2))) == 1
 
 
 def test_ac4_published_rows_are_unchanged(tmp_path: Path):
@@ -318,7 +327,7 @@ def test_ac4_published_rows_are_unchanged(tmp_path: Path):
 
     snapshots.publish_job_snapshot(tmp_path, 42)
 
-    (published,) = _files_under(_published_dir(tmp_path, 42))
+    (published,) = _annotation_files(_published_dir(tmp_path, 42))
     key = lambda r: r["annotation_id"]  # noqa: E731
     assert sorted(pq.read_table(published).to_pylist(), key=key) == sorted(_expected_rows(docs), key=key)
 
@@ -327,7 +336,7 @@ def test_ac4_publish_onto_existing_destination_raises_and_keeps_both(tmp_path: P
     snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d1")])
     snapshots.publish_job_snapshot(tmp_path, 42)
     published = {p: p.read_bytes() for p in _files_under(_published_dir(tmp_path, 42))}
-    assert len(published) == 1
+    assert len(_annotation_files(_published_dir(tmp_path, 42))) == 1
     staged = snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d2")])
     assert staged is not None
 
@@ -336,7 +345,7 @@ def test_ac4_publish_onto_existing_destination_raises_and_keeps_both(tmp_path: P
 
     assert {p: p.read_bytes() for p in _files_under(_published_dir(tmp_path, 42))} == published
     assert not (_published_dir(tmp_path, 42) / "job_id=42").exists()
-    assert _files_under(_staging_dir(tmp_path, 42)) == [Path(staged)]
+    assert _annotation_files(_staging_dir(tmp_path, 42)) == [Path(staged)]
 
 
 # --------------------------------------------------------------------------------------------------------------------

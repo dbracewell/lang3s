@@ -1,10 +1,12 @@
 """Rebuild the analytics snapshot from the annotations stored in Postgres.
 
-A rebuild streams every document's annotations from Postgres, in batches of documents, into a new generation
-``gen-N+1`` (one ``<gen>/annotations/rebuild/<uuid>.parquet`` file per non-empty batch), then replaces ``CURRENT`` to
-point at it. Queries that started before the switch keep reading the old generation, which is kept until the next
-rebuild; older generations are deleted. Documents whose annotation job is still running (a batch file in
-``_staging/``) are left out, so they are counted once when that job publishes.
+A rebuild streams every document's annotations, document metadata and sentence metadata from Postgres, in batches of
+documents, into a new generation ``gen-N+1``: per non-empty batch, one ``<gen>/annotations/rebuild/<uuid>.parquet``
+annotation file, one ``rebuild/documents/<uuid>.parquet`` file and one ``rebuild/sentences/<uuid>.parquet`` file (see
+``snapshots``). It then replaces ``CURRENT`` to point at it. Queries that started before the switch keep reading the
+old generation, which is kept until the next rebuild; older generations are deleted. Documents whose annotation job is
+still running (a batch file in ``_staging/``, including its ``documents/`` files) are left out of all three kinds of
+file, so they are counted once when that job publishes.
 
 Rebuilds and annotation job publishes hold the same Redis lock (``ANALYTICS_LOCK_KEY``), so a publish never lands in
 a generation that is being replaced.
@@ -46,11 +48,15 @@ type Row = dict[str, str | None]
 
 
 class AnnotationSource(Protocol):
-    """Where a rebuild reads annotations from."""
+    """Where a rebuild reads annotations, document metadata and sentence metadata from."""
 
     def document_id_batches(self, batch_size: int) -> AsyncIterator[list[str]]: ...
 
     async def annotation_rows(self, document_ids: list[str]) -> list[Row]: ...
+
+    async def document_rows(self, document_ids: list[str]) -> list[Row]: ...
+
+    async def sentence_rows(self, document_ids: list[str]) -> list[Row]: ...
 
     async def document_count(self) -> int: ...
 
@@ -84,6 +90,14 @@ class PostgresAnnotationSource:
         async with self._session_factory() as session:
             return await export.annotation_rows(session, document_ids)
 
+    async def document_rows(self, document_ids: list[str]) -> list[Row]:
+        async with self._session_factory() as session:
+            return await export.document_rows(session, document_ids)
+
+    async def sentence_rows(self, document_ids: list[str]) -> list[Row]:
+        async with self._session_factory() as session:
+            return await export.sentence_rows(session, document_ids)
+
     async def document_count(self) -> int:
         async with self._session_factory() as session:
             return await export.document_count(session)
@@ -107,9 +121,11 @@ def _prepare_root(root: Path) -> str | None:
 
 
 def _staged_document_ids(root: Path) -> set[str]:
-    """Return the ids of the documents that have a batch file in ``<root>/_staging/*/``."""
+    """Return the ids of the documents that have a batch file in ``<root>/_staging/*/`` or its ``documents/``."""
     ids: set[str] = set()
-    for path in (root / "_staging").glob("*/*.parquet"):
+    staging = root / "_staging"
+    paths = [*staging.glob("*/*.parquet"), *staging.glob(f"*/{generations.DOCUMENTS_DIR}/*.parquet")]
+    for path in paths:
         if path.name.startswith("."):
             continue
         try:
@@ -120,17 +136,29 @@ def _staged_document_ids(root: Path) -> set[str]:
     return ids
 
 
-type WrittenFile = tuple[Path, set[str]]
-"""A file written by a rebuild and the ids of the documents it holds."""
+type WrittenFile = tuple[Path, set[str], pa.Schema]
+"""A file written by a rebuild, the ids of the documents it holds, and its schema."""
 
 
-def _write_rows(directory: Path, rows: list[Row], excluded: set[str]) -> WrittenFile | None:
+def _write_rows(directory: Path, rows: list[Row], excluded: set[str], schema: pa.Schema) -> WrittenFile | None:
     kept = [row for row in rows if row["document_id"] not in excluded]
     if not kept:
         return None
-    table = pa.Table.from_pylist(kept, schema=snapshots.ANNOTATION_SCHEMA)
+    table = pa.Table.from_pylist(kept, schema=schema)
     path = snapshots.write_annotation_file(directory, table)
-    return path, {str(row["document_id"]) for row in kept}
+    return path, {str(row["document_id"]) for row in kept}, schema
+
+
+def _write_batch(
+    rebuild_dir: Path, batch: list[tuple[list[Row], str, pa.Schema]], excluded: set[str]
+) -> list[WrittenFile]:
+    """Write each ``(rows, subdirectory, schema)`` of a batch below ``rebuild_dir`` and return the files written."""
+    written: list[WrittenFile] = []
+    for rows, subdir, schema in batch:
+        file = _write_rows(rebuild_dir / subdir, rows, excluded, schema)
+        if file is not None:
+            written.append(file)
+    return written
 
 
 def _drop_documents(written: list[WrittenFile], excluded: set[str]) -> list[WrittenFile]:
@@ -142,11 +170,11 @@ def _drop_documents(written: list[WrittenFile], excluded: set[str]) -> list[Writ
         The written files after the change.
     """
     result: list[WrittenFile] = []
-    for path, document_ids in written:
+    for path, document_ids, schema in written:
         if document_ids.isdisjoint(excluded):
-            result.append((path, document_ids))
+            result.append((path, document_ids, schema))
             continue
-        rewritten = _write_rows(path.parent, pq.read_table(path).to_pylist(), excluded)
+        rewritten = _write_rows(path.parent, pq.read_table(path).to_pylist(), excluded, schema)
         path.unlink()
         if rewritten is not None:
             result.append(rewritten)
@@ -178,12 +206,13 @@ async def rebuild_generation(
     batch_size: int,
     on_progress: Callable[[int], Awaitable[None]] | None = None,
 ) -> str:
-    """Write every annotation of ``source`` to a new generation, switch ``CURRENT`` to it and return its name.
+    """Write every annotation, document and sentence of ``source`` to a new generation, switch ``CURRENT`` to it and
+    return its name.
 
     Args:
         root: The analytics data directory. A root without ``CURRENT`` is migrated into ``gen-0001`` first.
-        source: Where the annotations are read from.
-        batch_size: The most documents read (and written to one file) per batch.
+        source: Where the annotations, documents and sentences are read from.
+        batch_size: The most documents read (and written to one file of each kind) per batch.
         on_progress: Awaited with the number of documents of each batch once it is written.
 
     Raises:
@@ -199,10 +228,12 @@ async def rebuild_generation(
         staged = await asyncio.to_thread(_staged_document_ids, root)
         written: list[WrittenFile] = []
         async for document_ids in source.document_id_batches(batch_size):
-            rows = await source.annotation_rows(document_ids)
-            file = await asyncio.to_thread(_write_rows, rebuild_dir, rows, staged)
-            if file is not None:
-                written.append(file)
+            batch = [
+                (await source.annotation_rows(document_ids), "", snapshots.ANNOTATION_SCHEMA),
+                (await source.document_rows(document_ids), generations.DOCUMENTS_DIR, snapshots.DOCUMENT_SCHEMA),
+                (await source.sentence_rows(document_ids), generations.SENTENCES_DIR, snapshots.SENTENCE_SCHEMA),
+            ]
+            written.extend(await asyncio.to_thread(_write_batch, rebuild_dir, batch, staged))
             if on_progress is not None:
                 await on_progress(len(document_ids))
         # Jobs may have staged more documents while the rebuild was streaming.
