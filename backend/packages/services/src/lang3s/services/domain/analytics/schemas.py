@@ -132,7 +132,10 @@ CATEGORY_UNITS: dict[str, frozenset[str]] = {
 }
 """The units that may be counted for each category. A sentence or document category has no mentions to count."""
 
-IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"node"})
+METADATA_CATEGORIES: frozenset[str] = frozenset({"annotation_metadata", "sentence_metadata", "document_metadata"})
+"""The categories whose items are the values of a metadata ``key``."""
+
+IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"node", *METADATA_CATEGORIES})
 """The categories that the analytics queries support so far. Requests for the others are rejected."""
 
 MAX_NODES = 50
@@ -144,9 +147,10 @@ type NodePath = Annotated[str, Field(max_length=NODE_PATH_MAX_LENGTH, pattern=NO
 class CategorySpec(BaseModel):
     """The items of an analytics query: a ``category``, with a metadata ``key`` or a list of ontology ``nodes``.
 
-    ``key`` names the metadata field of a metadata category and is not allowed with ``node``. ``nodes`` lists the
-    ontology paths to return and is allowed only with ``node``; without it, every node with a count above 0 is
-    returned. Categories outside ``IMPLEMENTED_CATEGORIES`` are rejected after the ``key`` and ``nodes`` checks.
+    ``key`` names the metadata field of a metadata category, is required with one (see ``METADATA_CATEGORIES``) and is
+    not allowed with ``node``. ``nodes`` lists the ontology paths to return and is allowed only with ``node``; without
+    it, every node with a count above 0 is returned. Categories outside ``IMPLEMENTED_CATEGORIES`` are rejected after
+    the ``key`` and ``nodes`` checks.
     """
 
     category: AnalyticsCategory
@@ -159,6 +163,8 @@ class CategorySpec(BaseModel):
             raise ValueError("key is not allowed with category node")
         if self.category != "node" and self.nodes is not None:
             raise ValueError("nodes is allowed only with category node")
+        if self.category in METADATA_CATEGORIES and self.key is None:
+            raise ValueError(f"key is required with category {self.category}")
         if self.category not in IMPLEMENTED_CATEGORIES:
             raise ValueError(f"category {self.category} is not supported yet")
         return self

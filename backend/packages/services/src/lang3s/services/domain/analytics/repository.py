@@ -4,7 +4,7 @@
 # observe the runner's worker thread.
 import asyncio  # noqa: F401
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -91,8 +91,10 @@ class AnalyticsRepository:
         """Return one page of ``query.unit`` counts per ``query.category`` item, through the shared ``DuckDBRunner``.
 
         ``ontology`` holds the ontology rows read before the query (see ``OntologyRepository.nodes_with_mappings``).
-        Every path in ``query.nodes`` must name one of its nodes; the route checks this. See ``queries.node_units``
-        and ``queries.unit_counts`` for the counting and sorting rules. The total and the page are computed in one run.
+        Every path in ``query.nodes`` must name one of its nodes; the route checks this. A metadata category reads the
+        snapshot rows of its source (see ``_Axis``), and the route checks that ``query.key`` names a metadata entry of
+        that source. See ``queries.node_units``, ``queries.metadata_units`` and ``queries.unit_counts`` for the
+        counting and sorting rules. A missing source gives no items. The total and the page are computed in one run.
         ``previous_cursor`` is clamped to ``total_pages``, so a cursor past the last page points back to the last
         page, and it is ``None`` when there are no pages.
 
@@ -102,10 +104,7 @@ class AnalyticsRepository:
         axis = _Axis(query, query.unit, ontology, query.cursor, query.limit)
 
         def fn(con: DuckDBBackend) -> _AxisPage:
-            t = sources.annotations(con, self.root)
-            if t is None:
-                return _AxisPage.empty()
-            return axis.page(t)
+            return axis.page(axis.units(_read_sources(con, self.root, [axis])))
 
         page = await DuckDBRunner(logger=logger).run(fn)
         return axis.response(page)
@@ -117,8 +116,9 @@ class AnalyticsRepository:
 
         ``ontology`` holds the ontology rows read before the query, and every path in ``query.row_nodes`` and
         ``query.col_nodes`` must name one of its nodes; the route checks this. Each axis is counted and paged exactly
-        as ``counts`` does. See ``queries.cooccurrence_cells`` for the cells, which pair only the items of the two
-        pages.
+        as ``counts`` does, and each source the axes need is read once. Every category identifies sentences and
+        documents by the same keys, so any two categories pair. See ``queries.cooccurrence_cells`` for the cells,
+        which pair only the items of the two pages; there are none when either page is empty.
 
         Raises:
             ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
@@ -127,16 +127,16 @@ class AnalyticsRepository:
         cols = _Axis(query.col_spec, query.unit, ontology, query.col_cursor, query.col_limit)
 
         def fn(con: DuckDBBackend) -> tuple[_AxisPage, _AxisPage, list[dict[str, Any]]]:
-            t = sources.annotations(con, self.root)
-            if t is None:
-                return _AxisPage.empty(), _AxisPage.empty(), []
-            row_page = rows.page(t)
-            col_page = cols.page(t)
-            if not row_page.records or not col_page.records:
+            tables = _read_sources(con, self.root, [rows, cols])
+            row_units = rows.units(tables)
+            col_units = cols.units(tables)
+            row_page = rows.page(row_units)
+            col_page = cols.page(col_units)
+            if not row_page.records or not col_page.records or row_units is None or col_units is None:
                 return row_page, col_page, []
             cells = queries.cooccurrence_cells(
-                rows.units(t),
-                cols.units(t),
+                row_units,
+                col_units,
                 [str(r["item"]) for r in row_page.records],
                 [str(r["item"]) for r in col_page.records],
                 query.min_count,
@@ -193,12 +193,41 @@ class _AxisPage:
         return cls(0, [])
 
 
+_SOURCES: dict[str, Callable[[DuckDBBackend, Path], ir.Table | None]] = {
+    "annotations": sources.annotations,
+    "sentences": sources.sentences,
+    "documents": sources.documents,
+}
+"""The snapshot tables that axes read, by name."""
+
+_CATEGORY_SOURCES = {
+    "node": "annotations",
+    "annotation_metadata": "annotations",
+    "sentence_metadata": "sentences",
+    "document_metadata": "documents",
+}
+"""The snapshot table that the items of each implemented category are read from."""
+
+
+def _read_sources(con: DuckDBBackend, root: Path, axes: Sequence["_Axis"]) -> dict[str, ir.Table | None]:
+    """Read each snapshot table that ``axes`` need once, by name; a missing table is ``None``."""
+    return {name: _SOURCES[name](con, root) for name in dict.fromkeys(axis.source for axis in axes)}
+
+
 class _Axis:
-    """One paged axis of node counts, shared by ``counts`` and both axes of ``cooccurrence`` so they cannot drift."""
+    """One paged axis of counts, shared by ``counts`` and both axes of ``cooccurrence`` so they cannot drift.
+
+    A ``node`` axis counts the annotation rows (see ``queries.node_units``). A metadata axis counts the values of its
+    ``key`` in the rows of its source (see ``queries.metadata_units``): annotation rows for ``annotation_metadata``,
+    sentence rows for ``sentence_metadata`` and document rows for ``document_metadata``.
+    """
 
     def __init__(
         self, spec: CategorySpec, unit: str, ontology: Sequence[queries.OntologyRow], cursor: int, limit: int
     ) -> None:
+        self.category = spec.category
+        self.key = spec.key
+        self.source = _CATEGORY_SOURCES[spec.category]
         self.unit = unit
         self.ontology = ontology
         self.cursor = cursor
@@ -207,13 +236,25 @@ class _Axis:
         names = {path: name for _, path, name, _ in ontology}
         self.items = [(path, names[path]) for path in self.paths] if self.paths is not None else None
 
-    def units(self, table: ir.Table) -> ir.Table:
-        """Return the unit table of this axis (see ``queries.node_units``)."""
-        return queries.node_units(table, self.ontology, self.unit, self.paths)
+    def units(self, tables: dict[str, ir.Table | None]) -> ir.Table | None:
+        """Return the unit table of this axis from its source in ``tables``, or ``None`` when the source is missing."""
+        table = tables[self.source]
+        if table is None:
+            return None
+        if self.category == "node":
+            return queries.node_units(table, self.ontology, self.unit, self.paths)
+        # ``CategorySpec`` requires a key with every metadata category.
+        assert self.key is not None
+        return queries.metadata_units(table, self.key, self.unit)
 
-    def page(self, table: ir.Table) -> _AxisPage:
-        """Count the items of this axis and fetch the current page. Runs inside the ``DuckDBRunner``."""
-        counted = queries.unit_counts(self.units(table), self.items)
+    def page(self, units: ir.Table | None) -> _AxisPage:
+        """Count the items of this axis in its ``units`` table and fetch the current page. Runs inside the runner.
+
+        ``None`` units (a missing source, see ``units``) give an empty page.
+        """
+        if units is None:
+            return _AxisPage.empty()
+        counted = queries.unit_counts(units, self.items)
         total = int(counted.count().to_pyarrow().as_py())
         records = counted.limit(self.limit, offset=(self.cursor - 1) * self.limit).to_pyarrow().to_pylist()
         return _AxisPage(total, records)
@@ -226,9 +267,7 @@ class _Axis:
         total_pages = math.ceil(page.total / self.limit)
         cursor = self.cursor
         return CountsResponse(
-            items=[
-                CountItem(item=str(r["item"]), label=str(r["label"]), count=int(r["count"])) for r in page.records
-            ],
+            items=[CountItem(item=str(r["item"]), label=str(r["label"]), count=int(r["count"])) for r in page.records],
             total=page.total,
             total_pages=total_pages,
             next_cursor=cursor + 1 if cursor < total_pages else None,

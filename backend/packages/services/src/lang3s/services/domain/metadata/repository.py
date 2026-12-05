@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import func, literal, select
+from sqlalchemy import exists, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -68,6 +68,11 @@ class MetadataRepository:
         if r is None:
             raise NotFoundException()
         return self._to_schema(r)
+
+    async def exists(self, source: MetadataSource, name: str) -> bool:
+        """Return whether a ``global_metadata`` entry with this ``source`` and ``name`` exists. Read-only."""
+        stmt = select(exists().where(GlobalMetadataModel.source == source, GlobalMetadataModel.name == name))
+        return bool(await self.session.scalar(stmt))
 
     async def delete_by_id(self, id: uuid.UUID) -> bool:
         r = await self.session.get(GlobalMetadataModel, id)

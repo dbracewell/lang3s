@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 import ibis
+import ibis.expr.datatypes as dt
 import ibis.expr.types as ir
 
 type OntologyRow = tuple[int, str, str, str | None]
@@ -27,9 +28,10 @@ def sentence_key(table: ir.Table) -> ir.Column:
 
 
 def unit_id(table: ir.Table, unit: str) -> ir.Column:
-    """Return a string column that identifies the counted ``unit`` of each annotation row of ``table``.
+    """Return a string column that identifies the counted ``unit`` of each row of ``table``.
 
-    ``mention`` is the ``annotation_id``, ``sentence`` the ``sentence_key`` and ``document`` the ``document_id``.
+    The rows are annotation, sentence or document rows. ``mention`` is the ``annotation_id``, so it applies only to
+    annotation rows; ``sentence`` is the ``sentence_key`` and ``document`` the ``document_id``.
 
     Raises:
         ValueError: If ``unit`` is not one of those three.
@@ -87,6 +89,60 @@ def node_units(
     units = table.select(mapping=table["mapping"], unit_id=unit_id(table, unit))
     joined = units.inner_join(nodes, units.mapping == nodes.node_mapping)
     return joined.select("item", "label", "unit_id").distinct()
+
+
+@ibis.udf.scalar.builtin(name="json_extract", signature=((dt.string, dt.string), dt.json))
+def _json_extract(value: ir.StringValue, path: ir.StringValue) -> ir.JSONValue:
+    """DuckDB ``json_extract``: the JSON value at ``path`` of the JSON text ``value``, or null when there is none."""
+    ...
+
+
+@ibis.udf.scalar.builtin(name="json_type", signature=((dt.json,), dt.string))
+def _json_type(value: ir.JSONValue) -> ir.StringValue:
+    """DuckDB ``json_type``: ``VARCHAR``, ``BIGINT``, ``DOUBLE``, ``BOOLEAN``, ``NULL``, ``OBJECT``, ``ARRAY``, ..."""
+    ...
+
+
+@ibis.udf.scalar.builtin(name="json_extract_string", signature=((dt.json, dt.string), dt.string))
+def _json_extract_string(value: ir.JSONValue, path: ir.StringValue) -> ir.StringValue:
+    """DuckDB ``json_extract_string``: the value at ``path`` as text, with JSON strings unescaped."""
+    ...
+
+
+_SKIPPED_JSON_TYPES = ("NULL", "OBJECT", "ARRAY")
+"""JSON types of metadata values (or array elements) that are not items."""
+
+
+def _json_pointer(key: str) -> str:
+    """Return the JSON pointer (RFC 6901) of the object key ``key``, which DuckDB reads as one literal key.
+
+    Unlike a ``$.`` JSON path, a pointer gives no meaning to ``.``, ``"``, spaces, ``$`` or brackets; only ``~`` and
+    ``/`` are escaped, as ``~0`` and ``~1``.
+    """
+    return "/" + key.replace("~", "~0").replace("/", "~1")
+
+
+def metadata_units(table: ir.Table, key: str, unit: str) -> ir.Table:
+    """Return the unit table of a metadata ``key``: one row per item of ``metadata_json[key]`` and counted ``unit``.
+
+    ``table`` holds annotation, sentence or document rows with a ``metadata_json`` text column, and the id columns that
+    ``unit`` needs (see ``unit_id``). ``key`` is looked up as one literal object key, never as a JSON path. A string
+    value is an item as is, a number or boolean is an item as its JSON text (``3``, ``2.5``, ``true``), and an array
+    gives one item per element by the same rules. Null, missing and object values, and null, object and array
+    elements, give no item.
+
+    The result has the string columns ``item``, ``label`` (equal to ``item``) and ``unit_id``, with no duplicate rows,
+    so a unit counts once per item even when an array repeats a value.
+    """
+    value = _json_extract(table["metadata_json"], ibis.literal(_json_pointer(key)))
+    # Ibis types a UDF call and ``ifelse`` as a plain ``Value``; at runtime they are a JSON and an array value.
+    assert isinstance(value, ir.JSONValue)
+    elements = ibis.ifelse(_json_type(value) == "ARRAY", value.array, ibis.array([value]))
+    assert isinstance(elements, ir.ArrayValue)
+    units = table.select(unit_id=unit_id(table, unit), element=elements.unnest())
+    units = units.filter(_json_type(units["element"]).notin(_SKIPPED_JSON_TYPES))
+    item = _json_extract_string(units["element"], ibis.literal("$"))
+    return units.select(item=item, label=item, unit_id=units["unit_id"]).distinct()
 
 
 def unit_counts(units: ir.Table, items: Sequence[tuple[str, str]] | None = None) -> ir.Table:
