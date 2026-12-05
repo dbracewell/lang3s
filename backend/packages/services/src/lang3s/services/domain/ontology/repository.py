@@ -11,7 +11,12 @@ from lang3s.nlp.ontology.core import IsolatedOntologyEntry
 from lang3s.services.common.db import sync_db_session
 from lang3s.services.common.exceptions import ConflictException, NotFoundException
 from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
-from lang3s.services.domain.ontology.schemas import MappingNode, OntologyConceptCreate, OntologyConceptUpdate
+from lang3s.services.domain.ontology.schemas import (
+    MappingNode,
+    OntologyConceptCreate,
+    OntologyConceptUpdate,
+    OntologyNodeMapping,
+)
 
 # Transaction-scoped advisory lock key that serialises concurrent mapping writes.
 MAPPING_LOCK_KEY = 0x4C334D41
@@ -62,6 +67,23 @@ class OntologyRepository:
         ).join(OntologyModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
         result = await self.session.execute(stmt)
         return [MappingNode(mapping.lower(), node_id, str(path)) for mapping, node_id, path in result.all()]
+
+    async def nodes_with_mappings(self) -> list[OntologyNodeMapping]:
+        """Return every ontology node once per annotation mapping, or once with a ``None`` mapping if it has none.
+
+        Mappings are lower-cased and paths are plain strings, so the rows can be used outside the session.
+        """
+        stmt = select(
+            OntologyModel.id,
+            OntologyModel.path,
+            OntologyModel.name,
+            AnnotationOntologyMappingModel.mapping,
+        ).outerjoin(AnnotationOntologyMappingModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
+        result = await self.session.execute(stmt)
+        return [
+            OntologyNodeMapping(node_id, str(path), name, mapping.lower() if mapping is not None else None)
+            for node_id, path, name, mapping in result.all()
+        ]
 
     async def subtree_mappings(self, path: str) -> list[str] | None:
         """Return the annotation mappings of the ontology node at ``path`` and of every descendant.

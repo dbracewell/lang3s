@@ -5,6 +5,108 @@ from collections.abc import Sequence
 import ibis
 import ibis.expr.types as ir
 
+type OntologyRow = tuple[int, str, str, str | None]
+"""An ontology ``(node_id, path, name, mapping)`` row, such as ``ontology.schemas.OntologyNodeMapping``.
+
+It is a plain tuple type so that analytics never imports the ontology domain or the database layer.
+"""
+
+
+def sentence_key(table: ir.Table) -> ir.Column:
+    """Return a string column that identifies each row's sentence by its ``document_id`` and ``sentence_id``.
+
+    A ``sentence_id`` is unique only within its document, so both ids are part of the key.
+    """
+    # Both ids are free-form strings, so the key leads with the length of ``document_id`` to stay unambiguous: without
+    # it, ("a:b", "c") and ("a", "b:c") would both become "a:b:c".
+    document = table["document_id"].cast("string")
+    sentence = document.length().cast("string").concat(":", document, ":", table["sentence_id"].cast("string"))
+    # Ibis types a string concatenation as a plain ``StringValue``; it is a ``Column`` at runtime.
+    assert isinstance(sentence, ir.Column)
+    return sentence
+
+
+def unit_id(table: ir.Table, unit: str) -> ir.Column:
+    """Return a string column that identifies the counted ``unit`` of each annotation row of ``table``.
+
+    ``mention`` is the ``annotation_id``, ``sentence`` the ``sentence_key`` and ``document`` the ``document_id``.
+
+    Raises:
+        ValueError: If ``unit`` is not one of those three.
+    """
+    match unit:
+        case "mention":
+            column = table["annotation_id"].cast("string")
+        case "sentence":
+            return sentence_key(table)
+        case "document":
+            column = table["document_id"].cast("string")
+        case _:
+            raise ValueError(f"unknown analytics unit {unit!r}")
+    assert isinstance(column, ir.Column)
+    return column
+
+
+def node_units(
+    table: ir.Table,
+    rows: Sequence[OntologyRow],
+    unit: str,
+    paths: Sequence[str] | None,
+) -> ir.Table:
+    """Return the unit table of ontology nodes: one row per node and counted ``unit`` of ``table``.
+
+    ``rows`` are ``(node_id, path, name, mapping)`` ontology rows. An annotation counts toward the node its ``mapping``
+    is mapped to and toward every ancestor of that node, where an ancestor's path is a whole-label prefix of the path
+    (``ALL.Entity.Person`` is an ancestor of ``ALL.Entity.Person.Politician`` but not of ``ALL.Entity.PersonGroup``).
+    When ``paths`` is given, only those nodes are kept. The node rows are joined in as an ``ibis.memtable`` on
+    ``mapping``, so unmapped annotations and null mappings are dropped.
+
+    The result has the string columns ``item`` (the node path), ``label`` (the node name) and ``unit_id`` (see
+    ``unit_id``), with no duplicate rows.
+    """
+    names = {path: name for _, path, name, _ in rows}
+    wanted = set(paths) if paths is not None else None
+    pairs: set[tuple[str, str]] = set()
+    for _, path, _, mapping in rows:
+        if mapping is None:
+            continue
+        labels = path.split(".")
+        for depth in range(1, len(labels) + 1):
+            ancestor = ".".join(labels[:depth])
+            if ancestor in names and (wanted is None or ancestor in wanted):
+                pairs.add((mapping, ancestor))
+    ordered = sorted(pairs)
+    nodes = ibis.memtable(
+        {
+            "node_mapping": [mapping for mapping, _ in ordered],
+            "item": [path for _, path in ordered],
+            "label": [names[path] for _, path in ordered],
+        },
+        schema={"node_mapping": "string", "item": "string", "label": "string"},
+    )
+    units = table.select(mapping=table["mapping"], unit_id=unit_id(table, unit))
+    joined = units.inner_join(nodes, units.mapping == nodes.node_mapping)
+    return joined.select("item", "label", "unit_id").distinct()
+
+
+def unit_counts(units: ir.Table, items: Sequence[tuple[str, str]] | None = None) -> ir.Table:
+    """Count the rows of the unit table ``units`` (see ``node_units``) per ``item`` and ``label``.
+
+    Without ``items``, every item of ``units`` is returned. With ``items``, given as ``(item, label)`` pairs, exactly
+    those items are returned with their labels, and an item with no units has a ``count`` of 0. The result has the
+    columns ``item``, ``label`` and ``count``, sorted by ``count`` descending, then ``item`` ascending.
+    """
+    grouped = units.group_by(["item", "label"]).aggregate(count=units.count())
+    if items is not None:
+        wanted = ibis.memtable(
+            {"item": [item for item, _ in items], "label": [label for _, label in items]},
+            schema={"item": "string", "label": "string"},
+        )
+        found = grouped.select(found_item="item", found_count="count")
+        joined = wanted.left_join(found, wanted.item == found.found_item)
+        grouped = joined.select("item", "label", count=joined.found_count.fill_null(0))
+    return grouped.order_by([ibis.desc("count"), ibis.asc("item")])
+
 
 def counts(table: ir.Table, group_by: Sequence[str], limit: int) -> ir.Table:
     """Count the mentions, sentences and documents of ``table`` per ``group_by`` group.
@@ -15,12 +117,7 @@ def counts(table: ir.Table, group_by: Sequence[str], limit: int) -> ir.Table:
     ascending in the given order with nulls last, and holds at most ``limit`` rows.
     """
     columns = list(group_by)
-    # Both ids are free-form strings, so the key leads with the length of ``document_id`` to stay unambiguous: without
-    # it, ("a:b", "c") and ("a", "b:c") would both become "a:b:c".
-    document = table["document_id"].cast("string")
-    sentence = document.length().cast("string").concat(":", document, ":", table["sentence_id"].cast("string"))
-    # Ibis types a string concatenation as a plain ``StringValue``; it is a ``Column`` at runtime.
-    assert isinstance(sentence, ir.Column)
+    sentence = sentence_key(table)
     grouped = table.group_by(columns).aggregate(
         mention_count=table.count(),
         sentence_count=sentence.nunique(),

@@ -20,6 +20,18 @@ class MappingNode(NamedTuple):
     path: str
 
 
+class OntologyNodeMapping(NamedTuple):
+    """An ontology node with its ID, ltree path and name, and one of its annotation mappings (``None`` if it has none).
+
+    A node with several mappings appears once per mapping.
+    """
+
+    node_id: int
+    path: str
+    name: str
+    mapping: str | None
+
+
 class OntologyNameExists(BaseModel):
     exists: bool
 

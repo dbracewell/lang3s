@@ -27,6 +27,8 @@ from .schemas import (
     AnnotationCountsQuery,
     AnnotationCountsResponse,
     AnnotationFilter,
+    CountsQuery,
+    CountsResponse,
 )
 
 logger = get_logger(__name__)
@@ -42,6 +44,27 @@ analytics_router = APIRouter(
         400: {"model": ErrorDetail, "description": "Bad Request"},
     },
 )
+
+
+@analytics_router.get(
+    "/counts",
+    operation_id="analyticsCounts",
+    response_model=CountsResponse,
+    responses={404: {"model": ErrorDetail, "description": "Ontology node not found"}},
+)
+async def counts(
+    query: Annotated[CountsQuery, Query()],
+    repository: AnalyticsRepositoryDep,
+    ontology: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> CountsResponse:
+    """Return one page of counts per item of ``query.category``, counting ``query.unit``."""
+    # Documents are shared by all account holders, so any authenticated user may read the counts.
+    # The ontology is read once from the database before the DuckDB query starts.
+    nodes = await ontology.nodes_with_mappings()
+    if query.nodes is not None and not set(query.nodes) <= {node.path for node in nodes}:
+        raise NotFoundException("Ontology node not found")
+    return await repository.counts(query, nodes)
 
 
 @analytics_router.get(
