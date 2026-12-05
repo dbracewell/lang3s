@@ -1,5 +1,8 @@
+import os
+import tempfile
 import time
 from collections.abc import Iterable
+from pathlib import Path
 
 import numpy as np
 
@@ -15,6 +18,8 @@ from .naming import generate_topic_names
 from .typedefs import TopicCollection, TopicInfo, TopicReader, TopicWriter
 
 logger = get_logger("TOPIC_MODEL")
+
+REDUCER_FILE_NAME = "topic_reducer.npz"
 
 
 def _working_copy(topic: TopicInfo) -> TopicInfo:
@@ -40,7 +45,7 @@ class Lang3sTopicModel:
         self._topics: TopicCollection = TopicCollection()
         self._to_remove: list[TopicInfo] = []
 
-        reducer_path = config.models_dir / "topic_reducer.npz"
+        reducer_path = config.models_dir / REDUCER_FILE_NAME
         legacy_path = config.models_dir / "topic_reducer.pkl"
         if reducer_path.exists():
             self._reducer = OnlineReducer.load(reducer_path)
@@ -52,19 +57,54 @@ class Lang3sTopicModel:
                 )
             self._reducer = OnlineReducer(config.topic_model_reduced_dimension)
 
+    def save_reducer(self) -> None:
+        """Save the fitted reducer under ``config.models_dir`` so a restart can transform stored topics.
+
+        An unfitted reducer is not saved, so an earlier saved reducer is kept.
+        """
+        if not self._reducer.fitted:
+            return
+        config.models_dir.mkdir(parents=True, exist_ok=True)
+        # Save to a temporary file first so a failed save never damages the previous reducer.
+        fd, tmp_name = tempfile.mkstemp(dir=config.models_dir, prefix=".topic_reducer.", suffix=".npz.tmp")
+        os.close(fd)
+        try:
+            self._reducer.save(tmp_name)
+            os.replace(tmp_name, config.models_dir / REDUCER_FILE_NAME)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+
     async def read_topics(self, reader: TopicReader) -> None:
         self._topics.clear()
-        topics = await reader()
-        for topic in topics:
-            self._topics.add_topic(topic)
-            self._update_next_doc_id(topic)
+        for stored in await reader():
+            self._topics.add_topic(self._loaded_topic(stored))
+
+    def _loaded_topic(self, stored: Topic) -> TopicInfo:
+        """Build a TopicInfo from a stored topic, filling in the fields the database does not keep."""
+        embedding = np.asarray(stored.embedding, dtype=np.float32)
+        return TopicInfo(
+            id=stored.id,
+            name=stored.name,
+            is_fixed=stored.is_fixed,
+            embedding=embedding,
+            sentence_count=stored.sentence_count,
+            document_count=stored.document_count,
+            reduced_centroid=normalize(self._reducer.transform(embedding.reshape(1, -1))[0]),
+            reducer=self._reducer,
+            min_sim_threshold=config.topic_model_similarity_threshold,
+            is_existing=True,
+        )
 
     def _update_next_doc_id(self, topic: TopicInfo) -> None:
         if topic.doc_ids:
             self._next_doc_id = max(self._next_doc_id, max(topic.doc_ids) + 1)
 
     async def write_topics(self, writer: TopicWriter, search: AnnotationSearch) -> None:
-        for topic in list(self._topics):
+        """Recount, prune, name, and write the topics. Works on copies so a failure leaves the model unchanged."""
+        working = TopicCollection()
+        pruned: list[TopicInfo] = []
+        for topic in [_working_copy(topic) for topic in self._topics]:
             topic.doc_ids.clear()
             total_sentences = await search.embedding_search(
                 embedding=topic.embedding,
@@ -81,12 +121,13 @@ class Lang3sTopicModel:
             topic.sentence_count = len(total_sentences)
             topic.document_count = len(total_documents)
             if not topic.is_fixed and not self._has_enough_support(topic):
-                self._to_remove.append(topic)
-                self._topics.remove_topic(topic.id)
+                pruned.append(topic)
+            else:
+                working.add_topic(topic)
 
-        await generate_topic_names(self._topics, search=search)
+        await generate_topic_names(working, search=search)
 
-        updated_topics = await writer(self._topics, self._to_remove)
+        updated_topics = await writer(working, [*self._to_remove, *pruned])
 
         self._topics.clear()
         self._topics.rebuild(updated_topics)
@@ -266,7 +307,8 @@ class Lang3sTopicModel:
         doc: Document,
         similarity_threshold: float,
     ) -> list[Topic]:
-        matched: set[Topic] = set()
+        # Topics are unhashable pydantic models, so de-duplicate them by object identity.
+        matched: dict[int, Topic] = {}
         for sentence in doc.text.sentences:
             if sentence.embedding is None or not sentence.embedding.any():
                 continue
@@ -277,8 +319,8 @@ class Lang3sTopicModel:
                 k=20,
             )
             for neighbor in neighbors:
-                matched.add(neighbor.topic)
-        return list(matched)
+                matched.setdefault(id(neighbor.topic), neighbor.topic)
+        return list(matched.values())
 
     @property
     def topics(self) -> list[Topic]:

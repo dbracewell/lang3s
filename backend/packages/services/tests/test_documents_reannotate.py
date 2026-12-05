@@ -1270,7 +1270,10 @@ def _script() -> ScriptDirectory:
 
 def test_ac5_single_active_reannotation_revision_is_the_single_head_after_0004():
     script = _script()
-    assert script.get_heads() == [NEW_REVISION]
+    # Story 082 adds 0006_add_topics_table on top, so 0005 is in the single linear history rather than the head.
+    heads = script.get_heads()
+    assert len(heads) == 1, heads
+    assert NEW_REVISION in {r.revision for r in script.walk_revisions()}
     rev = script.get_revision(NEW_REVISION)
     assert rev is not None
     assert rev.down_revision == PREVIOUS_REVISION
@@ -1707,7 +1710,8 @@ def test_p5_full_offline_chain_from_base_to_head_runs_and_0005_is_idempotent(mon
     import_models()
     script = _script()
     revisions = list(reversed(list(script.walk_revisions("base", "heads"))))
-    assert revisions[-1].revision == NEW_REVISION
+    # Story 082 adds 0006_add_topics_table on top, so 0005 is in the chain rather than the head.
+    assert NEW_REVISION in {rev.revision for rev in revisions}
     monkeypatch.setattr(alembic.context, "is_offline_mode", lambda: True)
     buf = io.StringIO()
     ctx = MigrationContext.configure(
