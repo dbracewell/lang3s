@@ -1,8 +1,10 @@
 """Request and response models for the analytics endpoints (plain Pydantic, no Ibis or DuckDB)."""
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from lang3s.services.common.schemas import PaginatedQuery, PaginatedResponse
 
 type AnnotationGroupBy = Literal["type", "mapping", "value", "source", "node"]
 """Annotation columns that counts may be grouped by. Only these names ever reach the query as column names.
@@ -10,6 +12,12 @@ type AnnotationGroupBy = Literal["type", "mapping", "value", "source", "node"]
 ``node`` is not stored in the snapshots: it is the ontology path of the node that the annotation's ``mapping`` is mapped
 to, joined in at query time (see ``queries.with_node``).
 """
+
+NODE_PATH_PATTERN = r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$"
+"""An ontology path: labels of letters, digits, ``_`` and ``-``, separated by ``.``."""
+
+NODE_PATH_MAX_LENGTH = 255
+"""The longest ontology path accepted in a query."""
 
 
 class AnnotationFilter(BaseModel):
@@ -25,7 +33,7 @@ class AnnotationFilter(BaseModel):
     """
 
     type: str | None = None
-    node: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
+    node: str | None = Field(default=None, max_length=NODE_PATH_MAX_LENGTH, pattern=NODE_PATH_PATTERN)
 
     def annotation_filter(self) -> "AnnotationFilter":
         """Return only the base filter fields, as a plain ``AnnotationFilter``.
@@ -107,3 +115,79 @@ class AnnotationCooccurrenceRow(BaseModel):
 
 class AnnotationCooccurrenceResponse(BaseModel):
     rows: list[AnnotationCooccurrenceRow]
+
+
+type AnalyticsCategory = Literal["node", "annotation_metadata", "sentence_metadata", "topic", "document_metadata"]
+"""What the analytics items are: ontology nodes, metadata values of annotations, sentences or documents, or topics."""
+
+type AnalyticsUnit = Literal["mention", "sentence", "document"]
+"""What is counted per item: annotations, distinct sentences or distinct documents (see ``queries.unit_id``)."""
+
+CATEGORY_UNITS: dict[str, frozenset[str]] = {
+    "node": frozenset({"mention", "sentence", "document"}),
+    "annotation_metadata": frozenset({"mention", "sentence", "document"}),
+    "topic": frozenset({"sentence", "document"}),
+    "sentence_metadata": frozenset({"sentence", "document"}),
+    "document_metadata": frozenset({"document"}),
+}
+"""The units that may be counted for each category. A sentence or document category has no mentions to count."""
+
+IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"node"})
+"""The categories that the analytics queries support so far. Requests for the others are rejected."""
+
+MAX_NODES = 50
+"""The most ontology paths that one request may list in ``nodes``."""
+
+type NodePath = Annotated[str, Field(max_length=NODE_PATH_MAX_LENGTH, pattern=NODE_PATH_PATTERN)]
+
+
+class CategorySpec(BaseModel):
+    """The items of an analytics query: a ``category``, with a metadata ``key`` or a list of ontology ``nodes``.
+
+    ``key`` names the metadata field of a metadata category and is not allowed with ``node``. ``nodes`` lists the
+    ontology paths to return and is allowed only with ``node``; without it, every node with a count above 0 is
+    returned. Categories outside ``IMPLEMENTED_CATEGORIES`` are rejected after the ``key`` and ``nodes`` checks.
+    """
+
+    category: AnalyticsCategory
+    key: str | None = Field(default=None, min_length=1, max_length=255)
+    nodes: list[NodePath] | None = Field(default=None, max_length=MAX_NODES)
+
+    @model_validator(mode="after")
+    def _check_category(self) -> Self:
+        if self.category == "node" and self.key is not None:
+            raise ValueError("key is not allowed with category node")
+        if self.category != "node" and self.nodes is not None:
+            raise ValueError("nodes is allowed only with category node")
+        if self.category not in IMPLEMENTED_CATEGORIES:
+            raise ValueError(f"category {self.category} is not supported yet")
+        return self
+
+
+class CountsQuery(CategorySpec, PaginatedQuery):
+    """Query parameters of ``GET /analytics/counts``; unknown parameters are rejected.
+
+    ``unit`` must be one of the ``CATEGORY_UNITS`` of the category.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    unit: AnalyticsUnit
+
+    @model_validator(mode="after")
+    def _check_unit(self) -> Self:
+        if self.unit not in CATEGORY_UNITS[self.category]:
+            raise ValueError(f"unit {self.unit} is not allowed with category {self.category}")
+        return self
+
+
+class CountItem(BaseModel):
+    """One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name."""
+
+    item: str
+    label: str
+    count: int
+
+
+class CountsResponse(PaginatedResponse[CountItem]):
+    pass

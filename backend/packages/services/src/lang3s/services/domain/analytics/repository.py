@@ -3,6 +3,7 @@
 # Unused here, but test_analytics_counts patches the shared ``asyncio`` module through ``repository.asyncio`` to
 # observe the runner's worker thread.
 import asyncio  # noqa: F401
+import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,9 @@ from .schemas import (
     AnnotationCooccurrenceRow,
     AnnotationCountsQuery,
     AnnotationCountsResponse,
+    CountItem,
+    CountsQuery,
+    CountsResponse,
 )
 
 logger = get_logger(__name__)
@@ -76,6 +80,41 @@ class AnalyticsRepository:
             for record in records
         ]
         return AnnotationCountsResponse(rows=rows)
+
+    async def counts(self, query: CountsQuery, ontology: Sequence[queries.OntologyRow]) -> CountsResponse:
+        """Return one page of ``query.unit`` counts per ``query.category`` item, through the shared ``DuckDBRunner``.
+
+        ``ontology`` holds the ontology rows read before the query (see ``OntologyRepository.nodes_with_mappings``).
+        Every path in ``query.nodes`` must name one of its nodes; the route checks this. See ``queries.node_units``
+        and ``queries.unit_counts`` for the counting and sorting rules. The total and the page are computed in one run.
+        ``previous_cursor`` is clamped to ``total_pages``, so a cursor past the last page points back to the last
+        page, and it is ``None`` when there are no pages.
+
+        Raises:
+            ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
+        """
+        paths = list(dict.fromkeys(query.nodes)) if query.nodes is not None else None
+        names = {path: name for _, path, name, _ in ontology}
+        items = [(path, names[path]) for path in paths] if paths is not None else None
+
+        def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
+            t = sources.annotations(con, self.root)
+            if t is None:
+                return 0, []
+            counted = queries.unit_counts(queries.node_units(t, ontology, query.unit, paths), items)
+            total = int(counted.count().to_pyarrow().as_py())
+            page = counted.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
+            return total, page
+
+        total, records = await DuckDBRunner(logger=logger).run(fn)
+        total_pages = math.ceil(total / query.limit)
+        return CountsResponse(
+            items=[CountItem(item=str(r["item"]), label=str(r["label"]), count=int(r["count"])) for r in records],
+            total=total,
+            total_pages=total_pages,
+            next_cursor=query.cursor + 1 if query.cursor < total_pages else None,
+            previous_cursor=min(query.cursor - 1, total_pages) if query.cursor > 1 and total_pages > 0 else None,
+        )
 
     async def annotation_cooccurrence(
         self,
