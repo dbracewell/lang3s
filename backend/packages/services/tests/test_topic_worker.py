@@ -2,6 +2,8 @@
 ``Lang3sTopicModel.read_topics`` while the DB session is open, and ``worker.py`` passes ruff."""
 
 import asyncio
+import importlib
+import inspect
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -317,3 +319,613 @@ async def test_finalize_error_is_logged_and_finished_message_still_published(
 def test_worker_module_has_no_print_calls():
     """AC3: no print remains in domain/topic/worker.py."""
     assert "print(" not in WORKER_PATH.read_text()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Story 082 (AC4, AC5): FINALIZE flushes, writes topics through TopicRepository + SearchRepository, then publishes;
+# a failed write is logged and the finished message is still published; startup loads the stored topics.
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class _Story082Env:
+    """Records the order of flush / write_topics / publish and which sessions the repositories were built on."""
+
+    def __init__(
+        self,
+        write_error: BaseException | None = None,
+        flush_error: BaseException | None = None,
+        save_error: BaseException | None = None,
+    ):
+        self.events: list[str] = []
+        self.write_error = write_error
+        self.flush_error = flush_error
+        self.save_error = save_error
+        self.save_calls: list[dict] = []
+        self.sessions_open = 0
+        self.sessions: list[object] = []
+        self.topic_repos: list[tuple[object, AsyncMock]] = []
+        self.search_repos: list[tuple[object, object]] = []
+        self.write_calls: list[dict] = []
+        self.read_calls: list[dict] = []
+        self.models: list[object] = []
+        self.published: list[tuple[str, str]] = []
+        # Per-session open/closed state, keyed by id(session).
+        self.session_open: dict[int, bool] = {}
+        # When set, the fake model's write_topics drives the search it was given (as generate_topic_names does).
+        self.drive_search = False
+        self.search_calls: list[dict] = []
+        self.driven: list[dict] = []
+
+    def db_session(self):
+        env = self
+
+        @asynccontextmanager
+        async def fake_session(*args, **kwargs):
+            session = MagicMock(name=f"session-{len(env.sessions)}")
+            env.sessions.append(session)
+            env.sessions_open += 1
+            env.session_open[id(session)] = True
+            try:
+                yield session
+            finally:
+                env.sessions_open -= 1
+                env.session_open[id(session)] = False
+
+        return fake_session
+
+    def topic_repository(self, session: object) -> AsyncMock:
+        repo = AsyncMock(name="TopicRepository")
+        repo.read_topics = AsyncMock(return_value=[])
+        repo.write_topics = AsyncMock(return_value=[])
+        self.topic_repos.append((session, repo))
+        return repo
+
+    def search_repository(self, session: object) -> object:
+        env = self
+        search = MagicMock(name="SearchRepository")
+
+        def recorder(method: str):
+            async def call(*args, **kwargs):
+                env.search_calls.append(
+                    {
+                        "method": method,
+                        "session": session,
+                        "open": env.session_open.get(id(session), False),
+                        "args": args,
+                        "kwargs": kwargs,
+                    }
+                )
+                return [f"{method}-result-{len(env.search_calls)}"]
+
+            return call
+
+        search.embedding_search = AsyncMock(side_effect=recorder("embedding_search"))
+        search.embedding_document_search = AsyncMock(side_effect=recorder("embedding_document_search"))
+        search.search = AsyncMock(side_effect=recorder("search"))
+        self.search_repos.append((session, search))
+        return search
+
+    def model_class(self):
+        env = self
+
+        class RecordingTopicModel:
+            def __init__(self):
+                env.models.append(self)
+
+            async def read_topics(self, **kwargs):
+                env.read_calls.append(kwargs)
+
+            def flush(self):
+                env.events.append("flush")
+                if env.flush_error is not None:
+                    raise env.flush_error
+
+            async def write_topics(self, *args, **kwargs):
+                env.events.append("write_topics")
+                env.write_calls.append(
+                    {
+                        "args": args,
+                        "kwargs": kwargs,
+                        "sessions_open": env.sessions_open,
+                        "open_sessions": [s for s in env.sessions if env.session_open.get(id(s))],
+                    }
+                )
+                if env.drive_search:
+                    search = _write_kwargs(env.write_calls[-1])["search"]
+                    for method, call_kwargs in (
+                        ("embedding_search", {"embedding": [0.1, 0.2], "annotation_type": "sentence", "limit": 7}),
+                        ("embedding_search", {"embedding": [0.3, 0.4], "annotation_type": "sentence", "limit": 9}),
+                        ("embedding_document_search", {"embedding": [0.5], "limit": 3, "min_similarity": 0.4}),
+                    ):
+                        result = await getattr(search, method)(**call_kwargs)
+                        used = env.search_calls[-1]["session"] if env.search_calls else None
+                        env.driven.append(
+                            {
+                                "method": method,
+                                "kwargs": call_kwargs,
+                                "result": result,
+                                "session": used,
+                                "closed_after": used is not None and not env.session_open.get(id(used), False),
+                            }
+                        )
+                if env.write_error is not None:
+                    raise env.write_error
+
+            def save_reducer(self, *args, **kwargs):
+                env.events.append("save_reducer")
+                env.save_calls.append({"args": args, "kwargs": kwargs, "model": self})
+                if env.save_error is not None:
+                    raise env.save_error
+
+        return RecordingTopicModel
+
+    def redis_class(self, effects: list):
+        env = self
+
+        class FakeRedis:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def dequeue(self, *args, **kwargs):
+                effect = effects.pop(0)
+                if isinstance(effect, BaseException) or (
+                    isinstance(effect, type) and issubclass(effect, BaseException)
+                ):
+                    raise effect
+                return effect
+
+            async def publish_message(self, channel: str, message: str):
+                env.events.append("publish")
+                env.published.append((channel, message))
+
+        return FakeRedis
+
+
+@pytest.fixture
+def story082(monkeypatch: pytest.MonkeyPatch):
+    def install(effects: list, **kwargs) -> _Story082Env:
+        env = _Story082Env(**kwargs)
+        logger_mock = MagicMock()
+
+        async def fake_sleep(delay: float, *args, **kw):
+            return None
+
+        monkeypatch.setattr(worker, "async_db_session", env.db_session())
+        monkeypatch.setattr(worker, "TopicRepository", env.topic_repository)
+        monkeypatch.setattr(worker, "SearchRepository", env.search_repository, raising=False)
+        # The per-call search adapter (review C1) opens its own sessions; route them to the same fakes.
+        try:
+            search_module = importlib.import_module("lang3s.services.domain.topic.search")
+        except ModuleNotFoundError:
+            search_module = None
+        if search_module is not None:
+            monkeypatch.setattr(search_module, "async_db_session", env.db_session(), raising=False)
+            monkeypatch.setattr(search_module, "SearchRepository", env.search_repository, raising=False)
+        monkeypatch.setattr(worker, "Lang3sTopicModel", env.model_class())
+        monkeypatch.setattr(worker, "RedisAsyncClient", env.redis_class(effects))
+        monkeypatch.setattr(worker, "logger", logger_mock)
+        monkeypatch.setattr(worker.asyncio, "sleep", fake_sleep)
+        env.logger = logger_mock  # type: ignore[attr-defined]
+        return env
+
+    return install
+
+
+def _finalize(task_id: str = "job-82"):
+    from lang3s.services.domain.topic.schemas import Task, TaskMethod
+
+    return Task(method=TaskMethod.FINALIZE, id=task_id, data=None)
+
+
+def _bound(method: str, args: tuple, kwargs: dict) -> dict:
+    """A search call's arguments by name (defaults applied), whether passed by position or by keyword."""
+    from lang3s.nlp.schema.search import AnnotationSearch
+
+    bound = inspect.signature(getattr(AnnotationSearch, method)).bind(None, *args, **kwargs)
+    bound.apply_defaults()
+    arguments = dict(bound.arguments)
+    arguments.pop("self")
+    return arguments
+
+
+def _write_kwargs(call: dict) -> dict:
+    """write_topics arguments as keywords (writer=, search=), whether passed by keyword or by position."""
+    kwargs = dict(call["kwargs"])
+    for name, value in zip(("writer", "search"), call["args"]):
+        kwargs.setdefault(name, value)
+    return kwargs
+
+
+@pytest.mark.anyio
+async def test_ac4_finalize_flushes_then_writes_topics_then_publishes(story082):
+    from lang3s.core import config
+
+    effects: list = [_finalize("job-82"), _StopWorker]
+    env = story082(effects)
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    # The reducer is saved after a successful write so a restart can transform the stored topics (AC5).
+    assert env.events == ["flush", "write_topics", "save_reducer", "publish"]
+    assert env.published == [(config.topic_model_finished_channel, "job-82")]
+    assert effects == []
+    assert not env.logger.exception.called
+
+
+@pytest.mark.anyio
+async def test_ac4_finalize_writes_with_the_repository_writer_and_a_session_per_call_search(story082):
+    """Review C1: the writer is TopicRepository(write_session).write_topics; each search call runs on its own
+    short-lived session (distinct from the other search calls and from the writer's session), closed after the call."""
+    from lang3s.nlp.schema.search import AnnotationSearch
+
+    env = story082([_finalize(), _StopWorker])
+    env.drive_search = True
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    (call,) = env.write_calls
+    kwargs = _write_kwargs(call)
+    assert set(kwargs) == {"writer", "search"}
+    # The startup read built one TopicRepository; the write builds another on the write session.
+    write_session, write_repo = env.topic_repos[-1]
+    assert write_session is not env.topic_repos[0][0]
+    assert kwargs["writer"] == write_repo.write_topics
+    assert write_session in call["open_sessions"], "the writer's session must be open while write_topics runs"
+
+    assert [d["method"] for d in env.driven] == ["embedding_search", "embedding_search", "embedding_document_search"]
+    search_sessions = [d["session"] for d in env.driven]
+    assert all(s is not None for s in search_sessions), "the search did not delegate to SearchRepository"
+    assert len({id(s) for s in search_sessions}) == 3, "each search call needs its own session"
+    assert all(s is not write_session for s in search_sessions), "search calls must not use the writer's session"
+    assert all(c["open"] for c in env.search_calls), "SearchRepository must be used while its session is open"
+    assert all(d["closed_after"] for d in env.driven), "each search session must be closed after its call"
+    # The calls and their results are passed through unchanged.
+    for i, (driven, recorded) in enumerate(zip(env.driven, env.search_calls, strict=True), start=1):
+        assert recorded["method"] == driven["method"]
+        assert _bound(recorded["method"], recorded["args"], recorded["kwargs"]) == _bound(
+            driven["method"], (), driven["kwargs"]
+        )
+        assert driven["result"] == [f"{driven['method']}-result-{i}"]
+    assert env.sessions_open == 0
+    assert isinstance(kwargs["search"], AnnotationSearch)
+
+
+@pytest.mark.anyio
+async def test_ac4_failed_write_is_logged_and_finished_message_still_published(
+    story082, capsys: pytest.CaptureFixture[str]
+):
+    from lang3s.core import config
+
+    effects: list = [_finalize("job-err"), _StopWorker]
+    env = story082(effects, write_error=RuntimeError("database down"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["flush", "write_topics", "publish"]
+    assert env.published == [(config.topic_model_finished_channel, "job-err")]
+    assert env.logger.exception.call_count == 1
+    # The worker carried on to the next task instead of exiting.
+    assert effects == []
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.anyio
+async def test_ac4_failed_write_keeps_the_same_model_and_its_topics(story082):
+    """After a failed write the worker keeps using the same model (topics are not reloaded or reset), and a later
+    FINALIZE writes again."""
+    effects: list = [_finalize("job-1"), _finalize("job-2"), _StopWorker]
+    env = story082(effects, write_error=RuntimeError("database down"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert len(env.models) == 1
+    assert len(env.read_calls) == 1
+    assert env.events == ["flush", "write_topics", "publish", "flush", "write_topics", "publish"]
+    assert [m for _, m in env.published] == ["job-1", "job-2"]
+
+
+@pytest.mark.anyio
+async def test_ac4_failed_flush_skips_the_write_and_still_publishes(story082):
+    from lang3s.core import config
+
+    effects: list = [_finalize("job-flush"), _StopWorker]
+    env = story082(effects, flush_error=RuntimeError("merge failed"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["flush", "publish"]
+    assert env.published == [(config.topic_model_finished_channel, "job-flush")]
+    assert env.logger.exception.call_count == 1
+    assert effects == []
+
+
+@pytest.mark.anyio
+async def test_ac5_startup_loads_stored_topics_through_the_repository_reader(story082):
+    env = story082([_StopWorker])
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert len(env.models) == 1
+    (read_call,) = env.read_calls
+    (session, repo), *_ = env.topic_repos
+    assert read_call == {"reader": repo.read_topics}
+    assert session is env.sessions[0]
+    assert env.write_calls == []
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Story 082 (AC5): after a successful write, FINALIZE saves the topic model's reducer so that, after a restart, the
+# stored topics can be transformed by a fitted reducer. A failed write skips the save; a failed save is logged and the
+# finished message is still published.
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_ac5_finalize_saves_the_reducer_once_on_the_worker_model_after_a_successful_write(story082):
+    effects: list = [_finalize("job-save"), _StopWorker]
+    env = story082(effects)
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["flush", "write_topics", "save_reducer", "publish"]
+    (call,) = env.save_calls
+    assert call["args"] == () and call["kwargs"] == {}
+    (model,) = env.models
+    assert call["model"] is model
+    assert not env.logger.exception.called
+
+
+@pytest.mark.anyio
+async def test_ac5_failed_write_does_not_save_the_reducer(story082):
+    from lang3s.core import config
+
+    effects: list = [_finalize("job-err"), _StopWorker]
+    env = story082(effects, write_error=RuntimeError("database down"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.save_calls == []
+    assert "save_reducer" not in env.events
+    assert env.published == [(config.topic_model_finished_channel, "job-err")]
+
+
+@pytest.mark.anyio
+async def test_ac5_failed_flush_does_not_save_the_reducer(story082):
+    env = story082([_finalize("job-flush"), _StopWorker], flush_error=RuntimeError("merge failed"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.save_calls == []
+    assert env.events == ["flush", "publish"]
+
+
+@pytest.mark.anyio
+async def test_ac5_failed_reducer_save_is_logged_and_finished_message_still_published(
+    story082, capsys: pytest.CaptureFixture[str]
+):
+    from lang3s.core import config
+
+    effects: list = [_finalize("job-1"), _finalize("job-2"), _StopWorker]
+    env = story082(effects, save_error=OSError("disk full"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == [
+        "flush",
+        "write_topics",
+        "save_reducer",
+        "publish",
+        "flush",
+        "write_topics",
+        "save_reducer",
+        "publish",
+    ]
+    assert env.published == [
+        (config.topic_model_finished_channel, "job-1"),
+        (config.topic_model_finished_channel, "job-2"),
+    ]
+    assert env.logger.exception.call_count == 2
+    assert len(env.models) == 1
+    assert effects == []
+    assert capsys.readouterr().out == ""
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Review C1: ``SessionPerCallSearch`` (lang3s.services.domain.topic.search) is an AnnotationSearch that opens its own
+# short-lived session for every call and delegates to ``SearchRepository(that_session)``. generate_topic_names runs
+# up to 10 searches concurrently, which a single AsyncSession cannot do; these tests use fake sessions that raise if
+# two operations overlap on the same session, and the real SearchRepository on top of them.
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class _OverlapError(RuntimeError):
+    pass
+
+
+class _GuardedSession:
+    """A fake AsyncSession that raises if a second operation starts while one is in progress (like asyncpg)."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.busy = False
+        self.closed = False
+        self.operations = 0
+
+    async def _operation(self):
+        if self.closed:
+            raise RuntimeError(f"{self.name} is closed")
+        if self.busy:
+            raise _OverlapError("cannot perform operation: another operation is in progress")
+        self.busy = True
+        self.operations += 1
+        try:
+            for _ in range(3):
+                await asyncio.sleep(0)
+        finally:
+            self.busy = False
+
+    async def execute(self, statement, *args, **kwargs):
+        await self._operation()
+        row = MagicMock()
+        row.id = f"{self.name}-sentence"
+        row.content = f"{self.name} content"
+        result = MagicMock()
+        result.all = MagicMock(return_value=[(row, 0.25)])
+        return result
+
+    async def scalars(self, statement, *args, **kwargs):
+        await self._operation()
+        return [f"{self.name}-doc"]
+
+
+class _GuardedFactory:
+    def __init__(self):
+        self.sessions: list[_GuardedSession] = []
+
+    @asynccontextmanager
+    async def __call__(self, *args, **kwargs):
+        session = _GuardedSession(f"s{len(self.sessions)}")
+        self.sessions.append(session)
+        try:
+            yield session
+        finally:
+            session.closed = True
+
+
+def _search_module():
+    return importlib.import_module("lang3s.services.domain.topic.search")
+
+
+@pytest.mark.anyio
+async def test_c1_the_guard_session_detects_concurrent_searches_on_one_session():
+    """Sanity check of the fake: two concurrent searches on one SearchRepository session overlap and fail."""
+    from lang3s.services.domain.search.repository import SearchRepository
+
+    shared = SearchRepository(_GuardedSession("shared"))  # type: ignore[arg-type]
+
+    with pytest.raises(_OverlapError):
+        await asyncio.gather(
+            shared.embedding_search(embedding=[0.1, 0.2], annotation_type="sentence"),
+            shared.embedding_search(embedding=[0.3, 0.4], annotation_type="sentence"),
+        )
+
+
+@pytest.mark.anyio
+async def test_c1_session_per_call_search_is_an_annotation_search():
+    from lang3s.nlp.schema.search import AnnotationSearch
+
+    search = _search_module().SessionPerCallSearch(_GuardedFactory())
+
+    assert isinstance(search, AnnotationSearch)
+
+
+@pytest.mark.anyio
+async def test_c1_concurrent_embedding_searches_each_run_on_their_own_session():
+    factory = _GuardedFactory()
+    search = _search_module().SessionPerCallSearch(factory)
+
+    results = await asyncio.gather(
+        *(search.embedding_search(embedding=[0.1 * i, 0.2], annotation_type="sentence", limit=5) for i in range(4)),
+        *(search.embedding_document_search(embedding=[0.3, 0.1 * i], limit=5) for i in range(2)),
+    )
+
+    assert len(factory.sessions) == 6
+    assert all(s.operations == 1 for s in factory.sessions), [s.operations for s in factory.sessions]
+    assert all(s.closed for s in factory.sessions), "every session must be closed after its call"
+    sentence_ids = [r.id for result in results[:4] for r in result]
+    doc_ids = [d for result in results[4:] for d in result]
+    # Each call returned exactly the SearchRepository result of its own session.
+    assert len(set(sentence_ids)) == 4 and all(i.endswith("-sentence") for i in sentence_ids)
+    assert len(set(doc_ids)) == 2 and all(d.endswith("-doc") for d in doc_ids)
+    assert {i.split("-")[0] for i in sentence_ids} | {d.split("-")[0] for d in doc_ids} == {
+        s.name for s in factory.sessions
+    }
+    assert all(r.score == pytest.approx(0.75) for result in results[:4] for r in result)
+
+
+@pytest.mark.anyio
+async def test_c1_session_per_call_search_delegates_arguments_to_search_repository(monkeypatch: pytest.MonkeyPatch):
+    factory = _GuardedFactory()
+    module = _search_module()
+    built: list[tuple[object, AsyncMock]] = []
+
+    def fake_repository(session: object) -> AsyncMock:
+        repo = AsyncMock(name="SearchRepository")
+        repo.embedding_search = AsyncMock(return_value=["sentences"])
+        repo.embedding_document_search = AsyncMock(return_value=["docs"])
+        repo.search = AsyncMock(return_value=["matches"])
+        built.append((session, repo))
+        return repo
+
+    monkeypatch.setattr(module, "SearchRepository", fake_repository)
+    search = module.SessionPerCallSearch(factory)
+
+    assert await search.embedding_search(
+        embedding=[0.5], annotation_type="sentence", limit=7, min_similarity=0.4, randomize=True
+    ) == ["sentences"]
+    assert await search.embedding_document_search(embedding=[0.6], limit=3, annotation_type="sentence") == ["docs"]
+    assert await search.search(query="acme", annotation_type="entity", mode="fuzzy") == ["matches"]
+
+    assert [session for session, _ in built] == factory.sessions
+    assert all(s.closed for s in factory.sessions)
+    (_, first), (_, second), (_, third) = built
+    (args, kwargs) = first.embedding_search.await_args
+    assert _bound("embedding_search", args, kwargs) == _bound(
+        "embedding_search",
+        (),
+        {"embedding": [0.5], "annotation_type": "sentence", "limit": 7, "min_similarity": 0.4, "randomize": True},
+    )
+    (args, kwargs) = second.embedding_document_search.await_args
+    assert _bound("embedding_document_search", args, kwargs) == _bound(
+        "embedding_document_search", (), {"embedding": [0.6], "limit": 3, "annotation_type": "sentence"}
+    )
+    (args, kwargs) = third.search.await_args
+    assert _bound("search", args, kwargs) == _bound(
+        "search", (), {"query": "acme", "annotation_type": "entity", "mode": "fuzzy"}
+    )
+
+
+@pytest.mark.anyio
+async def test_c1_session_per_call_search_defaults_to_async_db_session(monkeypatch: pytest.MonkeyPatch):
+    """Without a factory, the adapter opens sessions with the module's ``async_db_session`` (looked up per call)."""
+    factory = _GuardedFactory()
+    module = _search_module()
+    monkeypatch.setattr(module, "async_db_session", factory)
+
+    search = module.SessionPerCallSearch()
+    result = await search.embedding_document_search(embedding=[0.2], limit=2)
+
+    assert result == ["s0-doc"]
+    assert len(factory.sessions) == 1 and factory.sessions[0].closed
+
+
+@pytest.mark.anyio
+async def test_c1_a_failed_search_still_closes_its_session(monkeypatch: pytest.MonkeyPatch):
+    factory = _GuardedFactory()
+    module = _search_module()
+
+    def failing_repository(session: object) -> AsyncMock:
+        repo = AsyncMock(name="SearchRepository")
+        repo.embedding_search = AsyncMock(side_effect=RuntimeError("query failed"))
+        return repo
+
+    monkeypatch.setattr(module, "SearchRepository", failing_repository)
+    search = module.SessionPerCallSearch(factory)
+
+    with pytest.raises(RuntimeError, match="query failed"):
+        await search.embedding_search(embedding=[0.1], annotation_type="sentence")
+
+    assert len(factory.sessions) == 1 and factory.sessions[0].closed

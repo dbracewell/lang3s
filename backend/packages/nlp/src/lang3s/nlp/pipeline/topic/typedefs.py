@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -248,12 +249,12 @@ class TopicCollection:
 
 
 class TopicReader(Protocol):
-    async def __call__(self) -> list[TopicInfo]: ...
+    async def __call__(self) -> list[Topic]: ...
 
 
 class TopicWriter(Protocol):
     async def __call__(
         self,
-        to_update: list[TopicInfo],
+        to_update: Iterable[TopicInfo],
         to_remove: list[TopicInfo],
     ) -> list[TopicInfo]: ...

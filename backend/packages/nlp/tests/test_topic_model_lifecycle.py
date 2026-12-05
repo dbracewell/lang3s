@@ -374,15 +374,23 @@ async def test_write_topics_without_doc_ids_leaves_next_doc_id(
 
 
 @pytest.mark.anyio
-async def test_read_topics_sets_next_doc_id_from_doc_ids(topic_model: Lang3sTopicModel):
-    """AC5 (guard): read_topics derives _next_doc_id from doc ids too, not topic ids."""
-    reducer = topic_model._reducer
-    stored = [_topic(1000, _basis(0), {3, 4}, reducer), _topic(2000, _basis(1), set(), reducer)]
+async def test_read_topics_sets_next_doc_id_from_doc_ids(
+    monkeypatch: pytest.MonkeyPatch, topic_model: Lang3sTopicModel
+):
+    """AC5 (guard): read_topics never derives _next_doc_id from topic ids. Story 082: stored topics carry no doc ids
+    (the reader returns plain Topic rows), so _next_doc_id stays where it was."""
+    from lang3s.nlp.schema.topic import Topic
+
+    monkeypatch.setattr(topic_model._reducer, "transform", lambda vectors: np.atleast_2d(vectors).astype(np.float32))
+    stored = [
+        Topic(id=1000, name="topic-1000", embedding=_basis(0), sentence_count=20, document_count=5),
+        Topic(id=2000, name="topic-2000", embedding=_basis(1), sentence_count=20, document_count=5),
+    ]
 
     async def reader():
         return stored
 
     await topic_model.read_topics(reader=reader)
 
-    assert topic_model._next_doc_id == 5
+    assert topic_model._next_doc_id == 0
     assert sorted(t.id for t in topic_model._topics) == [1000, 2000]  # type: ignore

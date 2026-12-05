@@ -11,10 +11,34 @@ from lang3s.services.common.db import async_db_session
 
 from .repository import TopicRepository
 from .schemas import Task, TaskMethod
+from .search import SessionPerCallSearch
 
 logger = get_logger(__name__)
 
 READ_TOPICS_RETRY_DELAY = 5.0
+
+
+async def _finalize(topic_model: Lang3sTopicModel) -> None:
+    """Flush the model, save its topics, then save its reducer. Failures are logged so the caller can still publish."""
+    logger.info("Finalizing topics (flushing and saving)")
+    try:
+        await asyncio.to_thread(topic_model.flush)
+    except Exception:
+        logger.exception("Failed to flush topics; skipping the topic write")
+        return
+    try:
+        async with async_db_session() as write_session:
+            await topic_model.write_topics(
+                writer=TopicRepository(write_session).write_topics,
+                search=SessionPerCallSearch(),
+            )
+    except Exception:
+        logger.exception("Failed to write topics; keeping the in-memory topics")
+        return
+    try:
+        await asyncio.to_thread(topic_model.save_reducer)
+    except Exception:
+        logger.exception("Failed to save the topic reducer")
 
 
 async def topic_model_worker():
@@ -51,8 +75,7 @@ async def topic_model_worker():
                             )
                     elif task.method == TaskMethod.FINALIZE:
                         try:
-                            logger.info("Finalizing topics (flushing and saving)")
-                            await asyncio.to_thread(topic_model.flush)
+                            await _finalize(topic_model)
                         finally:
                             logger.info("Topic finalization finished")
                             await client.publish_message(
