@@ -335,8 +335,13 @@ class _Story082Env:
         write_error: BaseException | None = None,
         flush_error: BaseException | None = None,
         save_error: BaseException | None = None,
+        recompute_error: BaseException | None = None,
     ):
         self.events: list[str] = []
+        self.recompute_error = recompute_error
+        # Story 083: one entry per recompute_sentence_topics call: the session its repository was built on and
+        # whether that session was open during the call.
+        self.recompute_calls: list[dict] = []
         self.write_error = write_error
         self.flush_error = flush_error
         self.save_error = save_error
@@ -377,6 +382,23 @@ class _Story082Env:
         repo = AsyncMock(name="TopicRepository")
         repo.read_topics = AsyncMock(return_value=[])
         repo.write_topics = AsyncMock(return_value=[])
+        env = self
+
+        async def recompute(*args, **kwargs):
+            env.events.append("recompute")
+            env.recompute_calls.append(
+                {
+                    "session": session,
+                    "repo": repo,
+                    "open": env.session_open.get(id(session), False),
+                    "args": args,
+                    "kwargs": kwargs,
+                }
+            )
+            if env.recompute_error is not None:
+                raise env.recompute_error
+
+        repo.recompute_sentence_topics = AsyncMock(side_effect=recompute)
         self.topic_repos.append((session, repo))
         return repo
 
@@ -549,8 +571,9 @@ async def test_ac4_finalize_flushes_then_writes_topics_then_publishes(story082):
     with pytest.raises(_StopWorker):
         await worker.topic_model_worker()
 
-    # The reducer is saved after a successful write so a restart can transform the stored topics (AC5).
-    assert env.events == ["flush", "write_topics", "save_reducer", "publish"]
+    # The reducer is saved after a successful write so a restart can transform the stored topics (082 AC5); the
+    # sentence-topic assignments are recomputed after that and before the finished message (083 AC3).
+    assert env.events == ["flush", "write_topics", "save_reducer", "recompute", "publish"]
     assert env.published == [(config.topic_model_finished_channel, "job-82")]
     assert effects == []
     assert not env.logger.exception.called
@@ -571,8 +594,9 @@ async def test_ac4_finalize_writes_with_the_repository_writer_and_a_session_per_
     (call,) = env.write_calls
     kwargs = _write_kwargs(call)
     assert set(kwargs) == {"writer", "search"}
-    # The startup read built one TopicRepository; the write builds another on the write session.
-    write_session, write_repo = env.topic_repos[-1]
+    # The startup read built one TopicRepository; the write builds another on the write session (story 083 builds a
+    # third one, for the recompute, after the write).
+    write_session, write_repo = env.topic_repos[1]
     assert write_session is not env.topic_repos[0][0]
     assert kwargs["writer"] == write_repo.write_topics
     assert write_session in call["open_sessions"], "the writer's session must be open while write_topics runs"
@@ -608,6 +632,7 @@ async def test_ac4_failed_write_is_logged_and_finished_message_still_published(
         await worker.topic_model_worker()
 
     assert env.events == ["flush", "write_topics", "publish"]
+    assert env.recompute_calls == []
     assert env.published == [(config.topic_model_finished_channel, "job-err")]
     assert env.logger.exception.call_count == 1
     # The worker carried on to the next task instead of exiting.
@@ -677,7 +702,7 @@ async def test_ac5_finalize_saves_the_reducer_once_on_the_worker_model_after_a_s
     with pytest.raises(_StopWorker):
         await worker.topic_model_worker()
 
-    assert env.events == ["flush", "write_topics", "save_reducer", "publish"]
+    assert env.events == ["flush", "write_topics", "save_reducer", "recompute", "publish"]
     (call,) = env.save_calls
     assert call["args"] == () and call["kwargs"] == {}
     (model,) = env.models
@@ -723,14 +748,17 @@ async def test_ac5_failed_reducer_save_is_logged_and_finished_message_still_publ
     with pytest.raises(_StopWorker):
         await worker.topic_model_worker()
 
+    # Story 083: a failed reducer save does not skip the recompute.
     assert env.events == [
         "flush",
         "write_topics",
         "save_reducer",
+        "recompute",
         "publish",
         "flush",
         "write_topics",
         "save_reducer",
+        "recompute",
         "publish",
     ]
     assert env.published == [
@@ -740,6 +768,129 @@ async def test_ac5_failed_reducer_save_is_logged_and_finished_message_still_publ
     assert env.logger.exception.call_count == 2
     assert len(env.models) == 1
     assert effects == []
+    assert capsys.readouterr().out == ""
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Story 083 (AC3, AC5): after write_topics succeeds (and after the reducer save), FINALIZE recomputes the sentence-topic
+# assignments through ``TopicRepository(session).recompute_sentence_topics()`` on its own DB session, before the
+# finished message is published. A failed recompute is logged, the finished message is still published and the worker
+# keeps going. A failed flush or write skips the recompute.
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_083_ac3_finalize_recomputes_once_after_write_and_reducer_save_and_before_publish(story082):
+    from lang3s.core import config
+
+    effects: list = [_finalize("job-83"), _StopWorker]
+    env = story082(effects)
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["flush", "write_topics", "save_reducer", "recompute", "publish"]
+    assert env.published == [(config.topic_model_finished_channel, "job-83")]
+    (call,) = env.recompute_calls
+    assert call["args"] == () and call["kwargs"] == {}
+    assert not env.logger.exception.called
+    assert effects == []
+
+
+@pytest.mark.anyio
+async def test_083_ac3_recompute_runs_on_its_own_open_session(story082):
+    env = story082([_finalize("job-83"), _StopWorker])
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    (call,) = env.recompute_calls
+    assert call["open"], "the recompute's session must be open while it runs"
+    # Its repository is the last one built, on a session of its own (not the startup read's or the writer's).
+    recompute_session, recompute_repo = env.topic_repos[-1]
+    assert call["session"] is recompute_session and call["repo"] is recompute_repo
+    (write_call,) = env.write_calls
+    write_session, write_repo = next(
+        (s, r) for s, r in env.topic_repos if r.write_topics == _write_kwargs(write_call)["writer"]
+    )
+    assert recompute_session is not write_session
+    assert recompute_session is not env.topic_repos[0][0]
+    assert recompute_repo.write_topics.await_count == 0
+    assert write_repo.recompute_sentence_topics.await_count == 0
+    assert env.sessions_open == 0
+
+
+@pytest.mark.anyio
+async def test_083_ac3_failed_write_skips_the_recompute(story082):
+    env = story082([_finalize("job-err"), _StopWorker], write_error=RuntimeError("database down"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.recompute_calls == []
+    assert env.events == ["flush", "write_topics", "publish"]
+
+
+@pytest.mark.anyio
+async def test_083_ac3_failed_flush_skips_the_recompute(story082):
+    env = story082([_finalize("job-flush"), _StopWorker], flush_error=RuntimeError("merge failed"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.recompute_calls == []
+    assert env.events == ["flush", "publish"]
+
+
+@pytest.mark.anyio
+async def test_083_ac3_failed_reducer_save_still_recomputes(story082):
+    from lang3s.core import config
+
+    env = story082([_finalize("job-save"), _StopWorker], save_error=OSError("disk full"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["flush", "write_topics", "save_reducer", "recompute", "publish"]
+    assert len(env.recompute_calls) == 1
+    assert env.published == [(config.topic_model_finished_channel, "job-save")]
+    assert env.logger.exception.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_083_ac5_failed_recompute_is_logged_and_finished_message_still_published(
+    story082, capsys: pytest.CaptureFixture[str]
+):
+    from lang3s.core import config
+
+    effects: list = [_finalize("job-1"), _finalize("job-2"), _StopWorker]
+    env = story082(effects, recompute_error=RuntimeError("recompute failed"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    # The reducer was saved before the failed recompute; the worker keeps going and handles the next task.
+    assert env.events == [
+        "flush",
+        "write_topics",
+        "save_reducer",
+        "recompute",
+        "publish",
+        "flush",
+        "write_topics",
+        "save_reducer",
+        "recompute",
+        "publish",
+    ]
+    assert env.published == [
+        (config.topic_model_finished_channel, "job-1"),
+        (config.topic_model_finished_channel, "job-2"),
+    ]
+    assert env.logger.exception.call_count == 2
+    assert len(env.save_calls) == 2
+    assert len(env.models) == 1
+    assert effects == []
+    assert env.sessions_open == 0
     assert capsys.readouterr().out == ""
 
 
