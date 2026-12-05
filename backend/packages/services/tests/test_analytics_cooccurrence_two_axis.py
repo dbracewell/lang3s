@@ -57,6 +57,7 @@ from lang3s.services.domain.analytics.repository import AnalyticsRepository, get
 from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.analytics.runner import DuckDBRunner
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.metadata.router import get_metadata_repository
 from lang3s.services.domain.ontology import schemas as ontology_schemas
 from lang3s.services.domain.ontology.router import get_ontology_repository
 
@@ -167,6 +168,13 @@ class FakeOntologyRepository:
         return _nodes(self.rows)
 
 
+class FakeMetadataRepository:
+    """Stands in for ``MetadataRepository`` (story 077): every metadata entry exists."""
+
+    async def exists(self, source: Any, name: str) -> bool:
+        return True
+
+
 class SpyAnalyticsRepository(AnalyticsRepository):
     """Records the calls the route makes to ``cooccurrence``."""
 
@@ -202,6 +210,9 @@ def _client(
     app.dependency_overrides[get_analytics_repository] = lambda: repo
     fake = ontology if ontology is not None else FakeOntologyRepository()
     app.dependency_overrides[get_ontology_repository] = lambda: fake
+    # Story 077: the routes read metadata entries through the request's session; no database in these tests.
+    metadata = FakeMetadataRepository()
+    app.dependency_overrides[get_metadata_repository] = lambda: metadata
     return TestClient(app, raise_server_exceptions=False)
 
 

@@ -80,6 +80,7 @@ from lang3s.services.domain.analytics.repository import AnalyticsRepository, get
 from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.analytics.runner import DuckDBRunner
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.metadata.router import get_metadata_repository
 from lang3s.services.domain.ontology import repository as ontology_repository_module
 from lang3s.services.domain.ontology import schemas as ontology_schemas
 from lang3s.services.domain.ontology.router import get_ontology_repository
@@ -240,6 +241,13 @@ class FakeOntologyRepository:
         return _nodes(self.rows)
 
 
+class FakeMetadataRepository:
+    """Stands in for ``MetadataRepository`` (story 077): every metadata entry exists."""
+
+    async def exists(self, source: Any, name: str) -> bool:
+        return True
+
+
 class SpyAnalyticsRepository(AnalyticsRepository):
     """Records the calls the route makes to ``counts``."""
 
@@ -275,6 +283,9 @@ def _client(
     app.dependency_overrides[get_analytics_repository] = lambda: repo
     fake = ontology if ontology is not None else FakeOntologyRepository()
     app.dependency_overrides[get_ontology_repository] = lambda: fake
+    # Story 077: the routes read metadata entries through the request's session; no database in these tests.
+    metadata = FakeMetadataRepository()
+    app.dependency_overrides[get_metadata_repository] = lambda: metadata
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -347,8 +358,11 @@ def test_ac2_category_units_table():
     }
 
 
-def test_ac2_only_node_is_implemented():
-    assert schemas.IMPLEMENTED_CATEGORIES == frozenset({"node"})
+def test_ac2_only_node_and_metadata_are_implemented():
+    # Story 077 implements the metadata categories; topic stays unsupported.
+    assert schemas.IMPLEMENTED_CATEGORIES == frozenset(
+        {"node", "annotation_metadata", "sentence_metadata", "document_metadata"}
+    )
 
 
 def test_ac2_category_spec_accepts_node_with_and_without_nodes():
@@ -364,7 +378,8 @@ def test_ac2_category_spec_rejects_key_with_node():
         schemas.CategorySpec(category="node", key="lang")
 
 
-@pytest.mark.parametrize("category", ["annotation_metadata", "sentence_metadata", "topic", "document_metadata"])
+# Story 077 implements the metadata categories, so only topic is still unimplemented.
+@pytest.mark.parametrize("category", ["topic"])
 def test_ac2_category_spec_rejects_unimplemented_categories(category: str):
     with pytest.raises(ValidationError):
         schemas.CategorySpec(category=category, key="lang")
@@ -589,15 +604,10 @@ def test_ac2_route_rejects_disallowed_category_unit_pairs(root: Path, category: 
 
 @pytest.mark.parametrize(
     ("category", "unit"),
+    # Story 077 implements the metadata categories, so only topic is still unimplemented.
     [
-        ("annotation_metadata", "mention"),
-        ("annotation_metadata", "sentence"),
-        ("annotation_metadata", "document"),
         ("topic", "sentence"),
         ("topic", "document"),
-        ("sentence_metadata", "sentence"),
-        ("sentence_metadata", "document"),
-        ("document_metadata", "document"),
     ],
 )
 def test_ac2_route_rejects_unimplemented_categories_even_with_allowed_units(root: Path, category: str, unit: str):
