@@ -13,7 +13,6 @@ from .schemas import AnnotationFilter
 SOURCE_COLUMN = "source"
 """Snapshot column added by story 060. Files written before it have no such column and read as ``null`` for it."""
 
-
 NODE_FILTER = "node"
 """The one ``AnnotationFilter`` field with no column: it is applied through the ``node_mappings`` of its subtree."""
 
@@ -65,3 +64,36 @@ def annotations(
             raise ValueError("annotation filter field 'node' needs the mappings of its ontology subtree")
         t = t.filter(t.mapping.isin(list(node_mappings)) if node_mappings else ibis.literal(False))
     return t
+
+
+def _job_subdir_table(con: DuckDBBackend, root: Path, subdir: str) -> ir.Table | None:
+    annotations_dir = generations.current_annotations_dir(root)
+    if annotations_dir is None or not any(annotations_dir.glob(f"*/{subdir}/*.parquet")):
+        return None
+    return con.read_parquet(
+        str(annotations_dir / "*" / subdir / "*.parquet"), hive_partitioning=False, union_by_name=True
+    )
+
+
+def documents(con: DuckDBBackend, root: Path) -> ir.Table | None:
+    """Return the document rows (``DOCUMENT_SCHEMA``) of the current snapshot generation as one table.
+
+    Reads ``<annotations dir>/*/documents/*.parquet`` of the directory ``annotations`` reads.
+
+    Returns:
+        The table, or ``None`` when there are no document files (as in generations published before story 076), or
+        when ``CURRENT`` is invalid or names a missing generation directory.
+    """
+    return _job_subdir_table(con, root, generations.DOCUMENTS_DIR)
+
+
+def sentences(con: DuckDBBackend, root: Path) -> ir.Table | None:
+    """Return the sentence rows (``SENTENCE_SCHEMA``) of the current snapshot generation as one table.
+
+    Reads ``<annotations dir>/*/sentences/*.parquet`` of the directory ``annotations`` reads.
+
+    Returns:
+        The table, or ``None`` when there are no sentence files (as in generations published before story 076), or
+        when ``CURRENT`` is invalid or names a missing generation directory.
+    """
+    return _job_subdir_table(con, root, generations.SENTENCES_DIR)

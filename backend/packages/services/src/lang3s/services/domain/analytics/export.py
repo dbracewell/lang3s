@@ -1,4 +1,4 @@
-"""Read the annotations stored in Postgres in the column layout of the analytics snapshots.
+"""Read the annotations, documents and sentences stored in Postgres in the column layout of the analytics snapshots.
 
 Documents are paged by keyset (``WHERE id > :last ORDER BY id LIMIT n``), so each page is an index range scan and no
 server-side cursor or ``OFFSET`` is needed. Every query uses the SQLAlchemy expression API.
@@ -13,7 +13,7 @@ from sqlalchemy.orm import aliased
 
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
 
-from .snapshots import ANNOTATION_SCHEMA
+from .snapshots import ANNOTATION_SCHEMA, DOCUMENT_SCHEMA, SENTENCE_SCHEMA
 
 
 async def document_id_page(session: AsyncSession, batch_size: int, after: str | None = None) -> list[str]:
@@ -75,4 +75,34 @@ async def annotation_rows(session: AsyncSession, document_ids: list[str]) -> lis
     """Return the snapshot rows of the annotations of ``document_ids``, keyed by ``ANNOTATION_SCHEMA.names``."""
     result = await session.execute(annotation_rows_query(document_ids))
     names = ANNOTATION_SCHEMA.names
+    return [{name: row[name] for name in names} for row in result.mappings().all()]
+
+
+async def document_rows(session: AsyncSession, document_ids: list[str]) -> list[dict[str, str | None]]:
+    """Return a snapshot row per document of ``document_ids``, keyed by ``DOCUMENT_SCHEMA.names``.
+
+    The metadata (``documents.metadata``) is selected as JSON text.
+    """
+    stmt = select(
+        type_coerce(DocumentModel.id, String).label("document_id"),
+        cast(DocumentModel.metadata_json, Text).label("metadata_json"),
+    ).where(DocumentModel.id.in_(document_ids))
+    result = await session.execute(stmt)
+    names = DOCUMENT_SCHEMA.names
+    return [{name: row[name] for name in names} for row in result.mappings().all()]
+
+
+async def sentence_rows(session: AsyncSession, document_ids: list[str]) -> list[dict[str, str | None]]:
+    """Return a snapshot row per sentence annotation of ``document_ids``, keyed by ``SENTENCE_SCHEMA.names``.
+
+    Sentences are the ``text_annotations`` rows whose ``type`` is ``sentence``; ``sentence_id`` is the annotation's id,
+    and its metadata is selected as JSON text.
+    """
+    stmt = select(
+        type_coerce(TextAnnotationModel.document_id, String).label("document_id"),
+        type_coerce(TextAnnotationModel.id, String).label("sentence_id"),
+        cast(TextAnnotationModel.metadata_json, Text).label("metadata_json"),
+    ).where(TextAnnotationModel.document_id.in_(document_ids), TextAnnotationModel.type_ == "sentence")
+    result = await session.execute(stmt)
+    names = SENTENCE_SCHEMA.names
     return [{name: row[name] for name in names} for row in result.mappings().all()]

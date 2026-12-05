@@ -317,6 +317,12 @@ class _FakeSource:
     async def document_count(self) -> int:
         return len(self.document_ids)
 
+    async def document_rows(self, document_ids: list[str]) -> list[Row]:
+        return [{"document_id": d, "metadata_json": "{}"} for d in self.document_ids if d in set(document_ids)]
+
+    async def sentence_rows(self, document_ids: list[str]) -> list[Row]:
+        return []
+
 
 @pytest.mark.anyio
 async def test_ac4_rebuild_writes_the_source_column(tmp_path: Path):
@@ -326,7 +332,8 @@ async def test_ac4_rebuild_writes_the_source_column(tmp_path: Path):
     name = await rebuild.rebuild_generation(root, _FakeSource(pg_rows), 1)
 
     written: list[dict[str, Any]] = []
-    for path in sorted((root / name / "annotations").rglob("*.parquet")):
+    # Story 076: the documents/ and sentences/ files of the rebuild have no source column.
+    for path in sorted((root / name / "annotations").glob("*/*.parquet")):
         assert pq.read_schema(path).field("source").type == pa.string()
         written.extend(pq.read_table(path).to_pylist())
     assert sorted((r["annotation_id"], r["source"]) for r in written) == sorted(

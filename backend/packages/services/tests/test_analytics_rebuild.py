@@ -210,6 +210,19 @@ class FakeSource:
     async def document_count(self) -> int:
         return len(self.document_ids)
 
+    async def document_rows(self, document_ids: list[str]) -> list[Row]:
+        """Story 076: one row per requested document, with its metadata as JSON text."""
+        wanted = set(document_ids)
+        return [{"document_id": d, "metadata_json": f'{{"doc": "{d}"}}'} for d in self.document_ids if d in wanted]
+
+    async def sentence_rows(self, document_ids: list[str]) -> list[Row]:
+        """Story 076: one row per distinct ``(document_id, sentence_id)`` of the requested documents' annotations."""
+        wanted = set(document_ids)
+        pairs = sorted(
+            {(str(r["document_id"]), str(r["sentence_id"])) for r in self.rows if r["document_id"] in wanted}
+        )
+        return [{"document_id": d, "sentence_id": s, "metadata_json": "{}"} for d, s in pairs]
+
 
 # --------------------------------------------------------------------------------------------------------------------
 # Analytics data directory helpers
@@ -246,9 +259,14 @@ def _parquet_files(directory: Path) -> list[Path]:
     return sorted(p for p in directory.rglob("*.parquet") if not p.name.startswith("."))
 
 
+def _annotation_files(directory: Path) -> list[Path]:
+    """The annotation files under ``directory``, without the story 076 ``documents/`` and ``sentences/`` files."""
+    return [p for p in _parquet_files(directory) if p.parent.name not in ("documents", "sentences")]
+
+
 def _rows_in(directory: Path) -> list[Row]:
     rows: list[Row] = []
-    for path in _parquet_files(directory):
+    for path in _annotation_files(directory):
         rows.extend(pq.read_table(path).to_pylist())
     return rows
 
@@ -324,9 +342,9 @@ async def test_ac2_rebuild_files_live_under_annotations_rebuild_with_the_snapsho
     name = await _rebuild_generation(root, FakeSource(POSTGRES_ROWS), batch_size=2)
 
     rebuild_dir = root / name / "annotations" / "rebuild"
-    files = _parquet_files(rebuild_dir)
+    files = _annotation_files(rebuild_dir)
     assert files, "expected Parquet files under <gen>/annotations/rebuild/"
-    assert _parquet_files(root / name / "annotations") == files
+    assert _annotation_files(root / name / "annotations") == files
     for path in files:
         schema = pq.read_schema(path)
         assert [(f.name, f.type) for f in schema] == [(f.name, f.type) for f in ANNOTATION_SCHEMA]
@@ -368,7 +386,7 @@ async def test_ac2_rebuild_writes_one_file_per_non_empty_batch(tmp_path: Path):
     name = await _rebuild_generation(root, source, batch_size=2)
 
     assert len(source.row_requests) == 4
-    assert len(_parquet_files(root / name / "annotations" / "rebuild")) == 3
+    assert len(_annotation_files(root / name / "annotations" / "rebuild")) == 3
 
 
 @pytest.mark.anyio
@@ -1804,7 +1822,8 @@ async def test_mf3_files_without_late_staged_documents_are_not_reread_or_rewritt
 
     name, before_late, s1_files, recorder = await _rebuild_with_late_staging(root, monkeypatch)
 
-    assert len(s1_files) == 1
+    # Story 076: s1's batch wrote one annotation file, one documents/ file and one sentences/ file.
+    assert sorted(p.parent.name for p in s1_files) == sorted(["rebuild", "documents", "sentences"])
     untouched = set(before_late) - s1_files
     assert untouched, "expected a batch file without s1"
     after = _file_state(root / name / "annotations")

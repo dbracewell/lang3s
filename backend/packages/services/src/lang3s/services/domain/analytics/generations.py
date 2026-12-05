@@ -18,6 +18,12 @@ logger = get_logger(__name__)
 CURRENT_FILE = "CURRENT"
 """Name of the file in the analytics data directory that holds the current generation's name."""
 
+DOCUMENTS_DIR = "documents"
+"""Directory under each job (or rebuild) directory that holds the document snapshot files (from story 076)."""
+
+SENTENCES_DIR = "sentences"
+"""Directory under each job (or rebuild) directory that holds the sentence snapshot files (from story 076)."""
+
 _GENERATION_PATTERN = re.compile(r"gen-[0-9]{4,}")
 
 

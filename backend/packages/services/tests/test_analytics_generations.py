@@ -599,7 +599,8 @@ def test_ac3_publish_into_current_generation_with_one_rename(tmp_path: Path, mon
     expected = tmp_path / "gen-0002" / "annotations" / "job-5"
     assert dest is not None and Path(dest) == expected
     assert calls == [(staging, expected)]
-    assert sorted(p.name for p in expected.iterdir()) == sorted([Path(first).name, Path(second).name])
+    # Story 076: the job directory also holds documents/ and sentences/ subdirectories.
+    assert sorted(p.name for p in expected.iterdir() if p.is_file()) == sorted([Path(first).name, Path(second).name])
     assert not staging.exists()
     assert not (tmp_path / "annotations").exists()
     assert not (tmp_path / "gen-0001").exists()
@@ -633,7 +634,8 @@ def test_ac3_staging_stays_at_root_staging_and_other_jobs_stay_staged(tmp_path: 
     snapshots.publish_job_snapshot(tmp_path, 1)
 
     assert not (tmp_path / "gen-0002" / "_staging").exists()
-    assert _files_under(tmp_path / "_staging") == [Path(staged_2)]
+    assert [p for p in _files_under(tmp_path / "_staging") if p.parent.name.startswith("job_id=")] == [Path(staged_2)]
+    assert all(tmp_path / "_staging" / "job_id=2" in p.parents for p in _files_under(tmp_path / "_staging"))
     assert not (tmp_path / "gen-0002" / "annotations" / "job-2").exists()
 
 
