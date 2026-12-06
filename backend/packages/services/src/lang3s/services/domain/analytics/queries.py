@@ -240,3 +240,81 @@ def unit_counts(units: ir.Table, items: Sequence[tuple[str, str]] | None = None)
         missing = wanted.anti_join(found, wanted.item == found.found_item)
         grouped = grouped.union(missing.select("item", "label", count=ibis.literal(0, type="int64")))
     return grouped.order_by([ibis.desc("count"), ibis.asc("item")])
+
+
+_VALUE_UNITS: dict[str, str] = {
+    "mention_count": "mention",
+    "sentence_count": "sentence",
+    "document_count": "document",
+}
+_ANNOTATION_DISPLAYS = frozenset({"ontology_node", "ontology_node_content", "normalized_content"})
+_TOPIC_VALUES = frozenset({"sentence_count", "document_count"})
+
+
+def _count_series(pairs: ir.Table) -> ir.Table:
+    """Count distinct units per ``display`` and sort by ``value`` descending, then ``display`` ascending."""
+    grouped = pairs.group_by("display").aggregate(value=pairs.count())
+    return grouped.order_by([ibis.desc("value"), ibis.asc("display")])
+
+
+def annotation_series(
+    table: ir.Table,
+    rows: Sequence[OntologyRow],
+    display: str,
+    value: str,
+) -> ir.Table:
+    """Return ``(display, value)`` counts for mapped annotations without ontology ancestor rollup.
+
+    ``rows`` are ``(node_id, path, name, mapping)`` ontology rows. Each annotation joins directly on ``mapping`` to
+    the mapped ontology node's leaf ``name``; unmapped annotations and null mappings are excluded.
+    """
+    if display not in _ANNOTATION_DISPLAYS:
+        raise ValueError(f"unknown annotation display {display!r}")
+    unit = _VALUE_UNITS.get(value)
+    if unit is None:
+        raise ValueError(f"unknown annotation value {value!r}")
+
+    ordered = sorted({(mapping, name) for _, _, name, mapping in rows if mapping is not None})
+    nodes = ibis.memtable(
+        {
+            "node_mapping": [mapping for mapping, _ in ordered],
+            "leaf": [leaf for _, leaf in ordered],
+        },
+        schema={"node_mapping": "string", "leaf": "string"},
+    )
+    if display == "ontology_node":
+        units = table.select(mapping=table["mapping"], unit_id=unit_id(table, unit))
+        joined = units.inner_join(nodes, units.mapping == nodes.node_mapping)
+        pairs = joined.select(display=joined["leaf"], unit_id=joined["unit_id"]).distinct()
+        return _count_series(pairs)
+
+    normalized_col = table["normalized"].cast("string")
+    content = table.filter(table["normalized"].notnull() & (normalized_col != "")).select(
+        mapping=table["mapping"],
+        normalized=normalized_col,
+        unit_id=unit_id(table, unit),
+    )
+    if display == "normalized_content":
+        kept = content.semi_join(nodes, content.mapping == nodes.node_mapping)
+        pairs = kept.select(display=kept["normalized"], unit_id=kept["unit_id"]).distinct()
+        return _count_series(pairs)
+
+    joined = content.inner_join(nodes, content.mapping == nodes.node_mapping)
+    leaf, normalized = joined["leaf"], joined["normalized"]
+    assert isinstance(leaf, ir.StringColumn) and isinstance(normalized, ir.StringColumn)
+    display_col = leaf.concat(" :: ", normalized)
+    pairs = joined.select(display=display_col, unit_id=joined["unit_id"]).distinct()
+    return _count_series(pairs)
+
+
+def topic_series(table: ir.Table, value: str) -> ir.Table:
+    """Return ``(display, value)`` counts for sentence topics grouped by ``topic_name``."""
+    if value not in _TOPIC_VALUES:
+        raise ValueError(f"unknown topic value {value!r}")
+    unit = _VALUE_UNITS[value]
+    pairs = (
+        table.filter(table["topic_name"].notnull())
+        .select(display=table["topic_name"].cast("string"), unit_id=unit_id(table, unit))
+        .distinct()
+    )
+    return _count_series(pairs)

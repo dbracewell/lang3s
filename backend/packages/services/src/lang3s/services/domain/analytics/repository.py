@@ -15,6 +15,9 @@ from lang3s.core.config import config
 from . import queries, sources
 from .runner import DuckDBRunner
 from .schemas import (
+    AnalyticsItem,
+    AnalyticsQuery,
+    AnalyticsResponse,
     CategorySpec,
     CountItem,
     CountsQuery,
@@ -56,6 +59,37 @@ class AnalyticsRepository:
         page = await DuckDBRunner(logger=logger).run(fn)
         return axis.response(page)
 
+    async def query(self, query: AnalyticsQuery, ontology: Sequence[queries.OntologyRow]) -> AnalyticsResponse:
+        """Return one page of ``(display, value)`` rows for ``query.category``, through ``DuckDBRunner``.
+
+        Raises:
+            ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
+        """
+        source_name = _QUERY_CATEGORY_SOURCES[query.category]
+
+        def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
+            table = _SOURCES[source_name](con, self.root)
+            if table is None:
+                return 0, []
+            if query.category == "annotation":
+                series = queries.annotation_series(table, ontology, query.resolved_display, query.value)
+            else:
+                series = queries.topic_series(table, query.value)
+            total = int(series.count().to_pyarrow().as_py())
+            records = series.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
+            return total, records
+
+        total, records = await DuckDBRunner(logger=logger).run(fn)
+        total_pages = math.ceil(total / query.limit)
+        cursor = query.cursor
+        return AnalyticsResponse(
+            items=[AnalyticsItem(display=str(r["display"]), value=int(r["value"])) for r in records],
+            total=total,
+            total_pages=total_pages,
+            next_cursor=cursor + 1 if cursor < total_pages else None,
+            previous_cursor=min(cursor - 1, total_pages) if cursor > 1 and total_pages > 0 else None,
+        )
+
 
 @dataclass(frozen=True)
 class _AxisPage:
@@ -85,6 +119,12 @@ _CATEGORY_SOURCES = {
     "topic": "sentence_topics",
 }
 """The snapshot table that the items of each implemented category are read from."""
+
+_QUERY_CATEGORY_SOURCES = {
+    "annotation": "annotations",
+    "topic": "sentence_topics",
+}
+"""The snapshot table that each simplified query category reads from."""
 
 
 def _read_sources(con: DuckDBBackend, root: Path, axes: Sequence["_Axis"]) -> dict[str, ir.Table | None]:
