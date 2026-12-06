@@ -119,3 +119,97 @@ class CountItem(BaseModel):
 
 class CountsResponse(PaginatedResponse[CountItem]):
     pass
+
+
+MAX_METADATA_KEYS = 50
+"""The most metadata keys that one analytics query may list in ``keys``."""
+
+type MetadataKey = Annotated[str, Field(min_length=1, max_length=255)]
+
+type QueryCategory = Literal["annotation", "topic", "annotation_metadata", "sentence_metadata", "document_metadata"]
+"""Categories supported by the simplified analytics query model."""
+
+type AnalyticsDisplay = Literal[
+    "ontology_node",
+    "ontology_node_content",
+    "normalized_content",
+    "topic_name",
+    "metadata_name",
+    "metadata_value",
+    "metadata_name_value",
+]
+"""What is displayed as each item's label in ``GET /analytics/query``."""
+
+type AnalyticsValue = Literal["mention_count", "sentence_count", "document_count", "metadata_value"]
+"""What metric is computed per displayed item in ``GET /analytics/query``."""
+
+type MetadataAggregation = Literal["mean", "sum"]
+"""How numeric or boolean metadata values are aggregated per display bucket."""
+
+QUERY_CATEGORY_DISPLAYS: dict[str, tuple[str, ...]] = {
+    "annotation": ("ontology_node", "ontology_node_content", "normalized_content"),
+    "topic": ("topic_name",),
+    "annotation_metadata": ("metadata_value", "metadata_name", "metadata_name_value"),
+    "sentence_metadata": ("metadata_value", "metadata_name", "metadata_name_value"),
+    "document_metadata": ("metadata_value", "metadata_name", "metadata_name_value"),
+}
+"""Allowed ``display`` values per category; the first is the default."""
+
+QUERY_CATEGORY_VALUES: dict[str, frozenset[str]] = {
+    "annotation": frozenset({"mention_count", "sentence_count", "document_count"}),
+    "topic": frozenset({"sentence_count", "document_count"}),
+    "annotation_metadata": frozenset({"mention_count", "sentence_count", "document_count", "metadata_value"}),
+    "sentence_metadata": frozenset({"sentence_count", "document_count", "metadata_value"}),
+    "document_metadata": frozenset({"document_count", "metadata_value"}),
+}
+"""Allowed ``value`` metrics per category."""
+
+QUERY_IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"annotation", "topic"})
+"""Categories implemented in ``GET /analytics/query`` so far."""
+
+
+class AnalyticsQuery(PaginatedQuery):
+    """Query parameters of ``GET /analytics/query``; unknown parameters are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: QueryCategory
+    display: AnalyticsDisplay | None = None
+    value: AnalyticsValue
+    keys: list[MetadataKey] | None = Field(default=None, max_length=MAX_METADATA_KEYS)
+    aggregation: MetadataAggregation | None = None
+
+    @model_validator(mode="after")
+    def _validate_query(self) -> Self:
+        if self.category not in METADATA_CATEGORIES and self.keys is not None:
+            raise ValueError(f"keys is not allowed with category {self.category}")
+        if self.value != "metadata_value" and self.aggregation is not None:
+            raise ValueError("aggregation is allowed only when value is metadata_value")
+        if self.display is not None and self.display not in QUERY_CATEGORY_DISPLAYS[self.category]:
+            raise ValueError(f"display {self.display} is not allowed with category {self.category}")
+        if self.value not in QUERY_CATEGORY_VALUES[self.category]:
+            raise ValueError(f"value {self.value} is not allowed with category {self.category}")
+        if self.category not in QUERY_IMPLEMENTED_CATEGORIES:
+            raise ValueError(f"category {self.category} is not supported yet")
+        return self
+
+    @property
+    def resolved_display(self) -> str:
+        """``display``, or the default ``display`` of the category when omitted."""
+        return self.display if self.display is not None else QUERY_CATEGORY_DISPLAYS[self.category][0]
+
+    @property
+    def resolved_aggregation(self) -> MetadataAggregation:
+        """``aggregation``, or ``mean`` when omitted."""
+        return self.aggregation if self.aggregation is not None else "mean"
+
+
+class AnalyticsItem(BaseModel):
+    """One simplified analytics result row."""
+
+    display: str
+    value: int | float
+
+
+class AnalyticsResponse(PaginatedResponse[AnalyticsItem]):
+    pass

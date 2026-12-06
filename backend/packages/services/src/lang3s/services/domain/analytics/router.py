@@ -24,6 +24,8 @@ from lang3s.services.domain.ontology.router import OntologyRepositoryDep
 from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, start_rebuild
 from .repository import AnalyticsRepository, get_analytics_repository
 from .schemas import (
+    AnalyticsQuery,
+    AnalyticsResponse,
     CategorySpec,
     CountsQuery,
     CountsResponse,
@@ -42,6 +44,22 @@ analytics_router = APIRouter(
         400: {"model": ErrorDetail, "description": "Bad Request"},
     },
 )
+
+
+@analytics_router.get(
+    "/query",
+    operation_id="analyticsQuery",
+    response_model=AnalyticsResponse,
+)
+async def query(
+    query: Annotated[AnalyticsQuery, Query()],
+    repository: AnalyticsRepositoryDep,
+    ontology: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> AnalyticsResponse:
+    """Return one page of ``(display, value)`` analytics results for ``query.category``."""
+    nodes = await ontology.nodes_with_mappings() if query.category == "annotation" else []
+    return await repository.query(query, nodes)
 
 
 @analytics_router.get(
