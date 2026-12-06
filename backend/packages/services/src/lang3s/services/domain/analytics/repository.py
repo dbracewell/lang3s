@@ -40,13 +40,13 @@ class AnalyticsRepository:
         """Return one page of ``query.unit`` counts per ``query.category`` item, through the shared ``DuckDBRunner``.
 
         ``ontology`` holds the ontology rows read before the query (see ``OntologyRepository.nodes_with_mappings``).
-        Every path in ``query.nodes`` must name one of its nodes; the route checks this. A metadata category reads the
-        snapshot rows of its source (see ``_Axis``), and the route checks that ``query.key`` names a metadata entry of
-        that source. A ``topic`` category reads the sentence topic rows. See ``queries.node_units``,
-        ``queries.metadata_units``, ``queries.topic_units`` and ``queries.unit_counts`` for the counting and sorting
-        rules. A missing source gives no items. The total and the page are computed in one run.
-        ``previous_cursor`` is clamped to ``total_pages``, so a cursor past the last page points back to the last
-        page, and it is ``None`` when there are no pages.
+        Every path in ``query.nodes`` must name one of its nodes; the route checks this. Each path also gives the nodes
+        below it (see ``_Axis``). A metadata category reads the snapshot rows of its source (see ``_Axis``), and the
+        route checks that ``query.key`` names a metadata entry of that source. A ``topic`` category reads the sentence
+        topic rows. See ``queries.node_units``, ``queries.metadata_units``, ``queries.topic_units`` and
+        ``queries.unit_counts`` for the counting and sorting rules. A missing source gives no items. The total and the
+        page are computed in one run. ``previous_cursor`` is clamped to ``total_pages``, so a cursor past the last page
+        points back to the last page, and it is ``None`` when there are no pages.
 
         Raises:
             ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
@@ -141,10 +141,13 @@ def _read_sources(con: DuckDBBackend, root: Path, axes: Sequence["_Axis"]) -> di
 class _Axis:
     """One paged axis of counts, shared by ``counts`` and both axes of ``cooccurrence`` so they cannot drift.
 
-    A ``node`` axis counts the annotation rows (see ``queries.node_units``). A metadata axis counts the values of its
-    ``key`` in the rows of its source (see ``queries.metadata_units``): annotation rows for ``annotation_metadata``,
-    sentence rows for ``sentence_metadata`` and document rows for ``document_metadata``. A ``topic`` axis counts the
-    sentence topic rows (see ``queries.topic_units``).
+    A ``node`` axis counts the annotation rows (see ``queries.node_units``). When it names ``nodes``, each named path
+    also brings in every node below it (see ``queries.expand_paths``): a named node is always listed, with a count of 0
+    when it has no units, and a node below it that is not named is listed only when it has units.
+
+    A metadata axis counts the values of its ``key`` in the rows of its source (see ``queries.metadata_units``):
+    annotation rows for ``annotation_metadata``, sentence rows for ``sentence_metadata`` and document rows for
+    ``document_metadata``. A ``topic`` axis counts the sentence topic rows (see ``queries.topic_units``).
     """
 
     def __init__(
@@ -157,9 +160,11 @@ class _Axis:
         self.ontology = ontology
         self.cursor = cursor
         self.limit = limit
-        self.paths = list(dict.fromkeys(spec.nodes)) if spec.nodes is not None else None
+        paths = list(dict.fromkeys(spec.nodes)) if spec.nodes is not None else None
         names = {path: name for _, path, name, _ in ontology}
-        self.items = [(path, names[path]) for path in self.paths] if self.paths is not None else None
+        # The named nodes are always listed; their descendants are counted too, but listed only when they have units.
+        self.items = [(path, names[path]) for path in paths] if paths is not None else None
+        self.paths = queries.expand_paths(ontology, paths) if paths is not None else None
 
     def units(self, tables: dict[str, ir.Table | None]) -> ir.Table | None:
         """Return the unit table of this axis from its source in ``tables``, or ``None`` when the source is missing."""

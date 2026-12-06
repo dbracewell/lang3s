@@ -686,8 +686,10 @@ def test_ac2_mention_pairs_a_node_with_its_ancestors_and_descendants(root: Path)
 
 @pytest.mark.parametrize(("unit", "count"), [("mention", 5), ("sentence", 4), ("document", 2)])
 def test_ac6_node_paired_with_its_ancestor(root: Path, unit: str, count: int):
+    # Story 085: both paths also bring in their descendants, so the Person x Entity cell is one of several.
     body = _ok(root, _params(unit, ("row_nodes", PERSON), ("col_nodes", ENTITY)))
-    assert body["cells"] == [{"row": PERSON, "column": ENTITY, "count": count}]
+    assert {"row": PERSON, "column": ENTITY, "count": count} in body["cells"]
+    assert _cells(body)[(PERSON, ENTITY)] == count
 
 
 def test_ac3_same_sentence_id_in_two_documents_is_two_sentences(tmp_path: Path):
@@ -718,9 +720,11 @@ def test_ac3_a_unit_counts_once_per_cell(tmp_path: Path):
         ("d1", "s0", "entity:org"),
     ]
     root = _write(tmp_path, rows)
+    # Story 085: the Person row also brings in Politician, its descendant with a count.
     params = [("row_nodes", PERSON), ("col_nodes", ORG)]
-    assert _ok(root, _params("sentence", *params))["cells"] == [{"row": PERSON, "column": ORG, "count": 1}]
-    assert _ok(root, _params("document", *params))["cells"] == [{"row": PERSON, "column": ORG, "count": 1}]
+    expected = [{"row": PERSON, "column": ORG, "count": 1}, {"row": POLITICIAN, "column": ORG, "count": 1}]
+    assert _ok(root, _params("sentence", *params))["cells"] == expected
+    assert _ok(root, _params("document", *params))["cells"] == expected
     assert _ok(root, _params("mention", *params))["cells"] == []
 
 
@@ -860,10 +864,14 @@ def test_ac4_changing_row_cursor_never_changes_columns(root: Path, unit: str):
 
 
 def test_ac4_axis_counts_are_the_axis_unit_counts_not_the_cell_counts(root: Path):
-    # Attack has 1 mention even though it never co-occurs by mention with Person.
+    # Attack has 1 mention even though it never co-occurs by mention with Person. Story 085: the Person column also
+    # brings in Politician, its descendant with a count.
     body = _ok(root, _params("mention", ("row_nodes", ATTACK), ("col_nodes", PERSON)))
     assert body["rows"]["items"] == [{"item": ATTACK, "label": "Attack", "count": 1}]
-    assert body["columns"]["items"] == [{"item": PERSON, "label": "Person", "count": 5}]
+    assert body["columns"]["items"] == [
+        {"item": PERSON, "label": "Person", "count": 5},
+        {"item": POLITICIAN, "label": "Politician", "count": 2},
+    ]
     assert body["cells"] == []
 
 
@@ -916,19 +924,22 @@ def test_ac5_min_count_above_every_cell_gives_no_cells_but_full_axes(root: Path)
 
 
 def test_ac5_cells_sort_by_axis_position_not_alphabetically(root: Path):
-    # By mention, rows sort Person (5), Organization (2), Attack (1) and columns ALL (9), Person (5),
-    # Organization (2). Alphabetically, Organization would come before Person on both axes.
+    # By mention, rows sort Person (5), Organization (2), Politician (2, Person's descendant), Attack (1) and columns
+    # ALL (9), Entity (8), Person (5), Organization (2), ... (story 085: ALL brings in every node below it).
+    # Alphabetically, Organization would come before Person on both axes.
     params = _params("mention", *_many("row_nodes", [ATTACK, ORG, PERSON]), *_many("col_nodes", [ORG, PERSON, ALL]))
     body = _ok(root, params)
-    assert _axis_items(body["rows"]) == [PERSON, ORG, ATTACK]
-    assert _axis_items(body["columns"]) == [ALL, PERSON, ORG]
-    assert body["cells"] == [
+    rows = _axis_items(body["rows"])
+    cols = _axis_items(body["columns"])
+    assert rows == [PERSON, ORG, POLITICIAN, ATTACK]
+    assert cols == AXIS_ORDER["mention"]
+    assert body["cells"] == _expected_cells(ROWS, "mention", rows, cols)
+    assert body["cells"][:3] == [
         {"row": PERSON, "column": ALL, "count": 5},
+        {"row": PERSON, "column": ENTITY, "count": 5},
         {"row": PERSON, "column": PERSON, "count": 5},
-        {"row": ORG, "column": ALL, "count": 2},
-        {"row": ORG, "column": ORG, "count": 2},
-        {"row": ATTACK, "column": ALL, "count": 1},
     ]
+    assert body["cells"][-1] == {"row": ATTACK, "column": ATTACK, "count": 1}
 
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -747,29 +747,35 @@ def test_ac6_ties_sort_by_item_ascending(tmp_path: Path):
 def test_ac4_nodes_returns_only_those_nodes_with_descendants_and_zero_counts(root: Path):
     params = _node_params("mention", ("nodes", PLACE), ("nodes", PERSON), ("nodes", EVENT))
     body = _ok(root, params)
+    # Story 085: Person and Event also bring in their descendants with a count, Politician and Attack.
     assert body["items"] == [
         {"item": PERSON, "label": "Person", "count": 5},
+        {"item": POLITICIAN, "label": "Politician", "count": 2},
         {"item": EVENT, "label": "Event", "count": 1},
+        {"item": ATTACK, "label": "Attack", "count": 1},
         {"item": PLACE, "label": "Place", "count": 0},
     ]
-    assert body["total"] == 3
+    assert body["total"] == 5
     assert body["total_pages"] == 1
 
 
-@pytest.mark.parametrize(("unit", "person"), [("mention", 5), ("sentence", 4), ("document", 2)])
-def test_ac4_nodes_counts_each_unit(root: Path, unit: str, person: int):
+@pytest.mark.parametrize(("unit", "person", "politician"), [("mention", 5, 2), ("sentence", 4, 2), ("document", 2, 1)])
+def test_ac4_nodes_counts_each_unit(root: Path, unit: str, person: int, politician: int):
+    # Story 085: Person also brings in Politician, its descendant with a count.
     items = _ok(root, _node_params(unit, ("nodes", PERSON), ("nodes", PLACE)))["items"]
     assert items == [
         {"item": PERSON, "label": "Person", "count": person},
+        {"item": POLITICIAN, "label": "Politician", "count": politician},
         {"item": PLACE, "label": "Place", "count": 0},
     ]
 
 
 def test_ac4_nodes_does_not_count_a_prefix_sibling(root: Path):
-    # a7 (entity:group) belongs to PersonGroup, not to Person.
+    # a7 (entity:group) belongs to PersonGroup, not to Person. Story 085: Person also brings in Politician.
     items = _ok(root, _node_params("mention", ("nodes", PERSON), ("nodes", GROUP)))["items"]
     assert items == [
         {"item": PERSON, "label": "Person", "count": 5},
+        {"item": POLITICIAN, "label": "Politician", "count": 2},
         {"item": GROUP, "label": "PersonGroup", "count": 1},
     ]
 
@@ -781,14 +787,22 @@ def test_ac4_nodes_with_only_zero_count_nodes(root: Path):
 
 
 def test_ac4_nodes_include_a_node_whose_annotations_are_all_descendants(root: Path):
-    # ALL.Entity has no mapping of its own; everything is counted through its descendants.
+    # ALL.Entity has no mapping of its own; everything is counted through its descendants. Story 085: those
+    # descendants are listed too.
     items = _ok(root, _node_params("document", ("nodes", ENTITY)))["items"]
-    assert items == [{"item": ENTITY, "label": "Entity", "count": 3}]
+    assert items == [
+        {"item": ENTITY, "label": "Entity", "count": 3},
+        {"item": PERSON, "label": "Person", "count": 2},
+        {"item": ORG, "label": "Organization", "count": 1},
+        {"item": POLITICIAN, "label": "Politician", "count": 1},
+        {"item": GROUP, "label": "PersonGroup", "count": 1},
+    ]
 
 
 def test_ac4_repeated_nodes_return_one_item(root: Path):
-    body = _ok(root, _node_params("mention", ("nodes", PERSON), ("nodes", PERSON)))
-    assert body["items"] == [{"item": PERSON, "label": "Person", "count": 5}]
+    # A leaf node, so story 085's descendant expansion adds nothing.
+    body = _ok(root, _node_params("mention", ("nodes", POLITICIAN), ("nodes", POLITICIAN)))
+    assert body["items"] == [{"item": POLITICIAN, "label": "Politician", "count": 2}]
     assert body["total"] == 1
     assert body["total_pages"] == 1
 
@@ -921,10 +935,11 @@ def test_ac6_exact_multiple_has_no_next_page(tmp_path: Path):
 
 
 def test_ac6_pages_of_nodes_with_zero_counts(root: Path):
-    nodes = [PERSON, PLACE, EVENT, ATTACK, GROUP, ORG]
+    # Event's only descendant, Attack, is named too, so story 085's descendant expansion adds nothing.
+    nodes = [POLITICIAN, PLACE, EVENT, ATTACK, GROUP, ORG]
     params = _node_params("document", ("limit", "5"), ("cursor", "2"), *(("nodes", n) for n in nodes))
     body = _ok(root, params)
-    # Person 2, then the ones (Organization, PersonGroup, Event, Attack by item), then Place 0.
+    # The ones (Organization, Politician, PersonGroup, Event, Attack by item), then Place 0.
     assert body["items"] == [{"item": PLACE, "label": "Place", "count": 0}]
     assert (body["total"], body["total_pages"], body["next_cursor"], body["previous_cursor"]) == (6, 2, None, 1)
 
@@ -1270,7 +1285,8 @@ def test_ac5_ac6_unit_counts_counts_and_sorts(unit: str):
     assert [{"item": r["item"], "label": r["label"], "count": int(r["count"])} for r in rows] == ITEMS_BY_UNIT[unit]
 
 
-def test_ac4_unit_counts_with_items_returns_exactly_those_with_zero_counts():
+def test_ac4_unit_counts_with_items_adds_missing_items_at_zero():
+    # Every unit item is kept; a named item with no units (PLACE) is added with a count of 0.
     table = _annotations_table(ROWS)
     items = [(PERSON, "Person"), (PLACE, "Place"), (EVENT, "Event")]
     units = queries.node_units(table, _nodes(), "mention", [path for path, _ in items])
