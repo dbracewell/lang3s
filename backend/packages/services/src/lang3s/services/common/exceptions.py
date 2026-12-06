@@ -120,3 +120,10 @@ class ServiceUnavailableException(CodedException):
             message: Generic explanation safe to return to clients.
         """
         super().__init__(503, message)
+
+
+class UnprocessableEntityException(CodedException):
+    """Exception raised when a well-formed request cannot be processed semantically (HTTP 422)."""
+
+    def __init__(self, message: str = "Unprocessable Entity") -> None:
+        super().__init__(422, message)

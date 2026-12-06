@@ -321,6 +321,24 @@ def topic_series(table: ir.Table, value: str) -> ir.Table:
 
 
 _METADATA_DISPLAYS = frozenset({"metadata_value", "metadata_name", "metadata_name_value"})
+_METADATA_AGGREGATIONS = frozenset({"mean", "sum"})
+_NUMERIC_JSON_TYPES = ("BIGINT", "UBIGINT", "HUGEINT", "UHUGEINT", "DOUBLE", "DECIMAL")
+_VALUE_JSON_TYPES = (*_NUMERIC_JSON_TYPES, "BOOLEAN")
+
+
+def _metadata_display_col(key: str, display: str, extracted: ir.StringValue) -> ir.Value:
+    """Return the ``display`` expression for one metadata ``key`` and extracted string value."""
+    match display:
+        case "metadata_name":
+            return ibis.literal(key, type="string")
+        case "metadata_value":
+            return extracted
+        case "metadata_name_value":
+            prefix = ibis.literal(f"{key} :: ", type="string")
+            assert isinstance(prefix, ir.StringScalar)
+            return prefix.concat(extracted)
+        case _:
+            raise ValueError(f"unknown metadata display {display!r}")
 
 
 def _metadata_key_pairs(table: ir.Table, key: str, display: str, unit: str) -> ir.Table:
@@ -332,18 +350,7 @@ def _metadata_key_pairs(table: ir.Table, key: str, display: str, unit: str) -> i
     units = table.select(unit_id=unit_id(table, unit), element=elements.unnest())
     units = units.filter(_json_type(units["element"]).notin(_SKIPPED_JSON_TYPES))
     extracted = _json_extract_string(units["element"], ibis.literal("$"))
-    match display:
-        case "metadata_name":
-            display_col: ir.Value = ibis.literal(key, type="string")
-        case "metadata_value":
-            display_col = extracted
-        case "metadata_name_value":
-            prefix = ibis.literal(f"{key} :: ", type="string")
-            assert isinstance(prefix, ir.StringScalar)
-            display_col = prefix.concat(extracted)
-        case _:
-            raise ValueError(f"unknown metadata display {display!r}")
-    return units.select(display=display_col, unit_id=units["unit_id"])
+    return units.select(display=_metadata_display_col(key, display, extracted), unit_id=units["unit_id"])
 
 
 def metadata_count_series(table: ir.Table, keys: Sequence[str], display: str, value: str) -> ir.Table:
@@ -359,3 +366,36 @@ def metadata_count_series(table: ir.Table, keys: Sequence[str], display: str, va
     key_tables = [_metadata_key_pairs(table, key, display, unit) for key in unique_keys]
     pairs = key_tables[0].distinct() if len(key_tables) == 1 else ibis.union(*key_tables, distinct=True)
     return _count_series(pairs)
+
+
+def _metadata_key_values(table: ir.Table, key: str, display: str) -> ir.Table:
+    """Extract ``(display, num)`` float rows for numeric and boolean values of one literal metadata ``key``."""
+    raw = _json_extract(table["metadata_json"], ibis.literal(_json_pointer(key)))
+    assert isinstance(raw, ir.JSONValue)
+    jt = _json_type(raw)
+    extracted = _json_extract_string(raw, ibis.literal("$"))
+    num = ibis.cases(
+        (jt == "BOOLEAN", ibis.ifelse(extracted == "true", 1.0, 0.0)),
+        (jt.isin(_NUMERIC_JSON_TYPES), extracted.try_cast("float64")),
+        else_=ibis.null("float64"),
+    )
+    rows = table.select(display=_metadata_display_col(key, display, extracted), num=num, jt=jt)
+    return rows.filter(rows["jt"].isin(_VALUE_JSON_TYPES) & rows["num"].notnull()).select("display", "num")
+
+
+def metadata_value_series(table: ir.Table, keys: Sequence[str], display: str, aggregation: str = "mean") -> ir.Table:
+    """Aggregate numeric and boolean metadata values across ``keys`` per ``display`` using ``mean`` or ``sum``."""
+    if display not in _METADATA_DISPLAYS:
+        raise ValueError(f"unknown metadata display {display!r}")
+    if aggregation not in _METADATA_AGGREGATIONS:
+        raise ValueError(f"unknown metadata aggregation {aggregation!r}")
+    unique_keys = list(dict.fromkeys(keys))
+    if not unique_keys:
+        return ibis.memtable({"display": [], "value": []}, schema={"display": "string", "value": "float64"})
+    key_tables = [_metadata_key_values(table, key, display) for key in unique_keys]
+    combined = key_tables[0] if len(key_tables) == 1 else ibis.union(*key_tables, distinct=False)
+    num_col = combined["num"]
+    assert isinstance(num_col, ir.NumericColumn)
+    agg = num_col.mean() if aggregation == "mean" else num_col.sum()
+    grouped = combined.group_by("display").aggregate(value=agg)
+    return grouped.order_by([ibis.desc("value"), ibis.asc("display")])

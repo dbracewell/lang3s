@@ -83,6 +83,10 @@ class AnalyticsRepository:
                 series = queries.annotation_series(table, ontology, query.resolved_display, query.value)
             elif query.category == "topic":
                 series = queries.topic_series(table, query.value)
+            elif query.value == "metadata_value":
+                series = queries.metadata_value_series(
+                    table, metadata_keys, query.resolved_display, query.resolved_aggregation
+                )
             else:
                 series = queries.metadata_count_series(table, metadata_keys, query.resolved_display, query.value)
             total = int(series.count().to_pyarrow().as_py())
@@ -92,8 +96,9 @@ class AnalyticsRepository:
         total, records = await DuckDBRunner(logger=logger).run(fn)
         total_pages = math.ceil(total / query.limit)
         cursor = query.cursor
+        cast_value = float if query.value == "metadata_value" else int
         return AnalyticsResponse(
-            items=[AnalyticsItem(display=str(r["display"]), value=int(r["value"])) for r in records],
+            items=[AnalyticsItem(display=str(r["display"]), value=cast_value(r["value"])) for r in records],
             total=total,
             total_pages=total_pages,
             next_cursor=cursor + 1 if cursor < total_pages else None,

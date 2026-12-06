@@ -167,7 +167,9 @@ QUERY_CATEGORY_VALUES: dict[str, frozenset[str]] = {
 QUERY_IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"annotation", "topic", *METADATA_CATEGORIES})
 """Categories implemented in ``GET /analytics/query`` so far."""
 
-QUERY_IMPLEMENTED_VALUES: frozenset[str] = frozenset({"mention_count", "sentence_count", "document_count"})
+QUERY_IMPLEMENTED_VALUES: frozenset[str] = frozenset(
+    {"mention_count", "sentence_count", "document_count", "metadata_value"}
+)
 """Values implemented in ``GET /analytics/query`` so far."""
 
 
