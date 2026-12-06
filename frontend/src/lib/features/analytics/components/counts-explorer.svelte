@@ -124,7 +124,8 @@
 					<Table.Row>
 						<Table.Cell>{row.label}</Table.Cell>
 						<Table.Cell
-							>{row.item === row.label
+							>{request.category === "topic" ||
+							row.item === row.label
 								? ""
 								: row.item}</Table.Cell
 						>

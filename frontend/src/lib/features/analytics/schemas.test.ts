@@ -21,7 +21,7 @@ import {
 //   criterion 1: the old group_by / Depth / type helpers (`annotationCountsFiltersSchema`, `GROUP_BY_OPTIONS`,
 //                `orderGroupBy`, `MAX_GROUP_BY`) are removed with the controls they served.
 //   criterion 2: `COUNTS_CATEGORIES` (Ontology nodes, Annotation metadata, Sentence metadata, Document metadata;
-//                no topic), `UNIT_OPTIONS` (Mentions, Sentences, Documents), `CATEGORY_UNITS` (story 074 table:
+//                Topics added by story 084), `UNIT_OPTIONS` (Mentions, Sentences, Documents), `CATEGORY_UNITS` (story 074 table:
 //                node and annotation_metadata allow every unit, sentence_metadata allows sentence and document,
 //                document_metadata allows document only) and `fallbackUnit` (keep an allowed unit, else the
 //                finest allowed one).
@@ -30,6 +30,12 @@ import {
 //                validates one node path with the API rule (labels of letters, digits, `_` and `-` separated by
 //                `.`, trimmed, at most 255 characters) and the existing node message; `MAX_NODES` is the API's cap
 //                of 50 paths per request.
+// Story 084-analytics-pages-topic-category (updates the story 079 "no topic" assertions):
+//   criterion 1: `COUNTS_CATEGORIES` gains Topics (`topic`) as its last entry.
+//   criterion 2: `CATEGORY_UNITS.topic` is sentence and document, so `fallbackUnit` moves Mentions to Sentences;
+//                topics have no metadata source and no key names.
+//   criterion 3: `sharedUnits` / `fallbackSharedUnit` treat topics with the shared-unit rule (topic x
+//                document_metadata leaves only documents).
 
 type Category = (typeof COUNTS_CATEGORIES)[number]["value"];
 type Unit = (typeof UNIT_OPTIONS)[number]["value"];
@@ -48,19 +54,22 @@ describe("removed counts helpers (story 079, criterion 1)", () => {
 	});
 });
 
-describe("COUNTS_CATEGORIES (story 079, criterion 2)", () => {
-	it("lists the four categories in order with their labels", () => {
+describe("COUNTS_CATEGORIES (story 079, criterion 2; story 084, criterion 1)", () => {
+	it("lists the five categories in order with their labels, Topics last", () => {
 		expect(COUNTS_CATEGORIES.map((c) => ({ ...c }))).toEqual([
 			{ value: "node", label: "Ontology nodes" },
 			{ value: "annotation_metadata", label: "Annotation metadata" },
 			{ value: "sentence_metadata", label: "Sentence metadata" },
 			{ value: "document_metadata", label: "Document metadata" },
+			{ value: "topic", label: "Topics" },
 		]);
 	});
 
-	it("does not offer topics", () => {
+	it("offers topics after ontology nodes and every metadata category (story 084, criterion 1)", () => {
 		const values: string[] = COUNTS_CATEGORIES.map((c) => c.value);
-		expect(values).not.toContain("topic");
+		expect(values).toContain("topic");
+		expect(values.indexOf("topic")).toBe(values.length - 1);
+		expect(values.filter((v) => v === "topic")).toHaveLength(1);
 	});
 });
 
@@ -85,7 +94,15 @@ describe("CATEGORY_UNITS (story 079, criterion 2)", () => {
 			annotation_metadata: ["mention", "sentence", "document"],
 			sentence_metadata: ["sentence", "document"],
 			document_metadata: ["document"],
+			topic: ["sentence", "document"],
 		});
+	});
+
+	it("allows only sentences and documents for topics (story 084, criterion 2)", () => {
+		expect([...CATEGORY_UNITS["topic" as Category]]).toEqual([
+			"sentence",
+			"document",
+		]);
 	});
 
 	it("has an entry for every category and nothing else", () => {
@@ -121,6 +138,20 @@ describe("fallbackUnit (story 079, criterion 2)", () => {
 		},
 	);
 
+	it.each([
+		["topic", "sentence", "sentence"],
+		["topic", "document", "document"],
+	] as const)(
+		"keeps the allowed unit for topics: %s with %s gives %s (story 084, criterion 2)",
+		(c, u, want) => {
+			expect(fallbackUnit(c as Category, u as Unit)).toBe(want);
+		},
+	);
+
+	it("falls back from mentions to sentences for topics (story 084, criterion 2)", () => {
+		expect(fallbackUnit("topic" as Category, "mention")).toBe("sentence");
+	});
+
 	it("always returns a unit the category allows", () => {
 		for (const { value: category } of COUNTS_CATEGORIES) {
 			for (const { value: unit } of UNIT_OPTIONS) {
@@ -142,6 +173,10 @@ describe("metadataSourceFor (story 079, criterion 3)", () => {
 
 	it("has no source for ontology nodes", () => {
 		expect(metadataSourceFor("node")).toBeUndefined();
+	});
+
+	it("has no source for topics (story 084, criterion 2)", () => {
+		expect(metadataSourceFor("topic" as Category)).toBeUndefined();
 	});
 });
 
@@ -191,6 +226,10 @@ describe("metadataKeyNames (story 079, criterion 3)", () => {
 
 	it("lists nothing for ontology nodes", () => {
 		expect(metadataKeyNames(bySource, "node")).toEqual([]);
+	});
+
+	it("lists nothing for topics (story 084, criterion 2)", () => {
+		expect(metadataKeyNames(bySource, "topic" as Category)).toEqual([]);
 	});
 
 	it("lists nothing while the metadata is not loaded", () => {
@@ -318,6 +357,27 @@ describe("sharedUnits (story 080, criterion 2)", () => {
 		]);
 	});
 
+	it.each([
+		["topic", "topic", ["sentence", "document"]],
+		["topic", "node", ["sentence", "document"]],
+		["node", "topic", ["sentence", "document"]],
+		["topic", "annotation_metadata", ["sentence", "document"]],
+		["topic", "sentence_metadata", ["sentence", "document"]],
+		["topic", "document_metadata", ["document"]],
+		["document_metadata", "topic", ["document"]],
+	] as const)(
+		"%s with %s share %j (story 084, criteria 2 and 3)",
+		(a, b, want) => {
+			expect([...sharedUnits(a as Category, b as Category)]).toEqual([
+				...want,
+			]);
+		},
+	);
+
+	it("covers topics in the every-pair checks (story 084)", () => {
+		expect(CATEGORY_VALUES).toContain("topic");
+	});
+
 	it("is the intersection of both categories' units for every pair", () => {
 		for (const [a, b] of PAIRS) {
 			const want = UNIT_ORDER.filter(
@@ -388,6 +448,24 @@ describe("fallbackSharedUnit (story 080, criterion 2)", () => {
 		["document_metadata", "sentence_metadata", "mention", "document"],
 	] as const)(
 		"picks the finest shared unit: %s with %s and %s gives %s",
+		(a, b, unit, want) => {
+			expect(
+				fallbackSharedUnit(a as Category, b as Category, unit as Unit),
+			).toBe(want);
+		},
+	);
+
+	it.each([
+		["topic", "node", "sentence", "sentence"],
+		["topic", "node", "document", "document"],
+		["node", "topic", "mention", "sentence"],
+		["topic", "topic", "mention", "sentence"],
+		["topic", "annotation_metadata", "mention", "sentence"],
+		["topic", "document_metadata", "mention", "document"],
+		["topic", "document_metadata", "sentence", "document"],
+		["document_metadata", "topic", "sentence", "document"],
+	] as const)(
+		"handles topics: %s with %s and %s gives %s (story 084, criteria 2 and 3)",
 		(a, b, unit, want) => {
 			expect(
 				fallbackSharedUnit(a as Category, b as Category, unit as Unit),

@@ -7,8 +7,8 @@
 	<ScrollableBox.Header>
 		<h1>Co-occurrence</h1>
 		<p class="pageSubheading">
-			See how often ontology nodes and metadata values appear together, by
-			mention, sentence or document
+			See how often ontology nodes, metadata values and topics appear
+			together, by mention, sentence or document
 		</p>
 	</ScrollableBox.Header>
 	<CooccurrenceExplorer />

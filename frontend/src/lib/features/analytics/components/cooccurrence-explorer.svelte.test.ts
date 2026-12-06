@@ -48,6 +48,16 @@ import { CooccurrenceExplorer as BarrelExplorer } from "#lib/features/analytics/
 //                network failure) show the generic co-occurrence message without the body; either axis with no
 //                items shows "No results." and no heatmap.
 //
+// Story 084-analytics-pages-topic-category (updates the story 080 "four categories, no topic" test):
+//   criterion 1: both axes' Category selects offer "Topics" (`topic`) last; selecting it on an axis sends
+//                row_category / col_category=topic with no row_key / col_key and no row_nodes / col_nodes (even after
+//                that axis had Specific nodes with a path or a metadata key).
+//   criterion 2: an axis with Topics hides its Key select and its node controls (the other axis keeps its own); the
+//                shared Unit select disables Mentions, and a selected Mentions falls back to Sentences.
+//   criterion 3: Topics on one axis with Document metadata on the other (either orientation) leaves only Documents
+//                enabled, and the request sends unit=document.
+//   criterion 4: heatmap row and column headers show topic labels, never the topic ids, as text.
+//
 // The generic message: the story says "keep the existing generic message" (the old explorer showed "Failed to load
 // annotation co-occurrence.") while the approved plan says "Failed to load co-occurrence."; the tests accept either.
 
@@ -467,7 +477,7 @@ describe("CooccurrenceExplorer", () => {
 		});
 
 		it.each(["Rows", "Columns"] as const)(
-			"offers the four categories with labels and no topic on %s",
+			"offers the five categories with labels, Topics last, on %s (story 084, criterion 1)",
 			async (axis) => {
 				await renderExplorer();
 				await expect.element(categorySelect(axis)).toBeVisible();
@@ -483,6 +493,7 @@ describe("CooccurrenceExplorer", () => {
 					},
 					{ value: "sentence_metadata", text: "Sentence metadata" },
 					{ value: "document_metadata", text: "Document metadata" },
+					{ value: "topic", text: "Topics" },
 				]);
 			},
 		);
@@ -856,6 +867,13 @@ describe("CooccurrenceExplorer", () => {
 			["node", "document_metadata", ["document"]],
 			["document_metadata", "node", ["document"]],
 			["sentence_metadata", "document_metadata", ["document"]],
+			["topic", "node", ["sentence", "document"]],
+			["node", "topic", ["sentence", "document"]],
+			["topic", "topic", ["sentence", "document"]],
+			["topic", "annotation_metadata", ["sentence", "document"]],
+			["sentence_metadata", "topic", ["sentence", "document"]],
+			["topic", "document_metadata", ["document"]],
+			["document_metadata", "topic", ["document"]],
 		] as const)(
 			"enables only the units both %s rows and %s columns allow",
 			async (rows, columns, allowed) => {
@@ -1457,6 +1475,322 @@ describe("CooccurrenceExplorer", () => {
 			await expect.element(page.getByText(ERROR_TEXT)).toBeVisible();
 			expect(document.body.textContent).not.toContain(SECRET);
 			expect(document.body.textContent).not.toContain(NOT_FOUND_TEXT);
+		});
+	});
+	describe("topics (story 084)", () => {
+		const TOPIC_ROWS: Item[] = [
+			{ item: "topic-7f3a91", label: "Sports", count: 9 },
+			{ item: "topic-0b22c4", label: "Elections", count: 4 },
+		];
+		const TOPIC_COLUMNS: Item[] = [
+			{ item: "topic-55aa01", label: "Weather", count: 6 },
+			{ item: "topic-91cc3e", label: "Markets", count: 3 },
+		];
+		const TOPIC_IDS = [...TOPIC_ROWS, ...TOPIC_COLUMNS].map((t) => t.item);
+
+		/** Topic axes get topic items; other axes get the default items. */
+		function topicResponder(url: URL): Response {
+			const rowTopic = param(url, "row_category") === "topic";
+			const colTopic = param(url, "col_category") === "topic";
+			const rows = rowTopic ? TOPIC_ROWS : DEFAULT_ROWS;
+			const columns = colTopic ? TOPIC_COLUMNS : DEFAULT_COLUMNS;
+			return json(
+				cooc(rows, columns, [
+					{ row: rows[0]!.item, column: columns[0]!.item, count: 7 },
+					{ row: rows[1]!.item, column: columns[1]!.item, count: 2 },
+				]),
+			);
+		}
+
+		beforeEach(() => {
+			responder = topicResponder;
+		});
+
+		const AXES = [
+			{
+				axis: "Rows",
+				other: "Columns",
+				prefix: "row",
+				otherPrefix: "col",
+			},
+			{
+				axis: "Columns",
+				other: "Rows",
+				prefix: "col",
+				otherPrefix: "row",
+			},
+		] as const;
+
+		const topicRequests = (prefix: "row" | "col") =>
+			coocRequests.filter(
+				(r) => param(r, `${prefix}_category`) === "topic",
+			);
+
+		function expectTopicAxis(url: URL, prefix: "row" | "col") {
+			expect(param(url, `${prefix}_category`)).toBe("topic");
+			expect(url.searchParams.has(`${prefix}_key`)).toBe(false);
+			expect(url.searchParams.has(`${prefix}_nodes`)).toBe(false);
+		}
+
+		describe.each(AXES)(
+			"Topics on $axis",
+			({ axis, other, prefix, otherPrefix }) => {
+				it("sends the topic category with no key and no nodes (criterion 1)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await categorySelect(axis).selectOptions("topic");
+					await expect
+						.element(categorySelect(axis))
+						.toHaveValue("topic");
+					await expect
+						.poll(() => topicRequests(prefix).length)
+						.toBeGreaterThan(0);
+					for (const url of topicRequests(prefix)) {
+						expectTopicAxis(url, prefix);
+						expect(param(url, `${otherPrefix}_category`)).toBe(
+							"node",
+						);
+						expect(param(url, "row_cursor")).toBe("1");
+						expect(param(url, "col_cursor")).toBe("1");
+					}
+					expectOnlyAllowedParams();
+				});
+
+				it("sends no nodes after Specific nodes with a path were chosen on that axis (criterion 1)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await specificNodes(axis).click();
+					await pathInput(axis, 1).fill("ALL.Entity");
+					await expect
+						.poll(() =>
+							lastRequest().searchParams.getAll(
+								`${prefix}_nodes`,
+							),
+						)
+						.toEqual(["ALL.Entity"]);
+					await categorySelect(axis).selectOptions("topic");
+					await expect
+						.poll(() => topicRequests(prefix).length)
+						.toBeGreaterThan(0);
+					for (const url of topicRequests(prefix)) {
+						expectTopicAxis(url, prefix);
+					}
+				});
+
+				it("sends no nodes after an invalid path was entered on that axis (criterion 1)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await specificNodes(axis).click();
+					await pathInput(axis, 1).fill("not a path!");
+					await expect
+						.element(page.getByText(NODE_MESSAGE))
+						.toBeVisible();
+					await categorySelect(axis).selectOptions("topic");
+					await expect
+						.poll(() => topicRequests(prefix).length)
+						.toBeGreaterThan(0);
+					for (const url of topicRequests(prefix)) {
+						expectTopicAxis(url, prefix);
+					}
+					expect(
+						page.getByText(NODE_MESSAGE).elements(),
+					).toHaveLength(0);
+				});
+
+				it("sends no key after a metadata key was chosen on that axis (criterion 1)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await chooseKey(axis, "annotation_metadata", "sentiment");
+					await categorySelect(axis).selectOptions("topic");
+					await expect
+						.poll(() => topicRequests(prefix).length)
+						.toBeGreaterThan(0);
+					for (const url of topicRequests(prefix)) {
+						expectTopicAxis(url, prefix);
+					}
+				});
+
+				it("keeps the other axis's metadata key (criterion 1)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await chooseKey(other, "annotation_metadata", "sentiment");
+					await categorySelect(axis).selectOptions("topic");
+					await expect
+						.poll(() => topicRequests(prefix).length)
+						.toBeGreaterThan(0);
+					const sent = lastRequest();
+					expectTopicAxis(sent, prefix);
+					expect(param(sent, `${otherPrefix}_category`)).toBe(
+						"annotation_metadata",
+					);
+					expect(param(sent, `${otherPrefix}_key`)).toBe("sentiment");
+				});
+
+				it("hides that axis's Key select and node controls, and keeps the other axis's (criterion 2)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await specificNodes(axis).click();
+					await expect.element(pathInput(axis, 1)).toBeVisible();
+					await categorySelect(axis).selectOptions("topic");
+					await expect
+						.poll(() => allNodes(axis).elements())
+						.toHaveLength(0);
+					expect(specificNodes(axis).elements()).toHaveLength(0);
+					expect(pathInput(axis, 1).elements()).toHaveLength(0);
+					expect(addPath(axis).elements()).toHaveLength(0);
+					expect(removePath(axis, 1).elements()).toHaveLength(0);
+					expect(keySelect(axis).elements()).toHaveLength(0);
+					expect(
+						page.getByText(`${axis} nodes`, exact).elements(),
+					).toHaveLength(0);
+					await expect.element(allNodes(other)).toBeVisible();
+					await expect.element(specificNodes(other)).toBeVisible();
+				});
+
+				it("disables Mentions and falls back to Sentences in the request (criterion 2)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await expect.element(unitSelect()).toHaveValue("mention");
+					await categorySelect(axis).selectOptions("topic");
+					await expect.element(unitSelect()).toHaveValue("sentence");
+					await expect
+						.poll(enabledUnits)
+						.toEqual(["sentence", "document"]);
+					await expect
+						.poll(() => topicRequests(prefix).length)
+						.toBeGreaterThan(0);
+					for (const url of topicRequests(prefix)) {
+						expect(param(url, "unit")).toBe("sentence");
+					}
+				});
+
+				it("lets Documents be chosen and sends it (criterion 2)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await categorySelect(axis).selectOptions("topic");
+					await expect.element(unitSelect()).toHaveValue("sentence");
+					await unitSelect().selectOptions("document");
+					await expect
+						.poll(() => param(lastRequest(), "unit"))
+						.toBe("document");
+					expectTopicAxis(lastRequest(), prefix);
+				});
+
+				it("with Document metadata on the other axis leaves only Documents and sends unit=document (criterion 3)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await categorySelect(axis).selectOptions("topic");
+					await expect.element(unitSelect()).toHaveValue("sentence");
+					await chooseKey(other, "document_metadata", "author");
+					await expect.element(unitSelect()).toHaveValue("document");
+					await expect.poll(enabledUnits).toEqual(["document"]);
+					const sent = lastRequest();
+					expectTopicAxis(sent, prefix);
+					expect(param(sent, `${otherPrefix}_category`)).toBe(
+						"document_metadata",
+					);
+					expect(param(sent, `${otherPrefix}_key`)).toBe("author");
+					expect(param(sent, "unit")).toBe("document");
+				});
+
+				it("chosen after Document metadata on the other axis keeps only Documents (criterion 3)", async () => {
+					const { container } = await renderExplorer();
+					await waitForHeatmap(container);
+					await chooseKey(other, "document_metadata", "author");
+					await expect.element(unitSelect()).toHaveValue("document");
+					await categorySelect(axis).selectOptions("topic");
+					await expect
+						.poll(() => topicRequests(prefix).length)
+						.toBeGreaterThan(0);
+					await expect.poll(enabledUnits).toEqual(["document"]);
+					await expect.element(unitSelect()).toHaveValue("document");
+					for (const url of topicRequests(prefix)) {
+						expect(param(url, "unit")).toBe("document");
+					}
+				});
+			},
+		);
+
+		it("sends topic on both axes with no keys and no nodes (criterion 1)", async () => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await categorySelect("Rows").selectOptions("topic");
+			await categorySelect("Columns").selectOptions("topic");
+			await expect
+				.poll(
+					() =>
+						coocRequests.filter(
+							(r) =>
+								param(r, "row_category") === "topic" &&
+								param(r, "col_category") === "topic",
+						).length,
+				)
+				.toBeGreaterThan(0);
+			const sent = lastRequest();
+			expectTopicAxis(sent, "row");
+			expectTopicAxis(sent, "col");
+			expect(param(sent, "unit")).toBe("sentence");
+			expect(page.getByRole("radio").elements()).toHaveLength(0);
+		});
+
+		it("draws topic labels, never topic ids, in the row and column headers (criterion 4)", async () => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await categorySelect("Rows").selectOptions("topic");
+			await categorySelect("Columns").selectOptions("topic");
+			await expect
+				.poll(() => columnHeaders(container))
+				.toEqual(["Weather", "Markets"]);
+			expect(grid(container)).toEqual([
+				["Sports", "7", "0"],
+				["Elections", "0", "2"],
+			]);
+			const body = container.textContent ?? "";
+			for (const id of TOPIC_IDS) {
+				expect(body).not.toContain(id);
+			}
+		});
+
+		it("renders HTML-looking topic labels as text (criterion 4)", async () => {
+			const rowLabel = `<b id="injected-row">Sports</b>`;
+			const colLabel = `<i id="injected-col">Weather</i>`;
+			responder = (url) =>
+				param(url, "row_category") === "topic"
+					? json(
+							cooc(
+								[
+									{
+										item: "topic-1",
+										label: rowLabel,
+										count: 1,
+									},
+								],
+								[
+									{
+										item: "topic-2",
+										label: colLabel,
+										count: 1,
+									},
+								],
+								[
+									{
+										row: "topic-1",
+										column: "topic-2",
+										count: 1,
+									},
+								],
+							),
+						)
+					: defaultResponder();
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await categorySelect("Rows").selectOptions("topic");
+			await expect.poll(() => grid(container)).toEqual([[rowLabel, "1"]]);
+			expect(columnHeaders(container)).toEqual([colLabel]);
+			expect(container.querySelector("#injected-row")).toBeNull();
+			expect(container.querySelector("#injected-col")).toBeNull();
+			expect(container.querySelector("b")).toBeNull();
+			expect(container.querySelector("i")).toBeNull();
 		});
 	});
 });

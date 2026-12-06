@@ -39,6 +39,15 @@ import { CountsExplorer as BarrelExplorer } from "#lib/features/analytics/index.
 //   T5: Previous and Next send the server's previous_cursor / next_cursor, not the cursor plus or minus one.
 //   D1: an invalid filled-in path shows "Fix the invalid node path to see counts." instead of "Enter one or more
 //       node paths to see counts."; with no non-blank path the "Enter one or more" prompt stays.
+//
+// Story 084-analytics-pages-topic-category (updates the story 079 "no topic" category test):
+//   criterion 1: the Category select offers "Topics" (`topic`) last, after Ontology nodes and the metadata
+//                categories; selecting it sends category=topic with no key and no nodes (even after Specific nodes
+//                with a path, or a metadata key, were chosen before).
+//   criterion 2: with Topics selected the Key select and the node controls (All/Specific radios, path inputs, Add
+//                path) are hidden; the Unit select enables only Sentences and Documents, and Mentions falls back to
+//                Sentences.
+//   criterion 4: topic rows show the topic name (label) only, never the topic id (item), rendered as text.
 
 vi.mock("$app/env/public", () => ({
 	PUBLIC_BACKEND_URL: "http://backend.test/api/py",
@@ -332,7 +341,7 @@ describe("CountsExplorer", () => {
 	});
 
 	describe("category and unit (criterion 2)", () => {
-		it("offers the four categories with labels and no topic", async () => {
+		it("offers the five categories with labels, Topics last (story 084, criterion 1)", async () => {
 			await renderExplorer();
 			await expect.element(categorySelect()).toBeVisible();
 			expect(
@@ -345,6 +354,7 @@ describe("CountsExplorer", () => {
 				{ value: "annotation_metadata", text: "Annotation metadata" },
 				{ value: "sentence_metadata", text: "Sentence metadata" },
 				{ value: "document_metadata", text: "Document metadata" },
+				{ value: "topic", text: "Topics" },
 			]);
 		});
 
@@ -383,6 +393,7 @@ describe("CountsExplorer", () => {
 			["annotation_metadata", ["mention", "sentence", "document"]],
 			["sentence_metadata", ["sentence", "document"]],
 			["document_metadata", ["document"]],
+			["topic", ["sentence", "document"]],
 		] as const)(
 			"enables only the units %s allows",
 			async (category, allowed) => {
@@ -1213,6 +1224,245 @@ describe("CountsExplorer", () => {
 			await expect.element(page.getByText(ERROR_TEXT)).toBeVisible();
 			expect(document.body.textContent).not.toContain(SECRET);
 			expect(document.body.textContent).not.toContain(NOT_FOUND_TEXT);
+		});
+	});
+	describe("topics (story 084)", () => {
+		const TOPIC_ITEMS: Item[] = [
+			{ item: "topic-7f3a91", label: "Sports", count: 9 },
+			{ item: "topic-0b22c4", label: "Elections", count: 4 },
+		];
+
+		beforeEach(() => {
+			responder = (url) =>
+				param(url, "category") === "topic"
+					? json(pageOf(TOPIC_ITEMS))
+					: defaultResponder();
+		});
+
+		const topicRequests = () =>
+			countsRequests.filter((r) => param(r, "category") === "topic");
+
+		function expectTopicRequestShape(url: URL) {
+			expect(param(url, "category")).toBe("topic");
+			expect(url.searchParams.has("key")).toBe(false);
+			expect(url.searchParams.has("nodes")).toBe(false);
+		}
+
+		it("sends category=topic with no key and no nodes when Topics is selected (criterion 1)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions("topic");
+			await expect.element(categorySelect()).toHaveValue("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			for (const url of topicRequests()) {
+				expectTopicRequestShape(url);
+				expect(cursorOf(url)).toBe("1");
+			}
+			expectOnlyAllowedParams();
+		});
+
+		it("sends no nodes for Topics after Specific nodes with a path were chosen (criterion 1)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await specificNodes().click();
+			await pathInput(1).fill("ALL.Entity");
+			await expect
+				.poll(() => nodesOf(lastRequest()))
+				.toEqual(["ALL.Entity"]);
+			await categorySelect().selectOptions("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			for (const url of topicRequests()) {
+				expectTopicRequestShape(url);
+			}
+		});
+
+		it("sends no nodes for Topics after an invalid Specific path was entered (criterion 1)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await specificNodes().click();
+			await pathInput(1).fill("not a path!");
+			await expect.element(page.getByText(FIX_PATH_PROMPT)).toBeVisible();
+			await categorySelect().selectOptions("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			for (const url of topicRequests()) {
+				expectTopicRequestShape(url);
+			}
+			expect(document.body.textContent).not.toContain(FIX_PATH_PROMPT);
+			expect(document.body.textContent).not.toContain(ENTER_PATHS_PROMPT);
+		});
+
+		it("sends no key for Topics after a metadata key was chosen (criterion 1)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions("annotation_metadata");
+			await waitForKey("sentiment");
+			await keySelect().selectOptions("sentiment");
+			await expect
+				.poll(() => param(lastRequest(), "key"))
+				.toBe("sentiment");
+			await categorySelect().selectOptions("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			for (const url of topicRequests()) {
+				expectTopicRequestShape(url);
+			}
+			expect(document.body.textContent).not.toContain(KEY_PROMPT);
+		});
+
+		it("hides the Key select and every node control (criterion 2)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			expect(
+				page.getByLabelText("Key", { exact: true }).elements(),
+			).toHaveLength(0);
+			expect(allNodes().elements()).toHaveLength(0);
+			expect(specificNodes().elements()).toHaveLength(0);
+			expect(page.getByRole("radio").elements()).toHaveLength(0);
+			expect(container.querySelector("fieldset")).toBeNull();
+			expect(addPath().elements()).toHaveLength(0);
+		});
+
+		it("hides the path inputs that were shown for Specific nodes (criterion 2)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await specificNodes().click();
+			await addPath().click();
+			await expect.element(pathInput(2)).toBeVisible();
+			await categorySelect().selectOptions("topic");
+			await expect.element(categorySelect()).toHaveValue("topic");
+			await expect
+				.poll(() =>
+					page
+						.getByLabelText("Node path 1", { exact: true })
+						.elements(),
+				)
+				.toHaveLength(0);
+			expect(
+				page.getByLabelText("Node path 2", { exact: true }).elements(),
+			).toHaveLength(0);
+			expect(removePath(1).elements()).toHaveLength(0);
+			expect(addPath().elements()).toHaveLength(0);
+		});
+
+		it("does not load metadata keys for Topics (criterion 2)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			await settle();
+			expect(metadataRequests).toBe(0);
+		});
+
+		it("disables Mentions and enables Sentences and Documents (criterion 2)", async () => {
+			await renderExplorer();
+			await categorySelect().selectOptions("topic");
+			await expect
+				.poll(() =>
+					selectOptions(unitSelect()).map(({ value, disabled }) => ({
+						value,
+						disabled,
+					})),
+				)
+				.toEqual([
+					{ value: "mention", disabled: true },
+					{ value: "sentence", disabled: false },
+					{ value: "document", disabled: false },
+				]);
+		});
+
+		it("falls back from Mentions to Sentences and sends unit=sentence (criterion 2)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await expect.element(unitSelect()).toHaveValue("mention");
+			await categorySelect().selectOptions("topic");
+			await expect.element(unitSelect()).toHaveValue("sentence");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			for (const url of topicRequests()) {
+				expect(param(url, "unit")).toBe("sentence");
+			}
+		});
+
+		it("keeps Documents when switching to Topics (criterion 2)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await unitSelect().selectOptions("document");
+			await categorySelect().selectOptions("topic");
+			await expect.element(unitSelect()).toHaveValue("document");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			for (const url of topicRequests()) {
+				expect(param(url, "unit")).toBe("document");
+			}
+		});
+
+		it("lets Documents be chosen with Topics and sends it (criterion 2)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions("topic");
+			await expect.element(unitSelect()).toHaveValue("sentence");
+			await unitSelect().selectOptions("document");
+			await expect
+				.poll(() => param(lastRequest(), "unit"))
+				.toBe("document");
+			expectTopicRequestShape(lastRequest());
+		});
+
+		it("shows the node controls again after switching back to Ontology nodes (criterion 2)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			await categorySelect().selectOptions("node");
+			await expect.element(allNodes()).toBeVisible();
+			await expect.element(specificNodes()).toBeVisible();
+			await expect
+				.poll(() => param(lastRequest(), "category"))
+				.toBe("node");
+			expect(param(lastRequest(), "unit")).toBe("sentence");
+		});
+
+		it("shows each topic's label and never its id (criterion 4)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions("topic");
+			await expect.element(page.getByText("Sports")).toBeVisible();
+			await expect
+				.poll(() => bodyRows(container))
+				.toEqual([
+					["Sports", "", "9"],
+					["Elections", "", "4"],
+				]);
+			expect(headers(container)).toEqual(["label", "item", "count"]);
+			const text = container.textContent ?? "";
+			for (const { item } of TOPIC_ITEMS) {
+				expect(text).not.toContain(item);
+			}
+		});
+
+		it("still shows a distinct item for ontology nodes (criterion 4 regression guard)", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			expect(bodyRows(container)[0]).toEqual([
+				"Person",
+				"ALL.Entity.Person",
+				"12",
+			]);
+		});
+
+		it("renders HTML-looking topic labels as text and hides the id (criterion 4)", async () => {
+			const label = `<b id="injected-topic">Sports</b>`;
+			const item = "topic-<i>secret-id</i>";
+			responder = () => json(pageOf([{ item, label, count: 2 }]));
+			const { container } = await renderExplorer();
+			await waitForFirstRequest();
+			await categorySelect().selectOptions("topic");
+			await expect.poll(() => topicRequests().length).toBeGreaterThan(0);
+			await expect.element(page.getByText(label)).toBeVisible();
+			expect(container.querySelector("#injected-topic")).toBeNull();
+			expect(container.querySelector("b")).toBeNull();
+			expect(container.querySelector("i")).toBeNull();
+			expect(container.textContent ?? "").not.toContain("secret-id");
+			expect(bodyRows(container)).toEqual([[label, "", "2"]]);
 		});
 	});
 });

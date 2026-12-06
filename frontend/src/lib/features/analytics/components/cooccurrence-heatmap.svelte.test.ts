@@ -18,6 +18,9 @@ import { CooccurrenceHeatmap as BarrelHeatmap } from "#lib/features/analytics/in
 // Review items (approved by the human after Phase 4):
 //   T2: the row header, column header and each cell carry a `title` tooltip holding the literal label text (an
 //       HTML-looking label stays text); a missing cell's tooltip names the row label, the column label and 0.
+// Story 084-analytics-pages-topic-category.
+//   criterion 4: topic rows and columns (opaque topic ids as `item`, topic names as `label`) show only the label in
+//                the row and column headers and tooltips, never the id, and an HTML-looking topic name stays text.
 
 vi.mock("$app/env/public", () => ({
 	PUBLIC_BACKEND_URL: "http://backend.test/api/py",
@@ -339,5 +342,75 @@ describe("CooccurrenceHeatmap (story 080, criterion 3)", () => {
 			expect(container.querySelector("img")).toBeNull();
 			expect(container.querySelector("b")).toBeNull();
 		});
+	});
+});
+
+describe("CooccurrenceHeatmap with topics (story 084, criterion 4)", () => {
+	const TOPIC_ROWS = [
+		item("topic-7f3a91", "Sports", 9),
+		item("topic-0b22c4", "Elections", 4),
+	];
+	const TOPIC_COLUMNS = [
+		item("topic-55aa01", "Weather", 6),
+		item("topic-91cc3e", "Markets", 3),
+	];
+	const TOPIC_IDS = [...TOPIC_ROWS, ...TOPIC_COLUMNS].map((t) => t.item);
+
+	it("shows topic labels in the row and column headers", async () => {
+		const { container } = renderHeatmap({
+			rows: TOPIC_ROWS,
+			columns: TOPIC_COLUMNS,
+			cells: [cell("topic-7f3a91", "topic-91cc3e", 5)],
+		});
+		await waitForHeatmap(container);
+		expect(rowHeaders(container)).toEqual(["Sports", "Elections"]);
+		expect(columnHeaders(container)).toEqual(["Weather", "Markets"]);
+		expect(grid(container)).toEqual([
+			["Sports", "0", "5"],
+			["Elections", "0", "0"],
+		]);
+	});
+
+	it("never shows a topic id in the text, tooltips or accessible names", async () => {
+		const { container } = renderHeatmap({
+			rows: TOPIC_ROWS,
+			columns: TOPIC_COLUMNS,
+			cells: [cell("topic-7f3a91", "topic-55aa01", 2)],
+		});
+		await waitForHeatmap(container);
+		const body = container.textContent ?? "";
+		const attrs = [...container.querySelectorAll("*")].flatMap((el) =>
+			["title", "aria-label"].map((a) => el.getAttribute(a) ?? ""),
+		);
+		for (const id of TOPIC_IDS) {
+			expect(body).not.toContain(id);
+			for (const value of attrs) {
+				expect(value).not.toContain(id);
+			}
+		}
+	});
+
+	it("renders an HTML-looking topic name as text in both headers", async () => {
+		const rowName = `<b id="topic-row">Sports</b>`;
+		const colName = `<i id="topic-col">Weather</i>`;
+		const { container } = renderHeatmap({
+			rows: [item("topic-1", rowName)],
+			columns: [item("topic-2", colName)],
+			cells: [cell("topic-1", "topic-2", 1)],
+		});
+		await waitForHeatmap(container);
+		expect(rowHeaders(container)).toEqual([rowName]);
+		expect(columnHeaders(container)).toEqual([colName]);
+		const table = heatmap(container);
+		expect(
+			table.querySelector('tbody th[scope="row"]')?.getAttribute("title"),
+		).toBe(rowName);
+		expect(
+			table.querySelector('thead th[scope="col"]')?.getAttribute("title"),
+		).toBe(colName);
+		expect(container.querySelector("b")).toBeNull();
+		expect(container.querySelector("i")).toBeNull();
+		expect(container.querySelector("#topic-row")).toBeNull();
+		expect(container.querySelector("#topic-col")).toBeNull();
 	});
 });
