@@ -135,7 +135,7 @@ CATEGORY_UNITS: dict[str, frozenset[str]] = {
 METADATA_CATEGORIES: frozenset[str] = frozenset({"annotation_metadata", "sentence_metadata", "document_metadata"})
 """The categories whose items are the values of a metadata ``key``."""
 
-IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"node", *METADATA_CATEGORIES})
+IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"node", "topic", *METADATA_CATEGORIES})
 """The categories that the analytics queries support so far. Requests for the others are rejected."""
 
 MAX_NODES = 50
@@ -148,9 +148,9 @@ class CategorySpec(BaseModel):
     """The items of an analytics query: a ``category``, with a metadata ``key`` or a list of ontology ``nodes``.
 
     ``key`` names the metadata field of a metadata category, is required with one (see ``METADATA_CATEGORIES``) and is
-    not allowed with ``node``. ``nodes`` lists the ontology paths to return and is allowed only with ``node``; without
-    it, every node with a count above 0 is returned. Categories outside ``IMPLEMENTED_CATEGORIES`` are rejected after
-    the ``key`` and ``nodes`` checks.
+    not allowed with ``node`` or ``topic``. ``nodes`` lists the ontology paths to return and is allowed only with
+    ``node``; without it, every node with a count above 0 is returned. Categories outside ``IMPLEMENTED_CATEGORIES``
+    are rejected after the ``key`` and ``nodes`` checks.
     """
 
     category: AnalyticsCategory
@@ -159,8 +159,8 @@ class CategorySpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_category(self) -> Self:
-        if self.category == "node" and self.key is not None:
-            raise ValueError("key is not allowed with category node")
+        if self.category not in METADATA_CATEGORIES and self.key is not None:
+            raise ValueError(f"key is not allowed with category {self.category}")
         if self.category != "node" and self.nodes is not None:
             raise ValueError("nodes is allowed only with category node")
         if self.category in METADATA_CATEGORIES and self.key is None:
@@ -188,7 +188,9 @@ class CountsQuery(CategorySpec, PaginatedQuery):
 
 
 class CountItem(BaseModel):
-    """One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name."""
+    """One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name. For topics, ``item``
+    is the topic id as a string and ``label`` is the topic name, so topics with the same name stay separate items.
+    """
 
     item: str
     label: str

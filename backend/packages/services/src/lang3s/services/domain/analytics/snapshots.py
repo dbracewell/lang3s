@@ -9,21 +9,34 @@ and sentence rows together. Published snapshots are not Hive-partitioned: reader
 ``<gen>/annotations/`` as part of one corpus, including ``job_id=N/`` directories published before story 057.
 Generations published before story 076 have no ``documents/`` or ``sentences/`` files until the next rebuild.
 
+Sentence topics change for the whole corpus at each topic finalization, so each generation holds one corpus-wide
+``<gen>/topics`` entry instead of rows per job: a symlink to a ``<gen>/.topics-<uuid>/`` directory of
+``SENTENCE_TOPIC_SCHEMA`` files, replaced as a whole by ``replace_topics_dir`` (the directory linked before is kept
+until the next replace, so running queries keep their files). A rebuild links ``topics`` to a visible
+``<gen>/topics-<uuid>/`` instead, so a fresh generation holds no hidden entries.
+
 A root without ``CURRENT`` (the layout before generations, with ``annotations/`` at the root) is migrated by the next
 publish: the root ``annotations/`` is renamed to ``gen-0001/annotations/`` and then ``CURRENT`` is written.
 """
 
 import json
 import os
+import re
+import shutil
 import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from lang3s.core import get_logger
 from lang3s.nlp.schema import Document
 
 from . import generations
+
+logger = get_logger(__name__)
 
 FIRST_GENERATION = "gen-0001"
 """The generation that a root without ``CURRENT`` is migrated into on its first publish."""
@@ -60,6 +73,19 @@ SENTENCE_SCHEMA = pa.schema(
     ]
 )
 """Columns of every sentence snapshot file (``sentences/``), in order. ``sentence_id`` is the sentence annotation id."""
+
+SENTENCE_TOPIC_SCHEMA = pa.schema(
+    [
+        pa.field("document_id", pa.string()),
+        pa.field("sentence_id", pa.string()),
+        pa.field("topic_id", pa.int64()),
+        pa.field("topic_name", pa.string()),
+    ]
+)
+"""Columns of every sentence topic file (``<gen>/topics/``), in order: one row per sentence and assigned topic."""
+
+_TOPICS_TARGET_PATTERN = re.compile(r"\.?topics-[0-9a-f]{32}")
+"""Names of the directories a ``topics`` link may point to: ``.topics-<uuid>``, or ``topics-<uuid>`` from a rebuild."""
 
 
 def _staging_dir(root: Path, job_id: int) -> Path:
@@ -212,3 +238,116 @@ def publish_job_snapshot(root: Path, job_id: int) -> Path | None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     os.rename(staging, dest)
     return dest
+
+
+def new_topics_dir(generation: Path, *, hidden: bool = True) -> Path:
+    """Create and return a new, empty ``<generation>/.topics-<uuid>/`` directory, or ``topics-<uuid>/`` when not
+    ``hidden``."""
+    directory = generation / f"{'.' if hidden else ''}{generations.TOPICS_DIR}-{uuid.uuid4().hex}"
+    directory.mkdir()
+    return directory
+
+
+def write_topic_rows(directory: Path, rows: Sequence[Mapping[str, Any]]) -> Path | None:
+    """Write ``rows`` (keyed by ``SENTENCE_TOPIC_SCHEMA.names``) to one new file in ``directory``.
+
+    Returns:
+        The new file, or ``None`` when ``rows`` is empty (nothing is written).
+    """
+    if not rows:
+        return None
+    return write_annotation_file(directory, pa.Table.from_pylist(list(rows), schema=SENTENCE_TOPIC_SCHEMA))
+
+
+def link_topics_dir(generation: Path, target: Path) -> str | None:
+    """Point ``<generation>/topics`` at ``target``, a topics directory in ``generation``, with one ``os.replace``.
+
+    A temporary symlink to ``target`` is made in ``generation`` and renamed onto ``topics``, so readers see either the
+    old or the new link.
+
+    Returns:
+        The name the link pointed to before, or ``None`` when there was no link.
+
+    Raises:
+        ValueError: If ``target`` is not directly in ``generation`` or its name is not ``.topics-<uuid>`` or
+            ``topics-<uuid>``. Nothing is changed.
+    """
+    if target.parent != generation or not _TOPICS_TARGET_PATTERN.fullmatch(target.name):
+        raise ValueError(f"{target} is not a topics directory of generation {generation.name}")
+    link = generation / generations.TOPICS_DIR
+    previous = os.readlink(link) if link.is_symlink() else None
+    tmp_link = generation / f".{generations.TOPICS_DIR}-link-{uuid.uuid4().hex}.tmp"
+    try:
+        tmp_link.symlink_to(target.name, target_is_directory=True)
+        os.replace(tmp_link, link)
+    except BaseException:
+        tmp_link.unlink(missing_ok=True)
+        raise
+    return previous
+
+
+def swap_topics_dir(generation: Path, target: Path) -> None:
+    """Link ``<generation>/topics`` to ``target`` (see ``link_topics_dir``), then delete the older topics directories.
+
+    The directory linked before is kept, so a query that resolved the old link can still read its files; every other
+    ``.topics-<uuid>`` or ``topics-<uuid>`` directory of ``generation`` is deleted (a failure is logged). Nothing
+    outside ``generation`` is ever deleted.
+
+    Raises:
+        ValueError: As ``link_topics_dir``.
+        OSError: If the link cannot be swapped. The ``topics`` link and every directory are left as they were.
+    """
+    previous = link_topics_dir(generation, target)
+    keep = {target.name, previous}
+    try:
+        old = [p for p in generation.iterdir() if p.name not in keep and _TOPICS_TARGET_PATTERN.fullmatch(p.name)]
+    except OSError:
+        logger.exception("Failed to list the old analytics topics directories of %s", generation.name)
+        return
+    for path in old:
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            logger.exception("Failed to delete the old analytics topics directory %s", path.name)
+
+
+def discard_topics_dir(generation: Path, target: Path) -> None:
+    """Delete the topics directory ``target`` unless ``<generation>/topics`` links to it. Errors are ignored."""
+    link = generation / generations.TOPICS_DIR
+    if link.is_symlink() and os.readlink(link) == target.name:
+        return
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def replace_topics_dir(root: Path, batches: Iterable[Sequence[Mapping[str, Any]]]) -> Path | None:
+    """Replace the sentence topics of the current generation with the rows of ``batches``.
+
+    Every non-empty batch is written to one file of a new hidden ``<gen>/.topics-<uuid>/`` directory, then the
+    ``<gen>/topics`` symlink is swapped to it with one ``os.replace`` and older topics directories are deleted (see
+    ``swap_topics_dir``, which keeps the directory linked before). With no rows, an empty directory is still swapped
+    in, so the generation has no topics.
+
+    Args:
+        root: The analytics data directory.
+        batches: Rows keyed by ``SENTENCE_TOPIC_SCHEMA.names``, in batches. Consumed lazily, one batch per file.
+
+    Returns:
+        The new hidden directory, or ``None`` when ``CURRENT`` is missing, invalid or names a missing generation
+        (nothing is written).
+
+    Raises:
+        Exception: Whatever reading ``batches``, writing or swapping the link raised. The new directory is deleted and
+            the current ``topics`` link is left as it was.
+    """
+    generation = generations.current_generation_dir(root)
+    if generation is None:
+        return None
+    target = new_topics_dir(generation)
+    try:
+        for rows in batches:
+            write_topic_rows(target, rows)
+        swap_topics_dir(generation, target)
+    except BaseException:
+        discard_topics_dir(generation, target)
+        raise
+    return target

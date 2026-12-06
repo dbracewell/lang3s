@@ -569,9 +569,10 @@ def test_oracle_matches_the_documented_counts():
 # --------------------------------------------------------------------------------------------------------------------
 # AC1: schema (implemented categories, required key, key length, units)
 # --------------------------------------------------------------------------------------------------------------------
-def test_ac1_metadata_categories_are_implemented_and_topic_is_not():
+def test_ac1_metadata_categories_are_implemented():
+    # Story 078 implements topic as well.
     assert schemas.IMPLEMENTED_CATEGORIES == frozenset(
-        {"node", "annotation_metadata", "sentence_metadata", "document_metadata"}
+        {"node", "annotation_metadata", "sentence_metadata", "document_metadata", "topic"}
     )
 
 
@@ -600,10 +601,9 @@ def test_ac1_category_spec_requires_a_key_for_a_metadata_category(category: str)
     assert "not supported yet" not in message
 
 
-def test_ac1_topic_is_still_rejected_as_not_supported():
-    with pytest.raises(ValidationError) as excinfo:
-        schemas.CategorySpec(category="topic")
-    assert "not supported yet" in " | ".join(e["msg"] for e in excinfo.value.errors())
+def test_ac1_topic_needs_no_key():
+    # Story 078 implements topic: it takes no metadata key.
+    assert schemas.CategorySpec(category="topic").key is None
 
 
 @pytest.mark.parametrize("category", METADATA_CATEGORIES)

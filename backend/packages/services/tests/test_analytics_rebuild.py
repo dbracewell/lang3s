@@ -223,6 +223,10 @@ class FakeSource:
         )
         return [{"document_id": d, "sentence_id": s, "metadata_json": "{}"} for d, s in pairs]
 
+    async def sentence_topic_rows(self, document_ids: list[str]) -> list[Row]:
+        """Story 078: no topic assignments."""
+        return []
+
 
 # --------------------------------------------------------------------------------------------------------------------
 # Analytics data directory helpers
@@ -1132,6 +1136,8 @@ def _patch_publish(monkeypatch: pytest.MonkeyPatch, publish: Callable[..., Any],
     monkeypatch.setattr(annotation_app.uuid, "uuid4", lambda: SimpleNamespace(hex="fixed-uid-059"))
     monkeypatch.setattr(annotation_app, "create_indexes", AsyncMock())
     monkeypatch.setattr(annotation_app, "publish_job_snapshot", MagicMock(side_effect=publish))
+    # Story 078 also takes the lock to write the topics after finalization; these tests cover the job publish only.
+    monkeypatch.setattr(annotation_app, "_publish_topics_snapshot", AsyncMock(), raising=False)
 
     @asynccontextmanager
     async def fake_db_ctx(*_a: Any, **_kw: Any) -> AsyncIterator[AsyncMock]:

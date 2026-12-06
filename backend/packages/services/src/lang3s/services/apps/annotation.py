@@ -1,13 +1,16 @@
 import argparse
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import os
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from threading import Thread
 from typing import Any
 
@@ -49,7 +52,14 @@ from lang3s.services.common.text_models import (
     TextAnnotationModel,
     TextModel,
 )
-from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, run_rebuild
+from lang3s.services.domain.analytics import generations, snapshots
+from lang3s.services.domain.analytics.rebuild import (
+    ANALYTICS_LOCK_KEY,
+    LOCK_TIMEOUT,
+    REBUILD_JOB_NAME,
+    PostgresAnnotationSource,
+    run_rebuild,
+)
 from lang3s.services.domain.analytics.snapshots import publish_job_snapshot, write_batch_snapshot
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
@@ -734,6 +744,77 @@ async def _finalize_topics(logger: Any, job_id: int) -> None:
         _log_error(logger, f"Topic finalization failed (job_id={job_id})", exc)
 
 
+async def _to_thread_to_completion[T](fn: Callable[..., T], *args: Any) -> T:
+    """Run ``fn(*args)`` in a worker thread; when cancelled, wait for the thread to finish, then re-raise.
+
+    So no thread is still writing to the analytics directory once the caller cleans up and releases the lock.
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            await task
+        raise
+
+
+async def _replace_topics_from_postgres(root: Path, batch_size: int, lock: Any) -> Path | None:
+    """Replace the current generation's topics with the sentence topics in Postgres (see ``replace_topics_dir``).
+
+    The rows are read in batches of ``batch_size`` documents, each in its own short-lived session, and every batch is
+    written in a worker thread to a new hidden topics directory, which is then swapped in with
+    ``snapshots.swap_topics_dir``. ``lock`` (held) is extended after every batch. On any error or cancellation, the new
+    directory is deleted before this returns, and the ``topics`` link is left as it was.
+
+    Returns:
+        The new directory, or ``None`` when there is no current generation (nothing is written).
+    """
+    generation = await _to_thread_to_completion(generations.current_generation_dir, root)
+    if generation is None:
+        return None
+    source = PostgresAnnotationSource(async_db_session)
+    target = await _to_thread_to_completion(snapshots.new_topics_dir, generation)
+    try:
+        async for document_ids in source.document_id_batches(batch_size):
+            rows = await source.sentence_topic_rows(document_ids)
+            await _to_thread_to_completion(snapshots.write_topic_rows, target, rows)
+            await lock.extend(LOCK_TIMEOUT, replace_ttl=True)
+        await _to_thread_to_completion(snapshots.swap_topics_dir, generation, target)
+    except BaseException:
+        await asyncio.shield(asyncio.to_thread(snapshots.discard_topics_dir, generation, target))
+        raise
+    return target
+
+
+async def _publish_topics_snapshot(logger: Any, job_id: int) -> None:
+    """Replace the analytics topics directory after topic finalization, holding the analytics lock.
+
+    The lock is extended once per batch. Errors are logged, never raised, and leave the previous topics directory in
+    place; a failure to release the lock is logged on its own and never hides the original error.
+    """
+    logger.info("Publishing analytics topics")
+    try:
+        # Hold the lock that analytics rebuilds hold, so the topics never land in a generation being replaced.
+        async with RedisAsyncClient() as redis_client:
+            lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
+            await lock.acquire()
+            try:
+                replaced = await _replace_topics_from_postgres(
+                    config.analytics_data_dir, config.analytics_rebuild_batch_size, lock
+                )
+            finally:
+                try:
+                    await lock.release()
+                except Exception as exc:
+                    _log_error(logger, f"Failed to release the analytics lock after topics (job_id={job_id})", exc)
+        if replaced is None:
+            logger.info("No analytics generation to publish topics to (job_id=%s)", job_id)
+        else:
+            logger.info("Published analytics topics (job_id=%s)", job_id)
+    except Exception as exc:
+        _log_error(logger, f"Failed to publish analytics topics (job_id={job_id})", exc)
+
+
 async def _rebuild_analytics(logger: Any, job: Job) -> None:
     """Run an analytics rebuild owned by ``job``'s user, waiting for a running rebuild to finish first."""
     logger.info("Rebuilding analytics after reannotation job %s", job.id)
@@ -807,6 +888,7 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
         await _publish_analytics_snapshot(logger, event.job_id)
     if job is not None and not reannotation:
         await _finalize_topics(logger, event.job_id)
+        await _publish_topics_snapshot(logger, event.job_id)
 
     completed_job: Job | None = None
     try:

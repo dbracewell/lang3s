@@ -24,6 +24,13 @@ DOCUMENTS_DIR = "documents"
 SENTENCES_DIR = "sentences"
 """Directory under each job (or rebuild) directory that holds the sentence snapshot files (from story 076)."""
 
+TOPICS_DIR = "topics"
+"""Entry in each generation directory that holds its corpus-wide sentence topic files (from story 078).
+
+It is a symlink to a hidden ``.topics-<uuid>/`` directory of the same generation, so the whole set of topic files is
+replaced by swapping the link (see ``snapshots.replace_topics_dir``).
+"""
+
 _GENERATION_PATTERN = re.compile(r"gen-[0-9]{4,}")
 
 
@@ -124,3 +131,20 @@ def current_annotations_dir(root: Path) -> Path | None:
         logger.error("Analytics %s names missing generation directory %s", CURRENT_FILE, name)
         return None
     return generation / "annotations"
+
+
+def current_generation_dir(root: Path) -> Path | None:
+    """Return the current generation's directory, reading ``CURRENT`` once.
+
+    Returns:
+        ``<root>/<gen>`` when ``CURRENT`` names an existing generation directory; otherwise ``None`` (a missing
+        ``CURRENT`` is not logged, an invalid one or a missing generation directory is logged as an error).
+    """
+    name = read_current(root)
+    if name is None:
+        return None
+    generation = root / name
+    if not generation.is_dir():
+        logger.error("Analytics %s names missing generation directory %s", CURRENT_FILE, name)
+        return None
+    return generation
