@@ -24,6 +24,7 @@ from lang3s.services.domain.ontology.router import OntologyRepositoryDep
 from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, start_rebuild
 from .repository import AnalyticsRepository, get_analytics_repository
 from .schemas import (
+    METADATA_CATEGORIES,
     AnalyticsQuery,
     AnalyticsResponse,
     CategorySpec,
@@ -50,16 +51,30 @@ analytics_router = APIRouter(
     "/query",
     operation_id="analyticsQuery",
     response_model=AnalyticsResponse,
+    responses={404: {"model": ErrorDetail, "description": "Metadata entry not found"}},
 )
 async def query(
     query: Annotated[AnalyticsQuery, Query()],
     repository: AnalyticsRepositoryDep,
     ontology: OntologyRepositoryDep,
+    metadata: MetadataRepositoryDep,
     _: AuthenticatedUserDep,
 ) -> AnalyticsResponse:
     """Return one page of ``(display, value)`` analytics results for ``query.category``."""
     nodes = await ontology.nodes_with_mappings() if query.category == "annotation" else []
-    return await repository.query(query, nodes)
+    resolved_keys: list[str] = []
+    if query.category in METADATA_CATEGORIES:
+        source = _METADATA_SOURCES[query.category]
+        registered = await metadata.types_by_source(source)
+        if query.keys is not None:
+            resolved_keys = list(dict.fromkeys(query.keys))
+            if not set(resolved_keys) <= set(registered):
+                raise NotFoundException("Metadata entry not found")
+        else:
+            resolved_keys = list(registered)
+        if not resolved_keys:
+            return AnalyticsResponse(items=[], total=0, total_pages=0, next_cursor=None, previous_cursor=None)
+    return await repository.query(query, nodes, resolved_keys)
 
 
 @analytics_router.get(

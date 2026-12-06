@@ -318,3 +318,44 @@ def topic_series(table: ir.Table, value: str) -> ir.Table:
         .distinct()
     )
     return _count_series(pairs)
+
+
+_METADATA_DISPLAYS = frozenset({"metadata_value", "metadata_name", "metadata_name_value"})
+
+
+def _metadata_key_pairs(table: ir.Table, key: str, display: str, unit: str) -> ir.Table:
+    """Extract ``(display, unit_id)`` rows for one literal metadata ``key`` using an RFC 6901 JSON pointer."""
+    raw = _json_extract(table["metadata_json"], ibis.literal(_json_pointer(key)))
+    assert isinstance(raw, ir.JSONValue)
+    elements = ibis.ifelse(_json_type(raw) == "ARRAY", raw.array, ibis.array([raw]))
+    assert isinstance(elements, ir.ArrayValue)
+    units = table.select(unit_id=unit_id(table, unit), element=elements.unnest())
+    units = units.filter(_json_type(units["element"]).notin(_SKIPPED_JSON_TYPES))
+    extracted = _json_extract_string(units["element"], ibis.literal("$"))
+    match display:
+        case "metadata_name":
+            display_col: ir.Value = ibis.literal(key, type="string")
+        case "metadata_value":
+            display_col = extracted
+        case "metadata_name_value":
+            prefix = ibis.literal(f"{key} :: ", type="string")
+            assert isinstance(prefix, ir.StringScalar)
+            display_col = prefix.concat(extracted)
+        case _:
+            raise ValueError(f"unknown metadata display {display!r}")
+    return units.select(display=display_col, unit_id=units["unit_id"])
+
+
+def metadata_count_series(table: ir.Table, keys: Sequence[str], display: str, value: str) -> ir.Table:
+    """Return ``(display, value)`` distinct unit counts across metadata ``keys``, grouped by ``display``."""
+    if display not in _METADATA_DISPLAYS:
+        raise ValueError(f"unknown metadata display {display!r}")
+    unit = _VALUE_UNITS.get(value)
+    if unit is None:
+        raise ValueError(f"unknown metadata count value {value!r}")
+    unique_keys = list(dict.fromkeys(keys))
+    if not unique_keys:
+        return ibis.memtable({"display": [], "value": []}, schema={"display": "string", "value": "int64"})
+    key_tables = [_metadata_key_pairs(table, key, display, unit) for key in unique_keys]
+    pairs = key_tables[0].distinct() if len(key_tables) == 1 else ibis.union(*key_tables, distinct=True)
+    return _count_series(pairs)

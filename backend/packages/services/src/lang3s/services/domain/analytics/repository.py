@@ -15,6 +15,7 @@ from lang3s.core.config import config
 from . import queries, sources
 from .runner import DuckDBRunner
 from .schemas import (
+    METADATA_CATEGORIES,
     AnalyticsItem,
     AnalyticsQuery,
     AnalyticsResponse,
@@ -59,12 +60,19 @@ class AnalyticsRepository:
         page = await DuckDBRunner(logger=logger).run(fn)
         return axis.response(page)
 
-    async def query(self, query: AnalyticsQuery, ontology: Sequence[queries.OntologyRow]) -> AnalyticsResponse:
+    async def query(
+        self,
+        query: AnalyticsQuery,
+        ontology: Sequence[queries.OntologyRow],
+        metadata_keys: Sequence[str] = (),
+    ) -> AnalyticsResponse:
         """Return one page of ``(display, value)`` rows for ``query.category``, through ``DuckDBRunner``.
 
         Raises:
             ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
         """
+        if query.category in METADATA_CATEGORIES and not metadata_keys:
+            return AnalyticsResponse(items=[], total=0, total_pages=0, next_cursor=None, previous_cursor=None)
         source_name = _QUERY_CATEGORY_SOURCES[query.category]
 
         def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
@@ -73,8 +81,10 @@ class AnalyticsRepository:
                 return 0, []
             if query.category == "annotation":
                 series = queries.annotation_series(table, ontology, query.resolved_display, query.value)
-            else:
+            elif query.category == "topic":
                 series = queries.topic_series(table, query.value)
+            else:
+                series = queries.metadata_count_series(table, metadata_keys, query.resolved_display, query.value)
             total = int(series.count().to_pyarrow().as_py())
             records = series.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
             return total, records
@@ -123,6 +133,9 @@ _CATEGORY_SOURCES = {
 _QUERY_CATEGORY_SOURCES = {
     "annotation": "annotations",
     "topic": "sentence_topics",
+    "annotation_metadata": "annotations",
+    "sentence_metadata": "sentences",
+    "document_metadata": "documents",
 }
 """The snapshot table that each simplified query category reads from."""
 
