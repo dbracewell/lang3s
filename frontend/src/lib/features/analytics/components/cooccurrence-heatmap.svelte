@@ -1,17 +1,25 @@
 <script lang="ts">
-	import type { AnnotationCooccurrenceRow } from "#lib/clients/core/types.gen.ts";
-	import { buildCooccurrenceMatrix } from "#lib/features/analytics/cooccurrence.ts";
+	import type {
+		CooccurrenceCell,
+		CountItem,
+	} from "#lib/clients/core/types.gen.ts";
+	import { buildCellLookup } from "#lib/features/analytics/cooccurrence.ts";
 
-	let { rows }: { rows: AnnotationCooccurrenceRow[] } = $props();
+	let {
+		rows,
+		columns,
+		cells,
+	}: { rows: CountItem[]; columns: CountItem[]; cells: CooccurrenceCell[] } =
+		$props();
 
-	const matrix = $derived(buildCooccurrenceMatrix(rows));
+	const count = $derived(buildCellLookup(cells));
 	const maxCount = $derived(
-		rows.reduce((max, row) => Math.max(max, row.count), 1),
+		cells.reduce((max, cell) => Math.max(max, cell.count), 1),
 	);
 
 	/** Shade percent for a count: stronger for larger counts, from 15% to 100% of the primary color. */
-	function percent(count: number): number {
-		return Math.round(15 + (85 * count) / maxCount);
+	function percent(value: number): number {
+		return Math.round(15 + (85 * value) / maxCount);
 	}
 </script>
 
@@ -20,71 +28,48 @@
 		<caption class="sr-only">Co-occurrence heatmap</caption>
 		<thead>
 			<tr>
-				<th aria-hidden="true"></th>
-				{#each matrix.items as item (item)}
+				<td aria-hidden="true"></td>
+				{#each columns as column (column.item)}
 					<th
 						scope="col"
 						class="max-w-32 truncate px-2 py-1 text-left font-medium"
-						title={item}
+						title={column.label}
 					>
-						{item}
+						{column.label}
 					</th>
 				{/each}
 			</tr>
 		</thead>
 		<tbody>
-			{#each matrix.items as rowItem (rowItem)}
+			{#each rows as row (row.item)}
 				<tr>
 					<th
 						scope="row"
 						class="max-w-48 truncate px-2 py-1 text-left font-medium"
-						title={rowItem}
+						title={row.label}
 					>
-						{rowItem}
+						{row.label}
 					</th>
-					{#each matrix.items as columnItem (columnItem)}
-						{@const count = matrix.count(rowItem, columnItem)}
-						{#if count === undefined}
-							<td class="size-10 border border-border px-1"></td>
-						{:else}
-							{@const shade = percent(count)}
-							<td
-								class={[
-									"size-10 border border-border px-1 text-center tabular-nums",
-									shade >= 60
-										? "text-primary-foreground"
-										: "text-foreground",
-								]}
-								style={`background-color: color-mix(in oklch, var(--primary) ${shade}%, transparent)`}
-								aria-label={`${rowItem} and ${columnItem}: ${count}`}
-								title={`${rowItem} and ${columnItem}: ${count}`}
-							>
-								{count}
-							</td>
-						{/if}
+					{#each columns as column (column.item)}
+						{@const value = count(row.item, column.item)}
+						{@const shade = value > 0 ? percent(value) : 0}
+						<td
+							class={[
+								"size-10 border border-border px-1 text-center tabular-nums",
+								shade >= 60
+									? "text-primary-foreground"
+									: "text-foreground",
+							]}
+							style={value > 0
+								? `background-color: color-mix(in oklch, var(--primary) ${shade}%, transparent)`
+								: undefined}
+							title={`${row.label} and ${column.label}: ${value}`}
+						>
+							{value}
+						</td>
 					{/each}
 				</tr>
 			{/each}
 		</tbody>
 	</table>
 </div>
-
-<table class="sr-only">
-	<caption>Co-occurrence counts</caption>
-	<thead>
-		<tr>
-			<th scope="col">Item A</th>
-			<th scope="col">Item B</th>
-			<th scope="col">Count</th>
-		</tr>
-	</thead>
-	<tbody>
-		{#each rows as row, index (index)}
-			<tr>
-				<td>{row.item_a}</td>
-				<td>{row.item_b}</td>
-				<td>{row.count}</td>
-			</tr>
-		{/each}
-	</tbody>
-</table>

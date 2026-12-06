@@ -3,15 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { GlobalMetadataBySource } from "#lib/clients/core/types.gen.ts";
 import * as schemas from "#lib/features/analytics/schemas.ts";
 import {
-	annotationCooccurrenceFiltersSchema,
 	CATEGORY_UNITS,
-	COOCCURRENCE_BY_OPTIONS,
 	COUNTS_CATEGORIES,
+	fallbackSharedUnit,
 	fallbackUnit,
 	MAX_NODES,
 	metadataKeyNames,
 	metadataSourceFor,
+	minCountSchema,
 	nodePathSchema,
+	sharedUnits,
 	UNIT_OPTIONS,
 } from "#lib/features/analytics/schemas.ts";
 
@@ -265,159 +266,177 @@ describe("nodePathSchema (story 079, criterion 3)", () => {
 	});
 });
 
-// Story 069-analytics-cooccurrence-heatmap-page.
-//   criterion 2: a zod schema in `features/analytics/schemas.ts` validates the page inputs: `by` (`type`,
-//                `mapping` or `value`), `top` (1 to 200), `min_count` (at least 1) and an optional `type`;
-//                each invalid value has an exact message for its inline alert. The UI defaults are by `value`,
-//                top "50", min_count "1" and an empty type.
-describe("COOCCURRENCE_BY_OPTIONS (story 069, criterion 2)", () => {
-	it("lists type, mapping and value in that order", () => {
-		expect([...COOCCURRENCE_BY_OPTIONS]).toEqual([
-			"type",
-			"mapping",
-			"value",
+// Story 080-analytics-cooccurrence-page-two-axis.
+//   criterion 1: the `by`, `top` and `type` fields are removed, so the story 069 helpers
+//                (`annotationCooccurrenceFiltersSchema`, `COOCCURRENCE_BY_OPTIONS`) are no longer exported.
+//   criterion 2: one Unit select offers only the units both axis categories allow. `sharedUnits(a, b)` lists the
+//                units both `CATEGORY_UNITS[a]` and `CATEGORY_UNITS[b]` contain, finest first (in `UNIT_OPTIONS`
+//                order), whatever the argument order. `fallbackSharedUnit(a, b, unit)` keeps `unit` when both allow
+//                it and otherwise returns the finest shared unit.
+// Review items (approved by the human after Phase 4):
+//   C1/T1: `minCountSchema` takes the Minimum count field's string and returns a number. It accepts whole numbers
+//          from 1 up to Number.MAX_SAFE_INTEGER and rejects anything else (0, negatives, decimals, exponent
+//          notation, letters, blank, values above MAX_SAFE_INTEGER, and digit strings that would become Infinity)
+//          with "Minimum count must be a whole number of at least 1."
+describe("removed co-occurrence helpers (story 080, criterion 1)", () => {
+	it.each(["annotationCooccurrenceFiltersSchema", "COOCCURRENCE_BY_OPTIONS"])(
+		"no longer exports %s",
+		(name) => {
+			expect(schemas).not.toHaveProperty(name);
+		},
+	);
+});
+
+const UNIT_ORDER = UNIT_OPTIONS.map((u) => u.value);
+const CATEGORY_VALUES = COUNTS_CATEGORIES.map((c) => c.value);
+const PAIRS = CATEGORY_VALUES.flatMap((a) =>
+	CATEGORY_VALUES.map((b) => [a, b] as const),
+);
+
+describe("sharedUnits (story 080, criterion 2)", () => {
+	it.each([
+		["node", "node", ["mention", "sentence", "document"]],
+		["node", "annotation_metadata", ["mention", "sentence", "document"]],
+		[
+			"annotation_metadata",
+			"annotation_metadata",
+			["mention", "sentence", "document"],
+		],
+		["node", "sentence_metadata", ["sentence", "document"]],
+		["sentence_metadata", "node", ["sentence", "document"]],
+		["annotation_metadata", "sentence_metadata", ["sentence", "document"]],
+		["sentence_metadata", "sentence_metadata", ["sentence", "document"]],
+		["node", "document_metadata", ["document"]],
+		["document_metadata", "node", ["document"]],
+		["annotation_metadata", "document_metadata", ["document"]],
+		["sentence_metadata", "document_metadata", ["document"]],
+		["document_metadata", "sentence_metadata", ["document"]],
+		["document_metadata", "document_metadata", ["document"]],
+	] as const)("%s with %s share %j", (a, b, want) => {
+		expect([...sharedUnits(a as Category, b as Category)]).toEqual([
+			...want,
 		]);
+	});
+
+	it("is the intersection of both categories' units for every pair", () => {
+		for (const [a, b] of PAIRS) {
+			const want = UNIT_ORDER.filter(
+				(u) =>
+					CATEGORY_UNITS[a].includes(u) &&
+					CATEGORY_UNITS[b].includes(u),
+			);
+			expect([...sharedUnits(a, b)], `${a} x ${b}`).toEqual(want);
+		}
+	});
+
+	it("does not depend on the argument order", () => {
+		for (const [a, b] of PAIRS) {
+			expect([...sharedUnits(a, b)]).toEqual([...sharedUnits(b, a)]);
+		}
+	});
+
+	it("lists units finest first, in UNIT_OPTIONS order", () => {
+		for (const [a, b] of PAIRS) {
+			const units = [...sharedUnits(a, b)];
+			const positions = units.map((u) => UNIT_ORDER.indexOf(u));
+			expect(positions).toEqual([...positions].sort((x, y) => x - y));
+			expect(new Set(units).size).toBe(units.length);
+		}
+	});
+
+	it("is never empty, because every category allows documents", () => {
+		for (const [a, b] of PAIRS) {
+			expect(sharedUnits(a, b)).toContain("document");
+		}
+	});
+
+	it("equals the category's own units when both axes use the same category", () => {
+		for (const category of CATEGORY_VALUES) {
+			expect([...sharedUnits(category, category)]).toEqual([
+				...CATEGORY_UNITS[category],
+			]);
+		}
 	});
 });
 
-describe("annotationCooccurrenceFiltersSchema (story 069, criterion 2)", () => {
-	const TOP_MESSAGE = "Top must be a whole number from 1 to 200.";
-	const MIN_COUNT_MESSAGE = "Min count must be a whole number of at least 1.";
+describe("fallbackSharedUnit (story 080, criterion 2)", () => {
+	it.each([
+		["node", "node", "mention", "mention"],
+		["node", "node", "sentence", "sentence"],
+		["node", "node", "document", "document"],
+		["node", "annotation_metadata", "mention", "mention"],
+		["node", "sentence_metadata", "sentence", "sentence"],
+		["sentence_metadata", "node", "document", "document"],
+		["document_metadata", "node", "document", "document"],
+	] as const)(
+		"keeps a shared unit: %s with %s and %s gives %s",
+		(a, b, unit, want) => {
+			expect(
+				fallbackSharedUnit(a as Category, b as Category, unit as Unit),
+			).toBe(want);
+		},
+	);
 
-	const parseCooc = (input: {
-		by?: string;
-		top?: string;
-		min_count?: string;
-		type?: string;
-	}) =>
-		annotationCooccurrenceFiltersSchema.safeParse({
-			by: "value",
-			top: "50",
-			min_count: "1",
-			type: "",
-			...input,
-		});
+	it.each([
+		["node", "sentence_metadata", "mention", "sentence"],
+		["sentence_metadata", "node", "mention", "sentence"],
+		["annotation_metadata", "sentence_metadata", "mention", "sentence"],
+		["node", "document_metadata", "mention", "document"],
+		["node", "document_metadata", "sentence", "document"],
+		["document_metadata", "annotation_metadata", "sentence", "document"],
+		["sentence_metadata", "document_metadata", "sentence", "document"],
+		["document_metadata", "sentence_metadata", "mention", "document"],
+	] as const)(
+		"picks the finest shared unit: %s with %s and %s gives %s",
+		(a, b, unit, want) => {
+			expect(
+				fallbackSharedUnit(a as Category, b as Category, unit as Unit),
+			).toBe(want);
+		},
+	);
 
-	const fieldsOf = (result: ReturnType<typeof parseCooc>) =>
-		result.error?.issues.map((i) => i.path[0]) ?? [];
-
-	it("has exactly the by, top, min_count and type fields (no node)", () => {
-		expect(
-			[...Object.keys(annotationCooccurrenceFiltersSchema.shape)].sort(),
-		).toEqual(["by", "min_count", "top", "type"]);
+	it("always returns a unit both categories allow, keeping it when possible", () => {
+		for (const [a, b] of PAIRS) {
+			for (const unit of UNIT_ORDER) {
+				const shared = sharedUnits(a, b);
+				const result = fallbackSharedUnit(a, b, unit);
+				expect(CATEGORY_UNITS[a]).toContain(result);
+				expect(CATEGORY_UNITS[b]).toContain(result);
+				expect(result).toBe(shared.includes(unit) ? unit : shared[0]);
+			}
+		}
 	});
+});
 
-	it("parses the UI defaults to by value, top 50, min_count 1 and no type", () => {
-		const result = parseCooc({});
+const MIN_COUNT_MESSAGE = "Minimum count must be a whole number of at least 1.";
+
+describe("minCountSchema (story 080, review C1/T1)", () => {
+	it.each([
+		["1", 1],
+		["2", 2],
+		["1000000", 1_000_000],
+		["9007199254740991", Number.MAX_SAFE_INTEGER],
+	])("accepts %s as %d", (input, want) => {
+		const result = minCountSchema.safeParse(input);
 		expect(result.success).toBe(true);
-		expect(result.data).toEqual({ by: "value", top: 50, min_count: 1 });
-		expect(result.data?.type).toBeUndefined();
+		expect(result.data).toBe(want);
 	});
 
-	describe("by", () => {
-		it.each(["type", "mapping", "value"])("accepts %s", (by) => {
-			const result = parseCooc({ by });
-			expect(result.success).toBe(true);
-			expect(result.data?.by).toBe(by);
-		});
-
-		it.each(["node", "job_id", "source", "", "VALUE", " value"])(
-			"rejects %j",
-			(by) => {
-				const result = parseCooc({ by });
-				expect(result.success).toBe(false);
-				expect(fieldsOf(result)).toEqual(["by"]);
-			},
-		);
-	});
-
-	describe("top", () => {
-		it.each([
-			["1", 1],
-			["50", 50],
-			["199", 199],
-			["200", 200],
-		])("accepts %s as the number %d", (raw, expected) => {
-			const result = parseCooc({ top: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.top).toBe(expected);
-		});
-
-		it.each(["0", "201", "-1", "1.5", "1e2", "abc", "", " "])(
-			"rejects %j with the exact top message",
-			(raw) => {
-				const result = parseCooc({ top: raw });
-				expect(result.success).toBe(false);
-				expect(fieldsOf(result)).toEqual(["top"]);
-				expect(result.error?.issues[0]?.message).toBe(TOP_MESSAGE);
-			},
-		);
-	});
-
-	describe("min_count", () => {
-		it.each([
-			["1", 1],
-			["2", 2],
-			["1000000", 1000000],
-			["9007199254740991", Number.MAX_SAFE_INTEGER],
-		])("accepts %s as the number %d", (raw, expected) => {
-			const result = parseCooc({ min_count: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.min_count).toBe(expected);
-		});
-
-		it.each(["0", "-1", "2.5", "1e3", "abc", "", " ", "9007199254740992"])(
-			"rejects %j with the exact min count message",
-			(raw) => {
-				const result = parseCooc({ min_count: raw });
-				expect(result.success).toBe(false);
-				expect(fieldsOf(result)).toEqual(["min_count"]);
-				expect(result.error?.issues[0]?.message).toBe(
-					MIN_COUNT_MESSAGE,
-				);
-			},
-		);
-	});
-
-	describe("type", () => {
-		it("keeps a non-empty type", () => {
-			const result = parseCooc({ type: "PERSON" });
-			expect(result.success).toBe(true);
-			expect(result.data?.type).toBe("PERSON");
-		});
-
-		it("trims surrounding whitespace", () => {
-			const result = parseCooc({ type: "  PERSON  " });
-			expect(result.success).toBe(true);
-			expect(result.data?.type).toBe("PERSON");
-		});
-
-		it.each(["", "   "])("treats %j as no filter", (type) => {
-			const result = parseCooc({ type });
-			expect(result.success).toBe(true);
-			expect(result.data).toEqual({ by: "value", top: 50, min_count: 1 });
-		});
-	});
-
-	it("parses all four fields together", () => {
-		const result = parseCooc({
-			by: "mapping",
-			top: "10",
-			min_count: "3",
-			type: "ORG",
-		});
-		expect(result.success).toBe(true);
-		expect(result.data).toEqual({
-			by: "mapping",
-			top: 10,
-			min_count: 3,
-			type: "ORG",
-		});
-	});
-
-	it("reports top and min_count issues at once", () => {
-		const result = parseCooc({ top: "201", min_count: "0" });
+	it.each([
+		["zero", "0"],
+		["a negative number", "-1"],
+		["a decimal", "1.5"],
+		["exponent notation", "1e3"],
+		["letters", "abc"],
+		["an empty string", ""],
+		["a blank string", " "],
+		["a value above MAX_SAFE_INTEGER", "9007199254740992"],
+		["a value that would become Infinity", "1" + "0".repeat(309)],
+	])("rejects %s with the minimum count message", (_name, input) => {
+		const result = minCountSchema.safeParse(input);
 		expect(result.success).toBe(false);
-		expect(fieldsOf(result).sort()).toEqual(["min_count", "top"]);
+		expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+			MIN_COUNT_MESSAGE,
+		]);
 	});
 });

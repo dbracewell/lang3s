@@ -1,7 +1,6 @@
 import type {
 	AnalyticsCategory,
 	AnalyticsUnit,
-	AnnotationCooccurrenceBy,
 	GlobalMetadataBySource,
 } from "#lib/clients/core/types.gen.ts";
 import { z } from "zod";
@@ -11,9 +10,6 @@ const NODE_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 
 /** The API's cap on node paths per counts request. */
 export const MAX_NODES = 50;
-
-const isWholeNumberInRange = (value: string, max: number) =>
-	/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= max;
 
 /** The categories the counts page offers, in display order. Topics are not offered yet. */
 export const COUNTS_CATEGORIES = [
@@ -47,6 +43,24 @@ export function fallbackUnit(
 ): CountsUnit {
 	const allowed = CATEGORY_UNITS[category];
 	return allowed.includes(unit) ? unit : allowed[0]!;
+}
+
+/** The units both categories allow, finest first. */
+export function sharedUnits(
+	a: CountsCategory,
+	b: CountsCategory,
+): CountsUnit[] {
+	return CATEGORY_UNITS[a].filter((unit) => CATEGORY_UNITS[b].includes(unit));
+}
+
+/** Keeps `unit` when both categories allow it, otherwise returns the finest unit both allow. */
+export function fallbackSharedUnit(
+	a: CountsCategory,
+	b: CountsCategory,
+	unit: CountsUnit,
+): CountsUnit {
+	const shared = sharedUnits(a, b);
+	return shared.includes(unit) ? unit : shared[0]!;
 }
 
 type MetadataSource = keyof GlobalMetadataBySource;
@@ -86,40 +100,14 @@ export const nodePathSchema = z
 		`Node must be labels of letters, digits, _ and - separated by ., at most ${MAX_NODE_LENGTH} characters.`,
 	);
 
-export const COOCCURRENCE_BY_OPTIONS = [
-	"type",
-	"mapping",
-	"value",
-] as const satisfies readonly AnnotationCooccurrenceBy[];
-export type CooccurrenceBy = (typeof COOCCURRENCE_BY_OPTIONS)[number];
-
-const MAX_TOP = 200;
-
-export const annotationCooccurrenceFiltersSchema = z.object({
-	by: z.enum(COOCCURRENCE_BY_OPTIONS),
-	top: z
-		.string()
-		.refine(
-			(value) => isWholeNumberInRange(value, MAX_TOP),
-			`Top must be a whole number from 1 to ${MAX_TOP}.`,
-		)
-		.transform(Number),
-	min_count: z
-		.string()
-		.refine(
-			(value) => isWholeNumberInRange(value, Number.MAX_SAFE_INTEGER),
-			"Min count must be a whole number of at least 1.",
-		)
-		.transform(Number),
-	type: z
-		.string()
-		.trim()
-		.transform((value) => value || undefined),
-});
-
-export type AnnotationCooccurrenceFiltersInput = z.input<
-	typeof annotationCooccurrenceFiltersSchema
->;
-export type AnnotationCooccurrenceFilters = z.output<
-	typeof annotationCooccurrenceFiltersSchema
->;
+/** A minimum co-occurrence count: a whole number of at least 1. */
+export const minCountSchema = z
+	.string()
+	.refine(
+		(value) =>
+			/^\d+$/.test(value) &&
+			Number.isSafeInteger(Number(value)) &&
+			Number(value) >= 1,
+		"Minimum count must be a whole number of at least 1.",
+	)
+	.transform(Number);

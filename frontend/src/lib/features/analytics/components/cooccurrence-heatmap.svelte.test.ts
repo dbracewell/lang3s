@@ -4,18 +4,20 @@ import { render } from "vitest-browser-svelte";
 import CooccurrenceHeatmap from "#lib/features/analytics/components/cooccurrence-heatmap.svelte";
 import { CooccurrenceHeatmap as BarrelHeatmap } from "#lib/features/analytics/index.ts";
 
-// Story 069-analytics-cooccurrence-heatmap-page.
-//   criterion 3: the heatmap is symmetric; rows and columns are the response's items in the same order on both
-//                axes (by total co-occurrence count, then alphabetically); each pair's count is shown in both
-//                positions; pairs not in the response, and the diagonal, are empty.
-//   criterion 4: each cell for a pair has the accessible label "<row item> and <column item>: <count>", and the
-//                same counts are in a table for screen readers (columns "Item A", "Item B", "Count", one row per
-//                pair in response order).
-//   criterion 5: item labels are text; an item named `<img src=x onerror=alert(1)>` appears as literal text and
-//                the component adds no element.
-//   criterion 7: the heatmap is a component in `features/analytics/components/`, exported from the barrel.
-// The axis headers are found by their accessible roles (`columnheader`, `rowheader`) outside the screen-reader
-// table, so the tests do not fix the heatmap's visual markup.
+// Story 080-analytics-cooccurrence-page-two-axis.
+//   criterion 3: the heatmap takes `{ rows, columns, cells }` (the current row page, the current column page and
+//                the response cells). It draws one row per row item, in the given order, with the row's `label` in
+//                a row header (`th scope="row"`), and one column per column item, in the given order, with the
+//                column's `label` in a column header (`th scope="col"`) across the top. Each cell shows the count
+//                of the response cell whose `row` and `column` are the row's and the column's `item` (not label);
+//                a missing cell shows "0". Labels and tooltips are text: a label such as
+//                `<img src=x onerror=...>` appears literally and no element is injected.
+// The heatmap is found as the table that has row headers (`th[scope=row]`); extra screen-reader tables without row
+// headers are allowed. Column headers are that table's `thead th[scope=col]`; rows are its `tbody tr`, each with one
+// `th[scope=row]` and one `td` per column.
+// Review items (approved by the human after Phase 4):
+//   T2: the row header, column header and each cell carry a `title` tooltip holding the literal label text (an
+//       HTML-looking label stays text); a missing cell's tooltip names the row label, the column label and 0.
 
 vi.mock("$app/env/public", () => ({
 	PUBLIC_BACKEND_URL: "http://backend.test/api/py",
@@ -27,262 +29,315 @@ vi.mock("#lib/features/auth/auth-client.ts", () => ({
 	},
 }));
 
-type Row = { item_a: string; item_b: string; count: number };
+type Item = { item: string; label: string; count: number };
+type Cell = { row: string; column: string; count: number };
 
-const row = (item_a: string, item_b: string, count: number): Row => ({
-	item_a,
-	item_b,
+const item = (id: string, label: string, count = 1): Item => ({
+	item: id,
+	label,
+	count,
+});
+const cell = (row: string, column: string, count: number): Cell => ({
+	row,
+	column,
 	count,
 });
 
-// Totals: B = 5 + 3 = 8, A = 5 + 1 = 6, C = 3 + 1 = 4, D = 2 (only with E), E = 2.
-// Response order: count desc, then item_a, item_b.
-const ROWS: Row[] = [
-	row("A", "B", 5),
-	row("B", "C", 3),
-	row("D", "E", 2),
-	row("A", "C", 1),
+const ROWS: Item[] = [
+	item("ALL.Entity.Person", "Person", 30),
+	item("ALL.Entity.Org", "Organization", 20),
+	item("ALL.Entity.Place", "Place", 10),
 ];
-const ORDER = ["B", "A", "C", "D", "E"];
+const COLUMNS: Item[] = [
+	item("reuters", "Reuters", 40),
+	item("ap", "Associated Press", 15),
+];
+const CELLS: Cell[] = [
+	cell("ALL.Entity.Person", "reuters", 12),
+	cell("ALL.Entity.Person", "ap", 3),
+	cell("ALL.Entity.Org", "reuters", 7),
+	// Org/AP, Place/Reuters and Place/AP are missing.
+];
 
-const PAIR_LABEL = /^.+ and .+: \d+$/;
-
-function renderHeatmap(rows: Row[], component = CooccurrenceHeatmap) {
-	return render(component, { rows });
+function renderHeatmap(
+	props: { rows: Item[]; columns: Item[]; cells: Cell[] },
+	component = CooccurrenceHeatmap,
+) {
+	return render(component, props);
 }
 
-const label = (text: string) => page.getByLabelText(text, { exact: true });
-
-/** The screen-reader table: the table that has a "Count" column header. */
-function srTable(): HTMLTableElement {
-	const tables = page
-		.getByRole("table")
-		.elements()
-		.filter((table) =>
-			[...table.querySelectorAll("th")].some(
-				(th) => th.textContent?.trim() === "Count",
-			),
-		);
+/** The heatmap table: the one with row headers. */
+function heatmap(container: HTMLElement): HTMLTableElement {
+	const tables = [...container.querySelectorAll("table")].filter(
+		(table) => table.querySelector('th[scope="row"]') !== null,
+	);
 	expect(tables).toHaveLength(1);
-	return tables[0] as HTMLTableElement;
+	return tables[0]!;
 }
 
-function srHeaders(): string[] {
-	return [...srTable().querySelectorAll("thead th")].map(
-		(th) => th.textContent?.trim() ?? "",
-	);
-}
+const text = (el: Element) => el.textContent?.trim() ?? "";
 
-function srRows(): string[][] {
-	return [...srTable().querySelectorAll("tbody tr")].map((tr) =>
-		[...tr.querySelectorAll("th, td")].map(
-			(cell) => cell.textContent?.trim() ?? "",
-		),
-	);
-}
-
-/** Texts of the heatmap's headers with a role, outside the screen-reader table, that name an item. */
-function axisHeaders(role: "columnheader" | "rowheader", items: string[]) {
-	const table = srTable();
-	return page
-		.getByRole(role)
-		.elements()
-		.filter((el) => !table.contains(el))
-		.map((el) => el.textContent?.trim() ?? "")
-		.filter((text) => items.includes(text));
-}
-
-/** The labels of the heatmap's pair cells, in document order. */
-function pairLabels(): string[] {
-	return page
-		.getByLabelText(PAIR_LABEL)
-		.elements()
-		.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
-}
-
-/** Texts of the heatmap's data cells (`td`, `cell` or `gridcell`) outside the screen-reader table, in document order. */
-function gridCellTexts(container: HTMLElement): string[] {
-	const table = srTable();
+function columnHeaders(container: HTMLElement): string[] {
 	return [
-		...container.querySelectorAll('td, [role="cell"], [role="gridcell"]'),
-	]
-		.filter((cell) => !table.contains(cell))
-		.map((cell) => cell.textContent?.trim() ?? "");
+		...heatmap(container).querySelectorAll('thead th[scope="col"]'),
+	].map(text);
 }
 
-describe("CooccurrenceHeatmap", () => {
-	it("is exported from the analytics feature barrel (criterion 7)", async () => {
+function rowHeaders(container: HTMLElement): string[] {
+	return [
+		...heatmap(container).querySelectorAll('tbody th[scope="row"]'),
+	].map(text);
+}
+
+/** Each body row as [row header, ...cell texts]. */
+function grid(container: HTMLElement): string[][] {
+	return [...heatmap(container).querySelectorAll("tbody tr")].map((tr) => [
+		text(tr.querySelector('th[scope="row"]')!),
+		...[...tr.querySelectorAll("td")].map(text),
+	]);
+}
+
+async function waitForHeatmap(container: HTMLElement) {
+	await expect
+		.poll(() => container.querySelectorAll('table th[scope="row"]').length)
+		.toBeGreaterThan(0);
+}
+
+describe("CooccurrenceHeatmap (story 080, criterion 3)", () => {
+	it("is exported from the analytics feature barrel", async () => {
 		expect(BarrelHeatmap).toBe(CooccurrenceHeatmap);
-		renderHeatmap([row("ORG", "PERSON", 12)], BarrelHeatmap);
-		await expect.element(label("PERSON and ORG: 12")).toBeInTheDocument();
+		const { container } = renderHeatmap(
+			{ rows: ROWS, columns: COLUMNS, cells: CELLS },
+			BarrelHeatmap,
+		);
+		await waitForHeatmap(container);
+		expect(rowHeaders(container)).toEqual([
+			"Person",
+			"Organization",
+			"Place",
+		]);
 	});
 
-	describe("symmetric grid (criterion 3)", () => {
-		it("uses the items as column headers ordered by total count, then alphabetically", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			expect(axisHeaders("columnheader", ORDER)).toEqual(ORDER);
+	it("draws the row labels down the side in the given order", async () => {
+		const { container } = renderHeatmap({
+			rows: ROWS,
+			columns: COLUMNS,
+			cells: CELLS,
 		});
-
-		it("uses the same items in the same order as row headers", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			expect(axisHeaders("rowheader", ORDER)).toEqual(ORDER);
-		});
-
-		it("lays the pair cells out row by row, with columns in the axis order", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			expect(pairLabels()).toEqual([
-				"B and A: 5",
-				"B and C: 3",
-				"A and B: 5",
-				"A and C: 1",
-				"C and B: 3",
-				"C and A: 1",
-				"D and E: 2",
-				"E and D: 2",
-			]);
-		});
-
-		it("shows each pair's count in both positions", async () => {
-			renderHeatmap([row("ORG", "PERSON", 12)]);
-			const forward = label("PERSON and ORG: 12");
-			const backward = label("ORG and PERSON: 12");
-			await expect.element(forward).toBeInTheDocument();
-			await expect.element(backward).toBeInTheDocument();
-			expect(forward.element().textContent?.trim()).toBe("12");
-			expect(backward.element().textContent?.trim()).toBe("12");
-		});
-
-		it("breaks a total tie alphabetically on both axes", async () => {
-			renderHeatmap([row("ORG", "PERSON", 12)]);
-			await expect
-				.element(label("PERSON and ORG: 12"))
-				.toBeInTheDocument();
-			const items = ["ORG", "PERSON"];
-			expect(axisHeaders("columnheader", items)).toEqual(items);
-			expect(axisHeaders("rowheader", items)).toEqual(items);
-			expect(pairLabels()).toEqual([
-				"ORG and PERSON: 12",
-				"PERSON and ORG: 12",
-			]);
-		});
-
-		it("leaves pairs that are not in the response empty", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			for (const [a, b] of [
-				["A", "D"],
-				["D", "A"],
-				["B", "E"],
-				["E", "C"],
-			]) {
-				expect(
-					page
-						.getByLabelText(new RegExp(`^${a} and ${b}:`))
-						.elements(),
-				).toHaveLength(0);
-			}
-		});
-
-		it("leaves the diagonal empty", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			for (const item of ORDER) {
-				expect(
-					page
-						.getByLabelText(new RegExp(`^${item} and ${item}:`))
-						.elements(),
-				).toHaveLength(0);
-			}
-		});
-
-		it("labels exactly two cells per pair", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			expect(pairLabels()).toHaveLength(ROWS.length * 2);
-		});
-
-		it("has one cell per item pair, row by row, with counts in both positions and empty cells elsewhere", async () => {
-			const { container } = renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			// Rows and columns in the order B, A, C, D, E.
-			expect(gridCellTexts(container)).toEqual([
-				...["", "5", "3", "", ""],
-				...["5", "", "1", "", ""],
-				...["3", "1", "", "", ""],
-				...["", "", "", "", "2"],
-				...["", "", "", "2", ""],
-			]);
-		});
+		await waitForHeatmap(container);
+		expect(rowHeaders(container)).toEqual([
+			"Person",
+			"Organization",
+			"Place",
+		]);
 	});
 
-	describe("accessible labels and screen-reader table (criterion 4)", () => {
-		it("labels cells as '<row item> and <column item>: <count>'", async () => {
-			renderHeatmap([row("ORG", "PERSON", 12)]);
-			await expect
-				.element(label("PERSON and ORG: 12"))
-				.toBeInTheDocument();
-			await expect
-				.element(label("ORG and PERSON: 12"))
-				.toBeInTheDocument();
+	it("draws the column labels across the top in the given order", async () => {
+		const { container } = renderHeatmap({
+			rows: ROWS,
+			columns: COLUMNS,
+			cells: CELLS,
 		});
-
-		it("has a table with Item A, Item B and Count columns", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			expect(srHeaders()).toEqual(["Item A", "Item B", "Count"]);
-		});
-
-		it("lists one row per pair, in response order, with the same counts", async () => {
-			renderHeatmap(ROWS);
-			await expect.element(label("B and A: 5")).toBeInTheDocument();
-			expect(srRows()).toEqual([
-				["A", "B", "5"],
-				["B", "C", "3"],
-				["D", "E", "2"],
-				["A", "C", "1"],
-			]);
-		});
-
-		it("lists a single pair once", async () => {
-			renderHeatmap([row("ORG", "PERSON", 12)]);
-			await expect
-				.element(label("PERSON and ORG: 12"))
-				.toBeInTheDocument();
-			expect(srRows()).toEqual([["ORG", "PERSON", "12"]]);
-		});
+		await waitForHeatmap(container);
+		expect(columnHeaders(container)).toEqual([
+			"Reuters",
+			"Associated Press",
+		]);
 	});
 
-	describe("item labels are text (criterion 5)", () => {
-		const payload = "<img src=x onerror=alert(1)>";
+	it("keeps the given order rather than sorting by label or count", async () => {
+		const rows = [item("z", "Zulu", 1), item("a", "Alpha", 9)];
+		const columns = [item("y", "Yankee", 2), item("b", "Bravo", 8)];
+		const { container } = renderHeatmap({ rows, columns, cells: [] });
+		await waitForHeatmap(container);
+		expect(rowHeaders(container)).toEqual(["Zulu", "Alpha"]);
+		expect(columnHeaders(container)).toEqual(["Yankee", "Bravo"]);
+	});
 
-		it("shows an HTML-looking item as literal text and adds no element", async () => {
-			const { container } = renderHeatmap([row(payload, "ORG", 3)]);
-			await expect
-				.element(label(`ORG and ${payload}: 3`))
-				.toBeInTheDocument();
-			await expect
-				.element(label(`${payload} and ORG: 3`))
-				.toBeInTheDocument();
+	it("uses the label, not the item, in the headers", async () => {
+		const { container } = renderHeatmap({
+			rows: ROWS,
+			columns: COLUMNS,
+			cells: CELLS,
+		});
+		await waitForHeatmap(container);
+		expect(heatmap(container).textContent).not.toContain(
+			"ALL.Entity.Person",
+		);
+		expect(columnHeaders(container)).not.toContain("reuters");
+	});
+
+	it("shows each cell's count at its row and column, and 0 for missing cells", async () => {
+		const { container } = renderHeatmap({
+			rows: ROWS,
+			columns: COLUMNS,
+			cells: CELLS,
+		});
+		await waitForHeatmap(container);
+		expect(grid(container)).toEqual([
+			["Person", "12", "3"],
+			["Organization", "7", "0"],
+			["Place", "0", "0"],
+		]);
+	});
+
+	it("shows 0 in every cell when there are no cells", async () => {
+		const { container } = renderHeatmap({
+			rows: ROWS,
+			columns: COLUMNS,
+			cells: [],
+		});
+		await waitForHeatmap(container);
+		expect(grid(container)).toEqual([
+			["Person", "0", "0"],
+			["Organization", "0", "0"],
+			["Place", "0", "0"],
+		]);
+	});
+
+	it("looks cells up by row then column, not the other way round", async () => {
+		// Same items on both axes; only the (a, b) cell is present.
+		const both = [item("a", "A"), item("b", "B")];
+		const { container } = renderHeatmap({
+			rows: both,
+			columns: both,
+			cells: [cell("a", "b", 5)],
+		});
+		await waitForHeatmap(container);
+		expect(grid(container)).toEqual([
+			["A", "0", "5"],
+			["B", "0", "0"],
+		]);
+	});
+
+	it("looks cells up by item, not label", async () => {
+		// The cells reference items; a cell keyed by a label must not match.
+		const { container } = renderHeatmap({
+			rows: [item("ALL.Entity.Person", "Person")],
+			columns: [item("reuters", "Reuters")],
+			cells: [cell("Person", "Reuters", 99)],
+		});
+		await waitForHeatmap(container);
+		expect(grid(container)).toEqual([["Person", "0"]]);
+	});
+
+	it("ignores cells for items that are not on the current pages", async () => {
+		const { container } = renderHeatmap({
+			rows: [item("a", "A")],
+			columns: [item("x", "X")],
+			cells: [cell("a", "x", 1), cell("b", "x", 2), cell("a", "y", 3)],
+		});
+		await waitForHeatmap(container);
+		expect(grid(container)).toEqual([["A", "1"]]);
+		expect(rowHeaders(container)).toEqual(["A"]);
+		expect(columnHeaders(container)).toEqual(["X"]);
+	});
+
+	it("draws separate rows and columns for items that share a label", async () => {
+		const { container } = renderHeatmap({
+			rows: [
+				item("ALL.Entity.Person", "Person"),
+				item("ALL.Role.Person", "Person"),
+			],
+			columns: [item("d1", "Doc"), item("d2", "Doc")],
+			cells: [
+				cell("ALL.Entity.Person", "d2", 4),
+				cell("ALL.Role.Person", "d1", 6),
+			],
+		});
+		await waitForHeatmap(container);
+		expect(grid(container)).toEqual([
+			["Person", "0", "4"],
+			["Person", "6", "0"],
+		]);
+		expect(columnHeaders(container)).toEqual(["Doc", "Doc"]);
+	});
+
+	it("draws a single row and column", async () => {
+		const { container } = renderHeatmap({
+			rows: [item("a", "A")],
+			columns: [item("x", "X")],
+			cells: [cell("a", "x", 42)],
+		});
+		await waitForHeatmap(container);
+		expect(grid(container)).toEqual([["A", "42"]]);
+	});
+
+	describe("labels and tooltips are text", () => {
+		const payload = `<img src=x onerror="window.__xss=1">`;
+		const bold = `<b id="injected">bold</b>`;
+
+		it("shows HTML-looking row and column labels literally and injects no element", async () => {
+			const { container } = renderHeatmap({
+				rows: [item("r", payload)],
+				columns: [item("c", bold)],
+				cells: [cell("r", "c", 3)],
+			});
+			await waitForHeatmap(container);
+			expect(rowHeaders(container)).toEqual([payload]);
+			expect(columnHeaders(container)).toEqual([bold]);
 			await expect
 				.element(page.getByText(payload, { exact: true }).first())
 				.toBeInTheDocument();
 			expect(container.querySelector("img")).toBeNull();
+			expect(container.querySelector("#injected")).toBeNull();
 			expect(document.querySelector("img")).toBeNull();
-			expect(container.innerHTML).not.toContain("<img");
+			expect(
+				(window as unknown as { __xss?: number }).__xss,
+			).toBeUndefined();
 		});
 
-		it("uses the HTML-looking item as a header on both axes and in the table", async () => {
-			const items = [payload, "ORG"];
-			renderHeatmap([row(payload, "ORG", 3)]);
-			await expect
-				.element(label(`ORG and ${payload}: 3`))
-				.toBeInTheDocument();
-			expect(axisHeaders("columnheader", items)).toEqual(items);
-			expect(axisHeaders("rowheader", items)).toEqual(items);
-			expect(srRows()).toEqual([[payload, "ORG", "3"]]);
+		it("keeps HTML-looking labels literal in tooltips and accessible names (review T2)", async () => {
+			const { container } = renderHeatmap({
+				rows: [item("r", payload)],
+				columns: [item("c", bold)],
+				cells: [cell("r", "c", 3)],
+			});
+			await waitForHeatmap(container);
+			const table = heatmap(container);
+			const rowHeader = table.querySelector('tbody th[scope="row"]');
+			const columnHeader = table.querySelector('thead th[scope="col"]');
+			const dataCell = table.querySelector("tbody td");
+			// The row header, column header and cell carry tooltips, and each holds the labels as literal text.
+			expect(rowHeader?.getAttribute("title")).toContain(payload);
+			expect(columnHeader?.getAttribute("title")).toContain(bold);
+			const cellTitle = dataCell?.getAttribute("title");
+			expect(cellTitle).toContain(payload);
+			expect(cellTitle).toContain(bold);
+			expect(cellTitle).toMatch(/\b3\b/);
+			// Any other title or aria-label that mentions a label holds it as literal text.
+			for (const el of container.querySelectorAll(
+				"[title], [aria-label]",
+			)) {
+				for (const attr of ["title", "aria-label"]) {
+					const value = el.getAttribute(attr);
+					if (value?.includes("img")) {
+						expect(value).toContain(payload);
+					}
+					if (value?.includes("injected")) {
+						expect(value).toContain(bold);
+					}
+				}
+			}
+			expect(container.querySelector("img")).toBeNull();
+			expect(container.querySelector("b")).toBeNull();
+		});
+
+		it("gives a missing cell a tooltip naming the row label, column label and 0 (review T2)", async () => {
+			const { container } = renderHeatmap({
+				rows: [item("r", payload)],
+				columns: [item("c", bold)],
+				cells: [],
+			});
+			await waitForHeatmap(container);
+			const dataCell = heatmap(container).querySelector("tbody td");
+			expect(dataCell?.textContent?.trim()).toBe("0");
+			const cellTitle = dataCell?.getAttribute("title");
+			expect(cellTitle).toContain(payload);
+			expect(cellTitle).toContain(bold);
+			expect(cellTitle).toMatch(/\b0\b/);
+			expect(container.querySelector("img")).toBeNull();
+			expect(container.querySelector("b")).toBeNull();
 		});
 	});
 });
