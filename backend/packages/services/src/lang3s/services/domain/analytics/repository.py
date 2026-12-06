@@ -142,8 +142,9 @@ class _Axis:
     """One paged axis of counts, shared by ``counts`` and both axes of ``cooccurrence`` so they cannot drift.
 
     A ``node`` axis counts the annotation rows (see ``queries.node_units``). When it names ``nodes``, each named path
-    also brings in every node below it (see ``queries.expand_paths``): a named node is always listed, with a count of 0
-    when it has no units, and a node below it that is not named is listed only when it has units.
+    also brings in every node below it (see ``queries.expand_paths``): with ``show`` ``node``, a named node is always
+    listed, with a count of 0 when it has no units, and a node below it that is not named is listed only when it has
+    units. With another ``show``, only items with units are listed.
 
     A metadata axis counts the values of its ``key`` in the rows of its source (see ``queries.metadata_units``):
     annotation rows for ``annotation_metadata``, sentence rows for ``sentence_metadata`` and document rows for
@@ -155,6 +156,7 @@ class _Axis:
     ) -> None:
         self.category = spec.category
         self.key = spec.key
+        self.show = spec.resolved_show
         self.source = _CATEGORY_SOURCES[spec.category]
         self.unit = unit
         self.ontology = ontology
@@ -163,7 +165,9 @@ class _Axis:
         paths = list(dict.fromkeys(spec.nodes)) if spec.nodes is not None else None
         names = {path: name for _, path, name, _ in ontology}
         # The named nodes are always listed; their descendants are counted too, but listed only when they have units.
-        self.items = [(path, names[path]) for path in paths] if paths is not None else None
+        # Only node items are listed with no units: a content item exists only where a mention has its value.
+        listed = paths if self.show == "node" else None
+        self.items = [(path, names[path]) for path in listed] if listed is not None else None
         self.paths = queries.expand_paths(ontology, paths) if paths is not None else None
 
     def units(self, tables: dict[str, ir.Table | None]) -> ir.Table | None:
@@ -172,12 +176,12 @@ class _Axis:
         if table is None:
             return None
         if self.category == "node":
-            return queries.node_units(table, self.ontology, self.unit, self.paths)
+            return queries.node_units(table, self.ontology, self.unit, self.paths, self.show)
         if self.category == "topic":
             return queries.topic_units(table, self.unit)
         # ``CategorySpec`` requires a key with every metadata category.
         assert self.key is not None
-        return queries.metadata_units(table, self.key, self.unit)
+        return queries.metadata_units(table, self.key, self.unit, self.show)
 
     def page(self, units: ir.Table | None) -> _AxisPage:
         """Count the items of this axis in its ``units`` table and fetch the current page. Runs inside the runner.

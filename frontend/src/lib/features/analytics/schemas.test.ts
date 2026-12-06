@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { GlobalMetadataBySource } from "#lib/clients/core/types.gen.ts";
 import * as schemas from "#lib/features/analytics/schemas.ts";
 import {
+	CATEGORY_SHOWS,
 	CATEGORY_UNITS,
 	COUNTS_CATEGORIES,
+	DEFAULT_SHOWS,
 	fallbackSharedUnit,
 	fallbackUnit,
 	MAX_NODES,
@@ -516,5 +518,81 @@ describe("minCountSchema (story 080, review C1/T1)", () => {
 		expect(result.error?.issues.map((issue) => issue.message)).toEqual([
 			MIN_COUNT_MESSAGE,
 		]);
+	});
+});
+
+// Story 086-analytics-show-item-parts (pure option lists behind the Show selects; the browser tests in
+// `components/counts-explorer.svelte.test.ts` and `components/cooccurrence-explorer.svelte.test.ts` cover the pages).
+//   criterion 5: `CATEGORY_SHOWS` offers Node, Node:Content and Content for Ontology nodes; Key, Value and Key:Value
+//                for each metadata category; and nothing for Topics. `DEFAULT_SHOWS` is the API default of each
+//                category (criteria 1-3): node -> node, metadata -> value, topic -> name.
+describe("CATEGORY_SHOWS (story 086, criterion 5)", () => {
+	const NODE_SHOWS = [
+		{ value: "node", label: "Node" },
+		{ value: "node_content", label: "Node:Content" },
+		{ value: "content", label: "Content" },
+	];
+	const METADATA_SHOWS = [
+		{ value: "key", label: "Key" },
+		{ value: "value", label: "Value" },
+		{ value: "key_value", label: "Key:Value" },
+	];
+	const plain = (options: readonly { value: string; label: string }[]) =>
+		options.map((option) => ({ ...option }));
+
+	it("offers Node, Node:Content and Content, in that order, for Ontology nodes", () => {
+		expect(plain(CATEGORY_SHOWS.node)).toEqual(NODE_SHOWS);
+	});
+
+	it.each(["annotation_metadata", "sentence_metadata", "document_metadata"])(
+		"offers Key, Value and Key:Value, in that order, for %s",
+		(category) => {
+			expect(plain(CATEGORY_SHOWS[category as Category])).toEqual(
+				METADATA_SHOWS,
+			);
+		},
+	);
+
+	it("offers no Show options for Topics", () => {
+		expect(plain(CATEGORY_SHOWS.topic)).toEqual([]);
+	});
+
+	it("has an entry for every category and nothing else", () => {
+		expect(Object.keys(CATEGORY_SHOWS).sort()).toEqual(
+			COUNTS_CATEGORIES.map((c) => c.value).sort(),
+		);
+	});
+
+	it("includes each category's default among its options, except Topics", () => {
+		for (const { value } of COUNTS_CATEGORIES) {
+			const options = CATEGORY_SHOWS[value].map((option) => option.value);
+			if (value === "topic") {
+				expect(options).not.toContain(DEFAULT_SHOWS[value]);
+			} else {
+				expect(options).toContain(DEFAULT_SHOWS[value]);
+			}
+		}
+	});
+});
+
+describe("DEFAULT_SHOWS (story 086, criteria 1-3 and 5)", () => {
+	it("is node for Ontology nodes, value for metadata and name for Topics", () => {
+		expect({ ...DEFAULT_SHOWS }).toEqual({
+			node: "node",
+			annotation_metadata: "value",
+			sentence_metadata: "value",
+			document_metadata: "value",
+			topic: "name",
+		});
+	});
+
+	it("is name for Topics", () => {
+		expect(DEFAULT_SHOWS.topic).toBe("name");
+	});
+
+	it("has an entry for every category and nothing else", () => {
+		expect(Object.keys(DEFAULT_SHOWS).sort()).toEqual(
+			COUNTS_CATEGORIES.map((c) => c.value).sort(),
+		);
 	});
 });

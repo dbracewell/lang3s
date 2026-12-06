@@ -11,6 +11,15 @@ export type AnalyticsCategory =
 	| "topic"
 	| "document_metadata";
 
+export type AnalyticsShow =
+	| "node"
+	| "content"
+	| "node_content"
+	| "value"
+	| "key"
+	| "key_value"
+	| "name";
+
 export type AnalyticsUnit = "mention" | "sentence" | "document";
 
 /**
@@ -50,6 +59,7 @@ export type CooccurrenceResponse = {
  *
  * One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name. For topics, ``item``
  * is the topic id as a string and ``label`` is the topic name, so topics with the same name stay separate items.
+ * ``show`` changes these (see ``queries.node_units`` and ``queries.metadata_units``).
  */
 export type CountItem = {
 	/**
@@ -1870,6 +1880,10 @@ export type AnalyticsCountsData = {
 		 * Nodes
 		 */
 		nodes?: Array<NodePath> | null;
+		/**
+		 * Show
+		 */
+		show?: AnalyticsShow | null;
 		unit: AnalyticsUnit;
 	};
 	url: "/analytics/counts";
@@ -1924,6 +1938,10 @@ export type AnalyticsCooccurrenceData = {
 		 * Row Nodes
 		 */
 		row_nodes?: Array<NodePath> | null;
+		/**
+		 * Row Show
+		 */
+		row_show?: AnalyticsShow | null;
 		col_category: AnalyticsCategory;
 		/**
 		 * Col Key
@@ -1933,6 +1951,10 @@ export type AnalyticsCooccurrenceData = {
 		 * Col Nodes
 		 */
 		col_nodes?: Array<NodePath> | null;
+		/**
+		 * Col Show
+		 */
+		col_show?: AnalyticsShow | null;
 		unit: AnalyticsUnit;
 		/**
 		 * Row Cursor

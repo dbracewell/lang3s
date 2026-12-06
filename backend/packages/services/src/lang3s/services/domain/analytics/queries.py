@@ -49,11 +49,15 @@ def unit_id(table: ir.Table, unit: str) -> ir.Column:
     return column
 
 
+_NODE_SHOWS = frozenset({"node", "content", "node_content"})
+
+
 def node_units(
     table: ir.Table,
     rows: Sequence[OntologyRow],
     unit: str,
     paths: Sequence[str] | None,
+    show: str = "node",
 ) -> ir.Table:
     """Return the unit table of ontology nodes: one row per node and counted ``unit`` of ``table``.
 
@@ -63,9 +67,17 @@ def node_units(
     When ``paths`` is given, only those nodes are kept. The node rows are joined in as an ``ibis.memtable`` on
     ``mapping``, so unmapped annotations and null mappings are dropped.
 
-    The result has the string columns ``item`` (the node path), ``label`` (the node name) and ``unit_id`` (see
-    ``unit_id``), with no duplicate rows.
+    The result has the string columns ``item``, ``label`` and ``unit_id`` (see ``unit_id``), with no duplicate rows.
+    ``show`` picks the item and label: ``node`` gives the node path and name, ``content`` gives the annotation
+    ``value`` as both, and ``node_content`` gives ``"{path}:{value}"`` and ``"{name}: {value}"``. ``content`` and
+    ``node_content`` skip annotations with a null ``value``. ``content`` keeps an annotation once if its ``mapping``
+    maps to any kept node, rather than once per node.
+
+    Raises:
+        ValueError: If ``show`` is not one of those three.
     """
+    if show not in _NODE_SHOWS:
+        raise ValueError(f"unknown node show {show!r}")
     names = {path: name for _, path, name, _ in rows}
     wanted = set(paths) if paths is not None else None
     pairs: set[tuple[str, str]] = set()
@@ -86,9 +98,26 @@ def node_units(
         },
         schema={"node_mapping": "string", "item": "string", "label": "string"},
     )
-    units = table.select(mapping=table["mapping"], unit_id=unit_id(table, unit))
-    joined = units.inner_join(nodes, units.mapping == nodes.node_mapping)
-    return joined.select("item", "label", "unit_id").distinct()
+    if show == "node":
+        units = table.select(mapping=table["mapping"], unit_id=unit_id(table, unit))
+        joined = units.inner_join(nodes, units.mapping == nodes.node_mapping)
+        return joined.select("item", "label", "unit_id").distinct()
+    # Only the content modes read ``value``, so ``node`` works on tables without it.
+    content = table.filter(table["value"].notnull()).select(
+        mapping=table["mapping"], value=table["value"].cast("string"), unit_id=unit_id(table, unit)
+    )
+    if show == "content":
+        # A semi-join keeps each annotation once if it maps to any wanted node, instead of once per matching ancestor.
+        kept = content.semi_join(nodes, content.mapping == nodes.node_mapping)
+        return kept.select(item=kept["value"], label=kept["value"], unit_id=kept["unit_id"]).distinct()
+    joined = content.inner_join(nodes, content.mapping == nodes.node_mapping)
+    # Ibis types a column of a joined table as a plain ``Column``; all three are string columns at runtime.
+    path, name, value = joined["item"], joined["label"], joined["value"]
+    assert isinstance(path, ir.StringColumn) and isinstance(name, ir.StringColumn)
+    assert isinstance(value, ir.StringColumn)
+    item = path.concat(":", value)
+    label = name.concat(": ", value)
+    return joined.select(item=item, label=label, unit_id=joined["unit_id"]).distinct()
 
 
 def expand_paths(rows: Sequence[OntologyRow], paths: Sequence[str]) -> list[str]:
@@ -155,7 +184,7 @@ def _json_pointer(key: str) -> str:
     return "/" + key.replace("~", "~0").replace("/", "~1")
 
 
-def metadata_units(table: ir.Table, key: str, unit: str) -> ir.Table:
+def metadata_units(table: ir.Table, key: str, unit: str, show: str = "value") -> ir.Table:
     """Return the unit table of a metadata ``key``: one row per item of ``metadata_json[key]`` and counted ``unit``.
 
     ``table`` holds annotation, sentence or document rows with a ``metadata_json`` text column, and the id columns that
@@ -164,8 +193,12 @@ def metadata_units(table: ir.Table, key: str, unit: str) -> ir.Table:
     gives one item per element by the same rules. Null, missing and object values, and null, object and array
     elements, give no item.
 
-    The result has the string columns ``item``, ``label`` (equal to ``item``) and ``unit_id``, with no duplicate rows,
-    so a unit counts once per item even when an array repeats a value.
+    The result has the string columns ``item``, ``label`` and ``unit_id``, with no duplicate rows, so a unit counts
+    once per item even when an array repeats a value. ``show`` picks only the label: ``value`` gives the item, ``key``
+    gives ``key`` and ``key_value`` gives ``"{key}: {item}"``.
+
+    Raises:
+        ValueError: If ``show`` is not one of those three.
     """
     value = _json_extract(table["metadata_json"], ibis.literal(_json_pointer(key)))
     # Ibis types a UDF call and ``ifelse`` as a plain ``Value``; at runtime they are a JSON and an array value.
@@ -175,7 +208,19 @@ def metadata_units(table: ir.Table, key: str, unit: str) -> ir.Table:
     units = table.select(unit_id=unit_id(table, unit), element=elements.unnest())
     units = units.filter(_json_type(units["element"]).notin(_SKIPPED_JSON_TYPES))
     item = _json_extract_string(units["element"], ibis.literal("$"))
-    return units.select(item=item, label=item, unit_id=units["unit_id"]).distinct()
+    match show:
+        case "value":
+            label = item
+        case "key":
+            label = ibis.literal(key, type="string")
+        case "key_value":
+            prefix = ibis.literal(f"{key}: ", type="string")
+            # Ibis types a literal as a plain ``Scalar``; it is a string scalar at runtime.
+            assert isinstance(prefix, ir.StringScalar)
+            label = prefix.concat(item)
+        case _:
+            raise ValueError(f"unknown metadata show {show!r}")
+    return units.select(item=item, label=label, unit_id=units["unit_id"]).distinct()
 
 
 def unit_counts(units: ir.Table, items: Sequence[tuple[str, str]] | None = None) -> ir.Table:

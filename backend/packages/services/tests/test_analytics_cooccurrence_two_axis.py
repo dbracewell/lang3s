@@ -1148,6 +1148,8 @@ def test_ac1_openapi_parameters():
         "col_cursor",
         "col_limit",
         "min_count",
+        "row_show",
+        "col_show",
     }
     for name in ("row_category", "col_category", "unit"):
         assert parameters[name]["required"] is True, name

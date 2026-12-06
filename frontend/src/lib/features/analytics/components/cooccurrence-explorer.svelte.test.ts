@@ -1899,3 +1899,259 @@ describe("node path hint (story 085, criterion 6)", () => {
 		},
 	);
 });
+
+// Story 086-analytics-show-item-parts.
+//   criterion 5: each axis has a native "<A> show" select ("Rows show", "Columns show") that follows its category:
+//                "Node", "Node:Content", "Content" (node, node_content, content) for Ontology nodes, defaulting to
+//                Node; "Key", "Value", "Key:Value" (key, value, key_value) for the metadata categories, defaulting to
+//                Value; no Show select for Topics. The request sends row_show / col_show only when it differs from
+//                that axis's category default. Changing an axis's category resets its Show to the default, and
+//                changing either Show sends row_cursor=1 and col_cursor=1.
+describe("show selects (story 086, criterion 5)", () => {
+	const showSelect = (axis: Axis) =>
+		page.getByLabelText(`${axis} show`, exact);
+	const showParam = (axis: Axis) =>
+		axis === "Rows" ? "row_show" : "col_show";
+	const NODE_SHOWS = [
+		{ value: "node", text: "Node", disabled: false },
+		{ value: "node_content", text: "Node:Content", disabled: false },
+		{ value: "content", text: "Content", disabled: false },
+	];
+	const METADATA_SHOWS = [
+		{ value: "key", text: "Key", disabled: false },
+		{ value: "value", text: "Value", disabled: false },
+		{ value: "key_value", text: "Key:Value", disabled: false },
+	];
+	const AXES = [
+		{ axis: "Rows", other: "Columns" },
+		{ axis: "Columns", other: "Rows" },
+	] as const;
+
+	it("gives each axis its own Show select for Ontology nodes, with Node selected", async () => {
+		const { container } = await renderExplorer();
+		await waitForHeatmap(container);
+		for (const axis of ["Rows", "Columns"] as const) {
+			await expect.element(showSelect(axis)).toBeVisible();
+			expect(showSelect(axis).elements()).toHaveLength(1);
+			expect(
+				axisGroup(axis)
+					.getByLabelText(`${axis} show`, exact)
+					.elements(),
+			).toHaveLength(1);
+			expect(selectOptions(showSelect(axis))).toEqual(NODE_SHOWS);
+			await expect.element(showSelect(axis)).toHaveValue("node");
+		}
+		expect(page.getByLabelText("Show", exact).elements()).toHaveLength(0);
+	});
+
+	it("sends neither row_show nor col_show while both are the default", async () => {
+		const { container } = await renderExplorer();
+		await waitForHeatmap(container);
+		for (const url of coocRequests) {
+			expect(url.searchParams.has("row_show")).toBe(false);
+			expect(url.searchParams.has("col_show")).toBe(false);
+		}
+	});
+
+	it.each(AXES)(
+		"sends the $axis show for Ontology nodes, and only on that axis",
+		async ({ axis, other }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await showSelect(axis).selectOptions("content");
+			await expect
+				.poll(() => param(lastRequest(), showParam(axis)))
+				.toBe("content");
+			expect(lastRequest().searchParams.has(showParam(other))).toBe(
+				false,
+			);
+			await showSelect(axis).selectOptions("node_content");
+			await expect
+				.poll(() => param(lastRequest(), showParam(axis)))
+				.toBe("node_content");
+			await showSelect(axis).selectOptions("node");
+			await expect
+				.poll(() => lastRequest().searchParams.has(showParam(axis)))
+				.toBe(false);
+		},
+	);
+
+	it("sends row_show and col_show together", async () => {
+		const { container } = await renderExplorer();
+		await waitForHeatmap(container);
+		await showSelect("Rows").selectOptions("content");
+		await showSelect("Columns").selectOptions("node_content");
+		await expect
+			.poll(() => [
+				param(lastRequest(), "row_show"),
+				param(lastRequest(), "col_show"),
+			])
+			.toEqual(["content", "node_content"]);
+	});
+
+	it.each(AXES)(
+		"offers Key, Value and Key:Value for metadata on $axis, and sends the chosen show",
+		async ({ axis, other }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await chooseKey(axis, "annotation_metadata", "sentiment");
+			expect(selectOptions(showSelect(axis))).toEqual(METADATA_SHOWS);
+			await expect.element(showSelect(axis)).toHaveValue("value");
+			expect(lastRequest().searchParams.has(showParam(axis))).toBe(false);
+			// The other axis keeps the node choices.
+			expect(selectOptions(showSelect(other))).toEqual(NODE_SHOWS);
+
+			await showSelect(axis).selectOptions("key_value");
+			await expect
+				.poll(() => param(lastRequest(), showParam(axis)))
+				.toBe("key_value");
+			await showSelect(axis).selectOptions("key");
+			await expect
+				.poll(() => param(lastRequest(), showParam(axis)))
+				.toBe("key");
+			await showSelect(axis).selectOptions("value");
+			await expect
+				.poll(() => lastRequest().searchParams.has(showParam(axis)))
+				.toBe(false);
+		},
+	);
+
+	it.each(AXES)(
+		"has no $axis show for Topics, and the other axis keeps its own",
+		async ({ axis, other }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await showSelect(axis).selectOptions("content");
+			await expect
+				.poll(() => param(lastRequest(), showParam(axis)))
+				.toBe("content");
+			await categorySelect(axis).selectOptions("topic");
+			const categoryParam =
+				axis === "Rows" ? "row_category" : "col_category";
+			await expect
+				.poll(() => param(lastRequest(), categoryParam))
+				.toBe("topic");
+			await expect.poll(() => showSelect(axis).elements().length).toBe(0);
+			await expect.element(showSelect(other)).toBeVisible();
+			expect(lastRequest().searchParams.has(showParam(axis))).toBe(false);
+		},
+	);
+
+	it.each(AXES)(
+		"resets the $axis show when its category changes",
+		async ({ axis, other }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await showSelect(axis).selectOptions("content");
+			await showSelect(other).selectOptions("node_content");
+			await expect
+				.poll(() => param(lastRequest(), showParam(axis)))
+				.toBe("content");
+			await chooseKey(axis, "document_metadata", "genre");
+			await expect.element(showSelect(axis)).toHaveValue("value");
+			expect(lastRequest().searchParams.has(showParam(axis))).toBe(false);
+			// The other axis keeps its own choice.
+			await expect.element(showSelect(other)).toHaveValue("node_content");
+			expect(param(lastRequest(), showParam(other))).toBe("node_content");
+
+			await showSelect(axis).selectOptions("key");
+			await expect
+				.poll(() => param(lastRequest(), showParam(axis)))
+				.toBe("key");
+			await categorySelect(axis).selectOptions("node");
+			await expect.element(showSelect(axis)).toHaveValue("node");
+			await expect
+				.poll(() => lastRequest().searchParams.has(showParam(axis)))
+				.toBe(false);
+		},
+	);
+
+	async function switchToTopicsAfterContent(
+		container: HTMLElement,
+		axis: Axis,
+	) {
+		await waitForHeatmap(container);
+		await showSelect(axis).selectOptions("content");
+		await expect
+			.poll(() => param(lastRequest(), showParam(axis)))
+			.toBe("content");
+		await categorySelect(axis).selectOptions("topic");
+		const categoryParam = axis === "Rows" ? "row_category" : "col_category";
+		await expect
+			.poll(() => param(lastRequest(), categoryParam))
+			.toBe("topic");
+		await expect.poll(() => showSelect(axis).elements().length).toBe(0);
+	}
+
+	it.each(AXES)(
+		"shows the $axis show again with Node selected after Topics changes to Ontology nodes",
+		async ({ axis }) => {
+			const { container } = await renderExplorer();
+			await switchToTopicsAfterContent(container, axis);
+			await categorySelect(axis).selectOptions("node");
+			const categoryParam =
+				axis === "Rows" ? "row_category" : "col_category";
+			await expect
+				.poll(() => param(lastRequest(), categoryParam))
+				.toBe("node");
+			await expect.element(showSelect(axis)).toBeVisible();
+			expect(selectOptions(showSelect(axis))).toEqual(NODE_SHOWS);
+			await expect.element(showSelect(axis)).toHaveValue("node");
+			expect(lastRequest().searchParams.has(showParam(axis))).toBe(false);
+		},
+	);
+
+	it.each(AXES)(
+		"shows the $axis show again with Value selected after Topics changes to a metadata category",
+		async ({ axis }) => {
+			const { container } = await renderExplorer();
+			await switchToTopicsAfterContent(container, axis);
+			await chooseKey(axis, "annotation_metadata", "sentiment");
+			await expect.element(showSelect(axis)).toBeVisible();
+			expect(selectOptions(showSelect(axis))).toEqual(METADATA_SHOWS);
+			await expect.element(showSelect(axis)).toHaveValue("value");
+			expect(lastRequest().searchParams.has(showParam(axis))).toBe(false);
+		},
+	);
+
+	describe("paging", () => {
+		beforeEach(() => {
+			responder = pagedResponder;
+		});
+
+		it.each(AXES)(
+			"returns both axes to the first page when the $axis show changes",
+			async ({ axis }) => {
+				const { container } = await renderExplorer();
+				await waitForHeatmap(container);
+				await nextRows().click();
+				await expect.element(rowsPager(2, 3)).toBeVisible();
+				await nextColumns().click();
+				await expect.element(columnsPager(2, 4)).toBeVisible();
+
+				await showSelect(axis).selectOptions("node_content");
+				await expect
+					.poll(() => param(lastRequest(), showParam(axis)))
+					.toBe("node_content");
+				await expect.element(rowsPager(1, 3)).toBeVisible();
+				await expect.element(columnsPager(1, 4)).toBeVisible();
+				expect(param(lastRequest(), "row_cursor")).toBe("1");
+				expect(param(lastRequest(), "col_cursor")).toBe("1");
+			},
+		);
+
+		it("keeps row_show and col_show while paging", async () => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await showSelect("Rows").selectOptions("content");
+			await showSelect("Columns").selectOptions("node_content");
+			await expect
+				.poll(() => param(lastRequest(), "col_show"))
+				.toBe("node_content");
+			await nextRows().click();
+			await expect.poll(() => rowCursorOf(lastRequest())).toBe("2");
+			expect(param(lastRequest(), "row_show")).toBe("content");
+			expect(param(lastRequest(), "col_show")).toBe("node_content");
+		});
+	});
+});

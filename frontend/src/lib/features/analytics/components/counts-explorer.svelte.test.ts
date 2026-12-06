@@ -1543,3 +1543,245 @@ describe("node path hint (story 085, criterion 6)", () => {
 		await expect.poll(() => hint().elements().length).toBe(0);
 	});
 });
+
+// Story 086-analytics-show-item-parts.
+//   criterion 5: a native "Show" select follows the category: "Node", "Node:Content", "Content" (node, node_content,
+//                content) for Ontology nodes, defaulting to Node; "Key", "Value", "Key:Value" (key, value,
+//                key_value) for the metadata categories, defaulting to Value; no Show select for Topics. The request
+//                sends `show` only when it differs from the category default. Changing the category resets Show to
+//                the new category's default, and changing Show returns to the first page.
+describe("show select (story 086, criterion 5)", () => {
+	const showSelect = () => page.getByLabelText("Show", { exact: true });
+	const NODE_SHOWS = [
+		{ value: "node", text: "Node", disabled: false },
+		{ value: "node_content", text: "Node:Content", disabled: false },
+		{ value: "content", text: "Content", disabled: false },
+	];
+	const METADATA_SHOWS = [
+		{ value: "key", text: "Key", disabled: false },
+		{ value: "value", text: "Value", disabled: false },
+		{ value: "key_value", text: "Key:Value", disabled: false },
+	];
+
+	async function chooseMetadataKey(category: string, key: string) {
+		await categorySelect().selectOptions(category);
+		await waitForKey(key);
+		await keySelect().selectOptions(key);
+		await expect.poll(() => param(lastRequest(), "key")).toBe(key);
+	}
+
+	it("offers Node, Node:Content and Content for Ontology nodes, with Node selected", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await expect.element(showSelect()).toBeVisible();
+		expect(showSelect().elements()).toHaveLength(1);
+		expect(selectOptions(showSelect())).toEqual(NODE_SHOWS);
+		await expect.element(showSelect()).toHaveValue("node");
+	});
+
+	it("does not send show while it is the default", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		for (const url of countsRequests) {
+			expect(url.searchParams.has("show")).toBe(false);
+		}
+	});
+
+	it.each(["content", "node_content"])(
+		"sends show=%s for Ontology nodes",
+		async (show) => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await showSelect().selectOptions(show);
+			await expect.poll(() => param(lastRequest(), "show")).toBe(show);
+			expect(param(lastRequest(), "category")).toBe("node");
+		},
+	);
+
+	it("stops sending show when Node is chosen again", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await showSelect().selectOptions("content");
+		await expect.poll(() => param(lastRequest(), "show")).toBe("content");
+		await showSelect().selectOptions("node");
+		await expect
+			.poll(() => lastRequest().searchParams.has("show"))
+			.toBe(false);
+	});
+
+	it("sends show with the specific node paths", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await specificNodes().click();
+		await pathInput(1).fill("ALL.Entity");
+		await showSelect().selectOptions("node_content");
+		await expect
+			.poll(() => param(lastRequest(), "show"))
+			.toBe("node_content");
+		expect(nodesOf(lastRequest())).toEqual(["ALL.Entity"]);
+	});
+
+	it.each(["annotation_metadata", "sentence_metadata", "document_metadata"])(
+		"offers Key, Value and Key:Value for %s, with Value selected",
+		async (category) => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await categorySelect().selectOptions(category);
+			await expect.element(showSelect()).toBeVisible();
+			expect(selectOptions(showSelect())).toEqual(METADATA_SHOWS);
+			await expect.element(showSelect()).toHaveValue("value");
+		},
+	);
+
+	it.each(["key", "key_value"])(
+		"sends show=%s for a metadata category",
+		async (show) => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await chooseMetadataKey("annotation_metadata", "sentiment");
+			expect(lastRequest().searchParams.has("show")).toBe(false);
+			await showSelect().selectOptions(show);
+			await expect.poll(() => param(lastRequest(), "show")).toBe(show);
+			expect(param(lastRequest(), "key")).toBe("sentiment");
+		},
+	);
+
+	it("stops sending show when Value is chosen again", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await chooseMetadataKey("document_metadata", "genre");
+		await showSelect().selectOptions("key_value");
+		await expect.poll(() => param(lastRequest(), "show")).toBe("key_value");
+		await showSelect().selectOptions("value");
+		await expect
+			.poll(() => lastRequest().searchParams.has("show"))
+			.toBe(false);
+	});
+
+	it("has no Show select for Topics and sends no show", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await showSelect().selectOptions("content");
+		await expect.poll(() => param(lastRequest(), "show")).toBe("content");
+		await categorySelect().selectOptions("topic");
+		await expect.poll(() => param(lastRequest(), "category")).toBe("topic");
+		await expect.poll(() => showSelect().elements().length).toBe(0);
+		for (const url of countsRequests.filter(
+			(r) => param(r, "category") === "topic",
+		)) {
+			expect(url.searchParams.has("show")).toBe(false);
+		}
+	});
+
+	it("resets Show to Value when the category changes from Ontology nodes to metadata", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await showSelect().selectOptions("content");
+		await expect.poll(() => param(lastRequest(), "show")).toBe("content");
+		await chooseMetadataKey("annotation_metadata", "sentiment");
+		await expect.element(showSelect()).toHaveValue("value");
+		expect(lastRequest().searchParams.has("show")).toBe(false);
+	});
+
+	it("resets Show to Node when the category changes from metadata to Ontology nodes", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await chooseMetadataKey("annotation_metadata", "sentiment");
+		await showSelect().selectOptions("key");
+		await expect.poll(() => param(lastRequest(), "show")).toBe("key");
+		await categorySelect().selectOptions("node");
+		await expect.element(showSelect()).toHaveValue("node");
+		await expect.poll(() => param(lastRequest(), "category")).toBe("node");
+		expect(lastRequest().searchParams.has("show")).toBe(false);
+		expect(lastRequest().searchParams.has("key")).toBe(false);
+	});
+
+	it("resets Show to Value when one metadata category changes to another", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await chooseMetadataKey("annotation_metadata", "sentiment");
+		await showSelect().selectOptions("key_value");
+		await expect.poll(() => param(lastRequest(), "show")).toBe("key_value");
+		await chooseMetadataKey("document_metadata", "author");
+		await expect.element(showSelect()).toHaveValue("value");
+		expect(lastRequest().searchParams.has("show")).toBe(false);
+	});
+
+	async function switchToTopicsAfterContent(container: HTMLElement) {
+		await waitForTable(container);
+		await showSelect().selectOptions("content");
+		await expect.poll(() => param(lastRequest(), "show")).toBe("content");
+		await categorySelect().selectOptions("topic");
+		await expect.poll(() => param(lastRequest(), "category")).toBe("topic");
+		await expect.poll(() => showSelect().elements().length).toBe(0);
+	}
+
+	it("shows the Show select again with Node selected after Topics changes to Ontology nodes", async () => {
+		const { container } = await renderExplorer();
+		await switchToTopicsAfterContent(container);
+		await categorySelect().selectOptions("node");
+		await expect.poll(() => param(lastRequest(), "category")).toBe("node");
+		await expect.element(showSelect()).toBeVisible();
+		expect(selectOptions(showSelect())).toEqual(NODE_SHOWS);
+		await expect.element(showSelect()).toHaveValue("node");
+		expect(lastRequest().searchParams.has("show")).toBe(false);
+	});
+
+	it("shows the Show select again with Value selected after Topics changes to a metadata category", async () => {
+		const { container } = await renderExplorer();
+		await switchToTopicsAfterContent(container);
+		await chooseMetadataKey("annotation_metadata", "sentiment");
+		await expect.element(showSelect()).toBeVisible();
+		expect(selectOptions(showSelect())).toEqual(METADATA_SHOWS);
+		await expect.element(showSelect()).toHaveValue("value");
+		expect(param(lastRequest(), "category")).toBe("annotation_metadata");
+		expect(lastRequest().searchParams.has("show")).toBe(false);
+	});
+
+	describe("paging", () => {
+		beforeEach(() => {
+			responder = pagedResponder;
+		});
+
+		async function goToPage2(container: HTMLElement) {
+			await waitForTable(container);
+			await nextButton().click();
+			await expect.element(page.getByText("Page 2 of 3")).toBeVisible();
+			expect(cursorOf(lastRequest())).toBe("2");
+		}
+
+		it("returns to the first page when Show changes for Ontology nodes", async () => {
+			const { container } = await renderExplorer();
+			await goToPage2(container);
+			await showSelect().selectOptions("node_content");
+			await expect
+				.poll(() => param(lastRequest(), "show"))
+				.toBe("node_content");
+			await expect.element(page.getByText("Page 1 of 3")).toBeVisible();
+			expect(cursorOf(lastRequest())).toBe("1");
+		});
+
+		it("returns to the first page when Show changes for metadata", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await chooseMetadataKey("sentence_metadata", "polarity");
+			await goToPage2(container);
+			await showSelect().selectOptions("key");
+			await expect.poll(() => param(lastRequest(), "show")).toBe("key");
+			await expect.element(page.getByText("Page 1 of 3")).toBeVisible();
+			expect(cursorOf(lastRequest())).toBe("1");
+		});
+
+		it("keeps show while paging", async () => {
+			const { container } = await renderExplorer();
+			await waitForTable(container);
+			await showSelect().selectOptions("content");
+			await expect
+				.poll(() => param(lastRequest(), "show"))
+				.toBe("content");
+			await nextButton().click();
+			await expect.poll(() => cursorOf(lastRequest())).toBe("2");
+			expect(param(lastRequest(), "show")).toBe("content");
+		});
+	});
+});

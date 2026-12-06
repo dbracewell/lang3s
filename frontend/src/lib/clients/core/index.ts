@@ -18,6 +18,7 @@ export type {
 	AnalyticsRebuildErrors,
 	AnalyticsRebuildResponse,
 	AnalyticsRebuildResponses,
+	AnalyticsShow,
 	AnalyticsUnit,
 	ClientOptions,
 	CooccurrenceCell,
