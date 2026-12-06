@@ -1794,3 +1794,108 @@ describe("CooccurrenceExplorer", () => {
 		});
 	});
 });
+
+// Story 085-analytics-node-paths-include-descendants:
+//   criterion 6: each axis with Specific nodes shows the hint "Each path includes the nodes below it." under its
+//                own node path inputs (inside its "Rows" / "Columns" group, after its last path input). It is plain
+//                text (not an alert) and is not shown for an axis with All nodes, a metadata category or Topics.
+describe("node path hint (story 085, criterion 6)", () => {
+	const HINT = "Each path includes the nodes below it.";
+	const AXES = [
+		{ axis: "Rows", other: "Columns" },
+		{ axis: "Columns", other: "Rows" },
+	] as const;
+	const hintIn = (axis: Axis) =>
+		axisGroup(axis).getByText(HINT, { exact: true });
+	const allHints = () => page.getByText(HINT, { exact: true });
+
+	/** True when `after` comes after `before` in document order. */
+	function follows(before: Element, after: Element): boolean {
+		return Boolean(
+			before.compareDocumentPosition(after) &
+			Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+	}
+
+	it("shows no hint while both axes use All nodes", async () => {
+		const { container } = await renderExplorer();
+		await waitForHeatmap(container);
+		await expect.element(allNodes("Rows")).toBeChecked();
+		await expect.element(allNodes("Columns")).toBeChecked();
+		expect(allHints().elements()).toHaveLength(0);
+	});
+
+	it.each(AXES)(
+		"shows the hint under the $axis path input only",
+		async ({ axis, other }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await specificNodes(axis).click();
+			await expect.element(pathInput(axis, 1)).toBeVisible();
+			await expect.element(hintIn(axis)).toBeVisible();
+			expect(hintIn(axis).elements()).toHaveLength(1);
+			expect(hintIn(other).elements()).toHaveLength(0);
+			expect(allHints().elements()).toHaveLength(1);
+			expect(
+				follows(pathInput(axis, 1).element(), hintIn(axis).element()),
+			).toBe(true);
+			expect(page.getByRole("alert").elements()).toHaveLength(0);
+		},
+	);
+
+	it("shows one hint for each axis with Specific nodes", async () => {
+		const { container } = await renderExplorer();
+		await waitForHeatmap(container);
+		await specificNodes("Rows").click();
+		await specificNodes("Columns").click();
+		await expect.element(hintIn("Rows")).toBeVisible();
+		await expect.element(hintIn("Columns")).toBeVisible();
+		expect(hintIn("Rows").elements()).toHaveLength(1);
+		expect(hintIn("Columns").elements()).toHaveLength(1);
+		expect(allHints().elements()).toHaveLength(2);
+	});
+
+	it.each(AXES)(
+		"keeps one $axis hint after the last of several paths",
+		async ({ axis }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await specificNodes(axis).click();
+			await pathInput(axis, 1).fill("ALL.Entity");
+			await addPath(axis).click();
+			await expect.element(pathInput(axis, 2)).toBeVisible();
+			await expect.element(hintIn(axis)).toBeVisible();
+			expect(hintIn(axis).elements()).toHaveLength(1);
+			expect(
+				follows(pathInput(axis, 2).element(), hintIn(axis).element()),
+			).toBe(true);
+		},
+	);
+
+	it.each(AXES)(
+		"hides the $axis hint when it goes back to All nodes",
+		async ({ axis }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await specificNodes(axis).click();
+			await expect.element(hintIn(axis)).toBeVisible();
+			await allNodes(axis).click();
+			await expect.element(allNodes(axis)).toBeChecked();
+			await expect.poll(() => hintIn(axis).elements().length).toBe(0);
+		},
+	);
+
+	it.each(AXES)(
+		"hides the $axis hint for a metadata category or Topics",
+		async ({ axis }) => {
+			const { container } = await renderExplorer();
+			await waitForHeatmap(container);
+			await specificNodes(axis).click();
+			await expect.element(hintIn(axis)).toBeVisible();
+			await categorySelect(axis).selectOptions("document_metadata");
+			await expect.poll(() => hintIn(axis).elements().length).toBe(0);
+			await categorySelect(axis).selectOptions("topic");
+			await expect.poll(() => hintIn(axis).elements().length).toBe(0);
+		},
+	);
+});

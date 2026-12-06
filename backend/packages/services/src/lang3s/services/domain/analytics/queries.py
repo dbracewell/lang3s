@@ -91,6 +91,22 @@ def node_units(
     return joined.select("item", "label", "unit_id").distinct()
 
 
+def expand_paths(rows: Sequence[OntologyRow], paths: Sequence[str]) -> list[str]:
+    """Return each of ``paths`` followed by the paths of its ontology descendants in ``rows``, each path once.
+
+    A descendant's path starts with the path plus ``.``, so labels match whole (``ALL.Entity.Person`` gives
+    ``ALL.Entity.Person.Politician`` but not ``ALL.Entity.PersonGroup``). The descendants of each path are in ontology
+    path order, and a path that several ``paths`` cover is listed at its first place.
+    """
+    ontology_paths = sorted({path for _, path, _, _ in rows})
+    expanded: dict[str, None] = {}
+    for path in paths:
+        expanded[path] = None
+        prefix = f"{path}."
+        expanded.update(dict.fromkeys(p for p in ontology_paths if p.startswith(prefix)))
+    return list(expanded)
+
+
 def topic_units(table: ir.Table, unit: str) -> ir.Table:
     """Return the unit table of sentence topics: one row per topic and counted ``unit`` of ``table``.
 
@@ -165,19 +181,19 @@ def metadata_units(table: ir.Table, key: str, unit: str) -> ir.Table:
 def unit_counts(units: ir.Table, items: Sequence[tuple[str, str]] | None = None) -> ir.Table:
     """Count the rows of the unit table ``units`` (see ``node_units``) per ``item`` and ``label``.
 
-    Without ``items``, every item of ``units`` is returned. With ``items``, given as ``(item, label)`` pairs, exactly
-    those items are returned with their labels, and an item with no units has a ``count`` of 0. The result has the
-    columns ``item``, ``label`` and ``count``, sorted by ``count`` descending, then ``item`` ascending.
+    Every item of ``units`` is returned. With ``items``, given as ``(item, label)`` pairs, each of those items is
+    returned too, with its label, and an item with no units has a ``count`` of 0. The result has the columns ``item``,
+    ``label`` and ``count``, with one row per item, sorted by ``count`` descending, then ``item`` ascending.
     """
     grouped = units.group_by(["item", "label"]).aggregate(count=units.count())
     if items is not None:
         wanted = ibis.memtable(
             {"item": [item for item, _ in items], "label": [label for _, label in items]},
             schema={"item": "string", "label": "string"},
-        )
-        found = grouped.select(found_item="item", found_count="count")
-        joined = wanted.left_join(found, wanted.item == found.found_item)
-        grouped = joined.select("item", "label", count=joined.found_count.fill_null(0))
+        ).distinct()
+        found = grouped.select(found_item="item")
+        missing = wanted.anti_join(found, wanted.item == found.found_item)
+        grouped = grouped.union(missing.select("item", "label", count=ibis.literal(0, type="int64")))
     return grouped.order_by([ibis.desc("count"), ibis.asc("item")])
 
 

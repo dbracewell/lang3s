@@ -46,9 +46,10 @@ class CategorySpec(BaseModel):
     """The items of an analytics query: a ``category``, with a metadata ``key`` or a list of ontology ``nodes``.
 
     ``key`` names the metadata field of a metadata category, is required with one (see ``METADATA_CATEGORIES``) and is
-    not allowed with ``node`` or ``topic``. ``nodes`` lists the ontology paths to return and is allowed only with
-    ``node``; without it, every node with a count above 0 is returned. Categories outside ``IMPLEMENTED_CATEGORIES``
-    are rejected after the ``key`` and ``nodes`` checks.
+    not allowed with ``node`` or ``topic``. ``nodes`` lists the ontology paths to return, and each path also returns
+    the nodes below it: a named node is always listed, and a node below it only when it has counted units. ``nodes`` is
+    allowed only with ``node``; without it, every node with a count above 0 is returned. Categories outside
+    ``IMPLEMENTED_CATEGORIES`` are rejected after the ``key`` and ``nodes`` checks.
     """
 
     category: AnalyticsCategory

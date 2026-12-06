@@ -257,6 +257,9 @@
 					{/if}
 				</div>
 			{/each}
+			<p class="text-sm text-muted-foreground">
+				Each path includes the nodes below it.
+			</p>
 			<div>
 				<Button
 					variant="outline"

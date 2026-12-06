@@ -1984,8 +1984,9 @@ def test_ac6_topic_against_node_by_sentence_counts_sentences_with_the_topic_and_
         ],
     )
 
-    # Person subtree sentences: d1 s0, d1 s1, d2 s0, d1 s2. Organization: d2 s0, d2 s1.
-    assert body["cells"] == [
+    # Person subtree sentences: d1 s0, d1 s1, d2 s0, d1 s2. Organization: d2 s0, d2 s1. Story 085: Person's
+    # descendants are columns too; only the Person and Organization columns are checked here.
+    assert [cell for cell in body["cells"] if cell["column"] in (PERSON, ORG)] == [
         {"row": "2", "column": PERSON, "count": 1},
         {"row": "2", "column": ORG, "count": 1},
         {"row": "1", "column": PERSON, "count": 2},

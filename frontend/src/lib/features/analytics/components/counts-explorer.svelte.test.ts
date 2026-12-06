@@ -1466,3 +1466,80 @@ describe("CountsExplorer", () => {
 		});
 	});
 });
+
+// Story 085-analytics-node-paths-include-descendants:
+//   criterion 6: with Specific nodes selected, a hint "Each path includes the nodes below it." is shown under the
+//                node path inputs (once, after the last path input). It is plain text (not an alert) and is not
+//                shown for All nodes or for the metadata and topic categories, which have no path inputs.
+describe("node path hint (story 085, criterion 6)", () => {
+	const HINT = "Each path includes the nodes below it.";
+	const hint = () => page.getByText(HINT, { exact: true });
+
+	/** True when `after` comes after `before` in document order. */
+	function follows(before: Element, after: Element): boolean {
+		return Boolean(
+			before.compareDocumentPosition(after) &
+			Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+	}
+
+	it("shows the hint under the path input with Specific nodes", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await specificNodes().click();
+		await expect.element(pathInput(1)).toBeVisible();
+		await expect.element(hint()).toBeVisible();
+		expect(hint().elements()).toHaveLength(1);
+		expect(follows(pathInput(1).element(), hint().element())).toBe(true);
+		// The hint is guidance, not an error.
+		expect(page.getByRole("alert").elements()).toHaveLength(0);
+	});
+
+	it("shows one hint, after the last path input, with several paths", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await specificNodes().click();
+		await pathInput(1).fill("ALL.Entity");
+		await addPath().click();
+		await expect.element(pathInput(2)).toBeVisible();
+		await expect.element(hint()).toBeVisible();
+		expect(hint().elements()).toHaveLength(1);
+		expect(follows(pathInput(2).element(), hint().element())).toBe(true);
+	});
+
+	it("keeps the hint while the paths are sent", async () => {
+		await renderExplorer();
+		await waitForFirstRequest();
+		await specificNodes().click();
+		await pathInput(1).fill("ALL.Entity");
+		await expect.poll(() => nodesOf(lastRequest())).toEqual(["ALL.Entity"]);
+		await expect.element(hint()).toBeVisible();
+	});
+
+	it("does not show the hint with All nodes", async () => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await expect.element(allNodes()).toBeChecked();
+		expect(hint().elements()).toHaveLength(0);
+
+		await specificNodes().click();
+		await expect.element(hint()).toBeVisible();
+		await allNodes().click();
+		await expect.element(allNodes()).toBeChecked();
+		await expect.poll(() => hint().elements().length).toBe(0);
+	});
+
+	it.each([
+		"annotation_metadata",
+		"sentence_metadata",
+		"document_metadata",
+		"topic",
+	])("does not show the hint for the %s category", async (category) => {
+		const { container } = await renderExplorer();
+		await waitForTable(container);
+		await specificNodes().click();
+		await expect.element(hint()).toBeVisible();
+		await categorySelect().selectOptions(category);
+		await expect.poll(() => hint().elements().length).toBe(0);
+	});
+});
