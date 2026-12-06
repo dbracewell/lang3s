@@ -67,7 +67,6 @@ from lang3s.services.domain.ontology.router import get_ontology_repository
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
 COUNTS_URL = "/analytics/counts"
-COOC_URL = "/analytics/cooccurrence"
 GEN = "gen-0001"
 
 METADATA_CATEGORIES = ["annotation_metadata", "sentence_metadata", "document_metadata"]
@@ -377,19 +376,6 @@ def _counts_params(category: str, key: str | None, unit: str, *extra: tuple[str,
     return [*params, *extra]
 
 
-def _axis(axis: str, category: str, key: str | None) -> list[tuple[str, str]]:
-    params = [(f"{axis}_category", category)]
-    if key is not None:
-        params.append((f"{axis}_key", key))
-    return params
-
-
-def _cooc_params(
-    row: tuple[str, str | None], col: tuple[str, str | None], unit: str, *extra: tuple[str, str]
-) -> list[tuple[str, str]]:
-    return [*_axis("row", *row), *_axis("col", *col), ("unit", unit), *extra]
-
-
 def _assert_validation_error(response: Any) -> str:
     assert response.status_code == 422, response.text
     body = response.json()
@@ -511,22 +497,6 @@ def _expected_counts(category: str, key: str | None, unit: str, **sources: bool)
     return _expected_items(category, _unit_items((category, key), unit, **sources))
 
 
-def _expected_cells(
-    row_units: dict[Any, set[str]],
-    col_units: dict[Any, set[str]],
-    row_items: Sequence[str],
-    col_items: Sequence[str],
-    min_count: int = 1,
-) -> list[dict[str, Any]]:
-    cells = []
-    for r in row_items:
-        for c in col_items:
-            count = sum(1 for u, items in row_units.items() if r in items and c in col_units.get(u, set()))
-            if count >= min_count:
-                cells.append({"row": r, "column": c, "count": count})
-    return cells
-
-
 def _items_only(items: list[dict[str, Any]]) -> list[tuple[str, int]]:
     return [(item["item"], item["count"]) for item in items]
 
@@ -637,29 +607,6 @@ def test_ac1_counts_query_rejects_a_unit_outside_the_story_074_table(category: s
     assert "not supported yet" not in message
 
 
-@pytest.mark.parametrize("axis", ["row", "col"])
-@pytest.mark.parametrize("category", METADATA_CATEGORIES)
-def test_ac1_cooccurrence_query_requires_a_key_on_a_metadata_axis(axis: str, category: str):
-    other = "col" if axis == "row" else "row"
-    with pytest.raises(ValidationError) as excinfo:
-        schemas.CooccurrenceQuery(**{f"{axis}_category": category, f"{other}_category": "node"}, unit="document")
-    message = " | ".join(e["msg"] for e in excinfo.value.errors())
-    assert f"{axis} axis" in message
-    assert "key" in message
-
-
-def test_ac1_cooccurrence_query_accepts_two_metadata_axes():
-    query = schemas.CooccurrenceQuery(
-        row_category="annotation_metadata",
-        row_key="sentiment",
-        col_category="document_metadata",
-        col_key="source",
-        unit="document",
-    )
-    assert (query.row_spec.category, query.row_spec.key) == ("annotation_metadata", "sentiment")
-    assert (query.col_spec.category, query.col_spec.key) == ("document_metadata", "source")
-
-
 # --------------------------------------------------------------------------------------------------------------------
 # AC1: 422 with an ErrorDetail from the routes, before the metadata repository is read
 # --------------------------------------------------------------------------------------------------------------------
@@ -689,36 +636,6 @@ def test_ac1_counts_missing_key_names_the_key_in_the_detail(root: Path, category
     detail = _assert_validation_error(_get(root, COUNTS_URL, _counts_params(category, None, "document")))
     assert "key" in detail
     assert "not supported yet" not in detail
-
-
-@pytest.mark.parametrize(
-    "params",
-    [
-        pytest.param(_cooc_params(("document_metadata", None), ("node", None), "document"), id="row-missing-key"),
-        pytest.param(_cooc_params(("node", None), ("sentence_metadata", None), "sentence"), id="col-missing-key"),
-        pytest.param(
-            _cooc_params(("annotation_metadata", None), ("annotation_metadata", None), "mention"), id="both-missing"
-        ),
-        pytest.param(
-            _cooc_params(("node", None), ("document_metadata", "source"), "sentence"), id="node-x-document-sentence"
-        ),
-        pytest.param(
-            _cooc_params(("sentence_metadata", "topic"), ("annotation_metadata", "sentiment"), "mention"),
-            id="sentence-x-annotation-mention",
-        ),
-        pytest.param(
-            _cooc_params(("document_metadata", "source"), ("document_metadata", "year"), "mention"),
-            id="document-x-document-mention",
-        ),
-        pytest.param(_cooc_params(("topic", "x"), ("document_metadata", "source"), "document"), id="row-topic"),
-        pytest.param(_cooc_params(("node", None), ("annotation_metadata", ""), "mention"), id="col-empty-key"),
-        pytest.param(_cooc_params(("annotation_metadata", "k" * 256), ("node", None), "mention"), id="row-long-key"),
-    ],
-)
-def test_ac1_cooccurrence_invalid_metadata_requests_return_422_error_detail(root: Path, params: list[tuple[str, str]]):
-    metadata = FakeMetadataRepository()
-    _assert_validation_error(_get(root, COOC_URL, params, metadata))
-    assert metadata.calls == []
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -794,87 +711,6 @@ def test_ac2_counts_reads_the_metadata_entry_before_the_duckdb_query(
     metadata = FakeMetadataRepository(events=events)
     _ok(root, COUNTS_URL, _counts_params(category, "lang", unit), metadata)
     assert events == [f"exists:{SOURCE_OF[category]}:lang", "run"]
-
-
-def test_ac2_cooccurrence_checks_both_metadata_axes_before_the_duckdb_query(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-):
-    events: list[str] = []
-    real_run = DuckDBRunner.run
-
-    async def spy_run(self: DuckDBRunner, fn: Any) -> Any:
-        events.append("run")
-        return await real_run(self, fn)
-
-    monkeypatch.setattr(DuckDBRunner, "run", spy_run)
-    metadata = FakeMetadataRepository(events=events)
-    params = _cooc_params(("annotation_metadata", "sentiment"), ("document_metadata", "source"), "document")
-    _ok(root, COOC_URL, params, metadata)
-    assert set(metadata.calls) == {("annotation", "sentiment"), ("document", "source")}
-    assert events.count("run") == 1
-    assert events[-1] == "run"
-
-
-@pytest.mark.parametrize(
-    ("row", "col", "entries"),
-    [
-        pytest.param(
-            ("annotation_metadata", "sentiment"),
-            ("node", None),
-            set(),
-            id="row-metadata-unknown",
-        ),
-        pytest.param(
-            ("node", None),
-            ("document_metadata", "source"),
-            set(),
-            id="col-metadata-unknown",
-        ),
-        pytest.param(
-            ("sentence_metadata", "topic"),
-            ("document_metadata", "source"),
-            {("sentence", "topic")},
-            id="col-unknown-row-known",
-        ),
-        pytest.param(
-            ("sentence_metadata", "topic"),
-            ("document_metadata", "source"),
-            {("document", "source")},
-            id="row-unknown-col-known",
-        ),
-        pytest.param(
-            ("document_metadata", "topic"),
-            ("document_metadata", "source"),
-            {("sentence", "topic"), ("document", "source")},
-            id="row-key-of-another-source",
-        ),
-    ],
-)
-def test_ac2_cooccurrence_unknown_key_returns_404_and_skips_the_query(
-    root: Path,
-    row: tuple[str, str | None],
-    col: tuple[str, str | None],
-    entries: set[tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
-):
-    runs: list[Any] = []
-    real_run = DuckDBRunner.run
-
-    async def spy_run(self: DuckDBRunner, fn: Any) -> Any:
-        runs.append(fn)
-        return await real_run(self, fn)
-
-    monkeypatch.setattr(DuckDBRunner, "run", spy_run)
-    metadata = FakeMetadataRepository(entries=entries)
-    _assert_not_found(_get(root, COOC_URL, _cooc_params(row, col, "document"), metadata))
-    assert metadata.calls, "the metadata repository was not read"
-    assert runs == []
-
-
-def test_ac2_node_cooccurrence_does_not_read_the_metadata_repository(root: Path):
-    metadata = FakeMetadataRepository()
-    _ok(root, COOC_URL, _cooc_params(("node", None), ("node", None), "sentence"), metadata)
-    assert metadata.calls == []
 
 
 # MetadataRepository.exists, through a fake AsyncSession -------------------------------------------------------------
@@ -1231,198 +1067,6 @@ async def test_ac4_repository_counts_metadata(root: Path, category: str, unit: s
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC4: co-occurrence pairs any two categories on the shared unit keys
-# --------------------------------------------------------------------------------------------------------------------
-def _cooc_expected(
-    row: tuple[str, str | None], col: tuple[str, str | None], unit: str, min_count: int = 1, **sources: bool
-) -> dict[str, Any]:
-    row_units = _unit_items(row, unit, **sources)
-    col_units = _unit_items(col, unit, **sources)
-    row_items = _expected_items(row[0], row_units)
-    col_items = _expected_items(col[0], col_units)
-
-    def page(items: list[dict[str, Any]]) -> dict[str, Any]:
-        if not items:
-            return EMPTY_PAGE
-        return {"items": items, "total": len(items), "total_pages": 1, "next_cursor": None, "previous_cursor": None}
-
-    cells = _expected_cells(
-        row_units, col_units, [i["item"] for i in row_items], [i["item"] for i in col_items], min_count
-    )
-    if not row_items or not col_items:
-        cells = []
-    return {"rows": page(row_items), "columns": page(col_items), "cells": cells}
-
-
-SPECS: dict[str, list[tuple[str, str | None]]] = {
-    "node": [("node", None)],
-    "annotation_metadata": [("annotation_metadata", "sentiment"), ("annotation_metadata", "conf")],
-    "sentence_metadata": [("sentence_metadata", "topic"), ("sentence_metadata", "len")],
-    "document_metadata": [("document_metadata", "source"), ("document_metadata", "tags")],
-}
-COOC_CASES = [
-    pytest.param(row, col, unit, id=f"{row[0]}:{row[1]}-x-{col[0]}:{col[1]}-{unit}")
-    for row_category, row_specs in SPECS.items()
-    for col_category, col_specs in SPECS.items()
-    for row in row_specs
-    for col in col_specs
-    for unit in ALLOWED_UNITS[row_category]
-    if unit in ALLOWED_UNITS[col_category] and not (row_category == col_category == "node")
-]
-
-
-@pytest.mark.parametrize(("row", "col", "unit"), COOC_CASES)
-def test_ac4_cooccurrence_of_any_two_categories_matches_the_oracle(
-    root: Path, row: tuple[str, str | None], col: tuple[str, str | None], unit: str
-):
-    params = _cooc_params(row, col, unit, ("row_limit", "100"), ("col_limit", "100"))
-    assert _ok(root, COOC_URL, params) == _cooc_expected(row, col, unit)
-
-
-def test_ac4_nodes_against_document_source_count_documents_with_both(root: Path):
-    params = _cooc_params(("node", None), ("document_metadata", "source"), "document", ("row_limit", "100"))
-    body = _ok(root, COOC_URL, params)
-    cells = {(c["row"], c["column"]): c["count"] for c in body["cells"]}
-    # Person subtree: d1 (news) and d2 (blog). ALL: d1, d2, d3 (news, blog, news). Attack: d2 (blog).
-    assert cells[(PERSON, "news")] == 1
-    assert cells[(PERSON, "blog")] == 1
-    assert cells[(ALL, "news")] == 2
-    assert cells[(ATTACK, "blog")] == 1
-    assert (ATTACK, "news") not in cells
-    # d4 has source "3" but no annotations, so no node pairs with it.
-    assert not any(column == "3" for _, column in cells)
-    assert [item["item"] for item in body["columns"]["items"]] == ["news", "3", "blog"]
-
-
-def test_ac4_annotation_metadata_against_document_metadata(root: Path):
-    params = _cooc_params(("annotation_metadata", "sentiment"), ("document_metadata", "source"), "document")
-    body = _ok(root, COOC_URL, params)
-    cells = {(c["row"], c["column"]): c["count"] for c in body["cells"]}
-    # sentiment pos: d1, d2, d3; neg: d1, d2, d3; neu: d1, d2. source news: d1, d3; blog: d2.
-    assert cells == {
-        ("neg", "news"): 2,
-        ("neg", "blog"): 1,
-        ("pos", "news"): 2,
-        ("pos", "blog"): 1,
-        ("neu", "news"): 1,
-        ("neu", "blog"): 1,
-    }
-
-
-def test_ac4_annotation_metadata_against_sentence_metadata_by_sentence(root: Path):
-    params = _cooc_params(("annotation_metadata", "sentiment"), ("sentence_metadata", "topic"), "sentence")
-    body = _ok(root, COOC_URL, params)
-    cells = {(c["row"], c["column"]): c["count"] for c in body["cells"]}
-    # pos sentences: d1s0 (sports), d1s1 (sports, politics), d2s1 (sports), d3s0 (none).
-    assert cells[("pos", "sports")] == 3
-    assert cells[("pos", "politics")] == 1
-    assert ("pos", "x.y") not in cells
-
-
-def test_ac4_the_same_metadata_on_both_axes(root: Path):
-    params = _cooc_params(("document_metadata", "tags"), ("document_metadata", "tags"), "document")
-    body = _ok(root, COOC_URL, params)
-    cells = {(c["row"], c["column"]): c["count"] for c in body["cells"]}
-    assert cells[("a", "a")] == 2
-    assert cells[("3", "a")] == 1
-    assert cells[("a", "b")] == 1
-
-
-def test_ac4_cooccurrence_min_count_applies_to_metadata_cells(root: Path):
-    row, col = ("annotation_metadata", "sentiment"), ("document_metadata", "source")
-    body = _ok(root, COOC_URL, _cooc_params(row, col, "document", ("min_count", "2")))
-    assert body == _cooc_expected(row, col, "document", min_count=2)
-    assert all(cell["count"] >= 2 for cell in body["cells"])
-    assert body["cells"]
-
-
-@pytest.mark.anyio
-async def test_ac4_repository_cooccurrence_of_two_metadata_axes(root: Path):
-    query = schemas.CooccurrenceQuery(
-        row_category="sentence_metadata",
-        row_key="topic",
-        col_category="document_metadata",
-        col_key="source",
-        unit="document",
-    )
-    response = await AnalyticsRepository(root).cooccurrence(query, [])
-    expected = _cooc_expected(("sentence_metadata", "topic"), ("document_metadata", "source"), "document")
-    assert response.model_dump() == expected
-
-
-def test_ac4_cooccurrence_metadata_axes_fit_on_one_page_with_limit_5(root: Path):
-    row, col = ("document_metadata", "tags"), ("annotation_metadata", "sentiment")
-    params = _cooc_params(row, col, "document", ("row_limit", "5"), ("col_limit", "5"))
-    body = _ok(root, COOC_URL, params)
-    assert body == _cooc_expected(row, col, "document")
-
-
-# Seven documents: row key "n" holds items "0".."6" ("0" in 7 documents, ... "6" in 1); column key "c" holds items
-# "c0".."c5" ("c0" in 6 documents, ... "c5" in 1). Both axes have more than one page of 5.
-PAGING_DOCUMENTS: list[DocumentRow] = [
-    (f"d{i}", {"n": [str(j) for j in range(i + 1)], "c": [f"c{j}" for j in range(6 - i)]}) for i in range(7)
-]
-
-
-def _paging_units(key: str) -> dict[Any, set[str]]:
-    return {d: items for d, meta in PAGING_DOCUMENTS if (items := _value_items(meta, key))}
-
-
-@pytest.mark.parametrize(
-    ("row_cursor", "col_cursor", "rows", "columns"),
-    [
-        pytest.param(
-            1,
-            1,
-            [("0", 7), ("1", 6), ("2", 5), ("3", 4), ("4", 3)],
-            [("c0", 6), ("c1", 5), ("c2", 4), ("c3", 3), ("c4", 2)],
-            id="page-1-x-page-1",
-        ),
-        pytest.param(2, 1, [("5", 2), ("6", 1)], [("c0", 6), ("c1", 5), ("c2", 4), ("c3", 3), ("c4", 2)], id="2-x-1"),
-        pytest.param(1, 2, [("0", 7), ("1", 6), ("2", 5), ("3", 4), ("4", 3)], [("c5", 1)], id="page-1-x-page-2"),
-        pytest.param(2, 2, [("5", 2), ("6", 1)], [("c5", 1)], id="page-2-x-page-2"),
-    ],
-)
-def test_ac4_cooccurrence_metadata_axes_page_on_their_own(
-    tmp_path: Path,
-    row_cursor: int,
-    col_cursor: int,
-    rows: list[tuple[str, int]],
-    columns: list[tuple[str, int]],
-):
-    _write_job(tmp_path, "job-1", None, PAGING_DOCUMENTS, None)
-    params = _cooc_params(
-        ("document_metadata", "n"),
-        ("document_metadata", "c"),
-        "document",
-        ("row_limit", "5"),
-        ("col_limit", "5"),
-        ("row_cursor", str(row_cursor)),
-        ("col_cursor", str(col_cursor)),
-    )
-    body = _ok(tmp_path, COOC_URL, params)
-
-    assert _items_only(body["rows"]["items"]) == rows
-    assert (body["rows"]["total"], body["rows"]["total_pages"]) == (7, 2)
-    assert (body["rows"]["next_cursor"], body["rows"]["previous_cursor"]) == (
-        (2, None) if row_cursor == 1 else (None, 1)
-    )
-    assert _items_only(body["columns"]["items"]) == columns
-    assert (body["columns"]["total"], body["columns"]["total_pages"]) == (6, 2)
-    assert (body["columns"]["next_cursor"], body["columns"]["previous_cursor"]) == (
-        (2, None) if col_cursor == 1 else (None, 1)
-    )
-
-    # The cells cover only the paged row and column items, with the counts of the oracle.
-    expected = _expected_cells(
-        _paging_units("n"), _paging_units("c"), [item for item, _ in rows], [item for item, _ in columns]
-    )
-    assert body["cells"] == expected
-    assert {cell["row"] for cell in body["cells"]} <= {item for item, _ in rows}
-    assert {cell["column"] for cell in body["cells"]} <= {item for item, _ in columns}
-
-
-# --------------------------------------------------------------------------------------------------------------------
 # AC5: no document or sentence rows give no items, total 0
 # --------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
@@ -1454,19 +1098,6 @@ def test_ac5_annotation_metadata_still_counts_without_document_or_sentence_rows(
 @pytest.mark.parametrize(("category", "unit"), METADATA_PAIRS)
 def test_ac5_no_snapshot_gives_no_items(tmp_path: Path, category: str, unit: str):
     assert _ok(tmp_path, COUNTS_URL, _counts_params(category, "lang", unit)) == EMPTY_PAGE
-
-
-def test_ac5_cooccurrence_against_a_missing_source_has_an_empty_axis_and_no_cells(annotations_only: Path):
-    params = _cooc_params(("node", None), ("document_metadata", "source"), "document", ("row_limit", "100"))
-    body = _ok(annotations_only, COOC_URL, params)
-    assert body["columns"] == EMPTY_PAGE
-    assert body["cells"] == []
-    assert body["rows"] == _cooc_expected(("node", None), ("document_metadata", "source"), "document")["rows"]
-
-
-def test_ac5_cooccurrence_of_two_missing_sources_is_empty(annotations_only: Path):
-    params = _cooc_params(("sentence_metadata", "topic"), ("document_metadata", "source"), "document")
-    assert _ok(annotations_only, COOC_URL, params) == {"rows": EMPTY_PAGE, "columns": EMPTY_PAGE, "cells": []}
 
 
 def test_ac4_ac5_document_and_sentence_rows_count_without_annotation_files(tmp_path: Path):

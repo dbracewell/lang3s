@@ -1092,23 +1092,6 @@ async def test_ac6_node_counts_are_unchanged(tmp_path: Path, unit: str):
     assert got == expected
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize("unit", ["mention", "sentence", "document"])
-async def test_ac6_node_cooccurrence_is_unchanged(tmp_path: Path, unit: str):
-    full, plain = _twin_roots(tmp_path)
-    query = schemas.CooccurrenceQuery(
-        row_category="node",
-        col_category="node",
-        unit=unit,  # pyright: ignore[reportArgumentType]
-    )
-
-    got = await AnalyticsRepository(full).cooccurrence(query, ONTOLOGY)
-    expected = await AnalyticsRepository(plain).cooccurrence(query, ONTOLOGY)
-
-    assert expected.cells
-    assert got == expected
-
-
 # ====================================================================================================================
 # Review triage (Phase 5): batch atomicity, documents-only staging, late-staged documents sharing files
 # ====================================================================================================================

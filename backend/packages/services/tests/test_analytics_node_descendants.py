@@ -55,7 +55,6 @@ from lang3s.services.domain.ontology.router import get_ontology_repository
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
 COUNTS_URL = "/analytics/counts"
-COOC_URL = "/analytics/cooccurrence"
 
 ALL = "ALL"
 ENTITY = "ALL.Entity"
@@ -210,17 +209,6 @@ def _counts_params(unit: str, nodes: Sequence[str] | None = None, *extra: tuple[
     return [("category", "node"), ("unit", unit), ("limit", "100"), *_many("nodes", nodes or []), *extra]
 
 
-def _cooc_params(unit: str, *extra: tuple[str, str]) -> list[tuple[str, str]]:
-    return [
-        ("row_category", "node"),
-        ("col_category", "node"),
-        ("unit", unit),
-        ("row_limit", "100"),
-        ("col_limit", "100"),
-        *extra,
-    ]
-
-
 def _ok(root: Path, url: str, params: Params) -> dict[str, Any]:
     response = _client(root).get(url, params=list(params))
     assert response.status_code == 200, response.text
@@ -279,17 +267,6 @@ def _unit_nodes(unit: str) -> dict[Any, set[str]]:
         key = {"mention": f"a{i}", "sentence": (document_id, sentence_id), "document": document_id}[unit]
         result.setdefault(key, set()).update(mapped[mapping])
     return result
-
-
-def _expected_cells(unit: str, rows: Sequence[str], cols: Sequence[str]) -> list[dict[str, Any]]:
-    units = _unit_nodes(unit)
-    cells = []
-    for r in rows:
-        for c in cols:
-            count = sum(1 for nodes in units.values() if r in nodes and c in nodes)
-            if count >= 1:
-                cells.append({"row": r, "column": c, "count": count})
-    return cells
 
 
 def test_fixture_counts_match_the_oracle():
@@ -393,12 +370,6 @@ def test_ac2_a_label_prefix_sibling_is_never_a_descendant(tmp_path: Path):
     assert _paths(response.json()) == [EVENT, ATTACK]
 
 
-def test_ac2_cooccurrence_axis_matches_whole_labels(root: Path):
-    body = _ok(root, COOC_URL, _cooc_params("mention", ("row_nodes", PERSON), ("col_nodes", PERSON)))
-    for axis in ("rows", "columns"):
-        assert _paths(body[axis]) == [PERSON, POLITICIAN]
-
-
 # --------------------------------------------------------------------------------------------------------------------
 # AC3: overlapping paths list each node once; total and paging count each node once
 # --------------------------------------------------------------------------------------------------------------------
@@ -445,93 +416,6 @@ def test_ac3_paging_counts_each_node_once(root: Path):
     assert first["items"] + second["items"] == _expected_items("mention", nodes)
 
 
-def test_ac3_overlap_on_a_cooccurrence_axis_lists_each_node_once(root: Path):
-    params = _cooc_params(
-        "sentence", *_many("row_nodes", [ENTITY, PERSON]), *_many("col_nodes", [PERSON, POLITICIAN, PERSON])
-    )
-    body = _ok(root, COOC_URL, params)
-    assert _paths(body["rows"]) == [item["item"] for item in _expected_items("sentence", [ENTITY])]
-    assert body["rows"]["total"] == 5
-    assert _paths(body["columns"]) == [PERSON, POLITICIAN]
-    assert body["columns"]["total"] == 2
-    keys = [(cell["row"], cell["column"]) for cell in body["cells"]]
-    assert len(keys) == len(set(keys))
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# AC4: co-occurrence expands row_nodes and col_nodes independently
-# --------------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("unit", UNITS)
-def test_ac4_rows_and_columns_expand_independently(root: Path, unit: str):
-    body = _ok(root, COOC_URL, _cooc_params(unit, ("row_nodes", EVENT), ("col_nodes", PERSON)))
-    assert body["rows"]["items"] == _expected_items(unit, [EVENT])
-    assert body["columns"]["items"] == _expected_items(unit, [PERSON])
-    assert _paths(body["rows"]) == [EVENT, ATTACK]
-    assert _paths(body["columns"]) == [PERSON, POLITICIAN]
-
-
-@pytest.mark.parametrize("unit", UNITS)
-def test_ac4_cells_include_descendant_items(root: Path, unit: str):
-    body = _ok(root, COOC_URL, _cooc_params(unit, ("row_nodes", PERSON), ("col_nodes", ENTITY)))
-    rows = _paths(body["rows"])
-    cols = _paths(body["columns"])
-    assert rows == [PERSON, POLITICIAN]
-    assert cols == [item["item"] for item in _expected_items(unit, [ENTITY])]
-    assert body["cells"] == _expected_cells(unit, rows, cols)
-    cells = {(cell["row"], cell["column"]): cell["count"] for cell in body["cells"]}
-    assert cells[(POLITICIAN, POLITICIAN)] == COUNTS[POLITICIAN][UNITS.index(unit)]
-    assert cells[(POLITICIAN, ENTITY)] == COUNTS[POLITICIAN][UNITS.index(unit)]
-
-
-def test_ac4_mention_cells_by_exact_value(root: Path):
-    body = _ok(root, COOC_URL, _cooc_params("mention", ("row_nodes", PERSON), ("col_nodes", ORG)))
-    # Politician is a row only because Person brings it in; it never shares a mention with Organization.
-    assert _paths(body["rows"]) == [PERSON, POLITICIAN]
-    assert _paths(body["columns"]) == [ORG]
-    assert body["cells"] == []
-
-
-@pytest.mark.parametrize("unit", UNITS)
-def test_ac4_only_one_axis_named_leaves_the_other_as_every_node(root: Path, unit: str):
-    body = _ok(root, COOC_URL, _cooc_params(unit, ("row_nodes", EVENT)))
-    assert _paths(body["rows"]) == [EVENT, ATTACK]
-    assert body["columns"]["items"] == _counts(root, unit)["items"]
-    body = _ok(root, COOC_URL, _cooc_params(unit, ("col_nodes", EVENT)))
-    assert _paths(body["columns"]) == [EVENT, ATTACK]
-    assert body["rows"]["items"] == _counts(root, unit)["items"]
-
-
-@pytest.mark.parametrize(
-    ("row_nodes", "col_nodes"),
-    [
-        pytest.param([ENTITY], [EVENT, PLACE], id="entity-x-event-place"),
-        pytest.param([PERSON, ENTITY], [SENATOR], id="overlap-x-named-zero"),
-        pytest.param([ALL], [POLITICIAN], id="root-x-leaf"),
-    ],
-)
-@pytest.mark.parametrize("unit", UNITS)
-def test_ac4_each_axis_equals_the_counts_endpoint_with_the_same_paths(
-    root: Path, unit: str, row_nodes: list[str], col_nodes: list[str]
-):
-    body = _ok(root, COOC_URL, _cooc_params(unit, *_many("row_nodes", row_nodes), *_many("col_nodes", col_nodes)))
-    expected_rows = _counts(root, unit, row_nodes)
-    expected_cols = _counts(root, unit, col_nodes)
-    assert body["rows"] == expected_rows
-    assert body["columns"] == expected_cols
-    assert body["rows"]["items"] == _expected_items(unit, row_nodes)
-    assert body["columns"]["items"] == _expected_items(unit, col_nodes)
-    assert body["cells"] == _expected_cells(unit, _paths(body["rows"]), _paths(body["columns"]))
-
-
-def test_ac4_axis_paging_counts_each_expanded_node_once(root: Path):
-    params = _cooc_params("mention", *_many("row_nodes", [ALL, PERSON, PLACE]), ("col_nodes", ATTACK))
-    params = [p for p in params if p[0] != "row_limit"] + [("row_limit", "5"), ("row_cursor", "2")]
-    body = _ok(root, COOC_URL, params)
-    assert body["rows"]["total"] == 9
-    assert body["rows"]["total_pages"] == 2
-    assert body["rows"]["items"] == _expected_items("mention", [ALL, PLACE])[5:]
-
-
 # --------------------------------------------------------------------------------------------------------------------
 # AC5: unknown paths still give 404, and omitting nodes still means every node
 # --------------------------------------------------------------------------------------------------------------------
@@ -549,28 +433,12 @@ def test_ac5_counts_unknown_path_returns_404(root: Path, nodes: list[str]):
     _assert_not_found(_client(root).get(COUNTS_URL, params=_counts_params("mention", nodes)))
 
 
-@pytest.mark.parametrize("axis", ["row", "col"])
-@pytest.mark.parametrize("nodes", UNKNOWN_PATHS)
-def test_ac5_cooccurrence_unknown_path_on_either_axis_returns_404(root: Path, axis: str, nodes: list[str]):
-    other = "col" if axis == "row" else "row"
-    params = _cooc_params("mention", *_many(f"{axis}_nodes", nodes), (f"{other}_nodes", ENTITY))
-    _assert_not_found(_client(root).get(COOC_URL, params=params))
-
-
 @pytest.mark.parametrize("unit", UNITS)
 def test_ac5_omitting_nodes_means_every_node_with_a_count(root: Path, unit: str):
     body = _counts(root, unit)
     expected = _sorted([_item(path, unit) for path in NAMES if COUNTS[path][UNITS.index(unit)] >= 1])
     assert body["items"] == expected
     assert body["total"] == 8
-
-
-@pytest.mark.parametrize("unit", UNITS)
-def test_ac5_cooccurrence_without_nodes_means_every_node_on_both_axes(root: Path, unit: str):
-    body = _ok(root, COOC_URL, _cooc_params(unit))
-    expected = _counts(root, unit)
-    assert body["rows"] == expected
-    assert body["columns"] == expected
 
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -25,8 +25,6 @@ from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, start_r
 from .repository import AnalyticsRepository, get_analytics_repository
 from .schemas import (
     CategorySpec,
-    CooccurrenceQuery,
-    CooccurrenceResponse,
     CountsQuery,
     CountsResponse,
 )
@@ -68,33 +66,6 @@ async def counts(
         raise NotFoundException("Ontology node not found")
     await _check_metadata_key(query, metadata)
     return await repository.counts(query, nodes)
-
-
-@analytics_router.get(
-    "/cooccurrence",
-    operation_id="analyticsCooccurrence",
-    response_model=CooccurrenceResponse,
-    responses={404: {"model": ErrorDetail, "description": "Ontology node or metadata entry not found"}},
-)
-async def cooccurrence(
-    query: Annotated[CooccurrenceQuery, Query()],
-    repository: AnalyticsRepositoryDep,
-    ontology: OntologyRepositoryDep,
-    metadata: MetadataRepositoryDep,
-    _: AuthenticatedUserDep,
-) -> CooccurrenceResponse:
-    """Return one page of each axis, counting ``query.unit``, and the co-occurrence cells between the two pages."""
-    # Documents are shared by all account holders, so any authenticated user may read the co-occurrences.
-    # The ontology (only when an axis has category ``node``) and the metadata entries are read from the database
-    # before the DuckDB query starts.
-    uses_nodes = "node" in (query.row_category, query.col_category)
-    nodes = await ontology.nodes_with_mappings() if uses_nodes else []
-    wanted = {*(query.row_nodes or []), *(query.col_nodes or [])}
-    if not wanted <= {node.path for node in nodes}:
-        raise NotFoundException("Ontology node not found")
-    await _check_metadata_key(query.row_spec, metadata)
-    await _check_metadata_key(query.col_spec, metadata)
-    return await repository.cooccurrence(query, nodes)
 
 
 _METADATA_SOURCES = {
