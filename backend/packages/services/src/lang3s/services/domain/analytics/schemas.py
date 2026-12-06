@@ -164,8 +164,11 @@ QUERY_CATEGORY_VALUES: dict[str, frozenset[str]] = {
 }
 """Allowed ``value`` metrics per category."""
 
-QUERY_IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"annotation", "topic"})
+QUERY_IMPLEMENTED_CATEGORIES: frozenset[str] = frozenset({"annotation", "topic", *METADATA_CATEGORIES})
 """Categories implemented in ``GET /analytics/query`` so far."""
+
+QUERY_IMPLEMENTED_VALUES: frozenset[str] = frozenset({"mention_count", "sentence_count", "document_count"})
+"""Values implemented in ``GET /analytics/query`` so far."""
 
 
 class AnalyticsQuery(PaginatedQuery):
@@ -189,6 +192,8 @@ class AnalyticsQuery(PaginatedQuery):
             raise ValueError(f"display {self.display} is not allowed with category {self.category}")
         if self.value not in QUERY_CATEGORY_VALUES[self.category]:
             raise ValueError(f"value {self.value} is not allowed with category {self.category}")
+        if self.value not in QUERY_IMPLEMENTED_VALUES:
+            raise ValueError(f"value {self.value} is not supported yet")
         if self.category not in QUERY_IMPLEMENTED_CATEGORIES:
             raise ValueError(f"category {self.category} is not supported yet")
         return self

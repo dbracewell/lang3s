@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 from lang3s.services.common.exceptions import BadDataException, NotFoundException
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
 
-from .models import GlobalMetadataModel, MetadataSource
+from .models import DataType, GlobalMetadataModel, MetadataSource
 from .schemas import (
     GlobalMetadata,
     GlobalMetadataAvailable,
@@ -73,6 +73,16 @@ class MetadataRepository:
         """Return whether a ``global_metadata`` entry with this ``source`` and ``name`` exists. Read-only."""
         stmt = select(exists().where(GlobalMetadataModel.source == source, GlobalMetadataModel.name == name))
         return bool(await self.session.scalar(stmt))
+
+    async def types_by_source(self, source: MetadataSource) -> dict[str, DataType]:
+        """Return ``{name: data_type}`` for every ``global_metadata`` entry of ``source``, sorted by name. Read-only."""
+        stmt = (
+            select(GlobalMetadataModel.name, GlobalMetadataModel.data_type)
+            .where(GlobalMetadataModel.source == source)
+            .order_by(GlobalMetadataModel.name)
+        )
+        result = await self.session.execute(stmt)
+        return {str(name): data_type for name, data_type in result.all()}
 
     async def delete_by_id(self, id: uuid.UUID) -> bool:
         r = await self.session.get(GlobalMetadataModel, id)

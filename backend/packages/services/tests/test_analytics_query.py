@@ -23,6 +23,8 @@ from lang3s.services.domain.analytics.repository import AnalyticsRepository, get
 from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.analytics.runner import DuckDBRunner
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA, SENTENCE_TOPIC_SCHEMA
+from lang3s.services.domain.metadata.models import DataType, MetadataSource
+from lang3s.services.domain.metadata.router import get_metadata_repository
 from lang3s.services.domain.ontology import schemas as ontology_schemas
 from lang3s.services.domain.ontology.router import get_ontology_repository
 
@@ -93,6 +95,17 @@ class FakeOntologyRepository:
         return list(self._rows)
 
 
+class FakeMetadataRepository:
+    """Stands in for ``MetadataRepository``."""
+
+    def __init__(self) -> None:
+        self.calls: list[MetadataSource] = []
+
+    async def types_by_source(self, source: MetadataSource) -> dict[str, DataType]:
+        self.calls.append(source)
+        return {}
+
+
 def _write_annotations(root: Path, rows: list[AnnotationTuple] = ANNOTATIONS) -> Path:
     job_dir = root / GEN / "annotations" / "job-1"
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -145,7 +158,13 @@ def root(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _client(root: Path, ontology: FakeOntologyRepository | None = None, *, authenticated: bool = True) -> TestClient:
+def _client(
+    root: Path,
+    ontology: FakeOntologyRepository | None = None,
+    metadata: FakeMetadataRepository | None = None,
+    *,
+    authenticated: bool = True,
+) -> TestClient:
     app = FastAPI()
 
     @app.exception_handler(CodedException)
@@ -160,6 +179,8 @@ def _client(root: Path, ontology: FakeOntologyRepository | None = None, *, authe
     app.dependency_overrides[get_analytics_repository] = lambda: repository
     fake = ontology if ontology is not None else FakeOntologyRepository()
     app.dependency_overrides[get_ontology_repository] = lambda: fake
+    fake_metadata = metadata if metadata is not None else FakeMetadataRepository()
+    app.dependency_overrides[get_metadata_repository] = lambda: fake_metadata
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -167,16 +188,18 @@ def _get(
     root: Path,
     params: list[tuple[str, str]] | dict[str, Any],
     ontology: FakeOntologyRepository | None = None,
+    metadata: FakeMetadataRepository | None = None,
 ) -> Any:
-    return _client(root, ontology).get(QUERY_URL, params=params)
+    return _client(root, ontology, metadata).get(QUERY_URL, params=params)
 
 
 def _ok(
     root: Path,
     params: list[tuple[str, str]] | dict[str, Any],
     ontology: FakeOntologyRepository | None = None,
+    metadata: FakeMetadataRepository | None = None,
 ) -> dict[str, Any]:
-    response = _get(root, params, ontology)
+    response = _get(root, params, ontology, metadata)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -294,16 +317,16 @@ def test_ac1_openapi_registers_analytics_query():
             id="unknown-param-foo",
         ),
         pytest.param(
-            [("category", "annotation_metadata"), ("value", "mention_count"), ("keys", "lang")],
-            id="metadata-unsupported-in-088-annotation",
+            [("category", "annotation_metadata"), ("value", "metadata_value"), ("keys", "lang")],
+            id="metadata_value-unsupported-in-089-annotation",
         ),
         pytest.param(
-            [("category", "sentence_metadata"), ("value", "sentence_count"), ("keys", "speaker")],
-            id="metadata-unsupported-in-088-sentence",
+            [("category", "sentence_metadata"), ("value", "metadata_value"), ("keys", "speaker")],
+            id="metadata_value-unsupported-in-089-sentence",
         ),
         pytest.param(
-            [("category", "document_metadata"), ("value", "document_count"), ("keys", "source")],
-            id="metadata-unsupported-in-088-document",
+            [("category", "document_metadata"), ("value", "metadata_value"), ("keys", "source")],
+            id="metadata_value-unsupported-in-089-document",
         ),
         pytest.param(
             [("category", "annotation_metadata"), ("value", "metadata_value"), ("keys", "")],
@@ -338,8 +361,10 @@ def test_ac1_invalid_requests_return_422_without_querying(
 
     monkeypatch.setattr(DuckDBRunner, "run", spy_run)
     ontology = FakeOntologyRepository()
-    _assert_validation_error(_get(root, params, ontology))
+    metadata = FakeMetadataRepository()
+    _assert_validation_error(_get(root, params, ontology, metadata))
     assert ontology.calls == 0
+    assert metadata.calls == []
     assert runs == []
 
 
@@ -422,11 +447,19 @@ def test_ac2_ac3_empty_ontology_returns_empty_page(root: Path):
 @pytest.mark.parametrize("value", ["sentence_count", "document_count"])
 def test_ac4_topic_counts_and_default_display(root: Path, value: str):
     ontology = FakeOntologyRepository()
-    explicit = _ok(root, {"category": "topic", "display": "topic_name", "value": value}, ontology)
-    omitted = _ok(root, {"category": "topic", "value": value}, ontology)
+    metadata = FakeMetadataRepository()
+    explicit = _ok(root, {"category": "topic", "display": "topic_name", "value": value}, ontology, metadata)
+    omitted = _ok(root, {"category": "topic", "value": value}, ontology, metadata)
     assert explicit == omitted
     assert explicit["items"] == _oracle_topic(value)
     assert ontology.calls == 0
+    assert metadata.calls == []
+
+
+def test_ac2_annotation_does_not_read_metadata_repository(root: Path):
+    metadata = FakeMetadataRepository()
+    _ok(root, {"category": "annotation", "value": "mention_count"}, metadata=metadata)
+    assert metadata.calls == []
 
 
 def test_ac4_topic_exact_counts_merge_same_topic_name(root: Path):
