@@ -11,12 +11,13 @@ const NODE_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 /** The API's cap on node paths per counts request. */
 export const MAX_NODES = 50;
 
-/** The categories the counts page offers, in display order. Topics are not offered yet. */
+/** The categories the counts and co-occurrence pages offer, in display order. */
 export const COUNTS_CATEGORIES = [
 	{ value: "node", label: "Ontology nodes" },
 	{ value: "annotation_metadata", label: "Annotation metadata" },
 	{ value: "sentence_metadata", label: "Sentence metadata" },
 	{ value: "document_metadata", label: "Document metadata" },
+	{ value: "topic", label: "Topics" },
 ] as const satisfies readonly { value: AnalyticsCategory; label: string }[];
 export type CountsCategory = (typeof COUNTS_CATEGORIES)[number]["value"];
 
@@ -34,6 +35,7 @@ export const CATEGORY_UNITS: Record<CountsCategory, readonly CountsUnit[]> = {
 	annotation_metadata: ["mention", "sentence", "document"],
 	sentence_metadata: ["sentence", "document"],
 	document_metadata: ["document"],
+	topic: ["sentence", "document"],
 };
 
 /** Keeps `unit` when `category` allows it, otherwise returns the finest unit the category allows. */
@@ -71,7 +73,7 @@ const METADATA_SOURCES: Partial<Record<CountsCategory, MetadataSource>> = {
 	document_metadata: "documents",
 };
 
-/** The `metadataGetBySource` source of a metadata category, or `undefined` for ontology nodes. */
+/** The `metadataGetBySource` source of a metadata category, or `undefined` for ontology nodes and topics. */
 export function metadataSourceFor(
 	category: CountsCategory,
 ): MetadataSource | undefined {

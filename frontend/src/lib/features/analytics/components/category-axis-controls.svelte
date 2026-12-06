@@ -43,8 +43,11 @@
 		);
 	}
 
-	/** The key or valid node paths of an axis, or why it is incomplete or invalid. */
+	/** The key or valid node paths of an axis (none for topics), or why it is incomplete or invalid. */
 	export function axisSelection(axis: AxisState): AxisSelection {
+		if (axis.category === "topic") {
+			return { status: "ready" };
+		}
 		if (metadataSourceFor(axis.category) !== undefined) {
 			return axis.key
 				? { status: "ready", key: axis.key }
@@ -109,6 +112,7 @@
 	}
 
 	const isMetadata = $derived(metadataSourceFor(axis.category) !== undefined);
+	const usesNodes = $derived(axis.category === "node");
 	const pathChecks = $derived(checkPaths(axis.paths));
 
 	function setCategory(value: CountsCategory) {
@@ -192,7 +196,7 @@
 	{/if}
 </div>
 
-{#if !isMetadata}
+{#if usesNodes}
 	<fieldset class="flex flex-col gap-2">
 		<legend class="mb-2 text-sm font-medium">{name("Nodes")}</legend>
 		<RadioGroup.Root
