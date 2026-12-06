@@ -19,17 +19,11 @@ from lang3s.services.domain.job.router import get_jobs_repository
 from lang3s.services.domain.metadata.models import MetadataSource
 from lang3s.services.domain.metadata.repository import MetadataRepository
 from lang3s.services.domain.metadata.router import MetadataRepositoryDep
-from lang3s.services.domain.ontology.repository import OntologyRepository
 from lang3s.services.domain.ontology.router import OntologyRepositoryDep
 
 from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, start_rebuild
 from .repository import AnalyticsRepository, get_analytics_repository
 from .schemas import (
-    AnnotationCooccurrenceQuery,
-    AnnotationCooccurrenceResponse,
-    AnnotationCountsQuery,
-    AnnotationCountsResponse,
-    AnnotationFilter,
     CategorySpec,
     CooccurrenceQuery,
     CooccurrenceResponse,
@@ -124,60 +118,6 @@ async def _check_metadata_key(spec: CategorySpec, metadata: MetadataRepository) 
         return
     if not await metadata.exists(source, spec.key):
         raise NotFoundException("Metadata entry not found")
-
-
-@analytics_router.get(
-    "/annotations/counts",
-    operation_id="analyticsAnnotationCounts",
-    response_model=AnnotationCountsResponse,
-    responses={404: {"model": ErrorDetail, "description": "Ontology node not found"}},
-)
-async def annotation_counts(
-    query: Annotated[AnnotationCountsQuery, Query()],
-    repository: AnalyticsRepositoryDep,
-    ontology: OntologyRepositoryDep,
-    _: AuthenticatedUserDep,
-) -> AnnotationCountsResponse:
-    # Documents are shared by all account holders, so any authenticated user may read the counts.
-    # The ontology is read from the database before the DuckDB query starts, and only when ``node`` is requested
-    # (as a filter, a group, or both).
-    node_mappings = await _node_mappings(query, ontology)
-    mapping_nodes = await ontology.mapping_nodes() if "node" in query.group_by else []
-    return await repository.annotation_counts(query, mapping_nodes, node_mappings=node_mappings)
-
-
-@analytics_router.get(
-    "/annotations/cooccurrence",
-    operation_id="analyticsAnnotationCooccurrence",
-    response_model=AnnotationCooccurrenceResponse,
-    responses={404: {"model": ErrorDetail, "description": "Ontology node not found"}},
-)
-async def annotation_cooccurrence(
-    query: Annotated[AnnotationCooccurrenceQuery, Query()],
-    repository: AnalyticsRepositoryDep,
-    ontology: OntologyRepositoryDep,
-    _: AuthenticatedUserDep,
-) -> AnnotationCooccurrenceResponse:
-    # Documents are shared by all account holders, so any authenticated user may read the co-occurrences.
-    node_mappings = await _node_mappings(query, ontology)
-    return await repository.annotation_cooccurrence(
-        query,
-        node_mappings=node_mappings,
-    )
-
-
-async def _node_mappings(query: AnnotationFilter, ontology: OntologyRepository) -> list[str] | None:
-    """Resolve ``query.node`` to the mappings of its ontology subtree, or ``None`` when no node filter is set.
-
-    Raises:
-        NotFoundException: If ``query.node`` names no ontology node.
-    """
-    if query.node is None:
-        return None
-    node_mappings = await ontology.subtree_mappings(query.node)
-    if node_mappings is None:
-        raise NotFoundException("Ontology node not found")
-    return node_mappings
 
 
 @analytics_router.post(

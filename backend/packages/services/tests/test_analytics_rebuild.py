@@ -61,6 +61,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
+from ibis.backends.duckdb import Backend as DuckDBBackend
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.types import String
@@ -75,10 +76,10 @@ from lang3s.services.common.deps import get_redis_client
 from lang3s.services.common.event import EventType
 from lang3s.services.common.exceptions import CodedException
 from lang3s.services.common.security import AuthedUser, require_auth
-from lang3s.services.domain.analytics import generations, schemas, snapshots, sources
+from lang3s.services.domain.analytics import generations, snapshots, sources
 from lang3s.services.domain.analytics import router as analytics_router_module
-from lang3s.services.domain.analytics.repository import AnalyticsRepository
 from lang3s.services.domain.analytics.router import analytics_router
+from lang3s.services.domain.analytics.runner import DuckDBRunner
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
 from lang3s.services.domain.job.router import get_jobs_repository
 
@@ -279,14 +280,19 @@ def _row_key(row: Row) -> tuple[str | None, ...]:
     return tuple(row[name] for name in ANNOTATION_SCHEMA.names)
 
 
-COUNT_COLUMNS = ["mention_count", "sentence_count", "document_count"]
+async def _counts(root: Path, group_by: list[str], *, type: str | None = None) -> list[tuple[Any, ...]]:
+    """Count the rows ``sources.annotations`` reads from ``root`` (the current generation) like ``_expected_counts``.
 
+    Story 081 removed ``AnalyticsRepository.annotation_counts``; the table is read through the shared ``DuckDBRunner``.
+    ``type`` keeps only the rows of that type.
+    """
 
-async def _counts(root: Path, group_by: list[str], **kwargs: Any) -> list[tuple[Any, ...]]:
-    """The repository's rows as ``(*group values, mention_count, sentence_count, document_count)`` tuples, sorted."""
-    query = schemas.AnnotationCountsQuery(group_by=group_by, limit=1000, **kwargs)  # pyright: ignore[reportArgumentType]
-    response = await AnalyticsRepository(root).annotation_counts(query)
-    return sorted(tuple(row[c] for c in [*group_by, *COUNT_COLUMNS]) for row in response.rows)
+    def read(con: DuckDBBackend) -> list[Row]:
+        table = sources.annotations(con, root)
+        return [] if table is None else table.to_pyarrow().to_pylist()
+
+    rows = await DuckDBRunner().run(read)
+    return _expected_counts([row for row in rows if type is None or row["type"] == type], group_by)
 
 
 def _expected_counts(rows: list[Row], group_by: list[str]) -> list[tuple[Any, ...]]:

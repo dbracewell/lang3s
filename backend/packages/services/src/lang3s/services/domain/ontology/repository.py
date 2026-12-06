@@ -12,7 +12,6 @@ from lang3s.services.common.db import sync_db_session
 from lang3s.services.common.exceptions import ConflictException, NotFoundException
 from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
 from lang3s.services.domain.ontology.schemas import (
-    MappingNode,
     OntologyConceptCreate,
     OntologyConceptUpdate,
     OntologyNodeMapping,
@@ -58,16 +57,6 @@ class OntologyRepository:
         _ontology = _build_schema(result.all())
         return _ontology
 
-    async def mapping_nodes(self) -> list[MappingNode]:
-        """Return every annotation mapping with the ID and path of the ontology node it is mapped to."""
-        stmt = select(
-            AnnotationOntologyMappingModel.mapping,
-            OntologyModel.id,
-            OntologyModel.path,
-        ).join(OntologyModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
-        result = await self.session.execute(stmt)
-        return [MappingNode(mapping.lower(), node_id, str(path)) for mapping, node_id, path in result.all()]
-
     async def nodes_with_mappings(self) -> list[OntologyNodeMapping]:
         """Return every ontology node once per annotation mapping, or once with a ``None`` mapping if it has none.
 
@@ -84,22 +73,6 @@ class OntologyRepository:
             OntologyNodeMapping(node_id, str(path), name, mapping.lower() if mapping is not None else None)
             for node_id, path, name, mapping in result.all()
         ]
-
-    async def subtree_mappings(self, path: str) -> list[str] | None:
-        """Return the annotation mappings of the ontology node at ``path`` and of every descendant.
-
-        Returns:
-            The mappings, empty when nothing is mapped in the subtree, or ``None`` when no node has that path.
-        """
-        stmt = (
-            select(OntologyModel.id, AnnotationOntologyMappingModel.mapping)
-            .outerjoin(AnnotationOntologyMappingModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
-            .where(OntologyModel.path.descendant_of(Ltree(path)))
-        )
-        rows = (await self.session.execute(stmt)).all()
-        if not rows:
-            return None
-        return [mapping.lower() for _, mapping in rows if mapping is not None]
 
     async def name_exists(self, name: str) -> bool:
         stmt = select(OntologyModel.name).where(OntologyModel.name == name)

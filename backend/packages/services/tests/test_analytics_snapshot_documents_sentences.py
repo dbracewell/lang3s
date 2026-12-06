@@ -1080,31 +1080,6 @@ def _twin_roots(tmp_path: Path) -> tuple[Path, Path]:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("group_by", [["type"], ["type", "value"], ["mapping"]])
-async def test_ac6_annotation_counts_are_unchanged(tmp_path: Path, group_by: list[str]):
-    full, plain = _twin_roots(tmp_path)
-    query = schemas.AnnotationCountsQuery(group_by=group_by, limit=1000)  # pyright: ignore[reportArgumentType]
-
-    got = await AnalyticsRepository(full).annotation_counts(query)
-    expected = await AnalyticsRepository(plain).annotation_counts(query)
-
-    assert expected.rows
-    assert got == expected
-
-
-@pytest.mark.anyio
-async def test_ac6_annotation_cooccurrence_is_unchanged(tmp_path: Path):
-    full, plain = _twin_roots(tmp_path)
-    query = schemas.AnnotationCooccurrenceQuery(by="value")  # pyright: ignore[reportCallIssue]
-
-    got = await AnalyticsRepository(full).annotation_cooccurrence(query)
-    expected = await AnalyticsRepository(plain).annotation_cooccurrence(query)
-
-    assert expected.rows
-    assert got == expected
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize("unit", ["mention", "sentence", "document"])
 async def test_ac6_node_counts_are_unchanged(tmp_path: Path, unit: str):
     full, plain = _twin_roots(tmp_path)

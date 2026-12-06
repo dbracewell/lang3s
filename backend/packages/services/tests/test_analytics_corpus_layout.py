@@ -2,9 +2,9 @@
 
 Interface under test (agreed design), package ``lang3s.services.domain.analytics``:
 
-- ``schemas.AnnotationGroupBy`` is ``Literal["type", "mapping", "value"]``; ``schemas.AnnotationFilter`` has only
-  ``type``; ``schemas.AnnotationCountsQuery`` forbids extra fields, so ``job_id`` as a filter or a ``group_by`` value
-  fails validation and ``GET /analytics/annotations/counts`` answers 422 with an ``ErrorDetail``.
+- Story 081 removed ``GET /analytics/annotations/counts`` (and with it this story's ``job_id`` validation checks): the
+  counts here group the rows ``sources.annotations`` reads (see ``_counts``), and the route checks use
+  ``GET /analytics/counts`` by ontology node (see ``ONTOLOGY``).
 - ``snapshots.publish_job_snapshot(root, 42)`` moves ``_staging/job_id=42/`` (staging name unchanged) with one
   ``os.rename`` to ``annotations/job-42/`` and returns that path. Since story 058 that ``annotations/`` lives in the
   current snapshot generation (``<root>/gen-0001/`` for a root without ``CURRENT``; see
@@ -18,8 +18,9 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
 No models, GPU, network or database are used.
 """
 
+from collections import Counter
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -27,29 +28,42 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from ibis.backends.duckdb import Backend as DuckDBBackend
 
 from lang3s.nlp.schema import Document
-from lang3s.services.apps.main import app as main_app
 from lang3s.services.apps.main import global_coded_exception_handler, validation_exception_handler
 from lang3s.services.common.exceptions import CodedException
 from lang3s.services.common.security import AuthedUser, require_auth
-from lang3s.services.domain.analytics import schemas, snapshots
+from lang3s.services.domain.analytics import snapshots, sources
 from lang3s.services.domain.analytics.repository import AnalyticsRepository, get_analytics_repository
 from lang3s.services.domain.analytics.router import analytics_router
+from lang3s.services.domain.analytics.runner import DuckDBRunner
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.metadata.router import get_metadata_repository
+from lang3s.services.domain.ontology import schemas as ontology_schemas
 from lang3s.services.domain.ontology.router import get_ontology_repository
 
+# (node_id, path, name, mapping): the ``m1`` rows of every job count toward ``ALL.Person`` and ``ALL``.
+ONTOLOGY: list[tuple[int, str, str, str | None]] = [(1, "ALL", "ALL", None), (2, "ALL.Person", "Person", "m1")]
 
-class _NoMappingsOntologyRepository:
-    """Stands in for the ontology repository the counts route injects (story 064); there are no mappings."""
 
-    async def mapping_nodes(self) -> list[tuple[str, int, str]]:
-        return []
+class _OntologyRepository:
+    """Stands in for the ontology repository the counts route injects."""
+
+    async def nodes_with_mappings(self) -> list[ontology_schemas.OntologyNodeMapping]:
+        return [ontology_schemas.OntologyNodeMapping(*row) for row in ONTOLOGY]
+
+
+class _NoMetadataRepository:
+    """Stands in for the metadata repository the counts route injects (story 077); no database is used."""
+
+    async def exists(self, source: Any, name: str) -> bool:
+        return False
 
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
-URL = "/analytics/annotations/counts"
+URL = "/analytics/counts"
+COUNTS_PARAMS = {"category": "node", "unit": "mention"}
 
 Spec = list[tuple[str | None, str | None, str | None, int]]
 
@@ -106,9 +120,39 @@ def _doc(doc_id: str, entities: list[str]) -> Document:
     return doc
 
 
-async def _counts(root: Path, **kwargs: Any) -> list[dict[str, Any]]:
-    response = await AnalyticsRepository(root).annotation_counts(schemas.AnnotationCountsQuery(**kwargs))
-    return response.rows
+async def _counts(root: Path, *, group_by: list[str], type: str | None = None) -> list[dict[str, Any]]:
+    """Count the annotation rows that ``sources.annotations`` reads from ``root``, per ``group_by`` group.
+
+    The table is read once through the shared ``DuckDBRunner``. ``type`` keeps only the rows of that type. Each row
+    holds the group columns then ``mention_count``, ``sentence_count`` (distinct ``document_id`` and ``sentence_id``
+    pairs) and ``document_count``, sorted by ``mention_count`` descending, then the group columns ascending with nulls
+    last.
+    """
+
+    def read(con: DuckDBBackend) -> list[dict[str, Any]]:
+        table = sources.annotations(con, root)
+        return [] if table is None else table.to_pyarrow().to_pylist()
+
+    mentions: Counter[tuple[Any, ...]] = Counter()
+    sentences: dict[tuple[Any, ...], set[tuple[Any, Any]]] = {}
+    documents: dict[tuple[Any, ...], set[Any]] = {}
+    for record in await DuckDBRunner().run(read):
+        if type is not None and record["type"] != type:
+            continue
+        key = tuple(record[column] for column in group_by)
+        mentions[key] += 1
+        sentences.setdefault(key, set()).add((record["document_id"], record["sentence_id"]))
+        documents.setdefault(key, set()).add(record["document_id"])
+    ordered = sorted(mentions, key=lambda key: (-mentions[key], [(v is None, "" if v is None else v) for v in key]))
+    return [
+        {
+            **dict(zip(group_by, key, strict=True)),
+            "mention_count": mentions[key],
+            "sentence_count": len(sentences[key]),
+            "document_count": len(documents[key]),
+        }
+        for key in ordered
+    ]
 
 
 def _client(root: Path) -> TestClient:
@@ -122,21 +166,15 @@ def _client(root: Path) -> TestClient:
     app.include_router(analytics_router)
     app.dependency_overrides[require_auth] = lambda: USER
     app.dependency_overrides[get_analytics_repository] = lambda: AnalyticsRepository(root)
-    app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
+    app.dependency_overrides[get_ontology_repository] = _OntologyRepository
+    app.dependency_overrides[get_metadata_repository] = _NoMetadataRepository
     return TestClient(app, raise_server_exceptions=False)
 
 
-def _assert_error_detail_422(response: Any) -> None:
-    assert response.status_code == 422, response.text
-    body = response.json()
-    assert body["code"] == 422
-    assert body["reason"] == "validation_error"
-    assert isinstance(body["detail"], str)
-    assert "rows" not in body
-
-
-def _openapi_operation() -> dict[str, Any]:
-    return main_app.openapi()["paths"][URL]["get"]
+def _items(response: Any) -> list[tuple[str, int]]:
+    """The ``(item, count)`` pairs of a 200 ``GET /analytics/counts`` response."""
+    assert response.status_code == 200, response.text
+    return [(item["item"], item["count"]) for item in response.json()["items"]]
 
 
 @pytest.fixture
@@ -144,83 +182,6 @@ def root(tmp_path: Path) -> Path:
     _write_parquet(tmp_path / "annotations" / "job-1" / "part.parquet", 1, JOB_1)
     _write_parquet(tmp_path / "annotations" / "job-2" / "part.parquet", 2, JOB_2)
     return tmp_path
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# AC1 / AC5: job_id is neither a group_by value nor a filter -> 422 with ErrorDetail
-# --------------------------------------------------------------------------------------------------------------------
-def test_ac1_group_by_values_are_type_mapping_value_and_source():
-    # Story 060 added ``source`` and story 064 added ``node``; ``job_id`` is still not a group_by value.
-    assert set(get_args(schemas.AnnotationGroupBy.__value__)) == {"type", "mapping", "value", "source", "node"}
-
-
-def test_ac1_annotation_filter_has_no_job_id():
-    # Story 065 added the ``node`` filter.
-    assert set(schemas.AnnotationFilter.model_fields) == {"type", "node"}
-    assert "job_id" not in schemas.AnnotationCountsQuery.model_fields
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"group_by": ["job_id"]},
-        {"group_by": ["type", "job_id"]},
-        {"group_by": ["type"], "job_id": 3},
-        {"group_by": ["type"], "type": "entity", "job_id": 1},
-    ],
-)
-def test_ac1_schema_rejects_job_id(kwargs: dict[str, Any]):
-    with pytest.raises(ValidationError):
-        schemas.AnnotationCountsQuery(**kwargs)
-
-
-@pytest.mark.parametrize(
-    "params",
-    [
-        [("group_by", "type"), ("job_id", "3")],
-        [("group_by", "type"), ("type", "entity"), ("job_id", "1")],
-        [("group_by", "job_id")],
-        [("group_by", "type"), ("group_by", "job_id")],
-        [("group_by", "job_id"), ("group_by", "value")],
-    ],
-)
-def test_ac1_ac5_route_rejects_job_id_with_error_detail(root: Path, params: list[tuple[str, str]]):
-    _assert_error_detail_422(_client(root).get(URL, params=params))
-
-
-# AnnotationCountsQuery forbids extra fields, so the route rejects any unknown query parameter (an empty job_id
-# or an arbitrary name), not only the job_id values above.
-@pytest.mark.parametrize(
-    "params",
-    [
-        [("group_by", "type"), ("job_id", "")],
-        [("group_by", "type"), ("foo", "bar")],
-    ],
-)
-def test_ac1_ac5_route_rejects_any_unknown_query_param_with_error_detail(root: Path, params: list[tuple[str, str]]):
-    _assert_error_detail_422(_client(root).get(URL, params=params))
-
-
-def test_ac1_route_still_accepts_the_remaining_params(root: Path):
-    response = _client(root).get(URL, params=[("group_by", "type"), ("type", "entity"), ("limit", "5")])
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "rows": [{"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4}]
-    }
-
-
-def test_ac1_openapi_parameters_have_no_job_id():
-    operation = _openapi_operation()
-    assert operation["operationId"] == "analyticsAnnotationCounts"
-    assert [p["name"] for p in operation["parameters"]] == ["group_by", "type", "node", "limit", "node_depth"]
-
-
-def test_ac1_openapi_group_by_enum_has_no_job_id():
-    spec = main_app.openapi()
-    (group_by,) = [p for p in _openapi_operation()["parameters"] if p["name"] == "group_by"]
-    ref = group_by["schema"]["items"]["$ref"]
-    enum = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]["enum"]
-    assert sorted(enum) == ["mapping", "node", "source", "type", "value"]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -327,14 +288,9 @@ async def test_ac5_counts_sum_over_two_jobs_published_by_the_snapshot_writer(tmp
 
 
 def test_ac5_route_counts_sum_over_two_jobs(root: Path):
-    response = _client(root).get(URL, params={"group_by": "type"})
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "rows": [
-            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
-            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
-        ]
-    }
+    response = _client(root).get(URL, params=COUNTS_PARAMS)
+    # m1 is 3 rows of job 1 and 1 row of job 2.
+    assert _items(response) == [("ALL", 4), ("ALL.Person", 4)]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -381,20 +337,7 @@ def test_ac3_ac5_route_counts_old_and_new_dir_names_together(tmp_path: Path):
     _write_parquet(tmp_path / "annotations" / "job_id=42" / "part.parquet", 42, JOB_1)
     _write_parquet(tmp_path / "annotations" / "job-43" / "part.parquet", 43, JOB_2)
 
-    response = _client(tmp_path).get(URL, params={"group_by": "type"})
+    response = _client(tmp_path).get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "rows": [
-            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
-            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
-        ]
-    }
-
-
-def test_ac3_mixed_layout_route_rejects_job_id_group_by(tmp_path: Path):
-    # Even with a legacy job_id=N directory on disk, job_id is never exposed as a grouping column.
-    _write_parquet(tmp_path / "annotations" / "job_id=42" / "part.parquet", 42, JOB_1)
-    _write_parquet(tmp_path / "annotations" / "job-43" / "part.parquet", 43, JOB_2)
-
-    _assert_error_detail_422(_client(tmp_path).get(URL, params={"group_by": "job_id"}))
+    # m1 is 3 rows of the legacy job_id=42 directory and 1 row of job-43.
+    assert _items(response) == [("ALL", 4), ("ALL.Person", 4)]

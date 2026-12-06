@@ -2,16 +2,6 @@
 
 export { ApiClient, type Options } from "./sdk.gen";
 export type {
-	AnalyticsAnnotationCooccurrenceData,
-	AnalyticsAnnotationCooccurrenceError,
-	AnalyticsAnnotationCooccurrenceErrors,
-	AnalyticsAnnotationCooccurrenceResponse,
-	AnalyticsAnnotationCooccurrenceResponses,
-	AnalyticsAnnotationCountsData,
-	AnalyticsAnnotationCountsError,
-	AnalyticsAnnotationCountsErrors,
-	AnalyticsAnnotationCountsResponse,
-	AnalyticsAnnotationCountsResponses,
 	AnalyticsCategory,
 	AnalyticsCooccurrenceData,
 	AnalyticsCooccurrenceError,
@@ -29,11 +19,6 @@ export type {
 	AnalyticsRebuildResponse,
 	AnalyticsRebuildResponses,
 	AnalyticsUnit,
-	AnnotationCooccurrenceBy,
-	AnnotationCooccurrenceResponse,
-	AnnotationCooccurrenceRow,
-	AnnotationCountsResponse,
-	AnnotationGroupBy,
 	ClientOptions,
 	CooccurrenceCell,
 	CooccurrenceResponse,

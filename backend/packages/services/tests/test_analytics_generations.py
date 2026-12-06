@@ -15,7 +15,9 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
     or one naming a missing directory -> logs an ERROR and returns ``None``. Never a path outside ``root``.
 
 - ``sources.annotations`` reads ``CURRENT`` once per call and reads only ``<gen>/annotations/*/*.parquet``. An invalid
-  ``CURRENT`` gives ``None``, so counts are ``{"rows": []}`` (no fallback to the legacy root ``annotations/``).
+  ``CURRENT`` gives ``None``, so counts are empty (no fallback to the legacy root ``annotations/``).
+- Story 081 removed ``GET /analytics/annotations/counts``: the counts here group the rows ``sources.annotations``
+  reads (see ``_counts``), and the route checks use ``GET /analytics/counts`` by ontology node (see ``ONTOLOGY``).
 - ``snapshots.publish_job_snapshot(root, job_id)`` still stages under ``root/_staging/job_id=N/`` and publishes with
   one ``os.rename`` into ``root/<gen>/annotations/job-N/``, returning that path. With no ``CURRENT`` and a legacy
   root ``annotations/``, it first renames that to ``gen-0001/annotations/`` and then writes ``CURRENT``. With nothing
@@ -31,6 +33,7 @@ import logging
 import os
 import stat
 import threading
+from collections import Counter
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -41,35 +44,57 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
+from ibis.backends.duckdb import Backend as DuckDBBackend
 
 from lang3s.nlp.schema import Document
 from lang3s.services.apps.main import global_coded_exception_handler, validation_exception_handler
 from lang3s.services.common.exceptions import CodedException
 from lang3s.services.common.security import AuthedUser, require_auth
-from lang3s.services.domain.analytics import schemas, snapshots
+from lang3s.services.domain.analytics import snapshots, sources
 from lang3s.services.domain.analytics.repository import AnalyticsRepository, get_analytics_repository
 from lang3s.services.domain.analytics.router import analytics_router
+from lang3s.services.domain.analytics.runner import DuckDBRunner
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.metadata.router import get_metadata_repository
+from lang3s.services.domain.ontology import schemas as ontology_schemas
 from lang3s.services.domain.ontology.router import get_ontology_repository
 
+# (node_id, path, name, mapping): every fixture mapping, including the decoy and legacy ones, counts toward a node, so
+# an empty route response proves the rows were not read. ``entity:person`` is the mapping of a ``_doc`` PERSON.
+ONTOLOGY: list[tuple[int, str, str, str | None]] = [
+    (1, "ALL", "ALL", None),
+    (2, "ALL.Person", "Person", "m1"),
+    (2, "ALL.Person", "Person", "entity:person"),
+    (3, "ALL.Decoy", "Decoy", "decoy:m"),
+    (4, "ALL.Legacy", "Legacy", "legacy:m"),
+]
 
-class _NoMappingsOntologyRepository:
-    """Stands in for the ontology repository the counts route injects (story 064); there are no mappings."""
 
-    async def mapping_nodes(self) -> list[tuple[str, int, str]]:
-        return []
+class _OntologyRepository:
+    """Stands in for the ontology repository the counts route injects."""
+
+    async def nodes_with_mappings(self) -> list[ontology_schemas.OntologyNodeMapping]:
+        return [ontology_schemas.OntologyNodeMapping(*row) for row in ONTOLOGY]
+
+
+class _NoMetadataRepository:
+    """Stands in for the metadata repository the counts route injects (story 077); no database is used."""
+
+    async def exists(self, source: Any, name: str) -> bool:
+        return False
 
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
-URL = "/analytics/annotations/counts"
+URL = "/analytics/counts"
+COUNTS_PARAMS = {"category": "node", "unit": "mention"}
 GENERATIONS_MODULE = "lang3s.services.domain.analytics.generations"
 
 Spec = list[tuple[str | None, str | None, str | None, int]]
 
 JOB_1: Spec = [("entity", "PERSON", "m1", 3), ("token", "the", None, 1)]
 JOB_2: Spec = [("entity", "PERSON", "m1", 1), ("entity", "ORG", None, 2), ("token", "the", None, 2)]
-DECOY: Spec = [("decoy", "SHOULD_NOT_COUNT", None, 7)]
-LEGACY: Spec = [("legacy", "OLD_LAYOUT", None, 5)]
+DECOY: Spec = [("decoy", "SHOULD_NOT_COUNT", "decoy:m", 7)]
+LEGACY: Spec = [("legacy", "OLD_LAYOUT", "legacy:m", 5)]
 
 INVALID_CURRENT = [
     "",
@@ -157,9 +182,39 @@ def _set_current(root: Path, content: str) -> None:
     (root / "CURRENT").write_text(content)
 
 
-async def _counts(root: Path, **kwargs: Any) -> list[dict[str, Any]]:
-    response = await AnalyticsRepository(root).annotation_counts(schemas.AnnotationCountsQuery(**kwargs))
-    return response.rows
+async def _counts(root: Path, *, group_by: list[str], type: str | None = None) -> list[dict[str, Any]]:
+    """Count the annotation rows that ``sources.annotations`` reads from ``root``, per ``group_by`` group.
+
+    The table is read once through the shared ``DuckDBRunner``. ``type`` keeps only the rows of that type. Each row
+    holds the group columns then ``mention_count``, ``sentence_count`` (distinct ``document_id`` and ``sentence_id``
+    pairs) and ``document_count``, sorted by ``mention_count`` descending, then the group columns ascending with nulls
+    last.
+    """
+
+    def read(con: DuckDBBackend) -> list[dict[str, Any]]:
+        table = sources.annotations(con, root)
+        return [] if table is None else table.to_pyarrow().to_pylist()
+
+    mentions: Counter[tuple[Any, ...]] = Counter()
+    sentences: dict[tuple[Any, ...], set[tuple[Any, Any]]] = {}
+    documents: dict[tuple[Any, ...], set[Any]] = {}
+    for record in await DuckDBRunner().run(read):
+        if type is not None and record["type"] != type:
+            continue
+        key = tuple(record[column] for column in group_by)
+        mentions[key] += 1
+        sentences.setdefault(key, set()).add((record["document_id"], record["sentence_id"]))
+        documents.setdefault(key, set()).add(record["document_id"])
+    ordered = sorted(mentions, key=lambda key: (-mentions[key], [(v is None, "" if v is None else v) for v in key]))
+    return [
+        {
+            **dict(zip(group_by, key, strict=True)),
+            "mention_count": mentions[key],
+            "sentence_count": len(sentences[key]),
+            "document_count": len(documents[key]),
+        }
+        for key in ordered
+    ]
 
 
 def _client(root: Path) -> TestClient:
@@ -173,8 +228,15 @@ def _client(root: Path) -> TestClient:
     app.include_router(analytics_router)
     app.dependency_overrides[require_auth] = lambda: USER
     app.dependency_overrides[get_analytics_repository] = lambda: AnalyticsRepository(root)
-    app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
+    app.dependency_overrides[get_ontology_repository] = _OntologyRepository
+    app.dependency_overrides[get_metadata_repository] = _NoMetadataRepository
     return TestClient(app, raise_server_exceptions=False)
+
+
+def _items(response: Any) -> list[tuple[str, int]]:
+    """The ``(item, count)`` pairs of a 200 ``GET /analytics/counts`` response."""
+    assert response.status_code == 200, response.text
+    return [(item["item"], item["count"]) for item in response.json()["items"]]
 
 
 def _errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -354,15 +416,9 @@ async def test_ac1_counts_read_only_the_current_generation(generations_root: Pat
 
 
 def test_ac1_route_counts_read_only_the_current_generation(generations_root: Path):
-    response = _client(generations_root).get(URL, params={"group_by": "type"})
+    response = _client(generations_root).get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "rows": [
-            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
-            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
-        ]
-    }
+    assert _items(response) == [("ALL", 4), ("ALL.Person", 4)]
 
 
 @pytest.mark.anyio
@@ -729,28 +785,16 @@ async def test_ac4_counts_before_and_after_migration_match(legacy_root: Path):
 
 def test_ac4_route_counts_before_and_after_migration_match(legacy_root: Path):
     client = _client(legacy_root)
-    before = client.get(URL, params={"group_by": "type"})
-    assert before.status_code == 200, before.text
+    before = client.get(URL, params=COUNTS_PARAMS)
     snapshots.write_batch_snapshot(legacy_root, 3, [_doc("d1", ["PERSON"])])
 
     snapshots.publish_job_snapshot(legacy_root, 3)
 
-    after = client.get(URL, params={"group_by": "type"})
+    after = client.get(URL, params=COUNTS_PARAMS)
     assert (legacy_root / "CURRENT").exists()
-    assert after.status_code == 200, after.text
-    assert before.json() == {
-        "rows": [
-            {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
-            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
-        ]
-    }
-    assert after.json() == {
-        "rows": [
-            {"type": "entity", "mention_count": 7, "sentence_count": 7, "document_count": 5},
-            {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
-            {"type": "sentence", "mention_count": 1, "sentence_count": 1, "document_count": 1},
-        ]
-    }
+    assert _items(before) == [("ALL", 4), ("ALL.Person", 4)]
+    # The published document d1 holds one PERSON, mapped to ALL.Person.
+    assert _items(after) == [("ALL", 5), ("ALL.Person", 5)]
 
 
 def test_ac4_migration_renames_the_annotations_dir_then_the_staged_job(
@@ -833,7 +877,7 @@ async def test_ac4_ac5_first_publish_on_empty_root_creates_gen_0001_and_current(
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC5: CURRENT missing and nothing published -> {"rows": []}
+# AC5: CURRENT missing and nothing published -> no counts
 # --------------------------------------------------------------------------------------------------------------------
 @pytest.mark.anyio
 async def test_ac5_empty_root_counts_are_empty(tmp_path: Path):
@@ -841,26 +885,23 @@ async def test_ac5_empty_root_counts_are_empty(tmp_path: Path):
 
 
 def test_ac5_empty_root_route_returns_empty_rows(tmp_path: Path):
-    response = _client(tmp_path).get(URL, params={"group_by": "type"})
+    response = _client(tmp_path).get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"rows": []}
+    assert _items(response) == []
 
 
 def test_ac5_missing_root_route_returns_empty_rows(tmp_path: Path):
-    response = _client(tmp_path / "does-not-exist").get(URL, params={"group_by": "type"})
+    response = _client(tmp_path / "does-not-exist").get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"rows": []}
+    assert _items(response) == []
 
 
 def test_ac5_staged_but_unpublished_job_route_returns_empty_rows(tmp_path: Path):
     snapshots.write_batch_snapshot(tmp_path, 1, [_doc("d1", ["PERSON"])])
 
-    response = _client(tmp_path).get(URL, params={"group_by": "type"})
+    response = _client(tmp_path).get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"rows": []}
+    assert _items(response) == []
     assert not (tmp_path / "CURRENT").exists()
 
 
@@ -903,10 +944,9 @@ def test_ac6_invalid_current_route_returns_empty_rows(decoy_root: Path, caplog: 
     _set_current(decoy_root, content)
 
     with caplog.at_level(logging.DEBUG):
-        response = _client(decoy_root).get(URL, params={"group_by": "type"})
+        response = _client(decoy_root).get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"rows": []}
+    assert _items(response) == []
     assert len(_errors(caplog)) >= 1
 
 
@@ -929,10 +969,9 @@ def test_ac6_current_naming_missing_directory_route_returns_empty_rows(
     _set_current(decoy_root, "gen-0002")
 
     with caplog.at_level(logging.DEBUG):
-        response = _client(decoy_root).get(URL, params={"group_by": "type"})
+        response = _client(decoy_root).get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"rows": []}
+    assert _items(response) == []
     assert len(_errors(caplog)) >= 1
 
 
@@ -1043,8 +1082,7 @@ def test_ac6_unreadable_current_route_returns_empty_rows(
     make_current(decoy_root)
 
     with caplog.at_level(logging.DEBUG):
-        response = _client(decoy_root).get(URL, params={"group_by": "type"})
+        response = _client(decoy_root).get(URL, params=COUNTS_PARAMS)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"rows": []}
+    assert _items(response) == []
     assert len(_errors(caplog)) >= 1

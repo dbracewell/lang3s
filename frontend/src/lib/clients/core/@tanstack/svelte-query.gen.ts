@@ -10,12 +10,6 @@ import {
 import { client } from "../client.gen";
 import { ApiClient, type Options } from "../sdk.gen";
 import type {
-	AnalyticsAnnotationCooccurrenceData,
-	AnalyticsAnnotationCooccurrenceError,
-	AnalyticsAnnotationCooccurrenceResponse,
-	AnalyticsAnnotationCountsData,
-	AnalyticsAnnotationCountsError,
-	AnalyticsAnnotationCountsResponse,
 	AnalyticsCooccurrenceData,
 	AnalyticsCooccurrenceError,
 	AnalyticsCooccurrenceResponse,
@@ -979,66 +973,6 @@ export const analyticsCooccurrenceOptions = (
 			return data;
 		},
 		queryKey: analyticsCooccurrenceQueryKey(options),
-	});
-
-export const analyticsAnnotationCountsQueryKey = (
-	options: Options<AnalyticsAnnotationCountsData>,
-) => createQueryKey("analyticsAnnotationCounts", options);
-
-/**
- * Annotation Counts
- */
-export const analyticsAnnotationCountsOptions = (
-	options: Options<AnalyticsAnnotationCountsData>,
-) =>
-	queryOptions<
-		AnalyticsAnnotationCountsResponse,
-		AnalyticsAnnotationCountsError,
-		AnalyticsAnnotationCountsResponse,
-		ReturnType<typeof analyticsAnnotationCountsQueryKey>
-	>({
-		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await ApiClient.__registry
-				.get()
-				.analyticsAnnotationCounts({
-					...options,
-					...queryKey[0],
-					signal,
-					throwOnError: true,
-				});
-			return data;
-		},
-		queryKey: analyticsAnnotationCountsQueryKey(options),
-	});
-
-export const analyticsAnnotationCooccurrenceQueryKey = (
-	options: Options<AnalyticsAnnotationCooccurrenceData>,
-) => createQueryKey("analyticsAnnotationCooccurrence", options);
-
-/**
- * Annotation Cooccurrence
- */
-export const analyticsAnnotationCooccurrenceOptions = (
-	options: Options<AnalyticsAnnotationCooccurrenceData>,
-) =>
-	queryOptions<
-		AnalyticsAnnotationCooccurrenceResponse,
-		AnalyticsAnnotationCooccurrenceError,
-		AnalyticsAnnotationCooccurrenceResponse,
-		ReturnType<typeof analyticsAnnotationCooccurrenceQueryKey>
-	>({
-		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await ApiClient.__registry
-				.get()
-				.analyticsAnnotationCooccurrence({
-					...options,
-					...queryKey[0],
-					signal,
-					throwOnError: true,
-				});
-			return data;
-		},
-		queryKey: analyticsAnnotationCooccurrenceQueryKey(options),
 	});
 
 /**

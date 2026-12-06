@@ -6,10 +6,10 @@ Interface under test (agreed design), package ``lang3s.services.domain.analytics
   annotation's ``source``.
 - ``export.annotation_rows_query`` selects ``a.source AS source`` and ``export.annotation_rows`` returns it, so a
   rebuild from Postgres writes the column too.
-- ``schemas.AnnotationGroupBy`` gains ``"source"``: ``GET /analytics/annotations/counts?group_by=source`` counts per
-  source, and the OpenAPI ``group_by`` enum lists it. Count rows hold the group columns then ``mention_count``,
-  ``sentence_count`` and ``document_count``; row ``i`` of a ``_rows(prefix, ...)`` fixture sits in sentence
-  ``prefix-s{i}`` of document ``prefix-d{i % 2}``.
+- ``sources.annotations`` reads the ``source`` column. Story 081 removed ``GET /analytics/annotations/counts`` and its
+  ``group_by=source``, so the counts here group the rows ``sources.annotations`` reads (see ``_counts``). Count rows
+  hold the group columns then ``mention_count``, ``sentence_count`` and ``document_count``; row ``i`` of a
+  ``_rows(prefix, ...)`` fixture sits in sentence ``prefix-s{i}`` of document ``prefix-d{i % 2}``.
 - Parquet files written before this story have no ``source`` column. They are read as ``null`` for it: a generation
   mixing old and new files counts every row (old rows group under ``source: null``), and a corpus of only old files
   can still be grouped by ``source``.
@@ -22,6 +22,7 @@ models, GPU or network are used.
 
 import json
 import re
+from collections import Counter
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -32,34 +33,14 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.testclient import TestClient
+from ibis.backends.duckdb import Backend as DuckDBBackend
 from pgvector import HalfVector
-from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
 from lang3s.nlp.schema import Document
-from lang3s.services.apps.main import app as main_app
-from lang3s.services.apps.main import global_coded_exception_handler, validation_exception_handler
 from lang3s.services.common.adapters import db_to_document, document_to_db
-from lang3s.services.common.exceptions import CodedException
-from lang3s.services.common.security import AuthedUser, require_auth
-from lang3s.services.domain.analytics import export, generations, rebuild, schemas, snapshots, sources
-from lang3s.services.domain.analytics.repository import AnalyticsRepository, get_analytics_repository
-from lang3s.services.domain.analytics.router import analytics_router
-from lang3s.services.domain.ontology.router import get_ontology_repository
-
-
-class _NoMappingsOntologyRepository:
-    """Stands in for the ontology repository the counts route injects (story 064); there are no mappings."""
-
-    async def mapping_nodes(self) -> list[tuple[str, int, str]]:
-        return []
-
-
-USER = AuthedUser(user_id="user-1", role="user", permissions={})
-URL = "/analytics/annotations/counts"
+from lang3s.services.domain.analytics import export, generations, rebuild, snapshots, sources
+from lang3s.services.domain.analytics.runner import DuckDBRunner
 
 LEGACY_FIELDS = [
     "annotation_id",
@@ -157,24 +138,39 @@ def old_only_root(tmp_path: Path) -> Path:
     return root
 
 
-async def _counts(root: Path, **kwargs: Any) -> list[dict[str, Any]]:
-    response = await AnalyticsRepository(root).annotation_counts(schemas.AnnotationCountsQuery(**kwargs))
-    return response.rows
+async def _counts(root: Path, *, group_by: list[str], type: str | None = None) -> list[dict[str, Any]]:
+    """Count the annotation rows that ``sources.annotations`` reads from ``root``, per ``group_by`` group.
 
+    The table is read once through the shared ``DuckDBRunner``. ``type`` keeps only the rows of that type. Each row
+    holds the group columns then ``mention_count``, ``sentence_count`` (distinct ``document_id`` and ``sentence_id``
+    pairs) and ``document_count``, sorted by ``mention_count`` descending, then the group columns ascending with nulls
+    last.
+    """
 
-def _client(root: Path) -> TestClient:
-    app = FastAPI()
+    def read(con: DuckDBBackend) -> list[dict[str, Any]]:
+        table = sources.annotations(con, root)
+        return [] if table is None else table.to_pyarrow().to_pylist()
 
-    @app.exception_handler(CodedException)
-    async def _coded(request: Request, exc: CodedException):
-        return await global_coded_exception_handler(request, exc)
-
-    app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
-    app.include_router(analytics_router)
-    app.dependency_overrides[require_auth] = lambda: USER
-    app.dependency_overrides[get_analytics_repository] = lambda: AnalyticsRepository(root)
-    app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
-    return TestClient(app, raise_server_exceptions=False)
+    mentions: Counter[tuple[Any, ...]] = Counter()
+    sentences: dict[tuple[Any, ...], set[tuple[Any, Any]]] = {}
+    documents: dict[tuple[Any, ...], set[Any]] = {}
+    for record in await DuckDBRunner().run(read):
+        if type is not None and record["type"] != type:
+            continue
+        key = tuple(record[column] for column in group_by)
+        mentions[key] += 1
+        sentences.setdefault(key, set()).add((record["document_id"], record["sentence_id"]))
+        documents.setdefault(key, set()).add(record["document_id"])
+    ordered = sorted(mentions, key=lambda key: (-mentions[key], [(v is None, "" if v is None else v) for v in key]))
+    return [
+        {
+            **dict(zip(group_by, key, strict=True)),
+            "mention_count": mentions[key],
+            "sentence_count": len(sentences[key]),
+            "document_count": len(documents[key]),
+        }
+        for key in ordered
+    ]
 
 
 def _doc(doc_id: str) -> Document:
@@ -346,28 +342,8 @@ async def test_ac4_rebuild_writes_the_source_column(tmp_path: Path):
 
 
 # ====================================================================================================================
-# AC4: group_by=source
+# AC4: counts by source
 # ====================================================================================================================
-def test_ac4_source_is_a_group_by_value():
-    query = schemas.AnnotationCountsQuery(group_by=["source"])  # pyright: ignore[reportArgumentType]
-    assert query.group_by == ["source"]
-
-
-def test_ac4_group_by_still_rejects_unknown_columns():
-    with pytest.raises(ValidationError):
-        schemas.AnnotationCountsQuery(group_by=["sources"])  # pyright: ignore[reportArgumentType]
-
-
-def test_ac4_openapi_group_by_enum_lists_source():
-    spec = main_app.openapi()
-    operation = spec["paths"][URL]["get"]
-    (group_by,) = [p for p in operation["parameters"] if p["name"] == "group_by"]
-    ref = group_by["schema"]["items"]["$ref"]
-    enum = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]["enum"]
-    # Story 064 added ``node``.
-    assert sorted(enum) == ["mapping", "node", "source", "type", "value"]
-
-
 @pytest.mark.anyio
 async def test_ac4_counts_group_by_source(tmp_path: Path):
     root = _generation(tmp_path)
@@ -412,25 +388,6 @@ async def test_ac4_counts_group_by_type_and_source_with_type_filter(tmp_path: Pa
     ]
 
 
-def test_ac4_route_counts_group_by_source(tmp_path: Path):
-    root = _generation(tmp_path)
-    _write(_annotations_dir(root) / "job-2" / "part.parquet", NEW_ROWS, NEW_SCHEMA)
-
-    response = _client(root).get(URL, params={"group_by": "source"})
-
-    assert response.status_code == 200, response.text
-    assert response.json()["rows"] == [
-        {
-            "source": "ner@knowledgator/gliner-bi-base-v2.0",
-            "mention_count": 3,
-            "sentence_count": 3,
-            "document_count": 2,
-        },
-        {"source": "core@en_core_web_trf-3.8.0", "mention_count": 2, "sentence_count": 2, "document_count": 2},
-        {"source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
-    ]
-
-
 # ====================================================================================================================
 # AC4: files written before this story are read with a null source
 # ====================================================================================================================
@@ -462,11 +419,11 @@ async def test_ac4_mixed_old_and_new_files_are_all_counted_by_type(mixed_root: P
     ]
 
 
-def test_ac4_route_mixed_old_and_new_files_group_by_source(mixed_root: Path):
-    response = _client(mixed_root).get(URL, params=[("group_by", "type"), ("group_by", "source")])
+@pytest.mark.anyio
+async def test_ac4_mixed_old_and_new_files_group_by_type_and_source(mixed_root: Path):
+    rows = await _counts(mixed_root, group_by=["type", "source"])
 
-    assert response.status_code == 200, response.text
-    assert response.json()["rows"] == [
+    assert rows == [
         {
             "type": "entity",
             "source": "ner@knowledgator/gliner-bi-base-v2.0",
