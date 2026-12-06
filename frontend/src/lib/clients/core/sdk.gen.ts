@@ -17,6 +17,12 @@ import type {
 	AnalyticsAnnotationCountsData,
 	AnalyticsAnnotationCountsErrors,
 	AnalyticsAnnotationCountsResponses,
+	AnalyticsCooccurrenceData,
+	AnalyticsCooccurrenceErrors,
+	AnalyticsCooccurrenceResponses,
+	AnalyticsCountsData,
+	AnalyticsCountsErrors,
+	AnalyticsCountsResponses,
 	AnalyticsRebuildData,
 	AnalyticsRebuildErrors,
 	AnalyticsRebuildResponses,
@@ -86,6 +92,10 @@ import {
 	zAnalyticsAnnotationCooccurrenceResponse,
 	zAnalyticsAnnotationCountsQuery,
 	zAnalyticsAnnotationCountsResponse,
+	zAnalyticsCooccurrenceQuery,
+	zAnalyticsCooccurrenceResponse,
+	zAnalyticsCountsQuery,
+	zAnalyticsCountsResponse,
 	zAnalyticsRebuildResponse,
 	zDocumentsGetAllQuery,
 	zDocumentsGetAllResponse,
@@ -867,6 +877,72 @@ export class ApiClient extends HeyApiClient {
 				"Content-Type": "application/json",
 				...options.headers,
 			},
+		});
+	}
+
+	/**
+	 * Counts
+	 *
+	 * Return one page of counts per item of ``query.category``, counting ``query.unit``.
+	 */
+	public analyticsCounts<ThrowOnError extends boolean = false>(
+		options: Options<AnalyticsCountsData, ThrowOnError>,
+	): RequestResult<
+		AnalyticsCountsResponses,
+		AnalyticsCountsErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).get<
+			AnalyticsCountsResponses,
+			AnalyticsCountsErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: z.never().optional(),
+						query: zAnalyticsCountsQuery,
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zAnalyticsCountsResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/analytics/counts",
+			...options,
+		});
+	}
+
+	/**
+	 * Cooccurrence
+	 *
+	 * Return one page of each axis, counting ``query.unit``, and the co-occurrence cells between the two pages.
+	 */
+	public analyticsCooccurrence<ThrowOnError extends boolean = false>(
+		options: Options<AnalyticsCooccurrenceData, ThrowOnError>,
+	): RequestResult<
+		AnalyticsCooccurrenceResponses,
+		AnalyticsCooccurrenceErrors,
+		ThrowOnError
+	> {
+		return (options.client ?? this.client).get<
+			AnalyticsCooccurrenceResponses,
+			AnalyticsCooccurrenceErrors,
+			ThrowOnError
+		>({
+			requestValidator: async (data) =>
+				await z
+					.object({
+						body: z.never().optional(),
+						path: z.never().optional(),
+						query: zAnalyticsCooccurrenceQuery,
+					})
+					.parseAsync(data),
+			responseValidator: async (data) =>
+				await zAnalyticsCooccurrenceResponse.parseAsync(data),
+			security: [{ scheme: "bearer", type: "http" }],
+			url: "/analytics/cooccurrence",
+			...options,
 		});
 	}
 

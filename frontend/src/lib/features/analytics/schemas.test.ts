@@ -1,387 +1,267 @@
 import { describe, expect, it } from "vitest";
 
+import type { GlobalMetadataBySource } from "#lib/clients/core/types.gen.ts";
+import * as schemas from "#lib/features/analytics/schemas.ts";
 import {
 	annotationCooccurrenceFiltersSchema,
-	annotationCountsFiltersSchema,
+	CATEGORY_UNITS,
 	COOCCURRENCE_BY_OPTIONS,
-	GROUP_BY_OPTIONS,
-	MAX_GROUP_BY,
-	orderGroupBy,
+	COUNTS_CATEGORIES,
+	fallbackUnit,
+	MAX_NODES,
+	metadataKeyNames,
+	metadataSourceFor,
+	nodePathSchema,
+	UNIT_OPTIONS,
 } from "#lib/features/analytics/schemas.ts";
 
-// Story 054-analytics-counts-test-page.
-//   criterion 3: the group_by options are `type`, `mapping` and `value`.
-//   criterion 4: a zod schema in `src/lib/features/analytics/schemas.ts` validates the optional `type` filter
-//                and `limit` (1..1000, default 100).
-//   criterion 5: `group_by` values are sent in the fixed order `type`, `mapping`, `value`.
-// Story 057-analytics-drop-job-id, criterion 4: `job_id` is offered neither as a group_by option nor as a filter.
-// Story 067-analytics-counts-page-ontology.
-//   criterion 1: `node` is a new group_by option, placed last in the API's fixed order; `source` is not offered;
-//                at most three options (MAX_GROUP_BY) still applies.
-//   criterion 2: the optional `node` filter follows the API path rule (labels of letters, digits and `_`
-//                separated by `.`, at most 255 characters); empty or whitespace-only means no filter.
-//   criterion 3: the optional `depth` filter is a whole number from 1 to 10.
-//   criterion 4: both fields are validated by `annotationCountsFiltersSchema`, with exact messages.
-// Review-driven edge cases (Phase 5): T6 non-ASCII letters (for example "ALL.Café", "ÄLL") are rejected with the
-// node message, matching the API's ASCII-only path rule (criterion 2).
-// Story 070-analytics-node-filter-hyphen-labels: the node path labels may also contain `-` (criterion 1), the
-// frontend follows the API rule, and the node message names `-`. Empty labels and any other character are still
-// rejected (criterion 3).
+// Story 079-analytics-counts-page-categories (pure helpers behind the counts page; the browser tests in
+// `components/counts-explorer.svelte.test.ts` cover the page itself).
+//   criterion 1: the old group_by / Depth / type helpers (`annotationCountsFiltersSchema`, `GROUP_BY_OPTIONS`,
+//                `orderGroupBy`, `MAX_GROUP_BY`) are removed with the controls they served.
+//   criterion 2: `COUNTS_CATEGORIES` (Ontology nodes, Annotation metadata, Sentence metadata, Document metadata;
+//                no topic), `UNIT_OPTIONS` (Mentions, Sentences, Documents), `CATEGORY_UNITS` (story 074 table:
+//                node and annotation_metadata allow every unit, sentence_metadata allows sentence and document,
+//                document_metadata allows document only) and `fallbackUnit` (keep an allowed unit, else the
+//                finest allowed one).
+//   criterion 3: `metadataSourceFor` maps a metadata category to its `metadataGetBySource` source, and
+//                `metadataKeyNames` lists that source's registered names (sorted, de-duplicated). `nodePathSchema`
+//                validates one node path with the API rule (labels of letters, digits, `_` and `-` separated by
+//                `.`, trimmed, at most 255 characters) and the existing node message; `MAX_NODES` is the API's cap
+//                of 50 paths per request.
+
+type Category = (typeof COUNTS_CATEGORIES)[number]["value"];
+type Unit = (typeof UNIT_OPTIONS)[number]["value"];
 
 const NODE_MESSAGE =
 	"Node must be labels of letters, digits, _ and - separated by ., at most 255 characters.";
-const DEPTH_MESSAGE = "Depth must be a whole number from 1 to 10.";
 
-const parse = (input: {
-	type?: string;
-	job_id?: string;
-	limit?: string;
-	node?: string;
-	depth?: string;
-}) =>
-	annotationCountsFiltersSchema.safeParse({
-		type: "",
-		limit: "100",
-		node: "",
-		depth: "",
-		...input,
-	});
-
-const issuesFor = (result: ReturnType<typeof parse>, field: string) =>
-	result.error?.issues.filter((i) => i.path[0] === field) ?? [];
-
-describe("GROUP_BY_OPTIONS", () => {
-	it("lists the four options in the fixed order with node last, without job_id or source (stories 057, 067)", () => {
-		expect([...GROUP_BY_OPTIONS]).toEqual([
-			"type",
-			"mapping",
-			"value",
-			"node",
-		]);
-		expect(GROUP_BY_OPTIONS).not.toContain("job_id");
-		expect(GROUP_BY_OPTIONS).not.toContain("source");
-	});
-
-	it("still allows at most three group_by options (story 067)", () => {
-		expect(MAX_GROUP_BY).toBe(3);
+describe("removed counts helpers (story 079, criterion 1)", () => {
+	it.each([
+		"annotationCountsFiltersSchema",
+		"GROUP_BY_OPTIONS",
+		"orderGroupBy",
+		"MAX_GROUP_BY",
+	])("no longer exports %s", (name) => {
+		expect(schemas).not.toHaveProperty(name);
 	});
 });
 
-describe("orderGroupBy", () => {
-	it("returns a single selection unchanged", () => {
-		expect(orderGroupBy(["value"])).toEqual(["value"]);
-	});
-
-	it("puts a selection made in reverse order back into the fixed order", () => {
-		expect(orderGroupBy(["value", "mapping"])).toEqual([
-			"mapping",
-			"value",
-		]);
-		expect(orderGroupBy(["value", "mapping", "type"])).toEqual([
-			"type",
-			"mapping",
-			"value",
+describe("COUNTS_CATEGORIES (story 079, criterion 2)", () => {
+	it("lists the four categories in order with their labels", () => {
+		expect(COUNTS_CATEGORIES.map((c) => ({ ...c }))).toEqual([
+			{ value: "node", label: "Ontology nodes" },
+			{ value: "annotation_metadata", label: "Annotation metadata" },
+			{ value: "sentence_metadata", label: "Sentence metadata" },
+			{ value: "document_metadata", label: "Document metadata" },
 		]);
 	});
 
-	it("keeps an already ordered selection", () => {
-		expect(orderGroupBy(["type", "mapping", "value"])).toEqual([
-			"type",
-			"mapping",
-			"value",
-		]);
-	});
-
-	it("drops duplicates", () => {
-		expect(orderGroupBy(["value", "type", "value", "type"])).toEqual([
-			"type",
-			"value",
-		]);
-	});
-
-	it("does not mutate its input", () => {
-		const selected = ["value", "type"] as const;
-		const copy = [...selected];
-		orderGroupBy(selected);
-		expect([...selected]).toEqual(copy);
-	});
-
-	it("returns an empty list for an empty selection", () => {
-		expect(orderGroupBy([])).toEqual([]);
-	});
-
-	it("places node after type, mapping and value (story 067)", () => {
-		expect(orderGroupBy(["node", "type"])).toEqual(["type", "node"]);
-		expect(orderGroupBy(["node", "value", "mapping"])).toEqual([
-			"mapping",
-			"value",
-			"node",
-		]);
-		expect(orderGroupBy(["node"])).toEqual(["node"]);
+	it("does not offer topics", () => {
+		const values: string[] = COUNTS_CATEGORIES.map((c) => c.value);
+		expect(values).not.toContain("topic");
 	});
 });
 
-describe("annotationCountsFiltersSchema", () => {
-	it("accepts the defaults: no type, limit 100", () => {
-		const result = parse({});
+describe("UNIT_OPTIONS (story 079, criterion 2)", () => {
+	it("lists mention, sentence and document from finest to coarsest with their labels", () => {
+		expect(UNIT_OPTIONS.map((u) => ({ ...u }))).toEqual([
+			{ value: "mention", label: "Mentions" },
+			{ value: "sentence", label: "Sentences" },
+			{ value: "document", label: "Documents" },
+		]);
+	});
+});
+
+describe("CATEGORY_UNITS (story 079, criterion 2)", () => {
+	it("follows the story 074 table, in UNIT_OPTIONS order", () => {
+		expect(
+			Object.fromEntries(
+				Object.entries(CATEGORY_UNITS).map(([k, v]) => [k, [...v]]),
+			),
+		).toEqual({
+			node: ["mention", "sentence", "document"],
+			annotation_metadata: ["mention", "sentence", "document"],
+			sentence_metadata: ["sentence", "document"],
+			document_metadata: ["document"],
+		});
+	});
+
+	it("has an entry for every category and nothing else", () => {
+		expect(Object.keys(CATEGORY_UNITS).sort()).toEqual(
+			COUNTS_CATEGORIES.map((c) => c.value).sort(),
+		);
+	});
+});
+
+describe("fallbackUnit (story 079, criterion 2)", () => {
+	it.each([
+		["node", "mention", "mention"],
+		["node", "sentence", "sentence"],
+		["node", "document", "document"],
+		["annotation_metadata", "mention", "mention"],
+		["annotation_metadata", "sentence", "sentence"],
+		["annotation_metadata", "document", "document"],
+		["sentence_metadata", "sentence", "sentence"],
+		["sentence_metadata", "document", "document"],
+		["document_metadata", "document", "document"],
+	] as const)("keeps the allowed unit: %s with %s gives %s", (c, u, want) => {
+		expect(fallbackUnit(c as Category, u as Unit)).toBe(want);
+	});
+
+	it.each([
+		["sentence_metadata", "mention", "sentence"],
+		["document_metadata", "mention", "document"],
+		["document_metadata", "sentence", "document"],
+	] as const)(
+		"picks the finest allowed unit: %s with %s gives %s",
+		(c, u, want) => {
+			expect(fallbackUnit(c as Category, u as Unit)).toBe(want);
+		},
+	);
+
+	it("always returns a unit the category allows", () => {
+		for (const { value: category } of COUNTS_CATEGORIES) {
+			for (const { value: unit } of UNIT_OPTIONS) {
+				const result = fallbackUnit(category, unit);
+				expect(CATEGORY_UNITS[category]).toContain(result);
+			}
+		}
+	});
+});
+
+describe("metadataSourceFor (story 079, criterion 3)", () => {
+	it.each([
+		["annotation_metadata", "annotations"],
+		["sentence_metadata", "sentences"],
+		["document_metadata", "documents"],
+	] as const)("maps %s to %s", (category, source) => {
+		expect(metadataSourceFor(category as Category)).toBe(source);
+	});
+
+	it("has no source for ontology nodes", () => {
+		expect(metadataSourceFor("node")).toBeUndefined();
+	});
+});
+
+describe("metadataKeyNames (story 079, criterion 3)", () => {
+	let next = 0;
+	const entry = (
+		source: "annotation" | "sentence" | "document",
+		name: string,
+	) => {
+		next += 1;
+		const id = `00000000-0000-4000-8000-${String(next).padStart(12, "0")}`;
+		return [
+			id,
+			{ id, source, name, data_type: "string" as const },
+		] as const;
+	};
+
+	const bySource: GlobalMetadataBySource = {
+		annotations: Object.fromEntries([
+			entry("annotation", "sentiment"),
+			entry("annotation", "confidence"),
+			entry("annotation", "sentiment"),
+		]),
+		sentences: Object.fromEntries([
+			entry("sentence", "polarity"),
+			entry("sentence", "length"),
+		]),
+		documents: Object.fromEntries([
+			entry("document", "year"),
+			entry("document", "author"),
+			entry("document", "genre"),
+		]),
+	};
+
+	it.each([
+		["annotation_metadata", ["confidence", "sentiment"]],
+		["sentence_metadata", ["length", "polarity"]],
+		["document_metadata", ["author", "genre", "year"]],
+	] as const)(
+		"lists the sorted, de-duplicated names of the %s source",
+		(category, names) => {
+			expect(metadataKeyNames(bySource, category as Category)).toEqual(
+				names,
+			);
+		},
+	);
+
+	it("lists nothing for ontology nodes", () => {
+		expect(metadataKeyNames(bySource, "node")).toEqual([]);
+	});
+
+	it("lists nothing while the metadata is not loaded", () => {
+		expect(metadataKeyNames(undefined, "document_metadata")).toEqual([]);
+	});
+
+	it("lists nothing for a source with no registered names", () => {
+		expect(
+			metadataKeyNames(
+				{ annotations: {}, sentences: {}, documents: {} },
+				"annotation_metadata",
+			),
+		).toEqual([]);
+	});
+});
+
+describe("MAX_NODES (story 079, criterion 3)", () => {
+	it("matches the API cap of 50 node paths", () => {
+		expect(MAX_NODES).toBe(50);
+	});
+});
+
+describe("nodePathSchema (story 079, criterion 3)", () => {
+	it.each([
+		"ALL",
+		"ALL.Entity.Person",
+		"a",
+		"_",
+		"-",
+		"a_b.C9.0",
+		"ALL.Entity.Pre-Med",
+		"x".repeat(255),
+		`${"a.".repeat(127)}b`,
+	])("accepts %j", (raw) => {
+		const result = nodePathSchema.safeParse(raw);
 		expect(result.success).toBe(true);
-		expect(result.data).toEqual({ limit: 100 });
-		expect(result.data?.type).toBeUndefined();
+		expect(result.data).toBe(raw);
 	});
 
-	describe("job_id (story 057)", () => {
-		it("has only the type, limit, node and depth fields (story 067 adds node and depth)", () => {
-			expect(
-				[...Object.keys(annotationCountsFiltersSchema.shape)].sort(),
-			).toEqual(["depth", "limit", "node", "type"]);
-		});
-
-		it.each(["42", "1", "0", "abc"])(
-			"ignores a job_id of %j: no job_id in the output and no job_id issue",
-			(raw) => {
-				const result = parse({ job_id: raw });
-				expect(result.success).toBe(true);
-				expect(result.data).toEqual({ limit: 100 });
-				expect(Object.keys(result.data ?? {})).not.toContain("job_id");
-			},
-		);
-	});
-
-	describe("type", () => {
-		it("keeps a non-empty type", () => {
-			const result = parse({ type: "PERSON" });
-			expect(result.success).toBe(true);
-			expect(result.data?.type).toBe("PERSON");
-		});
-
-		it("treats an empty type as no filter", () => {
-			const result = parse({ type: "" });
-			expect(result.success).toBe(true);
-			expect(result.data?.type).toBeUndefined();
-		});
-
-		it("treats a whitespace-only type as no filter", () => {
-			const result = parse({ type: "   " });
-			expect(result.success).toBe(true);
-			expect(result.data?.type).toBeUndefined();
-		});
-	});
-
-	describe("limit", () => {
-		it.each([
-			["1", 1],
-			["100", 100],
-			["1000", 1000],
-		])("accepts %s as the number %d", (raw, expected) => {
-			const result = parse({ limit: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.limit).toBe(expected);
-		});
-
-		it.each(["0", "-5", "1001", "2.5", "abc", ""])("rejects %j", (raw) => {
-			const result = parse({ limit: raw });
-			expect(result.success).toBe(false);
-			expect(
-				result.error?.issues.some((i) => i.path[0] === "limit"),
-			).toBe(true);
-		});
-	});
-
-	it("uses the exact limit message (review T3)", () => {
-		const result = parse({ limit: "1001" });
-		const issue = result.error?.issues.find((i) => i.path[0] === "limit");
-		expect(issue?.message).toBe(
-			"Limit must be a whole number from 1 to 1000.",
-		);
-	});
-
-	it("reports only limit when an old job_id value is also passed (story 057)", () => {
-		const result = parse({ job_id: "0", limit: "1001" });
-		expect(result.success).toBe(false);
-		const fields = result.error?.issues.map((i) => i.path[0]);
-		expect(fields).toEqual(["limit"]);
-	});
-
-	describe("node (story 067, criteria 2 and 4)", () => {
-		it.each(["", "   ", "\t \n"])("treats %j as no node filter", (raw) => {
-			const result = parse({ node: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.node).toBeUndefined();
-		});
-
-		it.each([
-			"ALL",
-			"ALL.Entity.Person",
-			"a",
-			"_",
-			"a_b.C9.0",
-			"x".repeat(255),
-			`${"a.".repeat(127)}b`,
-		])("accepts the path %j", (raw) => {
-			const result = parse({ node: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.node).toBe(raw);
-		});
-
-		it("trims surrounding whitespace from a valid path", () => {
-			const result = parse({ node: "  ALL.Entity  " });
-			expect(result.success).toBe(true);
-			expect(result.data?.node).toBe("ALL.Entity");
-		});
-
-		it.each([
-			"a.",
-			".a",
-			"a..b",
-			".",
-			"a b",
-			"ALL.Entity/Person",
-			"a.b!",
-			"x".repeat(256),
-			`${"a.".repeat(127)}bc`,
-		])("rejects %j with the node message", (raw) => {
-			const result = parse({ node: raw });
-			expect(result.success).toBe(false);
-			const issues = issuesFor(result, "node");
-			expect(issues.length).toBeGreaterThan(0);
-			expect(issues.every((i) => i.message === NODE_MESSAGE)).toBe(true);
-		});
-
-		it.each(["ALL.Café", "ÄLL", "ALL.Ñame"])(
-			"rejects the non-ASCII path %j with the node message (review T6)",
-			(raw) => {
-				const result = parse({ node: raw });
-				expect(result.success).toBe(false);
-				const issues = issuesFor(result, "node");
-				expect(issues.length).toBeGreaterThan(0);
-				expect(issues.every((i) => i.message === NODE_MESSAGE)).toBe(
-					true,
-				);
-			},
-		);
-
-		it.each([
-			"ALL.Entity.Pre-Med",
-			"ALL.Entity.Pre-Med.Resident",
-			"a-b",
-			"-",
-			"-a",
-			"a-",
-			"--",
-			"a-b_c-1",
-			"ALL.-.-",
-			`${"A-".repeat(127)}A`,
-		])("accepts the hyphenated path %j (story 070, criterion 1)", (raw) => {
-			const result = parse({ node: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.node).toBe(raw);
-		});
-
-		it.each([
-			"Pre-Med.",
-			".Pre-Med",
-			"ALL..Pre-Med",
-			"-.",
-			".-",
-			"ALL.Pre Med",
-			"ALL.Pre-Med*",
-			"ALL.Pre-Med|x",
-			"ALL.Pre-Med;",
-			"ALL.Pre-Med'",
-			"ALL.Pré-Med",
-			"ALL.Pre\u2013Med",
-			"A-".repeat(128),
-		])(
-			"still rejects %j with the node message (story 070, criterion 3)",
-			(raw) => {
-				const result = parse({ node: raw });
-				expect(result.success).toBe(false);
-				const issues = issuesFor(result, "node");
-				expect(issues.length).toBeGreaterThan(0);
-				expect(issues.every((i) => i.message === NODE_MESSAGE)).toBe(
-					true,
-				);
-			},
-		);
-
-		it("trims surrounding whitespace from a hyphenated path (story 070)", () => {
-			const result = parse({ node: "  ALL.Entity.Pre-Med  " });
-			expect(result.success).toBe(true);
-			expect(result.data?.node).toBe("ALL.Entity.Pre-Med");
-		});
-
-		it("accepts a 255-character path and rejects a 256-character one", () => {
-			expect(parse({ node: "n".repeat(255) }).success).toBe(true);
-			expect(parse({ node: "n".repeat(256) }).success).toBe(false);
-		});
-
-		it("reports only node when only node is invalid", () => {
-			const result = parse({ node: "a..b" });
-			expect(result.error?.issues.map((i) => i.path[0])).toEqual([
-				"node",
-			]);
-		});
-	});
-
-	describe("depth (story 067, criteria 3 and 4)", () => {
-		it("treats an empty depth as no depth", () => {
-			const result = parse({ depth: "" });
-			expect(result.success).toBe(true);
-			expect(result.data?.depth).toBeUndefined();
-		});
-
-		it.each([
-			["1", 1],
-			["5", 5],
-			["10", 10],
-		])("accepts %s as the number %d", (raw, expected) => {
-			const result = parse({ depth: raw });
-			expect(result.success).toBe(true);
-			expect(result.data?.depth).toBe(expected);
-		});
-
-		it.each(["0", "11", "1.5", "-1", "abc", "1e1", "100"])(
-			"rejects %j with the depth message",
-			(raw) => {
-				const result = parse({ depth: raw });
-				expect(result.success).toBe(false);
-				const issues = issuesFor(result, "depth");
-				expect(issues.length).toBeGreaterThan(0);
-				expect(issues.every((i) => i.message === DEPTH_MESSAGE)).toBe(
-					true,
-				);
-			},
-		);
-
-		it("reports only depth when only depth is invalid", () => {
-			const result = parse({ depth: "11" });
-			expect(result.error?.issues.map((i) => i.path[0])).toEqual([
-				"depth",
-			]);
-		});
-	});
-
-	it("parses all four fields together (story 067)", () => {
-		const result = parse({
-			type: "PERSON",
-			limit: "20",
-			node: "ALL.Entity",
-			depth: "2",
-		});
+	it("trims surrounding whitespace", () => {
+		const result = nodePathSchema.safeParse("  ALL.Entity  ");
 		expect(result.success).toBe(true);
-		expect(result.data).toEqual({
-			type: "PERSON",
-			limit: 20,
-			node: "ALL.Entity",
-			depth: 2,
-		});
+		expect(result.data).toBe("ALL.Entity");
 	});
 
-	it("reports node, depth and limit issues at once (story 067)", () => {
-		const result = parse({ node: "a..b", depth: "0", limit: "0" });
+	it.each([
+		"",
+		"   ",
+		"a.",
+		".a",
+		"a..b",
+		".",
+		"a b",
+		"ALL.Entity/Person",
+		"a.b!",
+		"ALL.Café",
+		"ALL.Pre–Med",
+		"x".repeat(256),
+		`${"a.".repeat(127)}bc`,
+	])("rejects %j with the node message", (raw) => {
+		const result = nodePathSchema.safeParse(raw);
 		expect(result.success).toBe(false);
-		const fields = new Set(result.error?.issues.map((i) => i.path[0]));
-		expect(fields).toEqual(new Set(["limit", "node", "depth"]));
+		const messages = result.error?.issues.map((i) => i.message) ?? [];
+		expect(messages.length).toBeGreaterThan(0);
+		expect(messages.every((m) => m === NODE_MESSAGE)).toBe(true);
+	});
+
+	it("checks the length after trimming", () => {
+		expect(nodePathSchema.safeParse(` ${"n".repeat(255)} `).success).toBe(
+			true,
+		);
+		expect(nodePathSchema.safeParse("n".repeat(256)).success).toBe(false);
 	});
 });
 
