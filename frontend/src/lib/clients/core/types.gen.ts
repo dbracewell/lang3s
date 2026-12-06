@@ -4,6 +4,15 @@ export type ClientOptions = {
 	baseUrl: `${string}://${string}/api/py` | (string & {});
 };
 
+export type AnalyticsCategory =
+	| "node"
+	| "annotation_metadata"
+	| "sentence_metadata"
+	| "topic"
+	| "document_metadata";
+
+export type AnalyticsUnit = "mention" | "sentence" | "document";
+
 export type AnnotationCooccurrenceBy = "type" | "mapping" | "value";
 
 /**
@@ -48,6 +57,85 @@ export type AnnotationCountsResponse = {
 
 export type AnnotationGroupBy =
 	"type" | "mapping" | "value" | "source" | "node";
+
+/**
+ * CooccurrenceCell
+ *
+ * The number of units that contain both the ``row`` item and the ``column`` item.
+ */
+export type CooccurrenceCell = {
+	/**
+	 * Row
+	 */
+	row: string;
+	/**
+	 * Column
+	 */
+	column: string;
+	/**
+	 * Count
+	 */
+	count: number;
+};
+
+/**
+ * CooccurrenceResponse
+ */
+export type CooccurrenceResponse = {
+	rows: CountsResponse;
+	columns: CountsResponse;
+	/**
+	 * Cells
+	 */
+	cells: Array<CooccurrenceCell>;
+};
+
+/**
+ * CountItem
+ *
+ * One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name. For topics, ``item``
+ * is the topic id as a string and ``label`` is the topic name, so topics with the same name stay separate items.
+ */
+export type CountItem = {
+	/**
+	 * Item
+	 */
+	item: string;
+	/**
+	 * Label
+	 */
+	label: string;
+	/**
+	 * Count
+	 */
+	count: number;
+};
+
+/**
+ * CountsResponse
+ */
+export type CountsResponse = {
+	/**
+	 * Items
+	 */
+	items: Array<CountItem>;
+	/**
+	 * Total
+	 */
+	total?: number;
+	/**
+	 * Total Pages
+	 */
+	total_pages?: number;
+	/**
+	 * Next Cursor
+	 */
+	next_cursor?: number | null;
+	/**
+	 * Previous Cursor
+	 */
+	previous_cursor?: number | null;
+};
 
 /**
  * DataType
@@ -550,6 +638,8 @@ export type JobUpdateRequest = {
  * MetadataSource
  */
 export type MetadataSource = "document" | "annotation" | "sentence";
+
+export type NodePath = string;
 
 export type NumpyArray = Array<number>;
 
@@ -1803,6 +1893,151 @@ export type JobsAnnotateResponses = {
 
 export type JobsAnnotateResponse =
 	JobsAnnotateResponses[keyof JobsAnnotateResponses];
+
+export type AnalyticsCountsData = {
+	body?: never;
+	path?: never;
+	query: {
+		/**
+		 * Cursor
+		 */
+		cursor?: number;
+		/**
+		 * Limit
+		 */
+		limit?: number;
+		category: AnalyticsCategory;
+		/**
+		 * Key
+		 */
+		key?: string | null;
+		/**
+		 * Nodes
+		 */
+		nodes?: Array<NodePath> | null;
+		unit: AnalyticsUnit;
+	};
+	url: "/analytics/counts";
+};
+
+export type AnalyticsCountsErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Ontology node or metadata entry not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
+};
+
+export type AnalyticsCountsError =
+	AnalyticsCountsErrors[keyof AnalyticsCountsErrors];
+
+export type AnalyticsCountsResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: CountsResponse;
+};
+
+export type AnalyticsCountsResponse =
+	AnalyticsCountsResponses[keyof AnalyticsCountsResponses];
+
+export type AnalyticsCooccurrenceData = {
+	body?: never;
+	path?: never;
+	query: {
+		row_category: AnalyticsCategory;
+		/**
+		 * Row Key
+		 */
+		row_key?: string | null;
+		/**
+		 * Row Nodes
+		 */
+		row_nodes?: Array<NodePath> | null;
+		col_category: AnalyticsCategory;
+		/**
+		 * Col Key
+		 */
+		col_key?: string | null;
+		/**
+		 * Col Nodes
+		 */
+		col_nodes?: Array<NodePath> | null;
+		unit: AnalyticsUnit;
+		/**
+		 * Row Cursor
+		 */
+		row_cursor?: number;
+		/**
+		 * Row Limit
+		 */
+		row_limit?: number;
+		/**
+		 * Col Cursor
+		 */
+		col_cursor?: number;
+		/**
+		 * Col Limit
+		 */
+		col_limit?: number;
+		/**
+		 * Min Count
+		 */
+		min_count?: number;
+	};
+	url: "/analytics/cooccurrence";
+};
+
+export type AnalyticsCooccurrenceErrors = {
+	/**
+	 * Bad Request
+	 */
+	400: ErrorDetail;
+	/**
+	 * Unauthorized
+	 */
+	401: ErrorDetail;
+	/**
+	 * Ontology node or metadata entry not found
+	 */
+	404: ErrorDetail;
+	/**
+	 * Validation Error
+	 */
+	422: ErrorDetail;
+	/**
+	 * Internal Server Error
+	 */
+	500: ErrorDetail;
+};
+
+export type AnalyticsCooccurrenceError =
+	AnalyticsCooccurrenceErrors[keyof AnalyticsCooccurrenceErrors];
+
+export type AnalyticsCooccurrenceResponses = {
+	/**
+	 * Successful Response
+	 */
+	200: CooccurrenceResponse;
+};
+
+export type AnalyticsCooccurrenceResponse =
+	AnalyticsCooccurrenceResponses[keyof AnalyticsCooccurrenceResponses];
 
 export type AnalyticsAnnotationCountsData = {
 	body?: never;
