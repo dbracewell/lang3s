@@ -12,14 +12,6 @@ MAX_MAPPINGS = 64
 MAX_PROPERTY_KEY_LENGTH = 64
 
 
-class MappingNode(NamedTuple):
-    """An annotation mapping with the ID and ltree path of the ontology node it is mapped to."""
-
-    mapping: str
-    node_id: int
-    path: str
-
-
 class OntologyNodeMapping(NamedTuple):
     """An ontology node with its ID, ltree path and name, and one of its annotation mappings (``None`` if it has none).
 

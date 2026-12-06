@@ -10,7 +10,8 @@ Interface under test (agreed design):
   ``memory_limit``, ``duckdb.OutOfMemoryException`` becomes ``ServiceUnavailableException`` (logged as a WARNING
   with ``exc_info``), other exceptions propagate unchanged, and the connection is always disconnected.
 - ``ibis.duckdb.connect`` appears only in ``analytics/runner.py`` (AC2, checked by scanning the package source).
-- ``AnalyticsRepository.annotation_counts`` composes the runner and has no slot, thread or connection code (AC5).
+- ``AnalyticsRepository.counts`` composes the runner and has no slot, thread or connection code (AC5). Story 081
+  removed ``annotation_counts``, so these checks run through ``counts`` with a one-node ontology.
 
 Runner activity is observed by wrapping ``ibis.duckdb.connect`` (looked up at call time). Concurrency is proven with
 ``threading.Event`` gates and barriers inside ``fn``, not with sleeps; every wait has a timeout so nothing can hang.
@@ -38,7 +39,7 @@ from lang3s.core.config import config
 from lang3s.services.common.exceptions import ServiceUnavailableException
 from lang3s.services.domain.analytics.repository import AnalyticsRepository
 from lang3s.services.domain.analytics.runner import DuckDBRunner
-from lang3s.services.domain.analytics.schemas import AnnotationCountsQuery
+from lang3s.services.domain.analytics.schemas import CountsQuery
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
 
 ANALYTICS_LOGGER_PREFIX = "lang3s.services.domain.analytics"
@@ -726,8 +727,13 @@ def test_ac2_no_other_analytics_module_calls_ibis_connect():
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC5: AnalyticsRepository.annotation_counts composes the runner and has no slot, thread or connection code
+# AC5: AnalyticsRepository.counts composes the runner and has no slot, thread or connection code
 # --------------------------------------------------------------------------------------------------------------------
+# Every fixture column holds "x", so the one annotation has mapping "x", mapped to the root node.
+_ONTOLOGY = [(1, "ALL", "ALL", "x")]
+_COUNTS_QUERY = CountsQuery(category="node", unit="mention")  # pyright: ignore[reportCallIssue]
+
+
 def test_ac5_repository_has_no_slot_thread_or_connection_code():
     repository_source = _analytics_sources()["repository.py"]
 
@@ -750,7 +756,7 @@ def test_ac5_repository_uses_the_runner_sources_and_queries_modules():
 
 
 @pytest.mark.anyio
-async def test_ac5_annotation_counts_runs_through_the_duckdb_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+async def test_ac5_counts_runs_through_the_duckdb_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     columns: dict[str, list[Any]] = {name: ["x"] for name in ANNOTATION_SCHEMA.names}
     path = tmp_path / "annotations" / "job-1" / "part.parquet"
     path.parent.mkdir(parents=True)
@@ -765,10 +771,10 @@ async def test_ac5_annotation_counts_runs_through_the_duckdb_runner(tmp_path: Pa
 
     monkeypatch.setattr(DuckDBRunner, "run", spying_run)
 
-    response = await AnalyticsRepository(tmp_path).annotation_counts(AnnotationCountsQuery(group_by=["type"]))
+    response = await AnalyticsRepository(tmp_path).counts(_COUNTS_QUERY, _ONTOLOGY)
 
-    assert calls, "annotation_counts must run its query through DuckDBRunner.run"
-    assert response.rows == [{"type": "x", "mention_count": 1, "sentence_count": 1, "document_count": 1}]
+    assert calls, "counts must run its query through DuckDBRunner.run"
+    assert [(item.item, item.count) for item in response.items] == [("ALL", 1)]
 
 
 @pytest.mark.anyio
@@ -785,9 +791,7 @@ async def test_ac5_repository_and_runner_share_the_same_slots(
 
     held = asyncio.create_task(DuckDBRunner().run(blocker))
     await _wait_entered(blocker.entered, "the slot-holding run")
-    query = asyncio.create_task(
-        AnalyticsRepository(tmp_path).annotation_counts(AnnotationCountsQuery(group_by=["type"]))
-    )
+    query = asyncio.create_task(AnalyticsRepository(tmp_path).counts(_COUNTS_QUERY, _ONTOLOGY))
     try:
         await _give_loop_a_chance()
         assert spy.connects == 1, "the repository query connected while a runner held the only slot"
@@ -800,5 +804,5 @@ async def test_ac5_repository_and_runner_share_the_same_slots(
         held.cancel()
         query.cancel()
 
-    assert response.rows == [{"type": "x", "mention_count": 1, "sentence_count": 1, "document_count": 1}]
+    assert [(item.item, item.count) for item in response.items] == [("ALL", 1)]
     assert spy.max_active == 1

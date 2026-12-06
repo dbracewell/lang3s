@@ -1149,8 +1149,3 @@ def test_ac1_openapi_documents_404_error_detail():
     assert "404" in responses
     ref = responses["404"]["content"]["application/json"]["schema"]["$ref"]
     assert ref.rsplit("/", 1)[-1] == "ErrorDetail"
-
-
-def test_old_annotation_cooccurrence_route_is_unchanged():
-    paths = main_app.openapi()["paths"]
-    assert paths["/analytics/annotations/cooccurrence"]["get"]["operationId"] == "analyticsAnnotationCooccurrence"

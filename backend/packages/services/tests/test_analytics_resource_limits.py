@@ -5,6 +5,9 @@ Interface under test (agreed design):
 - ``lang3s.core.config.config`` has ``analytics_duckdb_threads``, ``analytics_duckdb_memory_limit`` and
   ``analytics_max_concurrent_queries``. The repository reads them at query time, so tests change them with
   ``monkeypatch.setattr(config, ...)``.
+- Story 081 removed ``annotation_counts``: the queries here are ``AnalyticsRepository.counts`` of an
+  ``annotation_metadata`` key (``type`` or ``value``, both written into each fixture row's ``metadata_json``),
+  through ``GET /analytics/counts`` for the route.
 - ``AnalyticsRepository(root)`` opens every DuckDB connection with
   ``ibis.duckdb.connect(threads=..., memory_limit=...)`` (AC2).
 - A module-level semaphore sized ``config.analytics_max_concurrent_queries`` (per running event loop and configured
@@ -25,6 +28,7 @@ No models, GPU, network or database are used.
 
 import asyncio
 import gc
+import json
 import logging
 import threading
 from collections.abc import Callable, Coroutine, Iterator
@@ -47,20 +51,28 @@ from lang3s.services.common.exceptions import CodedException, ErrorDetail, Servi
 from lang3s.services.common.security import AuthedUser, require_auth
 from lang3s.services.domain.analytics.repository import AnalyticsRepository, get_analytics_repository
 from lang3s.services.domain.analytics.router import analytics_router
-from lang3s.services.domain.analytics.schemas import AnnotationCountsQuery
+from lang3s.services.domain.analytics.schemas import CountsQuery
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.metadata.router import get_metadata_repository
 from lang3s.services.domain.ontology.router import get_ontology_repository
 
 
 class _NoMappingsOntologyRepository:
-    """Stands in for the ontology repository the counts route injects (story 064); there are no mappings."""
+    """Stands in for the ontology repository the counts route injects; there are no nodes."""
 
-    async def mapping_nodes(self) -> list[tuple[str, int, str]]:
+    async def nodes_with_mappings(self) -> list[tuple[int, str, str, str | None]]:
         return []
 
 
+class _AllMetadataRepository:
+    """Stands in for the metadata repository the counts route injects (story 077): every metadata entry exists."""
+
+    async def exists(self, source: Any, name: str) -> bool:
+        return True
+
+
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
-URL = "/analytics/annotations/counts"
+URL = "/analytics/counts"
 REPOSITORY_LOGGER = "lang3s.services.domain.analytics.repository"
 GENERIC_503 = "Service temporarily unavailable"
 
@@ -75,15 +87,9 @@ SMALL_JOBS: dict[int, Spec] = {
     1: [("entity", "PERSON", "m1", 3), ("entity", "ORG", None, 2)],
     2: [("token", "the", None, 2)],
 }
-SMALL_BY_TYPE = [
-    {"type": "entity", "mention_count": 5, "sentence_count": 5, "document_count": 2},
-    {"type": "token", "mention_count": 2, "sentence_count": 2, "document_count": 2},
-]
-SMALL_BY_VALUE = [
-    {"value": "PERSON", "mention_count": 3, "sentence_count": 3, "document_count": 2},
-    {"value": "ORG", "mention_count": 2, "sentence_count": 2, "document_count": 2},
-    {"value": "the", "mention_count": 2, "sentence_count": 2, "document_count": 2},
-]
+# (item, mention count) of the ``type`` and ``value`` metadata keys.
+SMALL_BY_TYPE = [("entity", 5), ("token", 2)]
+SMALL_BY_VALUE = [("PERSON", 3), ("ORG", 2), ("the", 2)]
 
 
 @pytest.fixture
@@ -112,7 +118,7 @@ def _write_spec(path: Path, job_id: int, spec: Spec) -> None:
             columns["mapping"].append(mapping)
             columns["content"].append(f"content {i}")
             columns["normalized"].append(f"normalized {i}")
-            columns["metadata_json"].append("{}")
+            columns["metadata_json"].append(json.dumps({"type": type_, "value": value}))
             columns["source"].append(None)
             i += 1
     _write_table(path, columns)
@@ -128,13 +134,14 @@ def small_root(tmp_path: Path) -> Path:
 
 @pytest.fixture(scope="module")
 def large_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """One job with ``LARGE_ROWS`` distinct ``value`` strings: grouping by ``value`` needs far more than 2 MB."""
+    """One job with ``LARGE_ROWS`` distinct ``value`` strings: counting by ``value`` needs far more than 2 MB."""
     root = tmp_path_factory.mktemp("analytics-large")
     values = [f"value-{i:012d}-abcdefghijklmnopqrstuvwxyz" for i in range(LARGE_ROWS)]
     columns: dict[str, list[Any]] = {name: ["x"] * LARGE_ROWS for name in ANNOTATION_SCHEMA.names}
     columns["annotation_id"] = values
     columns["value"] = values
     columns["mapping"] = [None] * LARGE_ROWS
+    columns["metadata_json"] = [json.dumps({"type": "x", "value": value}) for value in values]
     _write_table(root / "annotations" / "job-1" / "part.parquet", columns)
     return root
 
@@ -163,8 +170,11 @@ def limits(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     return _set
 
 
-def _query(**kwargs: Any) -> AnnotationCountsQuery:
-    return AnnotationCountsQuery(**kwargs)
+async def _counts(repository: AnalyticsRepository, key: str) -> list[tuple[str, int]]:
+    """The ``(item, count)`` mention counts of the ``annotation_metadata`` key ``key``, through ``repository``."""
+    query = CountsQuery(category="annotation_metadata", key=key, unit="mention")
+    response = await repository.counts(query, [])
+    return [(item.item, item.count) for item in response.items]
 
 
 def _read_settings(backend: Any) -> tuple[str, str]:
@@ -338,6 +348,7 @@ def _client(repository: AnalyticsRepository) -> TestClient:
     app.dependency_overrides[require_auth] = lambda: USER
     app.dependency_overrides[get_analytics_repository] = lambda: repository
     app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
+    app.dependency_overrides[get_metadata_repository] = _AllMetadataRepository
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -350,9 +361,9 @@ async def test_ac2_connection_uses_configured_threads_and_memory_limit(
 ):
     limits(threads=3, memory_limit="300MB")
 
-    response = await AnalyticsRepository(small_root).annotation_counts(_query(group_by=["type"]))
+    response = await _counts(AnalyticsRepository(small_root), "type")
 
-    assert response.rows == SMALL_BY_TYPE
+    assert response == SMALL_BY_TYPE
     assert spy.connects >= 1, "the repository must open a DuckDB connection through ibis.duckdb.connect"
     assert len(spy.settings) == spy.connects, "every connection must be disconnected"
     expected = _duckdb_normalized(3, "300MB")
@@ -362,7 +373,7 @@ async def test_ac2_connection_uses_configured_threads_and_memory_limit(
 @pytest.mark.anyio
 async def test_ac2_connection_uses_default_limits(small_root: Path, spy: ConnectionSpy):
     # The shared config has the defaults (threads=2, memory_limit=1GB) unless the environment overrides them.
-    await AnalyticsRepository(small_root).annotation_counts(_query(group_by=["value"]))
+    await _counts(AnalyticsRepository(small_root), "value")
 
     assert spy.connects >= 1
     expected = _duckdb_normalized(config.analytics_duckdb_threads, config.analytics_duckdb_memory_limit)
@@ -374,9 +385,9 @@ async def test_ac2_limits_are_read_at_query_time(small_root: Path, spy: Connecti
     repository = AnalyticsRepository(small_root)
 
     limits(threads=1, memory_limit="64MB")
-    await repository.annotation_counts(_query(group_by=["type"]))
+    await _counts(repository, "type")
     limits(threads=4, memory_limit="128MiB")
-    await repository.annotation_counts(_query(group_by=["type"]))
+    await _counts(repository, "type")
 
     assert spy.settings[0] == _duckdb_normalized(1, "64MB")
     assert spy.settings[-1] == _duckdb_normalized(4, "128MiB")
@@ -395,13 +406,13 @@ async def test_ac3_limit_one_two_concurrent_queries_never_overlap(
     by_type, by_value = await _run_one_at_a_time(
         spy,
         [
-            repository.annotation_counts(_query(group_by=["type"])),
-            repository.annotation_counts(_query(group_by=["value"])),
+            _counts(repository, "type"),
+            _counts(repository, "value"),
         ],
     )
 
-    assert by_type.rows == SMALL_BY_TYPE
-    assert by_value.rows == SMALL_BY_VALUE
+    assert by_type == SMALL_BY_TYPE
+    assert by_value == SMALL_BY_VALUE
     assert spy.connects == 2
     assert spy.max_active == 1
     assert spy.active == 0
@@ -417,11 +428,11 @@ async def test_ac3_positive_control_limit_two_lets_two_queries_overlap(
     repository = AnalyticsRepository(small_root)
 
     results = await asyncio.wait_for(
-        asyncio.gather(*(repository.annotation_counts(_query(group_by=["type"])) for _ in range(2))),
+        asyncio.gather(*(_counts(repository, "type") for _ in range(2))),
         timeout=SYNC_TIMEOUT * 2,
     )
 
-    assert [r.rows for r in results] == [SMALL_BY_TYPE, SMALL_BY_TYPE]
+    assert [r for r in results] == [SMALL_BY_TYPE, SMALL_BY_TYPE]
     assert spy.max_active == 2
 
 
@@ -435,11 +446,11 @@ async def test_ac3_extra_queries_wait_for_a_slot_and_all_complete(
     repository = AnalyticsRepository(small_root)
 
     results = await asyncio.wait_for(
-        asyncio.gather(*(repository.annotation_counts(_query(group_by=["type"])) for _ in range(5))),
+        asyncio.gather(*(_counts(repository, "type") for _ in range(5))),
         timeout=SYNC_TIMEOUT * 2,
     )
 
-    assert [r.rows for r in results] == [SMALL_BY_TYPE] * 5
+    assert [r for r in results] == [SMALL_BY_TYPE] * 5
     assert spy.connects == 5
     assert spy.max_active == 2
     assert spy.active == 0
@@ -452,11 +463,9 @@ async def test_ac3_limit_is_shared_across_repository_instances(
     # Each request gets its own repository (get_analytics_repository), so the limit must be process-wide.
     limits(max_concurrent=1)
 
-    results = await _run_one_at_a_time(
-        spy, [AnalyticsRepository(small_root).annotation_counts(_query(group_by=["type"])) for _ in range(3)]
-    )
+    results = await _run_one_at_a_time(spy, [_counts(AnalyticsRepository(small_root), "type") for _ in range(3)])
 
-    assert [r.rows for r in results] == [SMALL_BY_TYPE] * 3
+    assert [r for r in results] == [SMALL_BY_TYPE] * 3
     assert spy.max_active == 1
 
 
@@ -467,14 +476,14 @@ async def test_ac3_limit_is_read_from_config_when_it_changes(
     repository = AnalyticsRepository(small_root)
 
     limits(max_concurrent=1)
-    await _run_one_at_a_time(spy, [repository.annotation_counts(_query(group_by=["type"])) for _ in range(2)])
+    await _run_one_at_a_time(spy, [_counts(repository, "type") for _ in range(2)])
     assert spy.max_active == 1
 
     spy.max_active = 0
     limits(max_concurrent=3)
     spy.use_barrier(3)
     await asyncio.wait_for(
-        asyncio.gather(*(repository.annotation_counts(_query(group_by=["type"])) for _ in range(3))),
+        asyncio.gather(*(_counts(repository, "type") for _ in range(3))),
         timeout=SYNC_TIMEOUT * 2,
     )
     assert spy.max_active == 3
@@ -486,16 +495,14 @@ async def test_ac3_slot_is_released_after_out_of_memory(
 ):
     limits(max_concurrent=1, threads=1, memory_limit=TINY_MEMORY_LIMIT)
     with pytest.raises(ServiceUnavailableException):
-        await AnalyticsRepository(large_root).annotation_counts(_query(group_by=["value"]))
+        await _counts(AnalyticsRepository(large_root), "value")
     assert spy.connects >= 1
     assert spy.active == 0
     assert len(spy.settings) == spy.connects, "the failed query's connection must be disconnected"
 
     limits(memory_limit="256MB")
-    response = await asyncio.wait_for(
-        AnalyticsRepository(small_root).annotation_counts(_query(group_by=["type"])), timeout=10
-    )
-    assert response.rows == SMALL_BY_TYPE
+    response = await asyncio.wait_for(_counts(AnalyticsRepository(small_root), "type"), timeout=10)
+    assert response == SMALL_BY_TYPE
     assert spy.active == 0
     assert len(spy.settings) == spy.connects
 
@@ -506,15 +513,13 @@ async def test_ac3_slot_is_released_after_other_query_error(
 ):
     limits(max_concurrent=1)
     with pytest.raises(Exception):  # noqa: B017 - any DuckDB error; only the released slot matters here
-        await AnalyticsRepository(corrupt_root).annotation_counts(_query(group_by=["type"]))
+        await _counts(AnalyticsRepository(corrupt_root), "type")
     assert spy.connects >= 1
     assert spy.active == 0
     assert len(spy.settings) == spy.connects, "the failed query's connection must be disconnected"
 
-    response = await asyncio.wait_for(
-        AnalyticsRepository(small_root).annotation_counts(_query(group_by=["type"])), timeout=10
-    )
-    assert response.rows == SMALL_BY_TYPE
+    response = await asyncio.wait_for(_counts(AnalyticsRepository(small_root), "type"), timeout=10)
+    assert response == SMALL_BY_TYPE
     assert spy.active == 0
     assert len(spy.settings) == spy.connects
 
@@ -539,11 +544,11 @@ async def test_ac3_cancelled_query_holds_its_slot_until_its_thread_finishes(
     repository = AnalyticsRepository(small_root)
     (gate,) = spy.gate_next(1)
 
-    first = asyncio.create_task(repository.annotation_counts(_query(group_by=["type"])))
+    first = asyncio.create_task(_counts(repository, "type"))
     await _wait_entered(gate, "the first query")
     await _cancel_while_blocked(first)
 
-    second = asyncio.create_task(repository.annotation_counts(_query(group_by=["value"])))
+    second = asyncio.create_task(_counts(repository, "value"))
     try:
         await _give_loop_a_chance()
         assert spy.attempts == 1, "the second query connected while the cancelled query's thread still ran"
@@ -555,7 +560,7 @@ async def test_ac3_cancelled_query_holds_its_slot_until_its_thread_finishes(
         spy.release_all()
         second.cancel()
 
-    assert response.rows == SMALL_BY_VALUE
+    assert response == SMALL_BY_VALUE
     assert spy.connects == 2
     assert spy.max_active == 1
     assert spy.active == 0
@@ -576,11 +581,11 @@ async def test_ac3_cancelled_query_that_runs_out_of_memory_still_releases_its_sl
     loop_errors: list[dict[str, Any]] = []
     loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
     try:
-        first = asyncio.create_task(AnalyticsRepository(large_root).annotation_counts(_query(group_by=["value"])))
+        first = asyncio.create_task(_counts(AnalyticsRepository(large_root), "value"))
         await _wait_entered(gate, "the first query")
         await _cancel_while_blocked(first)
 
-        second = asyncio.create_task(AnalyticsRepository(small_root).annotation_counts(_query(group_by=["type"])))
+        second = asyncio.create_task(_counts(AnalyticsRepository(small_root), "type"))
         try:
             await _give_loop_a_chance()
             assert spy.attempts == 1, "the second query connected while the cancelled query's thread still ran"
@@ -591,7 +596,7 @@ async def test_ac3_cancelled_query_that_runs_out_of_memory_still_releases_its_sl
             spy.release_all()
             second.cancel()
 
-        assert response.rows == SMALL_BY_TYPE
+        assert response == SMALL_BY_TYPE
         assert spy.max_active == 1
         assert spy.active == 0
         assert len(spy.settings) == 2, "every connection must be disconnected"
@@ -635,7 +640,7 @@ async def test_ac4_repository_turns_out_of_memory_into_service_unavailable(
     limits(threads=1, memory_limit=TINY_MEMORY_LIMIT)
 
     with pytest.raises(ServiceUnavailableException) as exc_info:
-        await AnalyticsRepository(large_root).annotation_counts(_query(group_by=["value"]))
+        await _counts(AnalyticsRepository(large_root), "value")
 
     exc = exc_info.value
     assert exc.code == 503
@@ -654,7 +659,7 @@ async def test_ac4_out_of_memory_is_logged_as_warning_with_exc_info(
 
     with caplog.at_level(logging.WARNING, logger=REPOSITORY_LOGGER):
         with pytest.raises(ServiceUnavailableException):
-            await AnalyticsRepository(large_root).annotation_counts(_query(group_by=["value"]))
+            await _counts(AnalyticsRepository(large_root), "value")
 
     warnings = [r for r in caplog.records if r.name == REPOSITORY_LOGGER and r.levelno == logging.WARNING]
     assert warnings, f"expected a WARNING from {REPOSITORY_LOGGER}"
@@ -667,7 +672,7 @@ def test_ac4_route_returns_generic_503_error_detail_without_duckdb_text(large_ro
     limits(threads=1, memory_limit=TINY_MEMORY_LIMIT)
     client = _client(AnalyticsRepository(large_root))
 
-    response = client.get(URL, params={"group_by": "value"})
+    response = client.get(URL, params={"category": "annotation_metadata", "key": "value", "unit": "mention"})
 
     assert response.status_code == 503, response.text
     body = response.json()
@@ -681,7 +686,7 @@ def test_ac4_route_returns_generic_503_error_detail_without_duckdb_text(large_ro
 @pytest.mark.anyio
 async def test_ac4_other_duckdb_errors_are_not_turned_into_503(corrupt_root: Path):
     with pytest.raises(Exception) as exc_info:  # noqa: B017 - the specific DuckDB error type is not under test
-        await AnalyticsRepository(corrupt_root).annotation_counts(_query(group_by=["type"]))
+        await _counts(AnalyticsRepository(corrupt_root), "type")
 
     assert not isinstance(exc_info.value, ServiceUnavailableException)
     assert not isinstance(exc_info.value, duckdb.OutOfMemoryException)
@@ -692,9 +697,7 @@ async def test_ac4_query_within_memory_limit_still_succeeds(large_root: Path, li
     # The large fixture is fine with a realistic limit: only exceeding the limit produces a 503.
     limits(threads=1, memory_limit="256MB")
 
-    response = await AnalyticsRepository(large_root).annotation_counts(_query(group_by=["type"]))
+    response = await _counts(AnalyticsRepository(large_root), "type")
 
-    # Every large-fixture row has document_id and sentence_id "x": one sentence in one document.
-    assert response.rows == [
-        {"type": "x", "mention_count": LARGE_ROWS, "sentence_count": 1, "document_count": 1},
-    ]
+    # Every large-fixture row has type "x" and its own annotation_id.
+    assert response == [("x", LARGE_ROWS)]

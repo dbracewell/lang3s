@@ -1,8 +1,5 @@
 """Read-only analytics queries over the published annotation Parquet snapshots, using Ibis with DuckDB."""
 
-# Unused here, but test_analytics_counts patches the shared ``asyncio`` module through ``repository.asyncio`` to
-# observe the runner's worker thread.
-import asyncio  # noqa: F401
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -18,11 +15,6 @@ from lang3s.core.config import config
 from . import queries, sources
 from .runner import DuckDBRunner
 from .schemas import (
-    AnnotationCooccurrenceQuery,
-    AnnotationCooccurrenceResponse,
-    AnnotationCooccurrenceRow,
-    AnnotationCountsQuery,
-    AnnotationCountsResponse,
     CategorySpec,
     CooccurrenceCell,
     CooccurrenceQuery,
@@ -43,49 +35,6 @@ class AnalyticsRepository:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-
-    async def annotation_counts(
-        self,
-        query: AnnotationCountsQuery,
-        mapping_nodes: Sequence[tuple[str, int, str]] = (),
-        node_mappings: Sequence[str] | None = None,
-    ) -> AnnotationCountsResponse:
-        """Count annotations grouped by ``query.group_by``, through the shared ``DuckDBRunner``.
-
-        ``mapping_nodes`` holds ``(mapping, node_id, path)`` rows from the ontology. They are used only when ``node`` is
-        in ``query.group_by`` (see ``queries.with_node``, which drops unmapped annotations), and
-        ``query.node_depth`` rolls each path up to its first labels (see ``queries.rollup_node``). ``node_mappings``
-        holds the mappings of the ``query.node`` subtree and is passed on to ``sources.annotations``; it is required
-        when ``query.node`` is set.
-
-        Each row holds the group columns then ``mention_count``, ``sentence_count`` and ``document_count``.
-
-        Raises:
-            ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
-        """
-        columns: list[str] = list(query.group_by)
-
-        def fn(con: DuckDBBackend) -> list[dict[str, Any]]:
-            t = sources.annotations(con, self.root, query.annotation_filter(), node_mappings)
-            if t is None:
-                return []
-            if "node" in columns:
-                t = queries.with_node(t, mapping_nodes)
-                if query.node_depth is not None:
-                    t = queries.rollup_node(t, query.node_depth)
-            return queries.counts(t, columns, query.limit).to_pyarrow().to_pylist()
-
-        records = await DuckDBRunner(logger=logger).run(fn)
-        rows = [
-            {
-                **{column: _cell(record[column]) for column in columns},
-                "mention_count": int(record["mention_count"]),
-                "sentence_count": int(record["sentence_count"]),
-                "document_count": int(record["document_count"]),
-            }
-            for record in records
-        ]
-        return AnnotationCountsResponse(rows=rows)
 
     async def counts(self, query: CountsQuery, ontology: Sequence[queries.OntologyRow]) -> CountsResponse:
         """Return one page of ``query.unit`` counts per ``query.category`` item, through the shared ``DuckDBRunner``.
@@ -152,34 +101,6 @@ class AnalyticsRepository:
                 CooccurrenceCell(row=str(r["row"]), column=str(r["column"]), count=int(r["count"])) for r in records
             ],
         )
-
-    async def annotation_cooccurrence(
-        self,
-        query: AnnotationCooccurrenceQuery,
-        node_mappings: Sequence[str] | None = None,
-    ) -> AnnotationCooccurrenceResponse:
-        """Count how often pairs of ``query.by`` items share a sentence, through the shared ``DuckDBRunner``.
-
-        ``node_mappings`` holds the mappings of the ``query.node`` subtree and is passed on to ``sources.annotations``;
-        it is required when ``query.node`` is set. See ``queries.cooccurrence`` for the pairing rules.
-
-        Raises:
-            ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
-        """
-
-        def fn(con: DuckDBBackend) -> list[dict[str, Any]]:
-            t = sources.annotations(con, self.root, query.annotation_filter(), node_mappings)
-            if t is None:
-                return []
-            expr = queries.cooccurrence(t, query.by, query.top, query.min_count)
-            return expr.to_pyarrow().to_pylist()
-
-        records = await DuckDBRunner(logger=logger).run(fn)
-        rows = [
-            AnnotationCooccurrenceRow(item_a=str(r["item_a"]), item_b=str(r["item_b"]), count=int(r["count"]))
-            for r in records
-        ]
-        return AnnotationCooccurrenceResponse(rows=rows)
 
 
 @dataclass(frozen=True)
@@ -279,13 +200,6 @@ class _Axis:
             next_cursor=cursor + 1 if cursor < total_pages else None,
             previous_cursor=min(cursor - 1, total_pages) if cursor > 1 and total_pages > 0 else None,
         )
-
-
-def _cell(value: str | None) -> str | None:
-    """Return a JSON-ready group value: a string, or ``None`` for a missing value."""
-    if value is None:
-        return None
-    return str(value)
 
 
 def get_analytics_repository() -> AnalyticsRepository:

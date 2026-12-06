@@ -12,41 +12,6 @@ export const zAnalyticsCategory = z.enum([
 
 export const zAnalyticsUnit = z.enum(["mention", "sentence", "document"]);
 
-export const zAnnotationCooccurrenceBy = z.enum(["type", "mapping", "value"]);
-
-/**
- * AnnotationCooccurrenceRow
- */
-export const zAnnotationCooccurrenceRow = z.object({
-	item_a: z.string(),
-	item_b: z.string(),
-	count: z.int(),
-});
-
-/**
- * AnnotationCooccurrenceResponse
- */
-export const zAnnotationCooccurrenceResponse = z.object({
-	rows: z.array(zAnnotationCooccurrenceRow),
-});
-
-/**
- * AnnotationCountsResponse
- */
-export const zAnnotationCountsResponse = z.object({
-	rows: z.array(
-		z.record(z.string(), z.union([z.string(), z.int()]).nullable()),
-	),
-});
-
-export const zAnnotationGroupBy = z.enum([
-	"type",
-	"mapping",
-	"value",
-	"source",
-	"node",
-]);
-
 /**
  * CooccurrenceCell
  *
@@ -721,41 +686,6 @@ export const zAnalyticsCooccurrenceQuery = z.object({
  * Successful Response
  */
 export const zAnalyticsCooccurrenceResponse = zCooccurrenceResponse;
-
-export const zAnalyticsAnnotationCountsQuery = z.object({
-	group_by: z.array(zAnnotationGroupBy).min(1).max(3),
-	type: z.string().nullish(),
-	node: z
-		.string()
-		.max(255)
-		.regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/)
-		.nullish(),
-	limit: z.int().gte(1).lte(1000).optional().default(100),
-	node_depth: z.int().gte(1).lte(10).nullish(),
-});
-
-/**
- * Successful Response
- */
-export const zAnalyticsAnnotationCountsResponse = zAnnotationCountsResponse;
-
-export const zAnalyticsAnnotationCooccurrenceQuery = z.object({
-	by: zAnnotationCooccurrenceBy,
-	type: z.string().nullish(),
-	node: z
-		.string()
-		.max(255)
-		.regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/)
-		.nullish(),
-	top: z.int().gte(1).lte(200).optional().default(50),
-	min_count: z.int().gte(1).lte(9223372036854776000).optional().default(1),
-});
-
-/**
- * Successful Response
- */
-export const zAnalyticsAnnotationCooccurrenceResponse =
-	zAnnotationCooccurrenceResponse;
 
 /**
  * Successful Response
