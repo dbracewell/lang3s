@@ -1,5 +1,6 @@
 import type {
 	AnalyticsCategory,
+	AnalyticsShow,
 	AnalyticsUnit,
 	GlobalMetadataBySource,
 } from "#lib/clients/core/types.gen.ts";
@@ -64,6 +65,41 @@ export function fallbackSharedUnit(
 	const shared = sharedUnits(a, b);
 	return shared.includes(unit) ? unit : shared[0]!;
 }
+
+/** Which parts of an Ontology node item are shown. */
+const NODE_SHOWS = [
+	{ value: "node", label: "Node" },
+	{ value: "node_content", label: "Node:Content" },
+	{ value: "content", label: "Content" },
+] as const satisfies readonly { value: AnalyticsShow; label: string }[];
+
+/** How a metadata item is labelled. */
+const METADATA_SHOWS = [
+	{ value: "key", label: "Key" },
+	{ value: "value", label: "Value" },
+	{ value: "key_value", label: "Key:Value" },
+] as const satisfies readonly { value: AnalyticsShow; label: string }[];
+
+/** The Show options of each category; topics have none, since they only show their name. */
+export const CATEGORY_SHOWS: Record<
+	CountsCategory,
+	readonly { value: AnalyticsShow; label: string }[]
+> = {
+	node: NODE_SHOWS,
+	annotation_metadata: METADATA_SHOWS,
+	sentence_metadata: METADATA_SHOWS,
+	document_metadata: METADATA_SHOWS,
+	topic: [],
+};
+
+/** The show the API uses for each category when none is sent. */
+export const DEFAULT_SHOWS: Record<CountsCategory, AnalyticsShow> = {
+	node: "node",
+	annotation_metadata: "value",
+	sentence_metadata: "value",
+	document_metadata: "value",
+	topic: "name",
+};
 
 type MetadataSource = keyof GlobalMetadataBySource;
 

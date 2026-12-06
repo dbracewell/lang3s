@@ -10,6 +10,16 @@ export const zAnalyticsCategory = z.enum([
 	"document_metadata",
 ]);
 
+export const zAnalyticsShow = z.enum([
+	"node",
+	"content",
+	"node_content",
+	"value",
+	"key",
+	"key_value",
+	"name",
+]);
+
 export const zAnalyticsUnit = z.enum(["mention", "sentence", "document"]);
 
 /**
@@ -28,6 +38,7 @@ export const zCooccurrenceCell = z.object({
  *
  * One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name. For topics, ``item``
  * is the topic id as a string and ``label`` is the topic name, so topics with the same name stay separate items.
+ * ``show`` changes these (see ``queries.node_units`` and ``queries.metadata_units``).
  */
 export const zCountItem = z.object({
 	item: z.string(),
@@ -659,6 +670,7 @@ export const zAnalyticsCountsQuery = z.object({
 	category: zAnalyticsCategory,
 	key: z.string().min(1).max(255).nullish(),
 	nodes: z.array(zNodePath).max(50).nullish(),
+	show: zAnalyticsShow.nullish(),
 	unit: zAnalyticsUnit,
 });
 
@@ -671,9 +683,11 @@ export const zAnalyticsCooccurrenceQuery = z.object({
 	row_category: zAnalyticsCategory,
 	row_key: z.string().min(1).max(255).nullish(),
 	row_nodes: z.array(zNodePath).max(50).nullish(),
+	row_show: zAnalyticsShow.nullish(),
 	col_category: zAnalyticsCategory,
 	col_key: z.string().min(1).max(255).nullish(),
 	col_nodes: z.array(zNodePath).max(50).nullish(),
+	col_show: zAnalyticsShow.nullish(),
 	unit: zAnalyticsUnit,
 	row_cursor: z.int().gte(1).lte(1000000).optional().default(1),
 	row_limit: z.int().gte(5).lte(100).optional().default(25),

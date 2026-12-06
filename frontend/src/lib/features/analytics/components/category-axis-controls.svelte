@@ -2,7 +2,9 @@
 	lang="ts"
 	module
 >
+	import type { AnalyticsShow } from "#lib/clients/core/types.gen.ts";
 	import {
+		DEFAULT_SHOWS,
 		metadataSourceFor,
 		nodePathSchema,
 		type CountsCategory,
@@ -11,24 +13,31 @@
 	export type NodeMode = "all" | "specific";
 	export type NodePathField = { id: number; value: string };
 
-	/** The category, key and node choices of one axis. */
+	/** The category, key, show and node choices of one axis. */
 	export type AxisState = {
 		category: CountsCategory;
 		key: string;
+		show: AnalyticsShow;
 		nodeMode: NodeMode;
 		paths: NodePathField[];
 	};
 
-	/** What one axis sends, or why it cannot be sent yet. */
+	/** What one axis sends, or why it cannot be sent yet. `show` is left out while it is the category default. */
 	export type AxisSelection =
-		| { status: "ready"; key?: string; nodes?: string[] }
+		| {
+				status: "ready";
+				key?: string;
+				nodes?: string[];
+				show?: AnalyticsShow;
+		  }
 		| { status: "needs-key" | "needs-path" | "invalid-path" };
 
-	/** The default axis: Ontology nodes, All nodes and one blank path. */
+	/** The default axis: Ontology nodes shown as nodes, All nodes and one blank path. */
 	export function newAxis(): AxisState {
 		return {
 			category: "node",
 			key: "",
+			show: "node",
 			nodeMode: "all",
 			paths: [{ id: 0, value: "" }],
 		};
@@ -43,18 +52,25 @@
 		);
 	}
 
-	/** The key or valid node paths of an axis (none for topics), or why it is incomplete or invalid. */
+	/** The show of an axis, or nothing while it is the category default. */
+	function chosenShow(axis: AxisState): { show?: AnalyticsShow } {
+		return axis.show === DEFAULT_SHOWS[axis.category]
+			? {}
+			: { show: axis.show };
+	}
+
+	/** The key or valid node paths and the show of an axis (none for topics), or why it is incomplete or invalid. */
 	export function axisSelection(axis: AxisState): AxisSelection {
 		if (axis.category === "topic") {
 			return { status: "ready" };
 		}
 		if (metadataSourceFor(axis.category) !== undefined) {
 			return axis.key
-				? { status: "ready", key: axis.key }
+				? { status: "ready", key: axis.key, ...chosenShow(axis) }
 				: { status: "needs-key" };
 		}
 		if (axis.nodeMode === "all") {
-			return { status: "ready" };
+			return { status: "ready", ...chosenShow(axis) };
 		}
 		const checks = checkPaths(axis.paths);
 		if (checks.some((check) => check !== undefined && !check.success)) {
@@ -64,7 +80,7 @@
 			check?.success ? [check.data] : [],
 		);
 		return nodes.length > 0
-			? { status: "ready", nodes }
+			? { status: "ready", nodes, ...chosenShow(axis) }
 			: { status: "needs-path" };
 	}
 </script>
@@ -78,6 +94,7 @@
 	import * as NativeSelect from "#lib/components/ui/native-select/index.ts";
 	import * as RadioGroup from "#lib/components/ui/radio-group/index.ts";
 	import {
+		CATEGORY_SHOWS,
 		COUNTS_CATEGORIES,
 		MAX_NODES,
 		metadataKeyNames,
@@ -114,10 +131,17 @@
 	const isMetadata = $derived(metadataSourceFor(axis.category) !== undefined);
 	const usesNodes = $derived(axis.category === "node");
 	const pathChecks = $derived(checkPaths(axis.paths));
+	const showOptions = $derived(CATEGORY_SHOWS[axis.category]);
 
 	function setCategory(value: CountsCategory) {
 		axis.category = value;
 		axis.key = "";
+		axis.show = DEFAULT_SHOWS[value];
+		onchange();
+	}
+
+	function setShow(value: AnalyticsShow) {
+		axis.show = value;
 		onchange();
 	}
 
@@ -192,6 +216,21 @@
 					Failed to load metadata keys.
 				</p>
 			{/if}
+		</div>
+	{/if}
+	{#if showOptions.length > 0}
+		<div class="flex flex-col gap-1">
+			<Label for={`${idPrefix}-show`}>{name("Show")}</Label>
+			<NativeSelect.Root
+				id={`${idPrefix}-show`}
+				bind:value={() => axis.show, setShow}
+			>
+				{#each showOptions as option (option.value)}
+					<NativeSelect.Option value={option.value}
+						>{option.label}</NativeSelect.Option
+					>
+				{/each}
+			</NativeSelect.Root>
 		</div>
 	{/if}
 </div>

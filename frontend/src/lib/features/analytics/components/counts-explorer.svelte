@@ -37,6 +37,7 @@
 					unit,
 					...(selection.key ? { key: selection.key } : {}),
 					...(selection.nodes ? { nodes: selection.nodes } : {}),
+					...(selection.show ? { show: selection.show } : {}),
 					cursor,
 				}
 			: null,

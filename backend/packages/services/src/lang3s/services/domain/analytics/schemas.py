@@ -30,6 +30,19 @@ CATEGORY_UNITS: dict[str, frozenset[str]] = {
 }
 """The units that may be counted for each category. A sentence or document category has no mentions to count."""
 
+type AnalyticsShow = Literal["node", "content", "node_content", "value", "key", "key_value", "name"]
+"""Which parts of an item are shown: for nodes the ``node``, the mention ``content`` or both (``node_content``); for
+metadata the ``value``, the ``key`` or both (``key_value``) as the label; for topics the topic ``name``."""
+
+CATEGORY_SHOWS: dict[str, tuple[str, ...]] = {
+    "node": ("node", "content", "node_content"),
+    "annotation_metadata": ("value", "key", "key_value"),
+    "sentence_metadata": ("value", "key", "key_value"),
+    "document_metadata": ("value", "key", "key_value"),
+    "topic": ("name",),
+}
+"""The ``show`` values allowed for each category; the first one is the default."""
+
 METADATA_CATEGORIES: frozenset[str] = frozenset({"annotation_metadata", "sentence_metadata", "document_metadata"})
 """The categories whose items are the values of a metadata ``key``."""
 
@@ -45,6 +58,8 @@ type NodePath = Annotated[str, Field(max_length=NODE_PATH_MAX_LENGTH, pattern=NO
 class CategorySpec(BaseModel):
     """The items of an analytics query: a ``category``, with a metadata ``key`` or a list of ontology ``nodes``.
 
+    ``show`` must be one of the ``CATEGORY_SHOWS`` of the category; without it, ``resolved_show`` is the default.
+
     ``key`` names the metadata field of a metadata category, is required with one (see ``METADATA_CATEGORIES``) and is
     not allowed with ``node`` or ``topic``. ``nodes`` lists the ontology paths to return, and each path also returns
     the nodes below it: a named node is always listed, and a node below it only when it has counted units. ``nodes`` is
@@ -55,6 +70,7 @@ class CategorySpec(BaseModel):
     category: AnalyticsCategory
     key: str | None = Field(default=None, min_length=1, max_length=255)
     nodes: list[NodePath] | None = Field(default=None, max_length=MAX_NODES)
+    show: AnalyticsShow | None = None
 
     @model_validator(mode="after")
     def _check_category(self) -> Self:
@@ -66,7 +82,14 @@ class CategorySpec(BaseModel):
             raise ValueError(f"key is required with category {self.category}")
         if self.category not in IMPLEMENTED_CATEGORIES:
             raise ValueError(f"category {self.category} is not supported yet")
+        if self.show is not None and self.show not in CATEGORY_SHOWS[self.category]:
+            raise ValueError(f"show {self.show} is not allowed with category {self.category}")
         return self
+
+    @property
+    def resolved_show(self) -> str:
+        """``show``, or the default ``show`` of the category when it is not given."""
+        return self.show if self.show is not None else CATEGORY_SHOWS[self.category][0]
 
 
 class CountsQuery(CategorySpec, PaginatedQuery):
@@ -89,6 +112,7 @@ class CountsQuery(CategorySpec, PaginatedQuery):
 class CountItem(BaseModel):
     """One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name. For topics, ``item``
     is the topic id as a string and ``label`` is the topic name, so topics with the same name stay separate items.
+    ``show`` changes these (see ``queries.node_units`` and ``queries.metadata_units``).
     """
 
     item: str
@@ -103,10 +127,10 @@ class CountsResponse(PaginatedResponse[CountItem]):
 class CooccurrenceQuery(BaseModel):
     """Query parameters of ``GET /analytics/cooccurrence``; unknown parameters are rejected.
 
-    The row axis (``row_category``, ``row_key``, ``row_nodes``) and the column axis (``col_category``, ``col_key``,
-    ``col_nodes``) are each validated as a ``CategorySpec`` (see ``row_spec`` and ``col_spec``), and ``unit`` must be
-    one of the ``CATEGORY_UNITS`` of both categories. Each axis is paged on its own, with the bounds of
-    ``PaginatedQuery``.
+    The row axis (``row_category``, ``row_key``, ``row_nodes``, ``row_show``) and the column axis (``col_category``,
+    ``col_key``, ``col_nodes``, ``col_show``) are each validated as a ``CategorySpec`` (see ``row_spec`` and
+    ``col_spec``), and ``unit`` must be one of the ``CATEGORY_UNITS`` of both categories. Each axis is paged on its
+    own, with the bounds of ``PaginatedQuery``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -114,9 +138,11 @@ class CooccurrenceQuery(BaseModel):
     row_category: AnalyticsCategory
     row_key: str | None = Field(default=None, min_length=1, max_length=255)
     row_nodes: list[NodePath] | None = Field(default=None, max_length=MAX_NODES)
+    row_show: AnalyticsShow | None = None
     col_category: AnalyticsCategory
     col_key: str | None = Field(default=None, min_length=1, max_length=255)
     col_nodes: list[NodePath] | None = Field(default=None, max_length=MAX_NODES)
+    col_show: AnalyticsShow | None = None
     unit: AnalyticsUnit
     row_cursor: int = Field(default=1, ge=1, le=1_000_000)
     row_limit: int = Field(default=25, ge=5, le=100)
@@ -142,6 +168,7 @@ class CooccurrenceQuery(BaseModel):
             category=getattr(self, f"{axis}_category"),
             key=getattr(self, f"{axis}_key"),
             nodes=getattr(self, f"{axis}_nodes"),
+            show=getattr(self, f"{axis}_show"),
         )
 
     @property
