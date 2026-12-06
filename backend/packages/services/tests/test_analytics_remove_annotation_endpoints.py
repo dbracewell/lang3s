@@ -164,21 +164,15 @@ def test_ac1_openapi_has_no_old_annotation_schemas():
 def test_ac1_ac4_new_routes_stay_in_openapi():
     paths = main_app.openapi()["paths"]
     assert paths["/analytics/counts"]["get"]["operationId"] == "analyticsCounts"
-    assert paths["/analytics/cooccurrence"]["get"]["operationId"] == "analyticsCooccurrence"
 
 
 def test_ac1_ac4_new_routes_still_answer(tmp_path: Path):
     client = _client(tmp_path)
 
     counts = client.get("/analytics/counts", params={"category": "node", "unit": "mention"})
-    cooccurrence = client.get(
-        "/analytics/cooccurrence", params={"row_category": "node", "col_category": "node", "unit": "mention"}
-    )
 
     assert counts.status_code == 200, counts.text
     assert counts.json()["items"] == []
-    assert cooccurrence.status_code == 200, cooccurrence.text
-    assert cooccurrence.json()["cells"] == []
 
 
 # ====================================================================================================================
@@ -237,23 +231,17 @@ def test_ac2_sources_annotations_needs_no_filter_types():
 KEPT: list[tuple[Any, str]] = [
     (schemas, "NODE_PATH_PATTERN"),
     (schemas, "NODE_PATH_MAX_LENGTH"),
-    (schemas, "INT64_MAX"),
     (schemas, "NodePath"),
     (schemas, "CategorySpec"),
     (schemas, "CountsQuery"),
     (schemas, "CountsResponse"),
-    (schemas, "CooccurrenceQuery"),
-    (schemas, "CooccurrenceResponse"),
     (queries, "unit_counts"),
-    (queries, "cooccurrence_cells"),
     (queries, "node_units"),
     (queries, "metadata_units"),
     (queries, "topic_units"),
     (queries, "sentence_key"),
     (AnalyticsRepository, "counts"),
-    (AnalyticsRepository, "cooccurrence"),
     (analytics_router_module, "counts"),
-    (analytics_router_module, "cooccurrence"),
     (OntologyRepository, "nodes_with_mappings"),
     (ontology_schemas, "OntologyNodeMapping"),
     (sources, "annotations"),
@@ -263,4 +251,4 @@ KEPT: list[tuple[Any, str]] = [
 
 @pytest.mark.parametrize(("owner", "name"), [pytest.param(o, n, id=f"{_id(o)}.{n}") for o, n in KEPT])
 def test_ac2_code_of_the_new_endpoints_stays(owner: Any, name: str):
-    assert hasattr(owner, name), f"{_id(owner)}.{name} is used by GET /analytics/counts or GET /analytics/cooccurrence"
+    assert hasattr(owner, name), f"{_id(owner)}.{name} is used by GET /analytics/counts"

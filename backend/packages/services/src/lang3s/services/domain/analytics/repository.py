@@ -16,9 +16,6 @@ from . import queries, sources
 from .runner import DuckDBRunner
 from .schemas import (
     CategorySpec,
-    CooccurrenceCell,
-    CooccurrenceQuery,
-    CooccurrenceResponse,
     CountItem,
     CountsQuery,
     CountsResponse,
@@ -59,49 +56,6 @@ class AnalyticsRepository:
         page = await DuckDBRunner(logger=logger).run(fn)
         return axis.response(page)
 
-    async def cooccurrence(
-        self, query: CooccurrenceQuery, ontology: Sequence[queries.OntologyRow]
-    ) -> CooccurrenceResponse:
-        """Return one page of each axis and the co-occurrence cells between them, in one ``DuckDBRunner`` run.
-
-        ``ontology`` holds the ontology rows read before the query, and every path in ``query.row_nodes`` and
-        ``query.col_nodes`` must name one of its nodes; the route checks this. Each axis is counted and paged exactly
-        as ``counts`` does, and each source the axes need is read once. Every category identifies sentences and
-        documents by the same keys, so any two categories pair. See ``queries.cooccurrence_cells`` for the cells,
-        which pair only the items of the two pages; there are none when either page is empty.
-
-        Raises:
-            ServiceUnavailableException: If the query exceeds ``config.analytics_duckdb_memory_limit``.
-        """
-        rows = _Axis(query.row_spec, query.unit, ontology, query.row_cursor, query.row_limit)
-        cols = _Axis(query.col_spec, query.unit, ontology, query.col_cursor, query.col_limit)
-
-        def fn(con: DuckDBBackend) -> tuple[_AxisPage, _AxisPage, list[dict[str, Any]]]:
-            tables = _read_sources(con, self.root, [rows, cols])
-            row_units = rows.units(tables)
-            col_units = cols.units(tables)
-            row_page = rows.page(row_units)
-            col_page = cols.page(col_units)
-            if not row_page.records or not col_page.records or row_units is None or col_units is None:
-                return row_page, col_page, []
-            cells = queries.cooccurrence_cells(
-                row_units,
-                col_units,
-                [str(r["item"]) for r in row_page.records],
-                [str(r["item"]) for r in col_page.records],
-                query.min_count,
-            )
-            return row_page, col_page, cells.to_pyarrow().to_pylist()
-
-        row_page, col_page, records = await DuckDBRunner(logger=logger).run(fn)
-        return CooccurrenceResponse(
-            rows=rows.response(row_page),
-            columns=cols.response(col_page),
-            cells=[
-                CooccurrenceCell(row=str(r["row"]), column=str(r["column"]), count=int(r["count"])) for r in records
-            ],
-        )
-
 
 @dataclass(frozen=True)
 class _AxisPage:
@@ -139,7 +93,7 @@ def _read_sources(con: DuckDBBackend, root: Path, axes: Sequence["_Axis"]) -> di
 
 
 class _Axis:
-    """One paged axis of counts, shared by ``counts`` and both axes of ``cooccurrence`` so they cannot drift.
+    """One paged axis of counts used by ``counts``.
 
     A ``node`` axis counts the annotation rows (see ``queries.node_units``). When it names ``nodes``, each named path
     also brings in every node below it (see ``queries.expand_paths``): with ``show`` ``node``, a named node is always

@@ -81,7 +81,6 @@ from lang3s.services.domain.ontology.router import get_ontology_repository
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
 COUNTS_URL = "/analytics/counts"
-COOC_URL = "/analytics/cooccurrence"
 GEN = "gen-0001"
 TOPIC_COLUMNS = ["document_id", "sentence_id", "topic_id", "topic_name"]
 
@@ -1671,33 +1670,6 @@ def test_ac3_counts_topic_with_a_key_names_the_key_in_the_detail(root: Path):
     assert "not supported yet" not in detail
 
 
-@pytest.mark.parametrize(
-    "params",
-    [
-        pytest.param(
-            [("row_category", "topic"), ("row_key", "x"), ("col_category", "node"), ("unit", "sentence")],
-            id="row-key",
-        ),
-        pytest.param(
-            [("row_category", "node"), ("col_category", "topic"), ("col_key", "x"), ("unit", "sentence")],
-            id="col-key",
-        ),
-        pytest.param([("row_category", "topic"), ("col_category", "node"), ("unit", "mention")], id="row-mention"),
-        pytest.param([("row_category", "node"), ("col_category", "topic"), ("unit", "mention")], id="col-mention"),
-        pytest.param(
-            [("row_category", "topic"), ("col_category", "annotation_metadata"), ("col_key", "x"), ("unit", "mention")],
-            id="row-mention-with-annotation-metadata",
-        ),
-    ],
-)
-def test_ac3_cooccurrence_topic_invalid_requests_return_422_error_detail(root: Path, params: list[tuple[str, str]]):
-    metadata = FakeMetadataRepository()
-    ontology = FakeOntologyRepository()
-    _assert_validation_error(_get(root, COOC_URL, params, metadata, ontology))
-    assert metadata.calls == []
-    assert ontology.calls == 0
-
-
 # --------------------------------------------------------------------------------------------------------------------
 # Brute-force oracle over the fixture rows
 # --------------------------------------------------------------------------------------------------------------------
@@ -1712,46 +1684,6 @@ def _topic_unit_items(unit: str, rows: Sequence[Row] = TOPIC_ROWS) -> dict[Any, 
     return result
 
 
-def _node_unit_items(unit: str) -> dict[Any, set[str]]:
-    mapped: dict[str, set[str]] = {}
-    for _, path, _, mapping in ONTOLOGY:
-        if mapping is None:
-            continue
-        labels = path.split(".")
-        mapped.setdefault(mapping, set()).update(
-            {".".join(labels[:depth]) for depth in range(1, len(labels) + 1)} & set(NAMES)
-        )
-    result: dict[Any, set[str]] = {}
-    for d, s, mapping in ANNOTATIONS:
-        if mapping is None or mapping not in mapped:
-            continue
-        result.setdefault(_unit_key(unit, d, s), set()).update(mapped[mapping])
-    return result
-
-
-def _sentence_metadata_unit_items(key: str, unit: str) -> dict[Any, set[str]]:
-    result: dict[Any, set[str]] = {}
-    for d, s, meta in SENTENCES:
-        if key in meta:
-            result.setdefault(_unit_key(unit, d, s), set()).add(str(meta[key]))
-    return result
-
-
-def _annotation_metadata_unit_items(key: str, unit: str) -> dict[Any, set[str]]:
-    result: dict[Any, set[str]] = {}
-    for i, (d, s, _) in enumerate(ANNOTATIONS):
-        value = ANNOTATION_METADATA.get(i, {}).get(key)
-        if value is None:
-            continue
-        values = value if isinstance(value, list) else [value]
-        result.setdefault(_unit_key(unit, d, s), set()).update(str(v) for v in values)
-    return result
-
-
-def _document_metadata_unit_items(key: str) -> dict[Any, set[str]]:
-    return {d: {str(meta[key])} for d, meta in DOCUMENTS if key in meta}
-
-
 def _expected_items(unit_items: dict[Any, set[str]], label: Callable[[str], str]) -> list[dict[str, Any]]:
     counts: dict[str, int] = {}
     for items in unit_items.values():
@@ -1763,18 +1695,6 @@ def _expected_items(unit_items: dict[Any, set[str]], label: Callable[[str], str]
 
 def _topic_label(item: str) -> str:
     return TOPICS[int(item)]
-
-
-def _expected_cells(
-    row_units: dict[Any, set[str]], col_units: dict[Any, set[str]], row_items: list[str], col_items: list[str]
-) -> list[dict[str, Any]]:
-    cells: list[dict[str, Any]] = []
-    for r in row_items:
-        for c in col_items:
-            n = sum(1 for unit, items in row_units.items() if r in items and c in col_units.get(unit, set()))
-            if n >= 1:
-                cells.append({"row": r, "column": c, "count": n})
-    return cells
 
 
 def test_oracle_matches_the_documented_counts():
@@ -1948,188 +1868,6 @@ def test_ac6_topic_units_sentence_ids_match_the_sentence_key_of_other_categories
 
 
 # ====================================================================================================================
-# AC6: topics pair with nodes and metadata on sentences and documents
-# ====================================================================================================================
-def _page_items(body: dict[str, Any]) -> list[str]:
-    return [i["item"] for i in body["items"]]
-
-
-@pytest.mark.parametrize("unit", ["sentence", "document"])
-def test_ac6_topic_rows_against_node_columns(root: Path, unit: str):
-    body = _ok(
-        root,
-        COOC_URL,
-        [("row_category", "topic"), ("col_category", "node"), ("unit", unit), ("col_limit", "100")],
-    )
-
-    topic_units = _topic_unit_items(unit)
-    node_units = _node_unit_items(unit)
-    assert body["rows"]["items"] == _expected_items(topic_units, _topic_label)
-    assert body["columns"]["items"] == _expected_items(node_units, lambda p: NAMES[p])
-    assert body["cells"] == _expected_cells(
-        topic_units, node_units, _page_items(body["rows"]), _page_items(body["columns"])
-    )
-
-
-def test_ac6_topic_against_node_by_sentence_counts_sentences_with_the_topic_and_the_subtree(root: Path):
-    body = _ok(
-        root,
-        COOC_URL,
-        [
-            ("row_category", "topic"),
-            ("col_category", "node"),
-            ("col_nodes", PERSON),
-            ("col_nodes", ORG),
-            ("unit", "sentence"),
-        ],
-    )
-
-    # Person subtree sentences: d1 s0, d1 s1, d2 s0, d1 s2. Organization: d2 s0, d2 s1. Story 085: Person's
-    # descendants are columns too; only the Person and Organization columns are checked here.
-    assert [cell for cell in body["cells"] if cell["column"] in (PERSON, ORG)] == [
-        {"row": "2", "column": PERSON, "count": 1},
-        {"row": "2", "column": ORG, "count": 1},
-        {"row": "1", "column": PERSON, "count": 2},
-        {"row": "3", "column": PERSON, "count": 1},
-        {"row": "3", "column": ORG, "count": 1},
-    ]
-
-
-@pytest.mark.parametrize("unit", ["sentence", "document"])
-def test_ac6_node_rows_against_topic_columns(root: Path, unit: str):
-    body = _ok(
-        root,
-        COOC_URL,
-        [("row_category", "node"), ("col_category", "topic"), ("unit", unit), ("row_limit", "100")],
-    )
-
-    node_units = _node_unit_items(unit)
-    topic_units = _topic_unit_items(unit)
-    assert body["columns"]["items"] == _expected_items(topic_units, _topic_label)
-    assert body["cells"] == _expected_cells(
-        node_units, topic_units, _page_items(body["rows"]), _page_items(body["columns"])
-    )
-
-
-@pytest.mark.parametrize("unit", ["sentence", "document"])
-def test_ac6_topic_against_sentence_metadata(root: Path, unit: str):
-    metadata = FakeMetadataRepository()
-
-    body = _ok(
-        root,
-        COOC_URL,
-        [("row_category", "topic"), ("col_category", "sentence_metadata"), ("col_key", "speaker"), ("unit", unit)],
-        metadata=metadata,
-    )
-
-    topic_units = _topic_unit_items(unit)
-    speaker_units = _sentence_metadata_unit_items("speaker", unit)
-    assert body["rows"]["items"] == _expected_items(topic_units, _topic_label)
-    assert body["columns"]["items"] == _expected_items(speaker_units, lambda v: v)
-    assert body["cells"] == _expected_cells(
-        topic_units, speaker_units, _page_items(body["rows"]), _page_items(body["columns"])
-    )
-    assert metadata.calls == [("sentence", "speaker")]
-
-
-def test_ac6_topic_against_sentence_metadata_by_sentence_hand_checked(root: Path):
-    body = _ok(
-        root,
-        COOC_URL,
-        [
-            ("row_category", "topic"),
-            ("col_category", "sentence_metadata"),
-            ("col_key", "speaker"),
-            ("unit", "sentence"),
-        ],
-    )
-
-    # Topic 2: d1 s0 (a), d2 s1 (b), d3 s0 (a). Topic 1: d1 s0 (a), d1 s1 (b). Topic 3: d2 s0 (a).
-    cells = {(c["row"], c["column"]): c["count"] for c in body["cells"]}
-    assert cells == {("2", "a"): 2, ("2", "b"): 1, ("1", "a"): 1, ("1", "b"): 1, ("3", "a"): 1}
-
-
-def test_ac6_document_metadata_against_topic_by_document(root: Path):
-    metadata = FakeMetadataRepository()
-
-    body = _ok(
-        root,
-        COOC_URL,
-        [("row_category", "document_metadata"), ("row_key", "source"), ("col_category", "topic"), ("unit", "document")],
-        metadata=metadata,
-    )
-
-    # Topic 1: d1 (news). Topic 2: d1, d2, d3 (news, blog, news). Topic 3: d2 (blog).
-    cells = {(c["row"], c["column"]): c["count"] for c in body["cells"]}
-    assert cells == {("news", "1"): 1, ("news", "2"): 2, ("blog", "2"): 1, ("blog", "3"): 1}
-    assert body["columns"]["items"] == _expected_items(_topic_unit_items("document"), _topic_label)
-    assert metadata.calls == [("document", "source")]
-
-
-@pytest.mark.parametrize("unit", ["sentence", "document"])
-@pytest.mark.parametrize("topic_axis", ["row", "col"])
-def test_ac6_t5_topic_against_annotation_metadata(root: Path, unit: str, topic_axis: str):
-    metadata = FakeMetadataRepository()
-    other = "col" if topic_axis == "row" else "row"
-    params = [
-        (f"{topic_axis}_category", "topic"),
-        (f"{other}_category", "annotation_metadata"),
-        (f"{other}_key", "sentiment"),
-        ("unit", unit),
-    ]
-
-    body = _ok(root, COOC_URL, params, metadata=metadata)
-
-    topic_units = _topic_unit_items(unit)
-    sentiment_units = _annotation_metadata_unit_items("sentiment", unit)
-    topic_page, sentiment_page = (
-        (body["rows"], body["columns"]) if topic_axis == "row" else (body["columns"], body["rows"])
-    )
-    assert topic_page["items"] == _expected_items(topic_units, _topic_label)
-    assert sentiment_page["items"] == _expected_items(sentiment_units, lambda v: v)
-    if topic_axis == "row":
-        expected = _expected_cells(topic_units, sentiment_units, _page_items(topic_page), _page_items(sentiment_page))
-    else:
-        expected = _expected_cells(sentiment_units, topic_units, _page_items(sentiment_page), _page_items(topic_page))
-    assert body["cells"] == expected
-    assert expected, "the fixture must give the pairing some cells"
-    assert metadata.calls == [("annotation", "sentiment")]
-
-
-def test_ac6_t5_topic_against_annotation_metadata_by_sentence_hand_checked(root: Path):
-    body = _ok(
-        root,
-        COOC_URL,
-        [
-            ("row_category", "topic"),
-            ("col_category", "annotation_metadata"),
-            ("col_key", "sentiment"),
-            ("unit", "sentence"),
-        ],
-    )
-
-    # Sentiments per sentence: d1 s0 {pos, neg}, d1 s1 {neu}, d2 s0 {pos}, d2 s1 {neg}, d3 s0 {neu}, d1 s2 {pos}.
-    # Topic 2: d1 s0, d2 s1, d3 s0. Topic 1: d1 s0, d1 s1. Topic 3: d2 s0.
-    cells = {(c["row"], c["column"]): c["count"] for c in body["cells"]}
-    assert cells == {
-        ("2", "pos"): 1,
-        ("2", "neg"): 2,
-        ("2", "neu"): 1,
-        ("1", "pos"): 1,
-        ("1", "neg"): 1,
-        ("1", "neu"): 1,
-        ("3", "pos"): 1,
-    }
-
-
-def test_ac6_topic_against_topic_by_document(root: Path):
-    body = _ok(root, COOC_URL, [("row_category", "topic"), ("col_category", "topic"), ("unit", "document")])
-
-    units = _topic_unit_items("document")
-    assert body["cells"] == _expected_cells(units, units, _page_items(body["rows"]), _page_items(body["columns"]))
-
-
-# ====================================================================================================================
 # AC7: generations with no topic rows return no topic items and total 0
 # ====================================================================================================================
 @pytest.mark.parametrize("unit", ["sentence", "document"])
@@ -2150,13 +1888,3 @@ def test_ac7_empty_topics_dir_returns_no_items(tmp_path: Path):
 
 def test_ac7_empty_root_returns_no_topic_items(tmp_path: Path):
     assert _ok(tmp_path, COUNTS_URL, [("category", "topic"), ("unit", "document")]) == EMPTY_PAGE
-
-
-def test_ac7_cooccurrence_without_topics_has_an_empty_topic_axis_and_no_cells(tmp_path: Path):
-    _write_generation(tmp_path)
-
-    body = _ok(tmp_path, COOC_URL, [("row_category", "topic"), ("col_category", "node"), ("unit", "sentence")])
-
-    assert body["rows"] == EMPTY_PAGE
-    assert body["columns"]["total"] > 0
-    assert body["cells"] == []

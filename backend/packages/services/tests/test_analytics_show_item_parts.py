@@ -60,7 +60,6 @@ from lang3s.services.domain.ontology.router import get_ontology_repository
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
 COUNTS_URL = "/analytics/counts"
-COOC_URL = "/analytics/cooccurrence"
 GEN = "gen-0001"
 
 ALL = "ALL"
@@ -308,20 +307,6 @@ def _counts(
     return _ok(root, COUNTS_URL, _counts_params(category, unit, show, nodes, *extra))
 
 
-def _cooc_params(
-    row: tuple[str, str | None],
-    col: tuple[str, str | None],
-    unit: str,
-    *extra: tuple[str, str],
-) -> list[tuple[str, str]]:
-    params: list[tuple[str, str]] = []
-    for prefix, (category, show) in (("row_", row), ("col_", col)):
-        params += _category_params(prefix, category)
-        if show is not None:
-            params.append((f"{prefix}show", show))
-    return [*params, ("unit", unit), ("row_limit", "100"), ("col_limit", "100"), *extra]
-
-
 def _items(body: dict[str, Any]) -> list[str]:
     return [item["item"] for item in body["items"]]
 
@@ -389,18 +374,6 @@ def _expected_items(unit_items: dict[Any, dict[str, str]]) -> list[dict[str, Any
         ({"item": item, "label": labels[item], "count": count} for item, count in counts.items()),
         key=lambda entry: (-entry["count"], entry["item"]),
     )
-
-
-def _expected_cells(
-    row_units: dict[Any, dict[str, str]], col_units: dict[Any, dict[str, str]], rows: list[str], cols: list[str]
-) -> list[dict[str, Any]]:
-    cells = []
-    for r in rows:
-        for c in cols:
-            count = sum(1 for unit, items in row_units.items() if r in items and c in col_units.get(unit, {}))
-            if count >= 1:
-                cells.append({"row": r, "column": c, "count": count})
-    return cells
 
 
 def test_oracle_matches_the_documented_content_counts():
@@ -759,156 +732,3 @@ def test_ac3_counts_invalid_show_detail_names_show(root: Path, category: str, sh
     unit = ALLOWED_UNITS[category][-1]
     detail = _assert_validation_error(_get(root, COUNTS_URL, _counts_params(category, unit, show)))
     assert "show" in detail
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# AC4: co-occurrence row_show and col_show, per axis
-# --------------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    ("row", "col"),
-    [
-        pytest.param(("node", "content"), ("document_metadata", "key_value"), id="content-x-lang-key_value"),
-        pytest.param(("node", "node_content"), ("node", "node"), id="node_content-x-node"),
-        pytest.param(("document_metadata", "key"), ("node", "node_content"), id="lang-key-x-node_content"),
-        pytest.param(("node", "content"), ("node", "content"), id="content-x-content"),
-    ],
-)
-def test_ac4_each_axis_equals_counts_with_the_same_show(root: Path, row: tuple[str, str], col: tuple[str, str]):
-    body = _ok(root, COOC_URL, _cooc_params(row, col, "document"))
-    assert body["rows"] == _counts(root, row[0], "document", row[1])
-    assert body["columns"] == _counts(root, col[0], "document", col[1])
-
-
-def _unit_items(category: str, show: str, unit: str) -> dict[Any, dict[str, str]]:
-    if category == "node":
-        return _node_unit_items(unit, show)
-    assert (category, unit) == ("document_metadata", "document")
-    return _document_lang_items(show)
-
-
-@pytest.mark.parametrize(
-    ("row", "col"),
-    [
-        pytest.param(("node", "content"), ("document_metadata", "key_value"), id="content-x-lang-key_value"),
-        pytest.param(("node", "node_content"), ("node", "content"), id="node_content-x-content"),
-        pytest.param(("document_metadata", "key"), ("node", "node_content"), id="lang-key-x-node_content"),
-    ],
-)
-def test_ac4_cells_are_keyed_by_axis_items(root: Path, row: tuple[str, str], col: tuple[str, str]):
-    body = _ok(root, COOC_URL, _cooc_params(row, col, "document"))
-    row_units = _unit_items(*row, "document")
-    col_units = _unit_items(*col, "document")
-    assert body["rows"]["items"] == _expected_items(row_units)
-    assert body["columns"]["items"] == _expected_items(col_units)
-    assert body["cells"] == _expected_cells(row_units, col_units, _items(body["rows"]), _items(body["columns"]))
-
-
-def test_ac4_content_x_lang_key_value_exact(root: Path):
-    body = _ok(root, COOC_URL, _cooc_params(("node", "content"), ("document_metadata", "key_value"), "document"))
-    assert body["columns"]["items"] == [
-        {"item": "en", "label": "lang: en", "count": 2},
-        {"item": "fr", "label": "lang: fr", "count": 1},
-    ]
-    cells = {(cell["row"], cell["column"]): cell["count"] for cell in body["cells"]}
-    assert cells == {
-        ("Barack Obama", "en"): 2,
-        ("Acme", "fr"): 1,
-        ("Bombing", "fr"): 1,
-        ("Michelle", "fr"): 1,
-        ("Obama", "en"): 1,
-        ("Re: Summit", "en"): 1,
-    }
-
-
-@pytest.mark.parametrize("unit", UNITS)
-def test_ac4_node_content_cells_use_path_colon_value_items(root: Path, unit: str):
-    params = _cooc_params(("node", "node_content"), ("node", None), unit, ("row_nodes", PERSON), ("col_nodes", ORG))
-    body = _ok(root, COOC_URL, params)
-    rows = _items(body["rows"])
-    assert set(rows) == set(_items(_counts(root, "node", unit, "node_content", [PERSON])))
-    assert body["cells"] == _expected_cells(
-        _node_unit_items(unit, "node_content", [PERSON]), _node_unit_items(unit, "node", [ORG]), rows, [ORG]
-    )
-    for cell in body["cells"]:
-        assert cell["row"] in rows
-        assert ":" in cell["row"]
-
-
-@pytest.mark.parametrize("unit", UNITS)
-def test_ac4_cell_keyed_by_node_content_item_with_a_colon_value(root: Path, unit: str):
-    params = _cooc_params(("node", "node_content"), ("node", "content"), unit, ("row_nodes", ATTACK))
-    body = _ok(root, COOC_URL, params)
-    assert f"{ATTACK}:Re: Summit" in _items(body["rows"])
-    assert "Re: Summit" in _items(body["columns"])
-    cells = {(cell["row"], cell["column"]): cell["count"] for cell in body["cells"]}
-    assert cells[(f"{ATTACK}:Re: Summit", "Re: Summit")] == 1
-    # a11 (Barack Obama under Attack) shares d3 s1 with the Re: Summit mention.
-    shared = 0 if unit == "mention" else 1
-    assert cells.get((f"{ATTACK}:Re: Summit", "Barack Obama"), 0) == shared
-    assert body["cells"] == _expected_cells(
-        _node_unit_items(unit, "node_content", [ATTACK]),
-        _node_unit_items(unit, "content"),
-        _items(body["rows"]),
-        _items(body["columns"]),
-    )
-
-
-def test_ac4_node_content_with_a_colon_value_x_lang(root: Path):
-    params = _cooc_params(
-        ("node", "node_content"), ("document_metadata", "key_value"), "document", ("row_nodes", ATTACK)
-    )
-    body = _ok(root, COOC_URL, params)
-    assert body["rows"]["items"] == [
-        {"item": f"{ATTACK}:Barack Obama", "label": "Attack: Barack Obama", "count": 1},
-        {"item": f"{ATTACK}:Bombing", "label": "Attack: Bombing", "count": 1},
-        {"item": f"{ATTACK}:Re: Summit", "label": "Attack: Re: Summit", "count": 1},
-    ]
-    cells = {(cell["row"], cell["column"]): cell["count"] for cell in body["cells"]}
-    assert cells == {
-        (f"{ATTACK}:Barack Obama", "en"): 1,
-        (f"{ATTACK}:Bombing", "fr"): 1,
-        (f"{ATTACK}:Re: Summit", "en"): 1,
-    }
-
-
-def test_ac4_omitted_axis_show_is_todays_behaviour(root: Path):
-    with_default = _ok(root, COOC_URL, _cooc_params(("node", "node"), ("document_metadata", "value"), "document"))
-    omitted = _ok(root, COOC_URL, _cooc_params(("node", None), ("document_metadata", None), "document"))
-    assert with_default == omitted
-
-
-def test_ac4_topic_axis_accepts_only_name(root: Path):
-    body = _ok(root, COOC_URL, _cooc_params(("topic", "name"), ("node", "content"), "sentence"))
-    assert body["rows"] == _counts(root, "topic", "sentence")
-
-
-@pytest.mark.parametrize("axis", ["row", "col"])
-@pytest.mark.parametrize(
-    ("category", "show"),
-    [
-        pytest.param("topic", "node", id="topic-node"),
-        pytest.param("topic", "value", id="topic-value"),
-        pytest.param("node", "value", id="node-value"),
-        pytest.param("node", "name", id="node-name"),
-        pytest.param("document_metadata", "content", id="document_metadata-content"),
-        pytest.param("document_metadata", "node_content", id="document_metadata-node_content"),
-        pytest.param("node", "foo", id="node-foo"),
-        pytest.param("document_metadata", "", id="document_metadata-empty"),
-    ],
-)
-def test_ac4_cooccurrence_invalid_axis_show_returns_422(root: Path, axis: str, category: str, show: str):
-    other = ("node", None)
-    unit = "document"
-    row, col = ((category, show), other) if axis == "row" else (other, (category, show))
-    metadata = FakeMetadataRepository()
-    ontology = FakeOntologyRepository()
-    response = _get(root, COOC_URL, _cooc_params(row, col, unit), metadata=metadata, ontology=ontology)
-    detail = _assert_validation_error(response)
-    assert f"{axis}_show" in detail or f"{axis} axis" in detail
-    assert metadata.calls == []
-    assert ontology.calls == 0
-
-
-def test_ac4_cooccurrence_rejects_plain_show(root: Path):
-    params = [*_cooc_params(("node", None), ("node", None), "document"), ("show", "content")]
-    _assert_validation_error(_get(root, COOC_URL, params))
