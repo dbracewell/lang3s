@@ -1,168 +1,151 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCooccurrenceMatrix } from "#lib/features/analytics/cooccurrence.ts";
+import * as cooccurrence from "#lib/features/analytics/cooccurrence.ts";
+import { buildCellLookup } from "#lib/features/analytics/cooccurrence.ts";
 
-// Story 069-analytics-cooccurrence-heatmap-page.
-//   criterion 3: the heatmap is symmetric. Its rows and columns are the items in the response, in the same order
-//                on both axes: by total co-occurrence count (the sum of the counts of the pairs an item is in),
-//                descending, then alphabetically ascending by plain code-unit comparison (`<`, as the backend
-//                orders items, so "Zeta" sorts before "alpha"). Each pair's count is available in both positions,
-//                and pairs not in the response (including the diagonal) have no count.
+// Story 080-analytics-cooccurrence-page-two-axis.
+//   criterion 3: the heatmap looks each cell up by the row item and the column item (`item` values, not labels),
+//                and a missing cell shows as 0. `buildCellLookup(cells)` returns `(row, column) => number`: the
+//                count of the cell whose `row` is `row` and whose `column` is `column`, or 0 when the response has
+//                no such cell. The matrix is no longer symmetric (rows and columns are different categories), so
+//                `(a, b)` and `(b, a)` are different cells, and the story 069 `buildCooccurrenceMatrix` is removed.
 
-type Row = { item_a: string; item_b: string; count: number };
+type Cell = { row: string; column: string; count: number };
 
-const row = (item_a: string, item_b: string, count: number): Row => ({
-	item_a,
-	item_b,
+const cell = (row: string, column: string, count: number): Cell => ({
+	row,
+	column,
 	count,
 });
 
-describe("buildCooccurrenceMatrix (story 069, criterion 3)", () => {
-	it("returns no items for no rows", () => {
-		const matrix = buildCooccurrenceMatrix([]);
-		expect(matrix.items).toEqual([]);
-		expect(matrix.count("PERSON", "ORG")).toBeUndefined();
+describe("removed symmetric matrix (story 080, criterion 3)", () => {
+	it("no longer exports buildCooccurrenceMatrix", () => {
+		expect(cooccurrence).not.toHaveProperty("buildCooccurrenceMatrix");
+	});
+});
+
+describe("buildCellLookup (story 080, criterion 3)", () => {
+	it("returns 0 for any pair when there are no cells", () => {
+		const count = buildCellLookup([]);
+		expect(count("ALL.Entity.Person", "Reuters")).toBe(0);
+		expect(count("", "")).toBe(0);
 	});
 
-	it("lists both items of a single pair, alphabetically when their totals tie", () => {
-		const matrix = buildCooccurrenceMatrix([row("ORG", "PERSON", 12)]);
-		expect(matrix.items).toEqual(["ORG", "PERSON"]);
-	});
-
-	it("returns a pair's count in both positions", () => {
-		const matrix = buildCooccurrenceMatrix([row("ORG", "PERSON", 12)]);
-		expect(matrix.count("ORG", "PERSON")).toBe(12);
-		expect(matrix.count("PERSON", "ORG")).toBe(12);
-	});
-
-	it("orders items by total co-occurrence count, descending", () => {
-		// Totals: A = 5 + 1 = 6, B = 5 + 3 = 8, C = 3 + 1 = 4.
-		const matrix = buildCooccurrenceMatrix([
-			row("A", "B", 5),
-			row("B", "C", 3),
-			row("A", "C", 1),
+	it("returns the count of a cell by its row and column items", () => {
+		const count = buildCellLookup([
+			cell("ALL.Entity.Person", "Reuters", 12),
+			cell("ALL.Entity.Org", "Reuters", 7),
+			cell("ALL.Entity.Person", "AP", 3),
 		]);
-		expect(matrix.items).toEqual(["B", "A", "C"]);
+		expect(count("ALL.Entity.Person", "Reuters")).toBe(12);
+		expect(count("ALL.Entity.Org", "Reuters")).toBe(7);
+		expect(count("ALL.Entity.Person", "AP")).toBe(3);
 	});
 
-	it("sums counts rather than counting pairs", () => {
-		// D is in three pairs (total 3); E is in one pair (total 10).
-		const matrix = buildCooccurrenceMatrix([
-			row("D", "E", 10),
-			row("D", "F", 1),
-			row("D", "G", 1),
-			row("F", "G", 1),
+	it("returns 0 for a missing cell between known items", () => {
+		const count = buildCellLookup([
+			cell("ALL.Entity.Person", "Reuters", 12),
+			cell("ALL.Entity.Org", "AP", 7),
 		]);
-		// Totals: D = 12, E = 10, F = 2, G = 2.
-		expect(matrix.items).toEqual(["D", "E", "F", "G"]);
+		expect(count("ALL.Entity.Org", "Reuters")).toBe(0);
+		expect(count("ALL.Entity.Person", "AP")).toBe(0);
+	});
 
-		const shifted = buildCooccurrenceMatrix([
-			row("A", "Z", 10),
-			row("A", "M", 1),
-			row("M", "Z", 1),
-			row("B", "M", 1),
+	it("returns 0 for items that are not in any cell", () => {
+		const count = buildCellLookup([cell("A", "B", 5)]);
+		expect(count("A", "X")).toBe(0);
+		expect(count("X", "B")).toBe(0);
+		expect(count("X", "Y")).toBe(0);
+	});
+
+	it("is not symmetric: the row and column are not swapped", () => {
+		const count = buildCellLookup([cell("A", "B", 5)]);
+		expect(count("A", "B")).toBe(5);
+		expect(count("B", "A")).toBe(0);
+	});
+
+	it("keeps both directions when both cells are in the response", () => {
+		const count = buildCellLookup([cell("A", "B", 5), cell("B", "A", 2)]);
+		expect(count("A", "B")).toBe(5);
+		expect(count("B", "A")).toBe(2);
+	});
+
+	it("returns the count of a diagonal cell when present", () => {
+		const count = buildCellLookup([cell("A", "A", 4)]);
+		expect(count("A", "A")).toBe(4);
+		expect(count("B", "B")).toBe(0);
+	});
+
+	it("returns an explicit zero count as 0", () => {
+		const count = buildCellLookup([cell("A", "B", 0)]);
+		expect(count("A", "B")).toBe(0);
+	});
+
+	it("always returns a number", () => {
+		const count = buildCellLookup([cell("A", "B", 5)]);
+		expect(typeof count("A", "B")).toBe("number");
+		expect(typeof count("A", "C")).toBe("number");
+		expect(typeof count("toString", "valueOf")).toBe("number");
+	});
+
+	it.each(["|", ":", ",", " ", "\t", "\u0000", "/", ".", "-", "->"])(
+		"does not mix up items that contain the separator %j",
+		(sep) => {
+			const count = buildCellLookup([
+				cell(`a${sep}b`, "c", 1),
+				cell("a", `b${sep}c`, 2),
+			]);
+			expect(count(`a${sep}b`, "c")).toBe(1);
+			expect(count("a", `b${sep}c`)).toBe(2);
+			expect(count("a", "b")).toBe(0);
+			expect(count("b", "c")).toBe(0);
+		},
+	);
+
+	it("treats items that look like object keys as plain strings", () => {
+		const count = buildCellLookup([
+			cell("constructor", "__proto__", 3),
+			cell("toString", "hasOwnProperty", 4),
 		]);
-		// Totals: A = 11, Z = 11, M = 3, B = 1.
-		expect(shifted.items).toEqual(["A", "Z", "M", "B"]);
+		expect(count("constructor", "__proto__")).toBe(3);
+		expect(count("toString", "hasOwnProperty")).toBe(4);
+		expect(count("__proto__", "constructor")).toBe(0);
+		expect(count("valueOf", "toString")).toBe(0);
+		expect(count("constructor", "constructor")).toBe(0);
+		expect(count("hasOwnProperty", "__proto__")).toBe(0);
 	});
 
-	it("does not depend on the order of the rows", () => {
-		const rows = [row("A", "B", 5), row("B", "C", 3), row("A", "C", 1)];
-		expect(buildCooccurrenceMatrix([...rows].reverse()).items).toEqual([
-			"B",
-			"A",
-			"C",
-		]);
-	});
-
-	it("breaks total ties alphabetically ascending", () => {
-		// Totals: alpha = 2, beta = 2, gamma = 2, delta = 4, eps = 4.
-		const matrix = buildCooccurrenceMatrix([
-			row("delta", "eps", 2),
-			row("delta", "gamma", 1),
-			row("beta", "delta", 1),
-			row("eps", "gamma", 1),
-			row("alpha", "eps", 1),
-			row("alpha", "beta", 1),
-		]);
-		expect(matrix.items).toEqual([
-			"delta",
-			"eps",
-			"alpha",
-			"beta",
-			"gamma",
-		]);
-	});
-
-	it("breaks ties by plain code-unit order, so uppercase sorts before lowercase", () => {
-		const matrix = buildCooccurrenceMatrix([row("Zeta", "alpha", 4)]);
-		expect(matrix.items).toEqual(["Zeta", "alpha"]);
-	});
-
-	it("lists each item once", () => {
-		const matrix = buildCooccurrenceMatrix([
-			row("A", "B", 2),
-			row("A", "C", 2),
-			row("B", "C", 2),
-		]);
-		expect(matrix.items).toEqual(["A", "B", "C"]);
-		expect(new Set(matrix.items).size).toBe(matrix.items.length);
-	});
-
-	it("has no count for a pair that is not in the response, in either position", () => {
-		const matrix = buildCooccurrenceMatrix([
-			row("A", "B", 5),
-			row("B", "C", 3),
-		]);
-		expect(matrix.count("A", "C")).toBeUndefined();
-		expect(matrix.count("C", "A")).toBeUndefined();
-	});
-
-	it("has no count on the diagonal", () => {
-		const matrix = buildCooccurrenceMatrix([
-			row("A", "B", 5),
-			row("B", "C", 3),
-		]);
-		for (const item of matrix.items) {
-			expect(matrix.count(item, item)).toBeUndefined();
-		}
-	});
-
-	it("has no count for an item that is not in the response", () => {
-		const matrix = buildCooccurrenceMatrix([row("A", "B", 5)]);
-		expect(matrix.count("A", "X")).toBeUndefined();
-		expect(matrix.count("X", "A")).toBeUndefined();
-	});
-
-	it("keeps each pair's own count", () => {
-		const matrix = buildCooccurrenceMatrix([
-			row("A", "B", 5),
-			row("B", "C", 3),
-			row("A", "C", 1),
-		]);
-		expect(matrix.count("A", "B")).toBe(5);
-		expect(matrix.count("B", "A")).toBe(5);
-		expect(matrix.count("B", "C")).toBe(3);
-		expect(matrix.count("C", "B")).toBe(3);
-		expect(matrix.count("A", "C")).toBe(1);
-		expect(matrix.count("C", "A")).toBe(1);
-	});
-
-	it("keeps items whose names look like HTML or object keys as plain strings", () => {
+	it("treats HTML-looking items as plain strings", () => {
 		const payload = "<img src=x onerror=alert(1)>";
-		const matrix = buildCooccurrenceMatrix([
-			row(payload, "constructor", 2),
-		]);
-		expect(matrix.items).toEqual([payload, "constructor"]);
-		expect(matrix.count(payload, "constructor")).toBe(2);
-		expect(matrix.count("constructor", payload)).toBe(2);
-		expect(matrix.count("toString", payload)).toBeUndefined();
+		const count = buildCellLookup([cell(payload, "ORG", 2)]);
+		expect(count(payload, "ORG")).toBe(2);
+		expect(count("ORG", payload)).toBe(0);
 	});
 
-	it("does not mutate the rows", () => {
-		const rows = [row("B", "C", 3), row("A", "B", 5)];
-		const copy = structuredClone(rows);
-		buildCooccurrenceMatrix(rows);
-		expect(rows).toEqual(copy);
+	it("looks up by item, so cells are told apart when items share a label", () => {
+		// Two nodes named "Person" have different items.
+		const count = buildCellLookup([
+			cell("ALL.Entity.Person", "doc", 3),
+			cell("ALL.Role.Person", "doc", 9),
+		]);
+		expect(count("ALL.Entity.Person", "doc")).toBe(3);
+		expect(count("ALL.Role.Person", "doc")).toBe(9);
+		expect(count("Person", "doc")).toBe(0);
+	});
+
+	it("does not mutate the cells", () => {
+		const cells = [cell("B", "C", 3), cell("A", "B", 5)];
+		const copy = structuredClone(cells);
+		buildCellLookup(cells);
+		expect(cells).toEqual(copy);
+	});
+
+	it("does not change when the cells array changes later", () => {
+		const cells = [cell("A", "B", 5)];
+		const count = buildCellLookup(cells);
+		cells[0]!.count = 99;
+		cells.push(cell("C", "D", 1));
+		expect(count("A", "B")).toBe(5);
+		expect(count("C", "D")).toBe(0);
 	});
 });
