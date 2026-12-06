@@ -497,6 +497,10 @@ class FakePostgres:
         self.sentence_requests.append(list(document_ids))
         return [dict(s) for s in self.sentences if s["document_id"] in set(document_ids)]
 
+    async def sentence_topic_rows(self, document_ids: list[str]) -> list[Row]:
+        """Story 078: no topic assignments."""
+        return []
+
     async def document_count(self) -> int:
         return len(self.document_ids)
 

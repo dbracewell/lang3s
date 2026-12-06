@@ -93,8 +93,9 @@ class AnalyticsRepository:
         ``ontology`` holds the ontology rows read before the query (see ``OntologyRepository.nodes_with_mappings``).
         Every path in ``query.nodes`` must name one of its nodes; the route checks this. A metadata category reads the
         snapshot rows of its source (see ``_Axis``), and the route checks that ``query.key`` names a metadata entry of
-        that source. See ``queries.node_units``, ``queries.metadata_units`` and ``queries.unit_counts`` for the
-        counting and sorting rules. A missing source gives no items. The total and the page are computed in one run.
+        that source. A ``topic`` category reads the sentence topic rows. See ``queries.node_units``,
+        ``queries.metadata_units``, ``queries.topic_units`` and ``queries.unit_counts`` for the counting and sorting
+        rules. A missing source gives no items. The total and the page are computed in one run.
         ``previous_cursor`` is clamped to ``total_pages``, so a cursor past the last page points back to the last
         page, and it is ``None`` when there are no pages.
 
@@ -197,6 +198,7 @@ _SOURCES: dict[str, Callable[[DuckDBBackend, Path], ir.Table | None]] = {
     "annotations": sources.annotations,
     "sentences": sources.sentences,
     "documents": sources.documents,
+    "sentence_topics": sources.sentence_topics,
 }
 """The snapshot tables that axes read, by name."""
 
@@ -205,6 +207,7 @@ _CATEGORY_SOURCES = {
     "annotation_metadata": "annotations",
     "sentence_metadata": "sentences",
     "document_metadata": "documents",
+    "topic": "sentence_topics",
 }
 """The snapshot table that the items of each implemented category are read from."""
 
@@ -219,7 +222,8 @@ class _Axis:
 
     A ``node`` axis counts the annotation rows (see ``queries.node_units``). A metadata axis counts the values of its
     ``key`` in the rows of its source (see ``queries.metadata_units``): annotation rows for ``annotation_metadata``,
-    sentence rows for ``sentence_metadata`` and document rows for ``document_metadata``.
+    sentence rows for ``sentence_metadata`` and document rows for ``document_metadata``. A ``topic`` axis counts the
+    sentence topic rows (see ``queries.topic_units``).
     """
 
     def __init__(
@@ -243,6 +247,8 @@ class _Axis:
             return None
         if self.category == "node":
             return queries.node_units(table, self.ontology, self.unit, self.paths)
+        if self.category == "topic":
+            return queries.topic_units(table, self.unit)
         # ``CategorySpec`` requires a key with every metadata category.
         assert self.key is not None
         return queries.metadata_units(table, self.key, self.unit)

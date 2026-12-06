@@ -323,6 +323,10 @@ class _FakeSource:
     async def sentence_rows(self, document_ids: list[str]) -> list[Row]:
         return []
 
+    async def sentence_topic_rows(self, document_ids: list[str]) -> list[Row]:
+        """Story 078: no topic assignments."""
+        return []
+
 
 @pytest.mark.anyio
 async def test_ac4_rebuild_writes_the_source_column(tmp_path: Path):

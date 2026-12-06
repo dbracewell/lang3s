@@ -358,10 +358,10 @@ def test_ac2_category_units_table():
     }
 
 
-def test_ac2_only_node_and_metadata_are_implemented():
-    # Story 077 implements the metadata categories; topic stays unsupported.
+def test_ac2_node_metadata_and_topic_are_implemented():
+    # Story 077 implements the metadata categories and story 078 implements topic.
     assert schemas.IMPLEMENTED_CATEGORIES == frozenset(
-        {"node", "annotation_metadata", "sentence_metadata", "document_metadata"}
+        {"node", "annotation_metadata", "sentence_metadata", "document_metadata", "topic"}
     )
 
 

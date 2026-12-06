@@ -774,6 +774,8 @@ async def test_on_annotation_job_complete_subscribes_before_enqueue_and_no_magic
     monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
     publish_snapshot_mock = MagicMock(name="publish_job_snapshot", side_effect=lambda *_a: call_order.append("publish"))
     monkeypatch.setattr(annotation_app, "publish_job_snapshot", publish_snapshot_mock)
+    # Story 078: keep the post-finalize topics write away from the real analytics data directory.
+    monkeypatch.setattr(annotation_app, "_publish_topics_snapshot", AsyncMock(), raising=False)
 
     await annotation_app.on_annotation_job_complete(JobCompleteEvent(job_id=55))
 
@@ -891,6 +893,8 @@ def _patch_job_complete(monkeypatch: pytest.MonkeyPatch, job_id: int) -> tuple[l
     monkeypatch.setattr(annotation_app, "RedisAsyncClient", _RecordingRedis)
     monkeypatch.setattr(annotation_app.uuid, "uuid4", lambda: SimpleNamespace(hex="fixed-uid-050"))
     monkeypatch.setattr(annotation_app, "create_indexes", AsyncMock())
+    # Story 078: keep the post-finalize topics write away from the real analytics data directory.
+    monkeypatch.setattr(annotation_app, "_publish_topics_snapshot", AsyncMock(), raising=False)
 
     @asynccontextmanager
     async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:

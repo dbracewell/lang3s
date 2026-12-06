@@ -91,6 +91,23 @@ def node_units(
     return joined.select("item", "label", "unit_id").distinct()
 
 
+def topic_units(table: ir.Table, unit: str) -> ir.Table:
+    """Return the unit table of sentence topics: one row per topic and counted ``unit`` of ``table``.
+
+    ``table`` holds sentence topic rows (``snapshots.SENTENCE_TOPIC_SCHEMA``), one per sentence and assigned topic, so
+    a sentence with no topic gives no row and a sentence with several topics counts once for each. ``unit`` is
+    ``sentence`` or ``document`` (see ``unit_id``).
+
+    The result has the string columns ``item`` (the topic id), ``label`` (the topic name) and ``unit_id``, with no
+    duplicate rows.
+    """
+    return table.select(
+        item=table["topic_id"].cast("string"),
+        label=table["topic_name"].cast("string"),
+        unit_id=unit_id(table, unit),
+    ).distinct()
+
+
 @ibis.udf.scalar.builtin(name="json_extract", signature=((dt.string, dt.string), dt.json))
 def _json_extract(value: ir.StringValue, path: ir.StringValue) -> ir.JSONValue:
     """DuckDB ``json_extract``: the JSON value at ``path`` of the JSON text ``value``, or null when there is none."""

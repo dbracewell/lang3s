@@ -6,7 +6,9 @@ annotation file, one ``rebuild/documents/<uuid>.parquet`` file and one ``rebuild
 ``snapshots``). It then replaces ``CURRENT`` to point at it. Queries that started before the switch keep reading the
 old generation, which is kept until the next rebuild; older generations are deleted. Documents whose annotation job is
 still running (a batch file in ``_staging/``, including its ``documents/`` files) are left out of all three kinds of
-file, so they are counted once when that job publishes.
+file, so they are counted once when that job publishes. The sentence topics of every batch are written to the new
+generation's ``topics`` directory (see ``snapshots.replace_topics_dir``) without that filter, since they are
+corpus-wide rather than per job.
 
 Rebuilds and annotation job publishes hold the same Redis lock (``ANALYTICS_LOCK_KEY``), so a publish never lands in
 a generation that is being replaced.
@@ -48,7 +50,7 @@ type Row = dict[str, str | None]
 
 
 class AnnotationSource(Protocol):
-    """Where a rebuild reads annotations, document metadata and sentence metadata from."""
+    """Where a rebuild reads annotations, document metadata, sentence metadata and sentence topics from."""
 
     def document_id_batches(self, batch_size: int) -> AsyncIterator[list[str]]: ...
 
@@ -57,6 +59,8 @@ class AnnotationSource(Protocol):
     async def document_rows(self, document_ids: list[str]) -> list[Row]: ...
 
     async def sentence_rows(self, document_ids: list[str]) -> list[Row]: ...
+
+    async def sentence_topic_rows(self, document_ids: list[str]) -> list[dict[str, Any]]: ...
 
     async def document_count(self) -> int: ...
 
@@ -97,6 +101,10 @@ class PostgresAnnotationSource:
     async def sentence_rows(self, document_ids: list[str]) -> list[Row]:
         async with self._session_factory() as session:
             return await export.sentence_rows(session, document_ids)
+
+    async def sentence_topic_rows(self, document_ids: list[str]) -> list[dict[str, Any]]:
+        async with self._session_factory() as session:
+            return await export.sentence_topic_rows(session, document_ids)
 
     async def document_count(self) -> int:
         async with self._session_factory() as session:
@@ -206,8 +214,12 @@ async def rebuild_generation(
     batch_size: int,
     on_progress: Callable[[int], Awaitable[None]] | None = None,
 ) -> str:
-    """Write every annotation, document and sentence of ``source`` to a new generation, switch ``CURRENT`` to it and
-    return its name.
+    """Write every annotation, document, sentence and sentence topic of ``source`` to a new generation, switch
+    ``CURRENT`` to it and return its name.
+
+    The sentence topics are written to a ``topics-<uuid>/`` directory of the new generation, which its ``topics`` link
+    names before ``CURRENT`` is switched (see ``snapshots.replace_topics_dir``). They are not filtered for staged
+    documents.
 
     Args:
         root: The analytics data directory. A root without ``CURRENT`` is migrated into ``gen-0001`` first.
@@ -225,6 +237,8 @@ async def rebuild_generation(
     rebuild_dir = generation / "annotations" / REBUILD_DIR
     try:
         await asyncio.to_thread(rebuild_dir.mkdir, parents=True)
+        # Not hidden: a rebuilt generation holds no hidden entries.
+        topics_dir = await asyncio.to_thread(snapshots.new_topics_dir, generation, hidden=False)
         staged = await asyncio.to_thread(_staged_document_ids, root)
         written: list[WrittenFile] = []
         async for document_ids in source.document_id_batches(batch_size):
@@ -234,12 +248,15 @@ async def rebuild_generation(
                 (await source.sentence_rows(document_ids), generations.SENTENCES_DIR, snapshots.SENTENCE_SCHEMA),
             ]
             written.extend(await asyncio.to_thread(_write_batch, rebuild_dir, batch, staged))
+            topic_rows = await source.sentence_topic_rows(document_ids)
+            await asyncio.to_thread(snapshots.write_topic_rows, topics_dir, topic_rows)
             if on_progress is not None:
                 await on_progress(len(document_ids))
         # Jobs may have staged more documents while the rebuild was streaming.
         late = await asyncio.to_thread(_staged_document_ids, root) - staged
         if late:
             written = await asyncio.to_thread(_drop_documents, written, late)
+        await asyncio.to_thread(snapshots.link_topics_dir, generation, topics_dir)
         await asyncio.to_thread(generations.write_current, root, name)
     except BaseException:
         await asyncio.shield(asyncio.to_thread(_delete_partial_generation, generation))

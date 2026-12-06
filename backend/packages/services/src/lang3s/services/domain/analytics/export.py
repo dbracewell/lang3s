@@ -1,4 +1,5 @@
-"""Read the annotations, documents and sentences stored in Postgres in the column layout of the analytics snapshots.
+"""Read the annotations, documents, sentences and sentence topics stored in Postgres in the column layout of the
+analytics snapshots.
 
 Documents are paged by keyset (``WHERE id > :last ORDER BY id LIMIT n``), so each page is an index range scan and no
 server-side cursor or ``OFFSET`` is needed. Every query uses the SQLAlchemy expression API.
@@ -12,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
+from lang3s.services.domain.topic.models import SentenceTopicModel, TopicModel
 
-from .snapshots import ANNOTATION_SCHEMA, DOCUMENT_SCHEMA, SENTENCE_SCHEMA
+from .snapshots import ANNOTATION_SCHEMA, DOCUMENT_SCHEMA, SENTENCE_SCHEMA, SENTENCE_TOPIC_SCHEMA
 
 
 async def document_id_page(session: AsyncSession, batch_size: int, after: str | None = None) -> list[str]:
@@ -105,4 +107,25 @@ async def sentence_rows(session: AsyncSession, document_ids: list[str]) -> list[
     ).where(TextAnnotationModel.document_id.in_(document_ids), TextAnnotationModel.type_ == "sentence")
     result = await session.execute(stmt)
     names = SENTENCE_SCHEMA.names
+    return [{name: row[name] for name in names} for row in result.mappings().all()]
+
+
+async def sentence_topic_rows(session: AsyncSession, document_ids: list[str]) -> list[dict[str, Any]]:
+    """Return a snapshot row per sentence topic of ``document_ids``, keyed by ``SENTENCE_TOPIC_SCHEMA.names``.
+
+    Each ``sentence_topics`` row is joined to its ``topics`` row for the topic name.
+    """
+    stmt = (
+        select(
+            type_coerce(SentenceTopicModel.document_id, String).label("document_id"),
+            type_coerce(SentenceTopicModel.sentence_id, String).label("sentence_id"),
+            SentenceTopicModel.topic_id.label("topic_id"),
+            type_coerce(TopicModel.name, Text).label("topic_name"),
+        )
+        .select_from(SentenceTopicModel)
+        .join(TopicModel, TopicModel.id == SentenceTopicModel.topic_id)
+        .where(SentenceTopicModel.document_id.in_(document_ids))
+    )
+    result = await session.execute(stmt)
+    names = SENTENCE_TOPIC_SCHEMA.names
     return [{name: row[name] for name in names} for row in result.mappings().all()]
