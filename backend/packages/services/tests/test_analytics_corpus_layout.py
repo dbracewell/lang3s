@@ -62,8 +62,8 @@ class _NoMetadataRepository:
 
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
-URL = "/analytics/counts"
-COUNTS_PARAMS = {"category": "node", "unit": "mention"}
+URL = "/analytics/query"
+COUNTS_PARAMS = {"category": "annotation", "value": "mention_count"}
 
 Spec = list[tuple[str | None, str | None, str | None, int]]
 
@@ -172,9 +172,9 @@ def _client(root: Path) -> TestClient:
 
 
 def _items(response: Any) -> list[tuple[str, int]]:
-    """The ``(item, count)`` pairs of a 200 ``GET /analytics/counts`` response."""
+    """The ``(display, value)`` pairs of a 200 ``GET /analytics/query`` response."""
     assert response.status_code == 200, response.text
-    return [(item["item"], item["count"]) for item in response.json()["items"]]
+    return [(item["display"], item["value"]) for item in response.json()["items"]]
 
 
 @pytest.fixture
@@ -290,7 +290,7 @@ async def test_ac5_counts_sum_over_two_jobs_published_by_the_snapshot_writer(tmp
 def test_ac5_route_counts_sum_over_two_jobs(root: Path):
     response = _client(root).get(URL, params=COUNTS_PARAMS)
     # m1 is 3 rows of job 1 and 1 row of job 2.
-    assert _items(response) == [("ALL", 4), ("ALL.Person", 4)]
+    assert _items(response) == [("Person", 4)]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -340,4 +340,4 @@ def test_ac3_ac5_route_counts_old_and_new_dir_names_together(tmp_path: Path):
     response = _client(tmp_path).get(URL, params=COUNTS_PARAMS)
 
     # m1 is 3 rows of the legacy job_id=42 directory and 1 row of job-43.
-    assert _items(response) == [("ALL", 4), ("ALL.Person", 4)]
+    assert _items(response) == [("Person", 4)]

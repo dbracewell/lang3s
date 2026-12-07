@@ -39,7 +39,7 @@ from lang3s.core.config import config
 from lang3s.services.common.exceptions import ServiceUnavailableException
 from lang3s.services.domain.analytics.repository import AnalyticsRepository
 from lang3s.services.domain.analytics.runner import DuckDBRunner
-from lang3s.services.domain.analytics.schemas import CountsQuery
+from lang3s.services.domain.analytics.schemas import AnalyticsQuery
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
 
 ANALYTICS_LOGGER_PREFIX = "lang3s.services.domain.analytics"
@@ -731,7 +731,7 @@ def test_ac2_no_other_analytics_module_calls_ibis_connect():
 # --------------------------------------------------------------------------------------------------------------------
 # Every fixture column holds "x", so the one annotation has mapping "x", mapped to the root node.
 _ONTOLOGY = [(1, "ALL", "ALL", "x")]
-_COUNTS_QUERY = CountsQuery(category="node", unit="mention")  # pyright: ignore[reportCallIssue]
+_COUNTS_QUERY = AnalyticsQuery(category="annotation", value="mention_count")
 
 
 def test_ac5_repository_has_no_slot_thread_or_connection_code():
@@ -771,10 +771,10 @@ async def test_ac5_counts_runs_through_the_duckdb_runner(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(DuckDBRunner, "run", spying_run)
 
-    response = await AnalyticsRepository(tmp_path).counts(_COUNTS_QUERY, _ONTOLOGY)
+    response = await AnalyticsRepository(tmp_path).query(_COUNTS_QUERY, _ONTOLOGY)
 
-    assert calls, "counts must run its query through DuckDBRunner.run"
-    assert [(item.item, item.count) for item in response.items] == [("ALL", 1)]
+    assert calls, "query must run its query through DuckDBRunner.run"
+    assert [(item.display, item.value) for item in response.items] == [("ALL", 1)]
 
 
 @pytest.mark.anyio
@@ -791,7 +791,7 @@ async def test_ac5_repository_and_runner_share_the_same_slots(
 
     held = asyncio.create_task(DuckDBRunner().run(blocker))
     await _wait_entered(blocker.entered, "the slot-holding run")
-    query = asyncio.create_task(AnalyticsRepository(tmp_path).counts(_COUNTS_QUERY, _ONTOLOGY))
+    query = asyncio.create_task(AnalyticsRepository(tmp_path).query(_COUNTS_QUERY, _ONTOLOGY))
     try:
         await _give_loop_a_chance()
         assert spy.connects == 1, "the repository query connected while a runner held the only slot"
@@ -804,5 +804,5 @@ async def test_ac5_repository_and_runner_share_the_same_slots(
         held.cancel()
         query.cancel()
 
-    assert [(item.item, item.count) for item in response.items] == [("ALL", 1)]
+    assert [(item.display, item.value) for item in response.items] == [("ALL", 1)]
     assert spy.max_active == 1

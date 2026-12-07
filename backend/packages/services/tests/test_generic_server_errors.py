@@ -330,8 +330,7 @@ def test_ac6_corrupt_parquet_returns_generic_500_without_path(
     app.dependency_overrides[get_ontology_repository] = _NoMappingsOntologyRepository
     app.dependency_overrides[get_metadata_repository] = _NoMetadataRepository
 
-    # Story 081 removed /analytics/annotations/counts; /analytics/counts reads the same annotation files.
-    response = client.get("/analytics/counts", params={"category": "node", "unit": "mention"})
+    response = client.get("/analytics/query", params={"category": "annotation", "value": "mention_count"})
 
     _assert_generic_500(response)
     for forbidden in [str(tmp_path), "bad.parquet", "annotations/", "job_id=1", ".parquet"]:

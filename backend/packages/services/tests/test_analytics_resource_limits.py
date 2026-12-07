@@ -51,8 +51,9 @@ from lang3s.services.common.exceptions import CodedException, ErrorDetail, Servi
 from lang3s.services.common.security import AuthedUser, require_auth
 from lang3s.services.domain.analytics.repository import AnalyticsRepository, get_analytics_repository
 from lang3s.services.domain.analytics.router import analytics_router
-from lang3s.services.domain.analytics.schemas import CountsQuery
+from lang3s.services.domain.analytics.schemas import AnalyticsQuery
 from lang3s.services.domain.analytics.snapshots import ANNOTATION_SCHEMA
+from lang3s.services.domain.metadata.models import DataType
 from lang3s.services.domain.metadata.router import get_metadata_repository
 from lang3s.services.domain.ontology.router import get_ontology_repository
 
@@ -65,14 +66,14 @@ class _NoMappingsOntologyRepository:
 
 
 class _AllMetadataRepository:
-    """Stands in for the metadata repository the counts route injects (story 077): every metadata entry exists."""
+    """Stands in for the metadata repository the query route injects."""
 
-    async def exists(self, source: Any, name: str) -> bool:
-        return True
+    async def types_by_source(self, source: Any) -> dict[str, DataType]:
+        return {"type": DataType.string, "value": DataType.string}
 
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
-URL = "/analytics/counts"
+URL = "/analytics/query"
 REPOSITORY_LOGGER = "lang3s.services.domain.analytics.repository"
 GENERIC_503 = "Service temporarily unavailable"
 
@@ -171,10 +172,10 @@ def limits(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
 
 async def _counts(repository: AnalyticsRepository, key: str) -> list[tuple[str, int]]:
-    """The ``(item, count)`` mention counts of the ``annotation_metadata`` key ``key``, through ``repository``."""
-    query = CountsQuery(category="annotation_metadata", key=key, unit="mention")
-    response = await repository.counts(query, [])
-    return [(item.item, item.count) for item in response.items]
+    """The ``(display, value)`` mention counts of the ``annotation_metadata`` key ``key``, through ``repository``."""
+    query = AnalyticsQuery(category="annotation_metadata", value="mention_count", keys=[key])
+    response = await repository.query(query, [], [key])
+    return [(item.display, int(item.value)) for item in response.items]
 
 
 def _read_settings(backend: Any) -> tuple[str, str]:
@@ -672,7 +673,7 @@ def test_ac4_route_returns_generic_503_error_detail_without_duckdb_text(large_ro
     limits(threads=1, memory_limit=TINY_MEMORY_LIMIT)
     client = _client(AnalyticsRepository(large_root))
 
-    response = client.get(URL, params={"category": "annotation_metadata", "key": "value", "unit": "mention"})
+    response = client.get(URL, params={"category": "annotation_metadata", "keys": "value", "value": "mention_count"})
 
     assert response.status_code == 503, response.text
     body = response.json()

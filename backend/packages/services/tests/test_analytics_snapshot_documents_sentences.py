@@ -1080,13 +1080,13 @@ def _twin_roots(tmp_path: Path) -> tuple[Path, Path]:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("unit", ["mention", "sentence", "document"])
-async def test_ac6_node_counts_are_unchanged(tmp_path: Path, unit: str):
+@pytest.mark.parametrize("value", ["mention_count", "sentence_count", "document_count"])
+async def test_ac6_node_counts_are_unchanged(tmp_path: Path, value: str):
     full, plain = _twin_roots(tmp_path)
-    query = schemas.CountsQuery(category="node", unit=unit)  # pyright: ignore[reportArgumentType]
+    query = schemas.AnalyticsQuery(category="annotation", value=value)  # pyright: ignore[reportArgumentType]
 
-    got = await AnalyticsRepository(full).counts(query, ONTOLOGY)
-    expected = await AnalyticsRepository(plain).counts(query, ONTOLOGY)
+    got = await AnalyticsRepository(full).query(query, ONTOLOGY)
+    expected = await AnalyticsRepository(plain).query(query, ONTOLOGY)
 
     assert expected.items
     assert got == expected
