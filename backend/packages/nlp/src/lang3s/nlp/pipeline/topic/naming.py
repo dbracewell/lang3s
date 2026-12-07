@@ -129,10 +129,13 @@ async def generate_topic_names(
     await _generate_topic_keyword_names(topics, search)
     logger.info(f"Generating agent names for {len(topics)} topics...")
 
-    jobs = []
-    for topic in topics:
-        if topic.is_fixed or not topic.last_updated:
-            continue
-        jobs.append((topic, search))
-    async for r in async_task_runner(_generate_topic_name_from_agent, jobs, max_workers=10):
-        pass
+    try:
+        jobs = []
+        for topic in topics:
+            if topic.is_fixed or not topic.last_updated:
+                continue
+            jobs.append((topic, search))
+        async for r in async_task_runner(_generate_topic_name_from_agent, jobs, max_workers=10):
+            pass
+    except Exception:
+        logger.exception("Failed to generate topic names from agent")
