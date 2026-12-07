@@ -10,12 +10,9 @@ import {
 import { client } from "../client.gen";
 import { ApiClient, type Options } from "../sdk.gen";
 import type {
-	AnalyticsCooccurrenceData,
-	AnalyticsCooccurrenceError,
-	AnalyticsCooccurrenceResponse,
-	AnalyticsCountsData,
-	AnalyticsCountsError,
-	AnalyticsCountsResponse,
+	AnalyticsQueryData,
+	AnalyticsQueryError,
+	AnalyticsQueryResponse,
 	AnalyticsRebuildData,
 	AnalyticsRebuildError,
 	AnalyticsRebuildResponse,
@@ -859,24 +856,23 @@ export const jobsAnnotateMutation = (
 	return mutationOptions;
 };
 
-export const analyticsCountsQueryKey = (
-	options: Options<AnalyticsCountsData>,
-) => createQueryKey("analyticsCounts", options);
+export const analyticsQueryQueryKey = (options: Options<AnalyticsQueryData>) =>
+	createQueryKey("analyticsQuery", options);
 
 /**
- * Counts
+ * Query
  *
- * Return one page of counts per item of ``query.category``, counting ``query.unit``.
+ * Return one page of ``(display, value)`` analytics results for ``query.category``.
  */
-export const analyticsCountsOptions = (options: Options<AnalyticsCountsData>) =>
+export const analyticsQueryOptions = (options: Options<AnalyticsQueryData>) =>
 	queryOptions<
-		AnalyticsCountsResponse,
-		AnalyticsCountsError,
-		AnalyticsCountsResponse,
-		ReturnType<typeof analyticsCountsQueryKey>
+		AnalyticsQueryResponse,
+		AnalyticsQueryError,
+		AnalyticsQueryResponse,
+		ReturnType<typeof analyticsQueryQueryKey>
 	>({
 		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await ApiClient.__registry.get().analyticsCounts({
+			const { data } = await ApiClient.__registry.get().analyticsQuery({
 				...options,
 				...queryKey[0],
 				signal,
@@ -884,30 +880,30 @@ export const analyticsCountsOptions = (options: Options<AnalyticsCountsData>) =>
 			});
 			return data;
 		},
-		queryKey: analyticsCountsQueryKey(options),
+		queryKey: analyticsQueryQueryKey(options),
 	});
 
-export const analyticsCountsInfiniteQueryKey = (
-	options: Options<AnalyticsCountsData>,
-): QueryKey<Options<AnalyticsCountsData>> =>
-	createQueryKey("analyticsCounts", options, true);
+export const analyticsQueryInfiniteQueryKey = (
+	options: Options<AnalyticsQueryData>,
+): QueryKey<Options<AnalyticsQueryData>> =>
+	createQueryKey("analyticsQuery", options, true);
 
 /**
- * Counts
+ * Query
  *
- * Return one page of counts per item of ``query.category``, counting ``query.unit``.
+ * Return one page of ``(display, value)`` analytics results for ``query.category``.
  */
-export const analyticsCountsInfiniteOptions = (
-	options: Options<AnalyticsCountsData>,
+export const analyticsQueryInfiniteOptions = (
+	options: Options<AnalyticsQueryData>,
 ) => {
 	const opts = infiniteQueryOptions<
-		AnalyticsCountsResponse,
-		AnalyticsCountsError,
-		InfiniteData<AnalyticsCountsResponse>,
-		QueryKey<Options<AnalyticsCountsData>>,
+		AnalyticsQueryResponse,
+		AnalyticsQueryError,
+		InfiniteData<AnalyticsQueryResponse>,
+		QueryKey<Options<AnalyticsQueryData>>,
 		| number
 		| Pick<
-				QueryKey<Options<AnalyticsCountsData>>[0],
+				QueryKey<Options<AnalyticsQueryData>>[0],
 				"body" | "headers" | "path" | "query"
 		  >
 	>(
@@ -916,7 +912,7 @@ export const analyticsCountsInfiniteOptions = (
 			queryFn: async ({ pageParam, queryKey, signal }) => {
 				// @ts-ignore
 				const page: Pick<
-					QueryKey<Options<AnalyticsCountsData>>[0],
+					QueryKey<Options<AnalyticsQueryData>>[0],
 					"body" | "headers" | "path" | "query"
 				> =
 					typeof pageParam === "object"
@@ -929,7 +925,7 @@ export const analyticsCountsInfiniteOptions = (
 				const params = createInfiniteParams(queryKey, page);
 				const { data } = await ApiClient.__registry
 					.get()
-					.analyticsCounts({
+					.analyticsQuery({
 						...options,
 						...params,
 						signal,
@@ -937,43 +933,11 @@ export const analyticsCountsInfiniteOptions = (
 					});
 				return data;
 			},
-			queryKey: analyticsCountsInfiniteQueryKey(options),
+			queryKey: analyticsQueryInfiniteQueryKey(options),
 		},
 	);
 	return opts as Omit<typeof opts, "initialData">;
 };
-
-export const analyticsCooccurrenceQueryKey = (
-	options: Options<AnalyticsCooccurrenceData>,
-) => createQueryKey("analyticsCooccurrence", options);
-
-/**
- * Cooccurrence
- *
- * Return one page of each axis, counting ``query.unit``, and the co-occurrence cells between the two pages.
- */
-export const analyticsCooccurrenceOptions = (
-	options: Options<AnalyticsCooccurrenceData>,
-) =>
-	queryOptions<
-		AnalyticsCooccurrenceResponse,
-		AnalyticsCooccurrenceError,
-		AnalyticsCooccurrenceResponse,
-		ReturnType<typeof analyticsCooccurrenceQueryKey>
-	>({
-		queryFn: async ({ queryKey, signal }) => {
-			const { data } = await ApiClient.__registry
-				.get()
-				.analyticsCooccurrence({
-					...options,
-					...queryKey[0],
-					signal,
-					throwOnError: true,
-				});
-			return data;
-		},
-		queryKey: analyticsCooccurrenceQueryKey(options),
-	});
 
 /**
  * Rebuild

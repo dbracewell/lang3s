@@ -7,8 +7,8 @@
 	<ScrollableBox.Header>
 		<h1>Counts</h1>
 		<p class="pageSubheading">
-			Count ontology nodes, metadata values and topics by mention,
-			sentence or document
+			Query counts and aggregated values across annotations, topics and
+			metadata
 		</p>
 	</ScrollableBox.Header>
 	<CountsExplorer />

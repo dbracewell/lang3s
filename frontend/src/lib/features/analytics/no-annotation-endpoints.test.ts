@@ -16,7 +16,7 @@ const clientDir = join(srcDir, "lib", "clients", "core");
 const SOURCE_EXTENSIONS = /\.(ts|js|svelte)$/;
 const TEST_FILE = /\.(test|spec|e2e)\.(ts|js)$/;
 const REMOVED_OPERATIONS =
-	/analyticsAnnotationCounts|analyticsAnnotationCooccurrence/;
+	/\b(analyticsAnnotationCounts|analyticsAnnotationCooccurrence|analyticsCounts|analyticsCooccurrence)\b/;
 
 // Regular files only, so a directory named like a source file (such as Vitest's `__screenshots__/`) is skipped.
 function sourceFiles(dir: string): string[] {
@@ -42,22 +42,22 @@ describe("the removed annotation analytics operations (criterion 3)", () => {
 			relative(srcDir, file),
 		);
 		expect(generated).toContain("lib/clients/core/sdk.gen.ts");
-		// Positive control: the scan sees the operations of the endpoints that replaced them.
-		expect(filesNaming(/\banalyticsCounts\b/, srcDir)).toContain(
-			"lib/clients/core/sdk.gen.ts",
-		);
-		expect(filesNaming(/\banalyticsCooccurrence\b/, srcDir)).toContain(
+		// Positive control: the scan sees the unified analyticsQuery operation that replaced them.
+		expect(filesNaming(/\banalyticsQuery\b/, srcDir)).toContain(
 			"lib/clients/core/sdk.gen.ts",
 		);
 	});
 
-	it("no frontend source file, generated client included, names analyticsAnnotationCounts or analyticsAnnotationCooccurrence", () => {
+	it("no frontend source file, generated client included, names removed analytics operations", () => {
 		expect(filesNaming(REMOVED_OPERATIONS, srcDir)).toEqual([]);
 	});
 
-	it("the generated client has no /analytics/annotations/ paths", () => {
-		expect(filesNaming(/\/analytics\/annotations\//, clientDir)).toEqual(
-			[],
-		);
+	it("the generated client has no removed analytics paths", () => {
+		expect(
+			filesNaming(
+				/\/analytics\/(annotations|counts|cooccurrence)/,
+				clientDir,
+			),
+		).toEqual([]);
 	});
 });

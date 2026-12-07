@@ -11,12 +11,9 @@ import type {
 } from "./client";
 import { client } from "./client.gen";
 import type {
-	AnalyticsCooccurrenceData,
-	AnalyticsCooccurrenceErrors,
-	AnalyticsCooccurrenceResponses,
-	AnalyticsCountsData,
-	AnalyticsCountsErrors,
-	AnalyticsCountsResponses,
+	AnalyticsQueryData,
+	AnalyticsQueryErrors,
+	AnalyticsQueryResponses,
 	AnalyticsRebuildData,
 	AnalyticsRebuildErrors,
 	AnalyticsRebuildResponses,
@@ -82,10 +79,8 @@ import type {
 	OntologyUpdateConceptResponses,
 } from "./types.gen";
 import {
-	zAnalyticsCooccurrenceQuery,
-	zAnalyticsCooccurrenceResponse,
-	zAnalyticsCountsQuery,
-	zAnalyticsCountsResponse,
+	zAnalyticsQueryQuery,
+	zAnalyticsQueryResponse,
 	zAnalyticsRebuildResponse,
 	zDocumentsGetAllQuery,
 	zDocumentsGetAllResponse,
@@ -871,20 +866,20 @@ export class ApiClient extends HeyApiClient {
 	}
 
 	/**
-	 * Counts
+	 * Query
 	 *
-	 * Return one page of counts per item of ``query.category``, counting ``query.unit``.
+	 * Return one page of ``(display, value)`` analytics results for ``query.category``.
 	 */
-	public analyticsCounts<ThrowOnError extends boolean = false>(
-		options: Options<AnalyticsCountsData, ThrowOnError>,
+	public analyticsQuery<ThrowOnError extends boolean = false>(
+		options: Options<AnalyticsQueryData, ThrowOnError>,
 	): RequestResult<
-		AnalyticsCountsResponses,
-		AnalyticsCountsErrors,
+		AnalyticsQueryResponses,
+		AnalyticsQueryErrors,
 		ThrowOnError
 	> {
 		return (options.client ?? this.client).get<
-			AnalyticsCountsResponses,
-			AnalyticsCountsErrors,
+			AnalyticsQueryResponses,
+			AnalyticsQueryErrors,
 			ThrowOnError
 		>({
 			requestValidator: async (data) =>
@@ -892,46 +887,13 @@ export class ApiClient extends HeyApiClient {
 					.object({
 						body: z.never().optional(),
 						path: z.never().optional(),
-						query: zAnalyticsCountsQuery,
+						query: zAnalyticsQueryQuery,
 					})
 					.parseAsync(data),
 			responseValidator: async (data) =>
-				await zAnalyticsCountsResponse.parseAsync(data),
+				await zAnalyticsQueryResponse.parseAsync(data),
 			security: [{ scheme: "bearer", type: "http" }],
-			url: "/analytics/counts",
-			...options,
-		});
-	}
-
-	/**
-	 * Cooccurrence
-	 *
-	 * Return one page of each axis, counting ``query.unit``, and the co-occurrence cells between the two pages.
-	 */
-	public analyticsCooccurrence<ThrowOnError extends boolean = false>(
-		options: Options<AnalyticsCooccurrenceData, ThrowOnError>,
-	): RequestResult<
-		AnalyticsCooccurrenceResponses,
-		AnalyticsCooccurrenceErrors,
-		ThrowOnError
-	> {
-		return (options.client ?? this.client).get<
-			AnalyticsCooccurrenceResponses,
-			AnalyticsCooccurrenceErrors,
-			ThrowOnError
-		>({
-			requestValidator: async (data) =>
-				await z
-					.object({
-						body: z.never().optional(),
-						path: z.never().optional(),
-						query: zAnalyticsCooccurrenceQuery,
-					})
-					.parseAsync(data),
-			responseValidator: async (data) =>
-				await zAnalyticsCooccurrenceResponse.parseAsync(data),
-			security: [{ scheme: "bearer", type: "http" }],
-			url: "/analytics/cooccurrence",
+			url: "/analytics/query",
 			...options,
 		});
 	}

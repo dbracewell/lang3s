@@ -1,151 +1,187 @@
 import type {
-	AnalyticsCategory,
-	AnalyticsShow,
-	AnalyticsUnit,
+	AnalyticsDisplay,
+	AnalyticsValue,
+	DataType,
 	GlobalMetadataBySource,
+	MetadataAggregation,
+	QueryCategory,
 } from "#lib/clients/core/types.gen.ts";
-import { z } from "zod";
 
-const MAX_NODE_LENGTH = 255;
-const NODE_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+export type CategoryOption = {
+	value: QueryCategory;
+	label: string;
+};
 
-/** The API's cap on node paths per counts request. */
-export const MAX_NODES = 50;
+export type DisplayOption = {
+	value: AnalyticsDisplay;
+	label: string;
+};
 
-/** The categories the counts and co-occurrence pages offer, in display order. */
-export const COUNTS_CATEGORIES = [
-	{ value: "node", label: "Ontology nodes" },
+export type ValueOption = {
+	value: AnalyticsValue;
+	label: string;
+};
+
+export type AggregationOption = {
+	value: MetadataAggregation;
+	label: string;
+};
+
+export const ANALYTICS_CATEGORIES: ReadonlyArray<CategoryOption> = [
+	{ value: "annotation", label: "Annotation" },
+	{ value: "topic", label: "Topic" },
 	{ value: "annotation_metadata", label: "Annotation metadata" },
 	{ value: "sentence_metadata", label: "Sentence metadata" },
 	{ value: "document_metadata", label: "Document metadata" },
-	{ value: "topic", label: "Topics" },
-] as const satisfies readonly { value: AnalyticsCategory; label: string }[];
-export type CountsCategory = (typeof COUNTS_CATEGORIES)[number]["value"];
+];
 
-/** The counting units, from finest to coarsest. */
-export const UNIT_OPTIONS = [
-	{ value: "mention", label: "Mentions" },
-	{ value: "sentence", label: "Sentences" },
-	{ value: "document", label: "Documents" },
-] as const satisfies readonly { value: AnalyticsUnit; label: string }[];
-export type CountsUnit = (typeof UNIT_OPTIONS)[number]["value"];
-
-/** The units each category allows (story 074), from finest to coarsest. */
-export const CATEGORY_UNITS: Record<CountsCategory, readonly CountsUnit[]> = {
-	node: ["mention", "sentence", "document"],
-	annotation_metadata: ["mention", "sentence", "document"],
-	sentence_metadata: ["sentence", "document"],
-	document_metadata: ["document"],
-	topic: ["sentence", "document"],
+export const DISPLAY_LABELS: Record<AnalyticsDisplay, string> = {
+	ontology_node: "Ontology node",
+	ontology_node_content: "Ontology node + content",
+	normalized_content: "Normalized content",
+	topic_name: "Topic name",
+	metadata_value: "Metadata value",
+	metadata_name: "Metadata name",
+	metadata_name_value: "Metadata name + value",
 };
 
-/** Keeps `unit` when `category` allows it, otherwise returns the finest unit the category allows. */
-export function fallbackUnit(
-	category: CountsCategory,
-	unit: CountsUnit,
-): CountsUnit {
-	const allowed = CATEGORY_UNITS[category];
-	return allowed.includes(unit) ? unit : allowed[0]!;
+const METADATA_DISPLAYS: ReadonlyArray<AnalyticsDisplay> = [
+	"metadata_value",
+	"metadata_name",
+	"metadata_name_value",
+];
+
+function displayOptions(
+	values: ReadonlyArray<AnalyticsDisplay>,
+): ReadonlyArray<DisplayOption> {
+	return values.map((value) => ({ value, label: DISPLAY_LABELS[value] }));
 }
 
-/** The units both categories allow, finest first. */
-export function sharedUnits(
-	a: CountsCategory,
-	b: CountsCategory,
-): CountsUnit[] {
-	return CATEGORY_UNITS[a].filter((unit) => CATEGORY_UNITS[b].includes(unit));
-}
-
-/** Keeps `unit` when both categories allow it, otherwise returns the finest unit both allow. */
-export function fallbackSharedUnit(
-	a: CountsCategory,
-	b: CountsCategory,
-	unit: CountsUnit,
-): CountsUnit {
-	const shared = sharedUnits(a, b);
-	return shared.includes(unit) ? unit : shared[0]!;
-}
-
-/** Which parts of an Ontology node item are shown. */
-const NODE_SHOWS = [
-	{ value: "node", label: "Node" },
-	{ value: "node_content", label: "Node:Content" },
-	{ value: "content", label: "Content" },
-] as const satisfies readonly { value: AnalyticsShow; label: string }[];
-
-/** How a metadata item is labelled. */
-const METADATA_SHOWS = [
-	{ value: "key", label: "Key" },
-	{ value: "value", label: "Value" },
-	{ value: "key_value", label: "Key:Value" },
-] as const satisfies readonly { value: AnalyticsShow; label: string }[];
-
-/** The Show options of each category; topics have none, since they only show their name. */
-export const CATEGORY_SHOWS: Record<
-	CountsCategory,
-	readonly { value: AnalyticsShow; label: string }[]
+export const CATEGORY_DISPLAYS: Record<
+	QueryCategory,
+	ReadonlyArray<DisplayOption>
 > = {
-	node: NODE_SHOWS,
-	annotation_metadata: METADATA_SHOWS,
-	sentence_metadata: METADATA_SHOWS,
-	document_metadata: METADATA_SHOWS,
-	topic: [],
+	annotation: displayOptions([
+		"ontology_node",
+		"ontology_node_content",
+		"normalized_content",
+	]),
+	topic: displayOptions(["topic_name"]),
+	annotation_metadata: displayOptions(METADATA_DISPLAYS),
+	sentence_metadata: displayOptions(METADATA_DISPLAYS),
+	document_metadata: displayOptions(METADATA_DISPLAYS),
 };
 
-/** The show the API uses for each category when none is sent. */
-export const DEFAULT_SHOWS: Record<CountsCategory, AnalyticsShow> = {
-	node: "node",
-	annotation_metadata: "value",
-	sentence_metadata: "value",
-	document_metadata: "value",
-	topic: "name",
+export const DEFAULT_DISPLAYS: Record<QueryCategory, AnalyticsDisplay> = {
+	annotation: "ontology_node",
+	topic: "topic_name",
+	annotation_metadata: "metadata_value",
+	sentence_metadata: "metadata_value",
+	document_metadata: "metadata_value",
 };
 
-type MetadataSource = keyof GlobalMetadataBySource;
+export const VALUE_LABELS: Record<AnalyticsValue, string> = {
+	mention_count: "Mention count",
+	sentence_count: "Sentence count",
+	document_count: "Document count",
+	metadata_value: "Metadata value",
+};
 
-const METADATA_SOURCES: Partial<Record<CountsCategory, MetadataSource>> = {
+function valueOptions(
+	values: ReadonlyArray<AnalyticsValue>,
+): ReadonlyArray<ValueOption> {
+	return values.map((value) => ({ value, label: VALUE_LABELS[value] }));
+}
+
+export const CATEGORY_VALUES: Record<
+	QueryCategory,
+	ReadonlyArray<ValueOption>
+> = {
+	annotation: valueOptions([
+		"mention_count",
+		"sentence_count",
+		"document_count",
+	]),
+	topic: valueOptions(["sentence_count", "document_count"]),
+	annotation_metadata: valueOptions([
+		"mention_count",
+		"sentence_count",
+		"document_count",
+		"metadata_value",
+	]),
+	sentence_metadata: valueOptions([
+		"sentence_count",
+		"document_count",
+		"metadata_value",
+	]),
+	document_metadata: valueOptions(["document_count", "metadata_value"]),
+};
+
+export const DEFAULT_VALUES: Record<QueryCategory, AnalyticsValue> = {
+	annotation: "mention_count",
+	topic: "sentence_count",
+	annotation_metadata: "mention_count",
+	sentence_metadata: "sentence_count",
+	document_metadata: "document_count",
+};
+
+export const AGGREGATION_OPTIONS: ReadonlyArray<AggregationOption> = [
+	{ value: "mean", label: "Mean" },
+	{ value: "sum", label: "Sum" },
+];
+
+export const NUMERIC_OR_BOOLEAN_DATA_TYPES: ReadonlySet<DataType> = new Set([
+	"int",
+	"float",
+	"boolean",
+]);
+
+const METADATA_CATEGORY_SOURCE: Partial<
+	Record<QueryCategory, keyof GlobalMetadataBySource>
+> = {
 	annotation_metadata: "annotations",
 	sentence_metadata: "sentences",
 	document_metadata: "documents",
 };
 
-/** The `metadataGetBySource` source of a metadata category, or `undefined` for ontology nodes and topics. */
-export function metadataSourceFor(
-	category: CountsCategory,
-): MetadataSource | undefined {
-	return METADATA_SOURCES[category];
+export function isMetadataCategory(category: QueryCategory): boolean {
+	return category in METADATA_CATEGORY_SOURCE;
 }
 
-/** The sorted, de-duplicated metadata names registered for the source of `category`. */
+export function fallbackDisplay(
+	category: QueryCategory,
+	current: AnalyticsDisplay,
+): AnalyticsDisplay {
+	const allowed = CATEGORY_DISPLAYS[category];
+	return allowed.some((option) => option.value === current)
+		? current
+		: DEFAULT_DISPLAYS[category];
+}
+
+export function fallbackValue(
+	category: QueryCategory,
+	current: AnalyticsValue,
+): AnalyticsValue {
+	const allowed = CATEGORY_VALUES[category];
+	return allowed.some((option) => option.value === current)
+		? current
+		: DEFAULT_VALUES[category];
+}
+
 export function metadataKeyNames(
 	bySource: GlobalMetadataBySource | undefined,
-	category: CountsCategory,
+	category: QueryCategory,
+	value: AnalyticsValue,
 ): string[] {
-	const source = metadataSourceFor(category);
-	if (!bySource || !source) {
-		return [];
-	}
-	const names = Object.values(bySource[source]).map((entry) => entry.name);
-	return [...new Set(names)].sort();
+	if (!bySource) return [];
+	const source = METADATA_CATEGORY_SOURCE[category];
+	if (!source) return [];
+	return Object.values(bySource[source])
+		.filter(
+			(entry) =>
+				value !== "metadata_value" ||
+				NUMERIC_OR_BOOLEAN_DATA_TYPES.has(entry.data_type),
+		)
+		.map((entry) => entry.name)
+		.sort((a, b) => a.localeCompare(b));
 }
-
-/** One ontology node path, validated with the API's rule. */
-export const nodePathSchema = z
-	.string()
-	.trim()
-	.refine(
-		(value) => value.length <= MAX_NODE_LENGTH && NODE_PATH.test(value),
-		`Node must be labels of letters, digits, _ and - separated by ., at most ${MAX_NODE_LENGTH} characters.`,
-	);
-
-/** A minimum co-occurrence count: a whole number of at least 1. */
-export const minCountSchema = z
-	.string()
-	.refine(
-		(value) =>
-			/^\d+$/.test(value) &&
-			Number.isSafeInteger(Number(value)) &&
-			Number(value) >= 1,
-		"Minimum count must be a whole number of at least 1.",
-	)
-	.transform(Number);
