@@ -62,7 +62,7 @@ async def query(
     _: AuthenticatedUserDep,
 ) -> AnalyticsResponse:
     """Return one page of ``(display, value)`` analytics results for ``query.category``."""
-    nodes = await ontology.nodes_with_mappings() if query.category == "annotation" else []
+    nodes = await ontology.nodes_with_mappings(query.nodes) if query.category == "annotation" else []
     resolved_keys: list[str] = []
     if query.category in METADATA_CATEGORIES:
         source = _METADATA_SOURCES[query.category]

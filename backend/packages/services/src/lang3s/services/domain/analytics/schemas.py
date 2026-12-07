@@ -13,6 +13,9 @@ METADATA_CATEGORIES: frozenset[str] = frozenset({"annotation_metadata", "sentenc
 MAX_METADATA_KEYS = 50
 """The most metadata keys that one analytics query may list in ``keys``."""
 
+MAX_NODES = 25
+"""The most ontology nodes that one analytics query may list in ``nodes``."""
+
 type MetadataKey = Annotated[str, Field(min_length=1, max_length=255)]
 
 type QueryCategory = Literal["annotation", "topic", "annotation_metadata", "sentence_metadata", "document_metadata"]
@@ -71,6 +74,7 @@ class AnalyticsQuery(PaginatedQuery):
     display: AnalyticsDisplay | None = None
     value: AnalyticsValue
     keys: list[MetadataKey] | None = Field(default=None, max_length=MAX_METADATA_KEYS)
+    nodes: list[str] | None = Field(default=None, max_length=MAX_NODES)
     aggregation: MetadataAggregation | None = None
 
     @model_validator(mode="after")
