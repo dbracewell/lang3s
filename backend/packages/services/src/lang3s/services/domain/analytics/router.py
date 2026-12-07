@@ -11,12 +11,13 @@ from lang3s.services.common.exceptions import (
     ErrorDetail,
     ForbiddenException,
     NotFoundException,
+    UnprocessableEntityException,
 )
 from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.security import AuthenticatedUserDep
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository
-from lang3s.services.domain.metadata.models import MetadataSource
+from lang3s.services.domain.metadata.models import DataType, MetadataSource
 from lang3s.services.domain.metadata.repository import MetadataRepository
 from lang3s.services.domain.metadata.router import MetadataRepositoryDep
 from lang3s.services.domain.ontology.router import OntologyRepositoryDep
@@ -47,6 +48,10 @@ analytics_router = APIRouter(
 )
 
 
+_NUMERIC_OR_BOOLEAN_TYPES = frozenset({DataType.int, DataType.float, DataType.boolean})
+"""Metadata data types eligible for ``value=metadata_value`` aggregation."""
+
+
 @analytics_router.get(
     "/query",
     operation_id="analyticsQuery",
@@ -70,6 +75,12 @@ async def query(
             resolved_keys = list(dict.fromkeys(query.keys))
             if not set(resolved_keys) <= set(registered):
                 raise NotFoundException("Metadata entry not found")
+            if query.value == "metadata_value" and any(
+                registered[k] not in _NUMERIC_OR_BOOLEAN_TYPES for k in resolved_keys
+            ):
+                raise UnprocessableEntityException("Metadata value queries require numeric or boolean metadata keys")
+        elif query.value == "metadata_value":
+            resolved_keys = [k for k, dtype in registered.items() if dtype in _NUMERIC_OR_BOOLEAN_TYPES]
         else:
             resolved_keys = list(registered)
         if not resolved_keys:

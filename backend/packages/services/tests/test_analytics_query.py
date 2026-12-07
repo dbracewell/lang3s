@@ -317,18 +317,6 @@ def test_ac1_openapi_registers_analytics_query():
             id="unknown-param-foo",
         ),
         pytest.param(
-            [("category", "annotation_metadata"), ("value", "metadata_value"), ("keys", "lang")],
-            id="metadata_value-unsupported-in-089-annotation",
-        ),
-        pytest.param(
-            [("category", "sentence_metadata"), ("value", "metadata_value"), ("keys", "speaker")],
-            id="metadata_value-unsupported-in-089-sentence",
-        ),
-        pytest.param(
-            [("category", "document_metadata"), ("value", "metadata_value"), ("keys", "source")],
-            id="metadata_value-unsupported-in-089-document",
-        ),
-        pytest.param(
             [("category", "annotation_metadata"), ("value", "metadata_value"), ("keys", "")],
             id="empty-key",
         ),

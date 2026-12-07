@@ -336,14 +336,6 @@ def _oracle_metadata(category: str, keys: Sequence[str], display: str, value: st
         pytest.param([("category", "document_metadata"), ("value", "mention_count")], id="document-mention"),
         pytest.param([("category", "document_metadata"), ("value", "sentence_count")], id="document-sentence"),
         pytest.param(
-            [("category", "annotation_metadata"), ("value", "metadata_value")], id="annotation-metadata_value"
-        ),
-        pytest.param([("category", "sentence_metadata"), ("value", "metadata_value")], id="sentence-metadata_value"),
-        pytest.param(
-            [("category", "document_metadata"), ("value", "metadata_value"), ("aggregation", "mean")],
-            id="document-metadata_value-agg",
-        ),
-        pytest.param(
             [("category", "document_metadata"), ("display", "ontology_node"), ("value", "document_count")],
             id="bad-display",
         ),
