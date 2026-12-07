@@ -2,69 +2,43 @@
 
 import * as z from "zod";
 
-export const zAnalyticsCategory = z.enum([
-	"node",
-	"annotation_metadata",
-	"sentence_metadata",
-	"topic",
-	"document_metadata",
+export const zAnalyticsDisplay = z.enum([
+	"ontology_node",
+	"ontology_node_content",
+	"normalized_content",
+	"topic_name",
+	"metadata_name",
+	"metadata_value",
+	"metadata_name_value",
 ]);
-
-export const zAnalyticsShow = z.enum([
-	"node",
-	"content",
-	"node_content",
-	"value",
-	"key",
-	"key_value",
-	"name",
-]);
-
-export const zAnalyticsUnit = z.enum(["mention", "sentence", "document"]);
 
 /**
- * CooccurrenceCell
+ * AnalyticsItem
  *
- * The number of units that contain both the ``row`` item and the ``column`` item.
+ * One simplified analytics result row.
  */
-export const zCooccurrenceCell = z.object({
-	row: z.string(),
-	column: z.string(),
-	count: z.int(),
+export const zAnalyticsItem = z.object({
+	display: z.string(),
+	value: z.union([z.int(), z.number()]),
 });
 
 /**
- * CountItem
- *
- * One counted item. For nodes, ``item`` is the ontology path and ``label`` is the node name. For topics, ``item``
- * is the topic id as a string and ``label`` is the topic name, so topics with the same name stay separate items.
- * ``show`` changes these (see ``queries.node_units`` and ``queries.metadata_units``).
+ * AnalyticsResponse
  */
-export const zCountItem = z.object({
-	item: z.string(),
-	label: z.string(),
-	count: z.int(),
-});
-
-/**
- * CountsResponse
- */
-export const zCountsResponse = z.object({
-	items: z.array(zCountItem),
+export const zAnalyticsResponse = z.object({
+	items: z.array(zAnalyticsItem),
 	total: z.int().optional().default(0),
 	total_pages: z.int().optional().default(0),
 	next_cursor: z.int().nullish(),
 	previous_cursor: z.int().nullish(),
 });
 
-/**
- * CooccurrenceResponse
- */
-export const zCooccurrenceResponse = z.object({
-	rows: zCountsResponse,
-	columns: zCountsResponse,
-	cells: z.array(zCooccurrenceCell),
-});
+export const zAnalyticsValue = z.enum([
+	"mention_count",
+	"sentence_count",
+	"document_count",
+	"metadata_value",
+]);
 
 /**
  * DataType
@@ -209,6 +183,10 @@ export const zJobUpdateRequest = z.object({
 	metadata_json: z.record(z.string(), z.unknown()).nullish(),
 });
 
+export const zMetadataAggregation = z.enum(["mean", "sum"]);
+
+export const zMetadataKey = z.string().min(1).max(255);
+
 /**
  * MetadataSource
  */
@@ -292,11 +270,6 @@ export const zGlobalMetadataUpdate = z.object({
 	links_to_document_id: z.boolean().nullish(),
 	links_to_metadata_id: z.uuid().nullish(),
 });
-
-export const zNodePath = z
-	.string()
-	.max(255)
-	.regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/);
 
 export const zNumpyArray = z.array(z.number());
 
@@ -408,6 +381,14 @@ export const zOntologyFrontEnd = z.object({
 	paths: z.array(z.string()),
 	nodes: z.record(z.string(), zIsolatedOntologyEntry),
 });
+
+export const zQueryCategory = z.enum([
+	"annotation",
+	"topic",
+	"annotation_metadata",
+	"sentence_metadata",
+	"document_metadata",
+]);
 
 export const zReannotateDocumentId = z.string().min(1).max(255);
 
@@ -664,42 +645,20 @@ export const zJobsAnnotateBody = zJobAnnotateRequest;
  */
 export const zJobsAnnotateResponse = zJob;
 
-export const zAnalyticsCountsQuery = z.object({
+export const zAnalyticsQueryQuery = z.object({
 	cursor: z.int().gte(1).lte(1000000).optional().default(1),
 	limit: z.int().gte(5).lte(100).optional().default(25),
-	category: zAnalyticsCategory,
-	key: z.string().min(1).max(255).nullish(),
-	nodes: z.array(zNodePath).max(50).nullish(),
-	show: zAnalyticsShow.nullish(),
-	unit: zAnalyticsUnit,
+	category: zQueryCategory,
+	display: zAnalyticsDisplay.nullish(),
+	value: zAnalyticsValue,
+	keys: z.array(zMetadataKey).max(50).nullish(),
+	aggregation: zMetadataAggregation.nullish(),
 });
 
 /**
  * Successful Response
  */
-export const zAnalyticsCountsResponse = zCountsResponse;
-
-export const zAnalyticsCooccurrenceQuery = z.object({
-	row_category: zAnalyticsCategory,
-	row_key: z.string().min(1).max(255).nullish(),
-	row_nodes: z.array(zNodePath).max(50).nullish(),
-	row_show: zAnalyticsShow.nullish(),
-	col_category: zAnalyticsCategory,
-	col_key: z.string().min(1).max(255).nullish(),
-	col_nodes: z.array(zNodePath).max(50).nullish(),
-	col_show: zAnalyticsShow.nullish(),
-	unit: zAnalyticsUnit,
-	row_cursor: z.int().gte(1).lte(1000000).optional().default(1),
-	row_limit: z.int().gte(5).lte(100).optional().default(25),
-	col_cursor: z.int().gte(1).lte(1000000).optional().default(1),
-	col_limit: z.int().gte(5).lte(100).optional().default(25),
-	min_count: z.int().gte(1).lte(9223372036854776000).optional().default(1),
-});
-
-/**
- * Successful Response
- */
-export const zAnalyticsCooccurrenceResponse = zCooccurrenceResponse;
+export const zAnalyticsQueryResponse = zAnalyticsResponse;
 
 /**
  * Successful Response
