@@ -18,7 +18,6 @@ from lang3s.services.common.security import AuthenticatedUserDep
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository
 from lang3s.services.domain.metadata.models import DataType, MetadataSource
-from lang3s.services.domain.metadata.repository import MetadataRepository
 from lang3s.services.domain.metadata.router import MetadataRepositoryDep
 from lang3s.services.domain.ontology.router import OntologyRepositoryDep
 
@@ -28,9 +27,6 @@ from .schemas import (
     METADATA_CATEGORIES,
     AnalyticsQuery,
     AnalyticsResponse,
-    CategorySpec,
-    CountsQuery,
-    CountsResponse,
 )
 
 logger = get_logger(__name__)
@@ -88,51 +84,12 @@ async def query(
     return await repository.query(query, nodes, resolved_keys)
 
 
-@analytics_router.get(
-    "/counts",
-    operation_id="analyticsCounts",
-    response_model=CountsResponse,
-    responses={404: {"model": ErrorDetail, "description": "Ontology node or metadata entry not found"}},
-)
-async def counts(
-    query: Annotated[CountsQuery, Query()],
-    repository: AnalyticsRepositoryDep,
-    ontology: OntologyRepositoryDep,
-    metadata: MetadataRepositoryDep,
-    _: AuthenticatedUserDep,
-) -> CountsResponse:
-    """Return one page of counts per item of ``query.category``, counting ``query.unit``."""
-    # Documents are shared by all account holders, so any authenticated user may read the counts.
-    # The ontology (only for category ``node``) and the metadata entry are read from the database before the DuckDB
-    # query starts.
-    nodes = await ontology.nodes_with_mappings() if query.category == "node" else []
-    if query.nodes is not None and not set(query.nodes) <= {node.path for node in nodes}:
-        raise NotFoundException("Ontology node not found")
-    await _check_metadata_key(query, metadata)
-    return await repository.counts(query, nodes)
-
-
 _METADATA_SOURCES = {
     "annotation_metadata": MetadataSource.annotation,
     "sentence_metadata": MetadataSource.sentence,
     "document_metadata": MetadataSource.document,
 }
-"""The ``global_metadata`` source that the ``key`` of each metadata category must belong to."""
-
-
-async def _check_metadata_key(spec: CategorySpec, metadata: MetadataRepository) -> None:
-    """Check that the ``key`` of a metadata ``spec`` names a ``global_metadata`` entry of the category's source.
-
-    Other categories are not checked and read nothing.
-
-    Raises:
-        NotFoundException: If no such entry exists.
-    """
-    source = _METADATA_SOURCES.get(spec.category)
-    if source is None or spec.key is None:
-        return
-    if not await metadata.exists(source, spec.key):
-        raise NotFoundException("Metadata entry not found")
+"""The ``global_metadata`` source that each metadata category belongs to."""
 
 
 @analytics_router.post(

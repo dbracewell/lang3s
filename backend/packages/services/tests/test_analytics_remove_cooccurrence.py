@@ -142,9 +142,9 @@ def test_ac2_ac3_cooccurrence_symbols_are_removed(owner: Any, name: str):
 
 def test_ac4_counts_and_rebuild_remain_available(tmp_path: Path):
     paths = main_app.openapi()["paths"]
-    assert paths["/analytics/counts"]["get"]["operationId"] == "analyticsCounts"
+    assert paths["/analytics/query"]["get"]["operationId"] == "analyticsQuery"
     assert paths["/analytics/rebuild"]["post"]["operationId"] == "analyticsRebuild"
 
-    response = _client(tmp_path).get("/analytics/counts", params={"category": "node", "unit": "mention"})
+    response = _client(tmp_path).get("/analytics/query", params={"category": "annotation", "value": "mention_count"})
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []

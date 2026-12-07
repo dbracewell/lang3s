@@ -85,8 +85,8 @@ class _NoMetadataRepository:
 
 
 USER = AuthedUser(user_id="user-1", role="user", permissions={})
-URL = "/analytics/counts"
-COUNTS_PARAMS = {"category": "node", "unit": "mention"}
+URL = "/analytics/query"
+COUNTS_PARAMS = {"category": "annotation", "value": "mention_count"}
 GENERATIONS_MODULE = "lang3s.services.domain.analytics.generations"
 
 Spec = list[tuple[str | None, str | None, str | None, int]]
@@ -234,9 +234,9 @@ def _client(root: Path) -> TestClient:
 
 
 def _items(response: Any) -> list[tuple[str, int]]:
-    """The ``(item, count)`` pairs of a 200 ``GET /analytics/counts`` response."""
+    """The ``(display, value)`` pairs of a 200 ``GET /analytics/query`` response."""
     assert response.status_code == 200, response.text
-    return [(item["item"], item["count"]) for item in response.json()["items"]]
+    return [(item["display"], item["value"]) for item in response.json()["items"]]
 
 
 def _errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -418,7 +418,7 @@ async def test_ac1_counts_read_only_the_current_generation(generations_root: Pat
 def test_ac1_route_counts_read_only_the_current_generation(generations_root: Path):
     response = _client(generations_root).get(URL, params=COUNTS_PARAMS)
 
-    assert _items(response) == [("ALL", 4), ("ALL.Person", 4)]
+    assert _items(response) == [("Person", 4)]
 
 
 @pytest.mark.anyio
@@ -792,9 +792,9 @@ def test_ac4_route_counts_before_and_after_migration_match(legacy_root: Path):
 
     after = client.get(URL, params=COUNTS_PARAMS)
     assert (legacy_root / "CURRENT").exists()
-    assert _items(before) == [("ALL", 4), ("ALL.Person", 4)]
+    assert _items(before) == [("Person", 4)]
     # The published document d1 holds one PERSON, mapped to ALL.Person.
-    assert _items(after) == [("ALL", 5), ("ALL.Person", 5)]
+    assert _items(after) == [("Person", 5)]
 
 
 def test_ac4_migration_renames_the_annotations_dir_then_the_staged_job(
