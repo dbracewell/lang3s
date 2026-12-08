@@ -38,6 +38,9 @@ type AnalyticsValue = Literal["mention_count", "sentence_count", "document_count
 type MetadataAggregation = Literal["mean", "sum"]
 """How numeric or boolean metadata values are aggregated per display bucket."""
 
+type EntityCountOrderBy = Literal["mention_count", "sentence_count", "document_count", "mentions_per_document"]
+"""What metric is used to order the entity counts in ``GET /analytics/entity_counts``."""
+
 QUERY_CATEGORY_DISPLAYS: dict[str, tuple[str, ...]] = {
     "annotation": ("ontology_node", "ontology_node_content", "normalized_content"),
     "topic": ("topic_name",),
@@ -63,6 +66,30 @@ QUERY_IMPLEMENTED_VALUES: frozenset[str] = frozenset(
     {"mention_count", "sentence_count", "document_count", "metadata_value"}
 )
 """Values implemented in ``GET /analytics/query`` so far."""
+
+
+class EntityCountQuery(PaginatedQuery):
+    """Query parameters of ``GET /analytics/entity_counts``; unknown parameters are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nodes: list[str] | None = Field(default=None, max_length=MAX_NODES)
+    order_by: EntityCountOrderBy = "mention_count"
+
+
+class EntityCountItem(BaseModel):
+    """One simplified entity count result row."""
+
+    entity: str
+    entity_type: str
+    mention_count: int
+    sentence_count: int
+    document_count: int
+    mentions_per_document: float
+
+
+class EntityCountResponse(PaginatedResponse[EntityCountItem]):
+    pass
 
 
 class AnalyticsQuery(PaginatedQuery):

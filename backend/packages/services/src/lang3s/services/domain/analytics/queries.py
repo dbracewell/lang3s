@@ -6,6 +6,8 @@ import ibis
 import ibis.expr.datatypes as dt
 import ibis.expr.types as ir
 
+from lang3s.services.domain.analytics.schemas import EntityCountOrderBy
+
 type OntologyRow = tuple[int, str, str, str | None]
 """An ontology ``(node_id, path, name, mapping)`` row, such as ``ontology.schemas.OntologyNodeMapping``.
 
@@ -93,6 +95,37 @@ def _count_series(pairs: ir.Table) -> ir.Table:
     """Count distinct units per ``display`` and sort by ``value`` descending, then ``display`` ascending."""
     grouped = pairs.group_by("display").aggregate(value=pairs.count())
     return grouped.order_by([ibis.desc("value"), ibis.asc("display")])
+
+
+def entity_counts(table: ir.Table, order_by: EntityCountOrderBy) -> ir.Table:
+    return (
+        table.group_by(["leaf", "content"])
+        .aggregate(
+            mention_count=table["annotation_id"].nunique(),
+            sentence_count=table["sentence_id"].nunique(),
+            document_count=table["document_id"].nunique(),
+        )
+        .mutate(mentions_per_document=lambda t: t["mention_count"] / t["document_count"])
+        .order_by(ibis.desc(order_by))
+    )
+
+
+def with_nodes_and_leaves(table: ir.Table, ontology: Sequence[OntologyRow]) -> ir.Table:
+    """Return ``table`` with a ``node`` column of the ontology node name for each row's
+    ``mapping``, and a ``leaf`` column of the leaf name of that node.
+
+    Rows with null or unmapped ``mapping`` are excluded.
+    """
+    ordered = sorted({(mapping, name) for _, _, name, mapping in ontology if mapping is not None})
+    nodes = ibis.memtable(
+        {
+            "node_mapping": [mapping for mapping, _ in ordered],
+            "leaf": [leaf for _, leaf in ordered],
+        },
+        schema={"node_mapping": "string", "leaf": "string"},
+    )
+    joined = table.inner_join(nodes, table["mapping"] == nodes["node_mapping"])
+    return joined.select(table, node=joined["node_mapping"], leaf=joined["leaf"])
 
 
 def annotation_series(

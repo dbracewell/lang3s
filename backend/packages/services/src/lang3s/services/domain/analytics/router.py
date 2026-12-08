@@ -27,6 +27,8 @@ from .schemas import (
     METADATA_CATEGORIES,
     AnalyticsQuery,
     AnalyticsResponse,
+    EntityCountQuery,
+    EntityCountResponse,
 )
 
 logger = get_logger(__name__)
@@ -46,6 +48,24 @@ analytics_router = APIRouter(
 
 _NUMERIC_OR_BOOLEAN_TYPES = frozenset({DataType.int, DataType.float, DataType.boolean})
 """Metadata data types eligible for ``value=metadata_value`` aggregation."""
+
+
+@analytics_router.get(
+    "/entity_counts",
+    operation_id="entityCounts",
+    response_model=EntityCountResponse,
+)
+async def entities(
+    query: Annotated[EntityCountQuery, Query()],
+    repository: AnalyticsRepositoryDep,
+    ontology: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> EntityCountResponse:
+    """Return one page of ``(display, value)`` analytics results for ``query.category``."""
+    nodes = await ontology.nodes_with_mappings(query.nodes)
+    if not nodes:
+        return EntityCountResponse(items=[], total=0, total_pages=0, next_cursor=None, previous_cursor=None)
+    return await repository.entity_counts(query, nodes)
 
 
 @analytics_router.get(
