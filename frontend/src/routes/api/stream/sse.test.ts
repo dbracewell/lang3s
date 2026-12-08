@@ -23,9 +23,16 @@ vi.mock("$app/env/private", () => ({
 // Story 027-sse-session-lifecycle: GET re-checks the session through better-auth.
 // The real module opens SQLite, so it is replaced by a controllable getSession.
 const authMock = vi.hoisted(() => ({ getSession: vi.fn() }));
+const redisMock = vi.hoisted(() => ({
+	ensureRedisEventSubscriber: vi.fn(),
+}));
 
 vi.mock("#lib/server/auth.ts", () => ({
 	auth: { api: { getSession: authMock.getSession } },
+}));
+
+vi.mock("#lib/server/redis-events.ts", () => ({
+	ensureRedisEventSubscriber: redisMock.ensureRedisEventSubscriber,
 }));
 
 type HandlerEvent = Parameters<typeof GET>[0];
@@ -132,6 +139,7 @@ beforeEach(() => {
 	// By default a re-check never settles, so it neither keeps nor closes the stream.
 	authMock.getSession.mockReset();
 	authMock.getSession.mockImplementation(() => new Promise(() => {}));
+	redisMock.ensureRedisEventSubscriber.mockReset();
 });
 
 afterEach(async () => {
@@ -157,7 +165,7 @@ describe("OPTIONS /api/stream (criterion 1)", () => {
 			MOCK_ORIGIN,
 		);
 		expect(response.headers.get("Access-Control-Allow-Methods")).toBe(
-			"GET, POST, OPTIONS",
+			"GET, OPTIONS",
 		);
 		expect(response.headers.get("Access-Control-Allow-Headers")).toBe("*");
 	});
@@ -183,6 +191,7 @@ describe("GET /api/stream unauthenticated (criterion 2)", () => {
 			expect(response.status).toBe(401);
 			expect(await response.json()).toEqual({ message: "Unauthorized" });
 			expect(sseListenerCount()).toBe(before);
+			expect(redisMock.ensureRedisEventSubscriber).not.toHaveBeenCalled();
 		},
 	);
 });
@@ -200,6 +209,7 @@ describe("GET /api/stream capacity limits (criterion 3)", () => {
 		});
 		expect(sseListenerCount()).toBe(MAX_SSE_LISTENERS);
 		expect(sseListenerCount(USER_ID)).toBe(0);
+		expect(redisMock.ensureRedisEventSubscriber).not.toHaveBeenCalled();
 	});
 
 	it("criterion 3: accepts one below the global limit (boundary)", async () => {
@@ -210,6 +220,7 @@ describe("GET /api/stream capacity limits (criterion 3)", () => {
 		expect(response.status).toBe(200);
 		expect(sseListenerCount()).toBe(MAX_SSE_LISTENERS);
 		expect(sseListenerCount(USER_ID)).toBe(1);
+		expect(redisMock.ensureRedisEventSubscriber).toHaveBeenCalledTimes(1);
 	});
 
 	it("criterion 3: returns 503 when the user already has MAX_SSE_LISTENERS_PER_USER while global is below its limit", async () => {
@@ -807,6 +818,7 @@ describe("GET /api/stream rejects a banned user up front (story 027 criteria 1, 
 		expect(vi.getTimerCount()).toBe(timersBefore);
 		await vi.advanceTimersByTimeAsync(5 * RECHECK_MS);
 		expect(authMock.getSession).not.toHaveBeenCalled();
+		expect(redisMock.ensureRedisEventSubscriber).not.toHaveBeenCalled();
 	});
 
 	it.each([

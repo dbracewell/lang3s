@@ -17,6 +17,8 @@ procs:
          ORIGIN: null
          ADMIN_PASSPHRASE: null
          SYSTEM_KEY: null
+         REDIS_HOST: null
+         EVENTS_CHANNEL: null
          BETTER_AUTH_SECRET: null
          PUBLIC_BACKEND_URL: null
          ADDRESS_HEADER: null

@@ -1,22 +1,14 @@
 import {
 	MAX_SSE_LISTENERS,
 	MAX_SSE_LISTENERS_PER_USER,
-	sseEmitter,
 	sseListenerCount,
 	subscribeSse,
 } from "#lib/features/common/events/lib/event-emitter.ts";
-import {
-	checkRateLimit,
-	clientIpKey,
-} from "#lib/features/common/events/lib/rate-limiter.ts";
 import { SESSION_RECHECK_MS } from "#lib/features/common/events/lib/sse-session.ts";
-import {
-	EventMessageSchema,
-	type EventMessage,
-} from "#lib/features/common/events/schemas.ts";
+import type { EventMessage } from "#lib/features/common/events/schemas.ts";
 import { auth } from "#lib/server/auth.ts";
-import { hashMatch } from "#lib/server/system-key.ts";
-import { ORIGIN, SYSTEM_KEY } from "$app/env/private";
+import { ensureRedisEventSubscriber } from "#lib/server/redis-events.ts";
+import { ORIGIN } from "$app/env/private";
 import type { RequestHandler } from "./$types";
 
 export const OPTIONS: RequestHandler = async () => {
@@ -25,50 +17,11 @@ export const OPTIONS: RequestHandler = async () => {
 		{
 			headers: {
 				"Access-Control-Allow-Origin": ORIGIN,
-				"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+				"Access-Control-Allow-Methods": "GET, OPTIONS",
 				"Access-Control-Allow-Headers": "*",
 			},
 		},
 	);
-};
-
-export const POST: RequestHandler = async ({ request, locals }) => {
-	const user = locals.user;
-	const systemKey = request.headers.get("x-lang3s-system-key");
-	const isAuthorizedSystem = hashMatch(systemKey, SYSTEM_KEY);
-
-	if (!user && !isAuthorizedSystem) {
-		return Response.json({ message: "Unauthorized" }, { status: 401 });
-	}
-
-	const rateKey = isAuthorizedSystem
-		? clientIpKey(request.headers.get("x-forwarded-for"))
-		: `user:${user!.id}`;
-
-	if (!checkRateLimit(rateKey)) {
-		return Response.json(
-			{ message: "Too many requests" },
-			{ status: 429, headers: { "Retry-After": "60" } },
-		);
-	}
-
-	let body: unknown;
-	try {
-		body = await request.json();
-	} catch {
-		return Response.json({ message: "Bad Request Body" }, { status: 400 });
-	}
-
-	const { success, data } = EventMessageSchema.safeParse(body);
-	if (success) {
-		// Non-system callers can only emit events scoped to their own user ID.
-		const scopedMessage: EventMessage = isAuthorizedSystem
-			? data
-			: { ...data, userId: user!.id };
-		sseEmitter.emit("message", scopedMessage);
-		return Response.json({ message: "Event accepted" }, { status: 200 });
-	}
-	return Response.json({ message: "Bad Request Body" }, { status: 400 });
 };
 
 /**
@@ -107,6 +60,8 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 			{ status: 503 },
 		);
 	}
+
+	ensureRedisEventSubscriber();
 
 	let cleanup = () => {};
 	const stream = new ReadableStream({
