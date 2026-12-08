@@ -18,7 +18,17 @@ export const variables = defineEnvVars({
 	},
 	SYSTEM_KEY: {
 		description:
-			"Key the backend sends in the `x-lang3s-system-key` header: backend jobs use it to publish events on `/api/stream`, and the backend sends it to `/api/verify` with the caller's IP in `x-lang3s-client-ip`, so the 100-per-minute limit counts each client. Must equal the backend's `SYSTEM_KEY`. When empty or unset, all system publishers are rejected and `/api/verify` ignores `x-lang3s-client-ip`, limiting by the backend's own address.",
+			"Key the backend sends in the `x-lang3s-system-key` header to `/api/verify` with the caller's IP in `x-lang3s-client-ip`, so the 100-per-minute limit counts each client. Must equal the backend's `SYSTEM_KEY`. When empty or unset, `/api/verify` ignores `x-lang3s-client-ip`, limiting by the backend's own address.",
+	},
+	REDIS_HOST: {
+		description:
+			"Hostname or IP address of the Redis server for event pub/sub. Matches the backend's `REDIS_HOST` (defaults to `localhost`).",
+		schema: (value) => value || "localhost",
+	},
+	EVENTS_CHANNEL: {
+		description:
+			"Redis pub/sub channel for backend-to-frontend live events. Matches the backend's `EVENTS_CHANNEL` (defaults to `lang3s-events`).",
+		schema: (value) => value || "lang3s-events",
 	},
 	ADDRESS_HEADER: {
 		description:

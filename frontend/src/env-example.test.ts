@@ -171,12 +171,43 @@ describe("root .env.example (story 006, criterion 1)", () => {
 		["AUTH_DATABASE_URL", "local.db"],
 		["ORIGIN", "http://localhost:5173"],
 		["PUBLIC_BACKEND_URL", "http://localhost:23000"],
+		["REDIS_HOST", "localhost"],
+		["EVENTS_CHANNEL", "lang3s-events"],
 	])(
 		"criterion 3: non-secret %s has local-development value %s",
 		(name, value) => {
 			expect(find(readEnvExample(), name).value).toBe(value);
 		},
 	);
+
+	it("validates REDIS_HOST and EVENTS_CHANNEL default fallbacks and explicit values", () => {
+		const validate = (
+			name: "REDIS_HOST" | "EVENTS_CHANNEL",
+			input: string | undefined,
+		) => {
+			const schema = variables[name].schema;
+			expect(schema).toBeDefined();
+			return schema!["~standard"].validate(input);
+		};
+
+		expect(validate("REDIS_HOST", undefined)).toEqual({
+			value: "localhost",
+		});
+		expect(validate("REDIS_HOST", "")).toEqual({ value: "localhost" });
+		expect(validate("REDIS_HOST", "redis.prod")).toEqual({
+			value: "redis.prod",
+		});
+
+		expect(validate("EVENTS_CHANNEL", undefined)).toEqual({
+			value: "lang3s-events",
+		});
+		expect(validate("EVENTS_CHANNEL", "")).toEqual({
+			value: "lang3s-events",
+		});
+		expect(validate("EVENTS_CHANNEL", "custom-events")).toEqual({
+			value: "custom-events",
+		});
+	});
 
 	it.each(["BETTER_AUTH_SECRET", "ADMIN_PASSPHRASE"])(
 		'criterion 4: secret %s is empty (NAME="")',
