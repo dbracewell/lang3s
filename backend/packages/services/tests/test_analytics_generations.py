@@ -73,7 +73,7 @@ ONTOLOGY: list[tuple[int, str, str, str | None]] = [
 class _OntologyRepository:
     """Stands in for the ontology repository the counts route injects."""
 
-    async def nodes_with_mappings(self) -> list[ontology_schemas.OntologyNodeMapping]:
+    async def nodes_with_mappings(self, paths: list[str] | None = None) -> list[ontology_schemas.OntologyNodeMapping]:
         return [ontology_schemas.OntologyNodeMapping(*row) for row in ONTOLOGY]
 
 

@@ -45,7 +45,7 @@ SECRET_MESSAGE = "boom /srv/secret/path.py"
 class _NoMappingsOntologyRepository:
     """Stands in for the ontology repository the counts route injects; there are no nodes."""
 
-    async def nodes_with_mappings(self) -> list[tuple[int, str, str, str | None]]:
+    async def nodes_with_mappings(self, paths: list[str] | None = None) -> list[tuple[int, str, str, str | None]]:
         return []
 
 

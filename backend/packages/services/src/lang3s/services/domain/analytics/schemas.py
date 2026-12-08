@@ -16,7 +16,14 @@ MAX_METADATA_KEYS = 50
 MAX_NODES = 25
 """The most ontology nodes that one analytics query may list in ``nodes``."""
 
+_ONTOLOGY_NODE_PATH_PATTERN = r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$"
+_ONTOLOGY_NODE_PATH_MAX_LENGTH = 255
+
 type MetadataKey = Annotated[str, Field(min_length=1, max_length=255)]
+type OntologyNodePath = Annotated[
+    str,
+    Field(min_length=1, max_length=_ONTOLOGY_NODE_PATH_MAX_LENGTH, pattern=_ONTOLOGY_NODE_PATH_PATTERN),
+]
 
 type QueryCategory = Literal["annotation", "topic", "annotation_metadata", "sentence_metadata", "document_metadata"]
 """Categories supported by the simplified analytics query model."""
@@ -73,7 +80,7 @@ class EntityCountQuery(PaginatedQuery):
 
     model_config = ConfigDict(extra="forbid")
 
-    nodes: list[str] | None = Field(default=None, max_length=MAX_NODES)
+    nodes: list[OntologyNodePath] | None = Field(default=None, max_length=MAX_NODES)
     order_by: EntityCountOrderBy = "mention_count"
 
 
@@ -101,13 +108,15 @@ class AnalyticsQuery(PaginatedQuery):
     display: AnalyticsDisplay | None = None
     value: AnalyticsValue
     keys: list[MetadataKey] | None = Field(default=None, max_length=MAX_METADATA_KEYS)
-    nodes: list[str] | None = Field(default=None, max_length=MAX_NODES)
+    nodes: list[OntologyNodePath] | None = Field(default=None, max_length=MAX_NODES)
     aggregation: MetadataAggregation | None = None
 
     @model_validator(mode="after")
     def _validate_query(self) -> Self:
         if self.category not in METADATA_CATEGORIES and self.keys is not None:
             raise ValueError(f"keys is not allowed with category {self.category}")
+        if self.category != "annotation" and self.nodes is not None:
+            raise ValueError(f"nodes is not allowed with category {self.category}")
         if self.value != "metadata_value" and self.aggregation is not None:
             raise ValueError("aggregation is allowed only when value is metadata_value")
         if self.display is not None and self.display not in QUERY_CATEGORY_DISPLAYS[self.category]:

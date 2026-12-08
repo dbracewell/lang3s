@@ -86,13 +86,17 @@ class FakeOntologyRepository:
     def __init__(self, rows: list[OntologyRow] = ONTOLOGY, events: list[str] | None = None) -> None:
         self._rows = [ontology_schemas.OntologyNodeMapping(*row) for row in rows]
         self.calls = 0
+        self.received_paths: list[list[str] | None] = []
         self._events = events
 
-    async def nodes_with_mappings(self) -> list[ontology_schemas.OntologyNodeMapping]:
+    async def nodes_with_mappings(self, paths: list[str] | None = None) -> list[ontology_schemas.OntologyNodeMapping]:
         self.calls += 1
+        self.received_paths.append(paths)
         if self._events is not None:
             self._events.append("nodes_with_mappings")
-        return list(self._rows)
+        if not paths:
+            return list(self._rows)
+        return [row for row in self._rows if any(row.path == p or row.path.startswith(f"{p}.") for p in paths)]
 
 
 class FakeMetadataRepository:
@@ -301,8 +305,36 @@ def test_ac1_openapi_registers_analytics_query():
             id="invalid-aggregation",
         ),
         pytest.param(
-            [("category", "annotation"), ("value", "mention_count"), ("nodes", "ALL")],
-            id="unknown-param-nodes",
+            [
+                ("category", "annotation"),
+                ("value", "mention_count"),
+                *[("nodes", f"ALL.N{i}") for i in range(26)],
+            ],
+            id="too-many-nodes",
+        ),
+        pytest.param(
+            [("category", "topic"), ("value", "sentence_count"), ("nodes", "ALL.Entity")],
+            id="topic-with-nodes",
+        ),
+        pytest.param(
+            [("category", "document_metadata"), ("value", "document_count"), ("nodes", "ALL.Entity")],
+            id="metadata-with-nodes",
+        ),
+        pytest.param(
+            [("category", "annotation"), ("value", "mention_count"), ("nodes", "")],
+            id="empty-node-path",
+        ),
+        pytest.param(
+            [("category", "annotation"), ("value", "mention_count"), ("nodes", "ALL..Entity")],
+            id="double-dot-node-path",
+        ),
+        pytest.param(
+            [("category", "annotation"), ("value", "mention_count"), ("nodes", "bad path!")],
+            id="invalid-chars-node-path",
+        ),
+        pytest.param(
+            [("category", "annotation"), ("value", "mention_count"), ("nodes", "a" * 256)],
+            id="too-long-node-path",
         ),
         pytest.param(
             [("category", "annotation"), ("value", "mention_count"), ("unit", "mention")],
@@ -567,3 +599,66 @@ def test_queries_series_builders_reject_unknown_display_or_value():
         queries.annotation_series(table, ONTOLOGY, "ontology_node", "bad")
     with pytest.raises(ValueError, match="unknown topic value"):
         queries.topic_series(table, "mention_count")
+
+
+# ====================================================================================================================
+# Ontology node subtree filtering on GET /analytics/query
+# ====================================================================================================================
+def test_annotation_nodes_filter_forwards_paths_and_limits_to_matching_subtrees(root: Path):
+    ontology = FakeOntologyRepository()
+    body = _ok(
+        root,
+        [("category", "annotation"), ("value", "mention_count"), ("nodes", "ALL.Entity.Person")],
+        ontology,
+    )
+    assert ontology.received_paths == [["ALL.Entity.Person"]]
+    assert body["items"] == [
+        {"display": "Person", "value": 4},
+        {"display": "Politician", "value": 2},
+    ]
+
+
+def test_annotation_multiple_nodes_filter_unions_matching_subtrees(root: Path):
+    ontology = FakeOntologyRepository()
+    body = _ok(
+        root,
+        [
+            ("category", "annotation"),
+            ("value", "mention_count"),
+            ("nodes", "ALL.Entity.Organization"),
+            ("nodes", "ALL.Event"),
+        ],
+        ontology,
+    )
+    assert ontology.received_paths == [["ALL.Entity.Organization", "ALL.Event"]]
+    assert body["items"] == [
+        {"display": "Organization", "value": 2},
+        {"display": "Attack", "value": 1},
+    ]
+
+
+def test_annotation_omitted_nodes_passes_none_and_topic_skips_ontology(root: Path):
+    ontology = FakeOntologyRepository()
+    _ok(root, {"category": "annotation", "value": "mention_count"}, ontology)
+    assert ontology.received_paths == [None]
+
+    topic_ontology = FakeOntologyRepository()
+    _ok(root, [("category", "topic"), ("value", "sentence_count")], topic_ontology)
+    assert topic_ontology.calls == 0
+    assert topic_ontology.received_paths == []
+
+
+def test_annotation_accepts_hyphenated_node_paths(tmp_path: Path):
+    ontology_rows: list[OntologyRow] = [
+        (1, "ALL", "ALL", None),
+        (2, "ALL.Entity.Pre-Med", "Pre-Med", "entity:pre-med"),
+    ]
+    _write_annotations(tmp_path, [("d1", "s0", "entity:pre-med", "Biology", "Biology", "BIOLOGY")])
+    ontology = FakeOntologyRepository(ontology_rows)
+    body = _ok(
+        tmp_path,
+        [("category", "annotation"), ("value", "mention_count"), ("nodes", "ALL.Entity.Pre-Med")],
+        ontology,
+    )
+    assert ontology.received_paths == [["ALL.Entity.Pre-Med"]]
+    assert body["items"] == [{"display": "Pre-Med", "value": 1}]

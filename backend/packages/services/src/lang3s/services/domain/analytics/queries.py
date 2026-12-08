@@ -98,15 +98,19 @@ def _count_series(pairs: ir.Table) -> ir.Table:
 
 
 def entity_counts(table: ir.Table, order_by: EntityCountOrderBy) -> ir.Table:
+    """Group mapped annotations by ``(leaf, content)`` and compute entity metrics."""
+    content_col = table["content"].cast("string")
+    filtered = table.filter(table["content"].notnull() & (content_col != ""))
+    with_sentence = filtered.mutate(_sentence_key=sentence_key(filtered))
     return (
-        table.group_by(["leaf", "content"])
+        with_sentence.group_by(["leaf", "content"])
         .aggregate(
-            mention_count=table["annotation_id"].nunique(),
-            sentence_count=table["sentence_id"].nunique(),
-            document_count=table["document_id"].nunique(),
+            mention_count=with_sentence["annotation_id"].nunique(),
+            sentence_count=with_sentence["_sentence_key"].nunique(),
+            document_count=with_sentence["document_id"].nunique(),
         )
         .mutate(mentions_per_document=lambda t: t["mention_count"] / t["document_count"])
-        .order_by(ibis.desc(order_by))
+        .order_by([ibis.desc(order_by), ibis.asc("content"), ibis.asc("leaf")])
     )
 
 

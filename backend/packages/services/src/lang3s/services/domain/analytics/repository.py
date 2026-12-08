@@ -38,10 +38,13 @@ class AnalyticsRepository:
     async def entity_counts(
         self, query: EntityCountQuery, ontology: Sequence[queries.OntologyRow]
     ) -> EntityCountResponse:
-        """Return one page of ``(display, value)`` rows for ``query.category``, through ``DuckDBRunner``."""
+        """Return one page of entity count rows ordered by ``query.order_by``, through ``DuckDBRunner``."""
 
         def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
-            table = queries.with_nodes_and_leaves(sources.annotations(con, self.root), ontology)
+            table = sources.annotations(con, self.root)
+            if table is None:
+                return 0, []
+            table = queries.with_nodes_and_leaves(table, ontology)
             if table is None:
                 return 0, []
             series = queries.entity_counts(table, query.order_by)
@@ -50,6 +53,8 @@ class AnalyticsRepository:
             return total, records
 
         total, records = await DuckDBRunner(logger=logger).run(fn)
+        total_pages = math.ceil(total / query.limit) if query.limit > 0 else 0
+        cursor = query.cursor
         return EntityCountResponse(
             items=[
                 EntityCountItem(
@@ -63,9 +68,9 @@ class AnalyticsRepository:
                 for r in records
             ],
             total=total,
-            total_pages=math.ceil(total / query.limit) if query.limit > 0 else 0,
-            next_cursor=query.cursor + 1 if query.cursor < math.ceil(total / query.limit) else None,
-            previous_cursor=max(query.cursor - 1, 1) if query.cursor > 1 else None,
+            total_pages=total_pages,
+            next_cursor=cursor + 1 if cursor < total_pages else None,
+            previous_cursor=min(cursor - 1, total_pages) if cursor > 1 and total_pages > 0 else None,
         )
 
     async def query(

@@ -6,7 +6,7 @@
 	};
 	import * as Popover from "#lib/components/ui/popover/index.ts";
 	import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
-	import { cn } from "cn";
+	import { cn } from "#lib/utils.ts";
 	import type { Snippet } from "svelte";
 
 	let {
