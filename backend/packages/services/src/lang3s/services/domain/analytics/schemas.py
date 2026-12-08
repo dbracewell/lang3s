@@ -13,7 +13,17 @@ METADATA_CATEGORIES: frozenset[str] = frozenset({"annotation_metadata", "sentenc
 MAX_METADATA_KEYS = 50
 """The most metadata keys that one analytics query may list in ``keys``."""
 
+MAX_NODES = 25
+"""The most ontology nodes that one analytics query may list in ``nodes``."""
+
+_ONTOLOGY_NODE_PATH_PATTERN = r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$"
+_ONTOLOGY_NODE_PATH_MAX_LENGTH = 255
+
 type MetadataKey = Annotated[str, Field(min_length=1, max_length=255)]
+type OntologyNodePath = Annotated[
+    str,
+    Field(min_length=1, max_length=_ONTOLOGY_NODE_PATH_MAX_LENGTH, pattern=_ONTOLOGY_NODE_PATH_PATTERN),
+]
 
 type QueryCategory = Literal["annotation", "topic", "annotation_metadata", "sentence_metadata", "document_metadata"]
 """Categories supported by the simplified analytics query model."""
@@ -34,6 +44,9 @@ type AnalyticsValue = Literal["mention_count", "sentence_count", "document_count
 
 type MetadataAggregation = Literal["mean", "sum"]
 """How numeric or boolean metadata values are aggregated per display bucket."""
+
+type EntityCountOrderBy = Literal["mention_count", "sentence_count", "document_count", "mentions_per_document"]
+"""What metric is used to order the entity counts in ``GET /analytics/entity_counts``."""
 
 QUERY_CATEGORY_DISPLAYS: dict[str, tuple[str, ...]] = {
     "annotation": ("ontology_node", "ontology_node_content", "normalized_content"),
@@ -62,6 +75,30 @@ QUERY_IMPLEMENTED_VALUES: frozenset[str] = frozenset(
 """Values implemented in ``GET /analytics/query`` so far."""
 
 
+class EntityCountQuery(PaginatedQuery):
+    """Query parameters of ``GET /analytics/entity_counts``; unknown parameters are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nodes: list[OntologyNodePath] | None = Field(default=None, max_length=MAX_NODES)
+    order_by: EntityCountOrderBy = "mention_count"
+
+
+class EntityCountItem(BaseModel):
+    """One simplified entity count result row."""
+
+    entity: str
+    entity_type: str
+    mention_count: int
+    sentence_count: int
+    document_count: int
+    mentions_per_document: float
+
+
+class EntityCountResponse(PaginatedResponse[EntityCountItem]):
+    pass
+
+
 class AnalyticsQuery(PaginatedQuery):
     """Query parameters of ``GET /analytics/query``; unknown parameters are rejected."""
 
@@ -71,12 +108,15 @@ class AnalyticsQuery(PaginatedQuery):
     display: AnalyticsDisplay | None = None
     value: AnalyticsValue
     keys: list[MetadataKey] | None = Field(default=None, max_length=MAX_METADATA_KEYS)
+    nodes: list[OntologyNodePath] | None = Field(default=None, max_length=MAX_NODES)
     aggregation: MetadataAggregation | None = None
 
     @model_validator(mode="after")
     def _validate_query(self) -> Self:
         if self.category not in METADATA_CATEGORIES and self.keys is not None:
             raise ValueError(f"keys is not allowed with category {self.category}")
+        if self.category != "annotation" and self.nodes is not None:
+            raise ValueError(f"nodes is not allowed with category {self.category}")
         if self.value != "metadata_value" and self.aggregation is not None:
             raise ValueError("aggregation is allowed only when value is metadata_value")
         if self.display is not None and self.display not in QUERY_CATEGORY_DISPLAYS[self.category]:

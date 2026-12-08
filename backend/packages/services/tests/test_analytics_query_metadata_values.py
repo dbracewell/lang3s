@@ -93,7 +93,7 @@ DOCUMENT_ROWS: list[tuple[str, dict[str, Any]]] = [
 
 
 class FakeOntologyRepository:
-    async def nodes_with_mappings(self) -> list[ontology_schemas.OntologyNodeMapping]:
+    async def nodes_with_mappings(self, paths: list[str] | None = None) -> list[ontology_schemas.OntologyNodeMapping]:
         return []
 
 

@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -57,7 +57,7 @@ class OntologyRepository:
         _ontology = _build_schema(result.all())
         return _ontology
 
-    async def nodes_with_mappings(self) -> list[OntologyNodeMapping]:
+    async def nodes_with_mappings(self, paths: list[str] | None = None) -> list[OntologyNodeMapping]:
         """Return every ontology node once per annotation mapping, or once with a ``None`` mapping if it has none.
 
         Mappings are lower-cased and paths are plain strings, so the rows can be used outside the session.
@@ -68,6 +68,13 @@ class OntologyRepository:
             OntologyModel.name,
             AnnotationOntologyMappingModel.mapping,
         ).outerjoin(AnnotationOntologyMappingModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
+        if paths:
+            # Convert strings to Ltree objects (or use cast(p, LtreeType) if passing raw strings)
+            ltree_paths = [Ltree(p) if isinstance(p, str) else p for p in paths]
+
+            # OntologyModel.path <@ target_path matches target_path AND all its descendants
+            stmt = stmt.where(or_(*(OntologyModel.path.descendant_of(p) for p in ltree_paths)))
+
         result = await self.session.execute(stmt)
         return [
             OntologyNodeMapping(node_id, str(path), name, mapping.lower() if mapping is not None else None)

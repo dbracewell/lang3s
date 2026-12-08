@@ -91,28 +91,31 @@ async def _generate_topic_name_from_agent(
         topics: Collection of topics to name.
         sentence_retriever: Callable that retrieves sentences for a given topic.
     """
-    r = await search.embedding_search(
-        topic.embedding,
-        limit=500,
-        annotation_type=AnnotationTypes.SENTENCE.value,
-        min_similarity=0.35,
-    )
-    sentences = [t.content for t in r]
-    prompt = textwrap.dedent(f"""
-                    Given the following sentences and list of keywords generate a short phrase that defines the topic.
-                    Make the phrase generic and not specific to ONE keyword or sentence it should be generic enough 
-                    to cover the entire set of sentences and keywords.
-                    Give no explanation or reasoning for your answer only the answer and in plain text NO MARKUP.
+    try:
+        r = await search.embedding_search(
+            topic.embedding,
+            limit=500,
+            annotation_type=AnnotationTypes.SENTENCE.value,
+            min_similarity=0.35,
+        )
+        sentences = [t.content for t in r]
+        prompt = textwrap.dedent(f"""
+                        Given the following sentences and list of keywords generate a short phrase that defines the topic.
+                        Make the phrase generic and not specific to ONE keyword or sentence it should be generic enough 
+                        to cover the entire set of sentences and keywords.
+                        Give no explanation or reasoning for your answer only the answer and in plain text NO MARKUP.
 
-                    Keywords:
-                    {topic.name}
+                        Keywords:
+                        {topic.name}
 
-                    Sentences:
-                    {"\n".join(sentences)}
-                """).strip()  # noqa: E501
-    agent = get_agent()
-    response = await agent.run(prompt)
-    topic.name = response.output.strip()
+                        Sentences:
+                        {"\n".join(sentences)}
+                    """).strip()  # noqa: E501
+        agent = get_agent()
+        response = await agent.run(prompt)
+        topic.name = response.output.strip()
+    except Exception:
+        logger.exception("Failed to generate topic name from agent")
 
 
 async def generate_topic_names(
@@ -129,10 +132,13 @@ async def generate_topic_names(
     await _generate_topic_keyword_names(topics, search)
     logger.info(f"Generating agent names for {len(topics)} topics...")
 
-    jobs = []
-    for topic in topics:
-        if topic.is_fixed or not topic.last_updated:
-            continue
-        jobs.append((topic, search))
-    async for r in async_task_runner(_generate_topic_name_from_agent, jobs, max_workers=10):
-        pass
+    try:
+        jobs = []
+        for topic in topics:
+            if topic.is_fixed or not topic.last_updated:
+                continue
+            jobs.append((topic, search))
+        async for r in async_task_runner(_generate_topic_name_from_agent, jobs, max_workers=10):
+            pass
+    except Exception:
+        logger.exception("Failed to generate topic names from agent")

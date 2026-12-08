@@ -78,9 +78,9 @@
 	},
 	"dependencies": {
 		"@better-auth/api-key": "^1.7.22",
-		"@hey-api/client-fetch": "^0.13.1",
 		"@tanstack/svelte-query": "^6.4.1",
 		"better-sqlite3": "^13.0.2",
+		"sveltekit-search-params": "^4.0.2",
 		"zod": "^4.6.7"
 	}
 }

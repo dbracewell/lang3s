@@ -1,0 +1,228 @@
+<script lang="ts">
+	import { client } from "#lib/api.ts";
+	import { entityCountsOptions } from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+	import type { EntityCountOrderBy } from "#lib/clients/core/index.ts";
+	import HelpTooltip from "#lib/components/help-tooltip.svelte";
+	import * as Alert from "#lib/components/ui/alert/index.ts";
+	import { Button } from "#lib/components/ui/button/index.ts";
+	import { Spinner } from "#lib/components/ui/spinner/index.ts";
+	import * as Table from "#lib/components/ui/table/index.ts";
+	import { isValidOrderBy } from "#lib/features/analytics/types.ts";
+	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
+	import { isNotFoundError } from "#lib/features/common/errors.ts";
+	import ArrowDown from "@lucide/svelte/icons/arrow-down";
+	import { createQuery } from "@tanstack/svelte-query";
+	import { queryParameters, ssp } from "sveltekit-search-params";
+
+	const params = queryParameters({
+		cursor: {
+			encode: (value: number) => String(value),
+			decode: (value: string | null) => {
+				const parsed = parseInt(value ?? "1");
+				if (!isNaN(parsed) && parsed > 0) return parsed;
+				return 1;
+			},
+			defaultValue: 1,
+		},
+		order_by: {
+			encode: (value: EntityCountOrderBy) => value,
+			decode: (value: string | null) => {
+				if (isValidOrderBy(value)) return value;
+				return "mention_count";
+			},
+			defaultValue: "mention_count" as EntityCountOrderBy,
+		},
+		nodes: ssp.array(["ALL.Entity", "ALL.State"]),
+	});
+
+	const entityCountsQuery = createQuery(() =>
+		entityCountsOptions({
+			client,
+			query: {
+				cursor: params.cursor,
+				limit: PAGE_SIZE,
+				order_by: params.order_by,
+				nodes: params.nodes,
+			},
+		}),
+	);
+
+	function formatValue(num: number): string {
+		return Number.isInteger(num)
+			? String(num)
+			: Number(num.toFixed(4)).toString();
+	}
+</script>
+
+{#snippet sortButton({
+	label,
+	value,
+}: {
+	label: string;
+	value: EntityCountOrderBy;
+})}
+	{#if value === params.order_by}
+		<div class="flex items-center gap-1">
+			<ArrowDown class="size-4" />
+			{label}
+		</div>
+	{:else}
+		<Button
+			variant="outline"
+			size="sm"
+			type="button"
+			onclick={() => {
+				params.order_by = value;
+				params.cursor = 1;
+			}}
+		>
+			{label}
+		</Button>
+	{/if}
+{/snippet}
+
+<div class="flex min-h-0 flex-1 flex-col overflow-clip rounded-lg border">
+	{#if entityCountsQuery.isPending}
+		<div
+			class="flex flex-1 items-center justify-center gap-2 py-8 text-muted-foreground"
+		>
+			<Spinner class="size-10" />
+			<span>Loading entities...</span>
+		</div>
+	{:else if entityCountsQuery.isError}
+		<Alert.Root variant="destructive">
+			<Alert.Title>Failed to load entities</Alert.Title>
+			<Alert.Description>
+				{isNotFoundError(entityCountsQuery.error)
+					? "No ontology node key has that name."
+					: "Failed to load entities."}
+			</Alert.Description>
+		</Alert.Root>
+	{:else if entityCountsQuery.data}
+		{@const items = entityCountsQuery.data.items}
+		{@const total = entityCountsQuery.data.total ?? 0}
+		{@const totalPages = entityCountsQuery.data.total_pages ?? 0}
+		{@const previousCursor = entityCountsQuery.data.previous_cursor ?? null}
+		{@const nextCursor = entityCountsQuery.data.next_cursor ?? null}
+
+		{#if items.length === 0}
+			<p
+				class="flex flex-1 items-center justify-center py-8 text-sm text-muted-foreground"
+			>
+				No analytics results matched your query.
+			</p>
+		{:else}
+			<Table.Root>
+				<Table.Header class="sticky top-0 bg-muted">
+					<Table.Row>
+						<Table.Head>Entity</Table.Head>
+						<Table.Head>Type</Table.Head>
+						<Table.Head>
+							<div class="flex items-center gap-1">
+								{@render sortButton({
+									value: "mention_count",
+									label: "Mention Count",
+								})}
+								<HelpTooltip
+									>Number of times this entity is mentioned<br
+									/>(Includes multiple mentions per document.)</HelpTooltip
+								>
+							</div></Table.Head
+						>
+						<Table.Head
+							><div class="flex items-center gap-1">
+								{@render sortButton({
+									value: "sentence_count",
+									label: "Sentence Count",
+								})}<HelpTooltip
+									>Number of sentences in which this entity
+									appears.</HelpTooltip
+								>
+							</div></Table.Head
+						>
+						<Table.Head
+							><div class="flex items-center gap-1">
+								{@render sortButton({
+									value: "document_count",
+									label: "Document Count",
+								})}<HelpTooltip
+									>Number of documents in which this entity
+									appears.</HelpTooltip
+								>
+							</div></Table.Head
+						>
+						<Table.Head
+							><div class="flex items-center gap-1">
+								{@render sortButton({
+									value: "mentions_per_document",
+									label: "Mentions per Document",
+								})}<HelpTooltip
+									>Average number of times the entity is
+									mentioned in documents in which it appears.</HelpTooltip
+								>
+							</div></Table.Head
+						>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each items as item, index (`${item.entity_type}--${item.entity}--${index}`)}
+						<Table.Row class="even:bg-alternate-row">
+							<Table.Cell class="w-full">{item.entity}</Table.Cell
+							>
+							<Table.Cell>{item.entity_type}</Table.Cell>
+							<Table.Cell class="w-10 text-center"
+								>{formatValue(item.mention_count)}</Table.Cell
+							>
+							<Table.Cell class="w-10 text-center"
+								>{formatValue(item.sentence_count)}</Table.Cell
+							>
+							<Table.Cell class="w-10 text-center"
+								>{formatValue(item.document_count)}</Table.Cell
+							>
+							<Table.Cell class="w-10 text-center"
+								>{formatValue(
+									item.mentions_per_document,
+								)}</Table.Cell
+							>
+						</Table.Row>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+			<div
+				class="flex items-center justify-between gap-4 border-t bg-muted p-2"
+			>
+				<span class="text-sm text-muted-foreground">
+					Page {params.cursor} of {totalPages} ({total} total)
+				</span>
+				<div class="flex items-center gap-2">
+					<Button
+						variant="outline"
+						size="sm"
+						type="button"
+						disabled={previousCursor == null}
+						onclick={() => {
+							if (previousCursor != null) {
+								params.cursor = previousCursor;
+							}
+						}}
+					>
+						Previous
+					</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						type="button"
+						disabled={nextCursor == null}
+						onclick={() => {
+							if (nextCursor != null) {
+								params.cursor = nextCursor;
+							}
+						}}
+					>
+						Next
+					</Button>
+				</div>
+			</div>
+		{/if}
+	{/if}
+</div>

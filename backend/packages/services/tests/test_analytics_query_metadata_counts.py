@@ -119,7 +119,7 @@ class FakeOntologyRepository:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def nodes_with_mappings(self) -> list[ontology_schemas.OntologyNodeMapping]:
+    async def nodes_with_mappings(self, paths: list[str] | None = None) -> list[ontology_schemas.OntologyNodeMapping]:
         self.calls += 1
         return []
 

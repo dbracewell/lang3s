@@ -18,6 +18,9 @@ from .schemas import (
     AnalyticsItem,
     AnalyticsQuery,
     AnalyticsResponse,
+    EntityCountItem,
+    EntityCountQuery,
+    EntityCountResponse,
 )
 
 logger = get_logger(__name__)
@@ -31,6 +34,44 @@ class AnalyticsRepository:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+
+    async def entity_counts(
+        self, query: EntityCountQuery, ontology: Sequence[queries.OntologyRow]
+    ) -> EntityCountResponse:
+        """Return one page of entity count rows ordered by ``query.order_by``, through ``DuckDBRunner``."""
+
+        def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
+            table = sources.annotations(con, self.root)
+            if table is None:
+                return 0, []
+            table = queries.with_nodes_and_leaves(table, ontology)
+            if table is None:
+                return 0, []
+            series = queries.entity_counts(table, query.order_by)
+            total = int(series.count().to_pyarrow().as_py())
+            records = series.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
+            return total, records
+
+        total, records = await DuckDBRunner(logger=logger).run(fn)
+        total_pages = math.ceil(total / query.limit) if query.limit > 0 else 0
+        cursor = query.cursor
+        return EntityCountResponse(
+            items=[
+                EntityCountItem(
+                    entity=str(r["content"]),
+                    entity_type=str(r["leaf"]),
+                    mentions_per_document=float(r["mentions_per_document"]),
+                    sentence_count=int(r["sentence_count"]),
+                    document_count=int(r["document_count"]),
+                    mention_count=int(r["mention_count"]),
+                )
+                for r in records
+            ],
+            total=total,
+            total_pages=total_pages,
+            next_cursor=cursor + 1 if cursor < total_pages else None,
+            previous_cursor=min(cursor - 1, total_pages) if cursor > 1 and total_pages > 0 else None,
+        )
 
     async def query(
         self,

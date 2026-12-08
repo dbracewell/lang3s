@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Navbar from "#lib/components/navbar.svelte";
-	import { setUserContext } from "#lib/features/auth/user-context.ts";
 	import type { CurrentUser } from "#lib/features/auth/user-context.ts";
+	import { setUserContext } from "#lib/features/auth/user-context.ts";
 	import { appEventStream } from "#lib/features/common/events/index.ts";
 	import { setNavigationContext } from "#lib/features/common/navigation-context.ts";
 	import type { LayoutProps } from "./$types";
@@ -22,7 +22,7 @@
 <div class="flex min-h-0 flex-1 flex-col bg-sidebar p-1.5">
 	<Navbar />
 	<main
-		class="flex flex-1 flex-col overflow-y-auto rounded-lg border bg-background p-4 inset-shadow-xs inset-shadow-insert-shadow-border"
+		class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-background p-4 inset-shadow-xs inset-shadow-insert-shadow-border"
 	>
 		{@render children()}
 	</main>

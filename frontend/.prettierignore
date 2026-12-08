@@ -5,6 +5,11 @@ yarn.lock
 bun.lock
 bun.lockb
 
+src/lib/clients/
+**/node_modules/
+.agents
+.claude
+
 # Miscellaneous
 /static/
 /drizzle/
