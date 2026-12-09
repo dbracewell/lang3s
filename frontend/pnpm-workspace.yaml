@@ -5,3 +5,9 @@ engineStrict: true
 overrides:
     # Clears GHSA advisories for quadratic-CPU YAML parsing (via @hey-api/openapi-ts).
     js-yaml: 4.3.2
+    # Clears GHSA-6pq8-jhm2-2vcw, GHSA-x5fp-wj9c-mxmx, GHSA-4mjr-xmp4-gh2g, GHSA-q8mj-m7cp-5q26 (qs DoS, via typed-rest-client).
+    qs: 6.17.1
+    # Clears GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249 (minimatch escape() mismatch and globparts DoS, via ESLint, typescript-eslint and Stryker).
+    minimatch: 11.0.12
+    # Clears GHSA-rj75-hqrm-r3gf (via @tailwindcss/typography); leaves svelte-eslint-parser's 7.x copy untouched.
+    "@tailwindcss/typography>postcss-selector-parser": 6.1.6
