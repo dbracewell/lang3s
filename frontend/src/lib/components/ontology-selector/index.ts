@@ -13,6 +13,8 @@ export {
 	type SectionItem,
 	type SetCheckedNodesFn,
 } from "./context.ts";
+export { default as OntologySelectorDialog } from "./ontology-selector-dialog.svelte";
+export { useSyncPathParam } from "./use-sync-path-param.svelte.ts";
 
 export const OntologySelector = {
 	Provider: OntologySelectorProvider,

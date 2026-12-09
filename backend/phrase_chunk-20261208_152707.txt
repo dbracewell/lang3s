@@ -1,0 +1,64 @@
+
+🚀 Training new task: phrase_chunk (phrase_chunk)
+
+============================================================
+               TRAINING CONFIGURATION
+============================================================
+name                : phrase_chunk
+annotation_type     : phrase_chunk
+lang                : en
+num_epochs          : 40
+patience            : 5
+batch_size          : 16
+learning_rate       : 0.0002
+train_data          : /Users/david/prj/data/phrase_chunk/train.conll
+val_data            : /Users/david/prj/data/phrase_chunk/dev.conll
+label               : label
+text                : text
+use_adapter         : True
+dora_rank           : 16
+lora_rank           : 4
+use_attention       : True
+num_attention_heads : 2
+dropout             : 0.05
+scheduler_name      : cosine
+warmup_ratio        : 0.15
+window_radius       : 2
+use_class_weights   : False
+is_trial            : False
+============================================================
+
+Finished training in 22 epochs
+
+===== FINAL TEST RESULTS =====
+     Loss: 0.1065
+-------------------------------
+ Token P: 0.7024
+ Token R: 0.7056
+Token F1: 0.6998 (best: 0.6998)
+-------------------------------
+ Span P: 0.9513
+ Span R: 0.9612
+Span F1: 0.9563 (best: 0.9563)
+
+--- SAMPLE PREDICTIONS ---
+Tokens:      The company said it recently sold its 750th cartridge system , which cost $ 400,000 to $ 500,000 each .
+Gold:        B-NP   I-NP   B-VP   B-NP   B-ADVP B-VP   B-NP   I-NP   I-NP   I-NP   O      B-NP   B-VP   B-NP   I-NP   I-NP   I-NP   I-NP   B-ADVP O     
+Predicted:   B-NP   I-NP   B-VP   B-NP   B-ADVP B-VP   B-NP   I-NP   I-NP   I-NP   O      B-NP   B-VP   B-NP   I-NP   I-NP   I-NP   I-NP   B-NP   O     
+--------------------------------------------------------------------------------
+Tokens:      The charge for the Riley subsidiary is for expected costs to correct problems with certain bed boilers built for utilities .
+Gold:        B-NP I-NP B-PP B-NP I-NP I-NP B-VP B-PP B-NP I-NP B-VP I-VP B-NP B-PP B-NP I-NP I-NP B-VP B-PP B-NP O   
+Predicted:   B-NP I-NP B-PP B-NP I-NP I-NP B-VP B-PP B-NP I-NP B-VP I-VP B-NP B-PP B-NP I-NP I-NP B-VP B-PP B-NP O   
+--------------------------------------------------------------------------------
+Tokens:      Indexes can be constructed to serve social goals , such as eliminating the stocks of companies doing business in South Africa .
+Gold:        B-NP B-VP I-VP I-VP B-VP I-VP B-NP I-NP O    B-PP I-PP B-VP B-NP I-NP B-PP B-NP B-VP B-NP B-PP B-NP I-NP O   
+Predicted:   B-NP B-VP I-VP I-VP B-VP I-VP B-NP I-NP O    B-PP I-PP B-VP B-NP I-NP B-PP B-NP B-VP B-NP B-PP B-NP I-NP O   
+--------------------------------------------------------------------------------
+Tokens:      It is not quite true , for example , that the Mexican government has `` privatized '' Mexicana de Aviacion , as Mr. Ortiz claims .
+Gold:        B-NP   B-VP   O      B-ADJP I-ADJP O      B-PP   B-NP   O      B-SBAR B-NP   I-NP   I-NP   B-VP   I-VP   I-VP   O      B-NP   I-NP   I-NP   O      B-SBAR B-NP   I-NP   B-VP   O     
+Predicted:   B-NP   B-VP   O      B-ADJP I-ADJP O      B-PP   B-NP   O      B-SBAR B-NP   I-NP   I-NP   B-VP   I-VP   I-VP   O      B-NP   I-NP   I-NP   O      B-SBAR B-NP   I-NP   B-VP   O     
+--------------------------------------------------------------------------------
+Tokens:      The sixth partner , John H. OBrion , Jr. , is joining Cowan & Owen , a smaller firm outside Richmond .
+Gold:        B-NP I-NP I-NP O    B-NP I-NP I-NP I-NP I-NP O    B-VP I-VP B-NP I-NP I-NP O    B-NP I-NP I-NP B-PP B-NP O   
+Predicted:   B-NP I-NP I-NP O    B-NP I-NP I-NP O    B-NP O    B-VP I-VP B-NP I-NP I-NP O    B-NP I-NP I-NP B-PP B-NP O   
+--------------------------------------------------------------------------------

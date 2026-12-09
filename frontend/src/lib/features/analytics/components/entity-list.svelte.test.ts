@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import EntityList from "#lib/features/analytics/components/entity-list.svelte";
+import {
+	DEFAULT_ENTITY_TYPES,
+	PAGE_SIZE,
+} from "#lib/features/common/constants.ts";
 
 const navState = vi.hoisted(() => {
 	let currentUrl = new URL("http://localhost/");
@@ -61,6 +65,80 @@ vi.mock("$app/navigation", () => ({
 }));
 
 const ENTITY_COUNTS_PATH = "/api/py/analytics/entity_counts";
+const ONTOLOGY_PATH = "/api/py/ontology";
+
+const ONTOLOGY_PAYLOAD = {
+	paths: [
+		"ALL",
+		"ALL.Entity",
+		"ALL.Entity.Physical",
+		"ALL.Entity.Physical.Person",
+		"ALL.Entity.Abstract",
+		"ALL.Entity.Abstract.Social_And_Collective",
+	],
+	nodes: {
+		ALL: {
+			id: 1,
+			name: "ALL",
+			path: "ALL",
+			description: "Root",
+			color: "RED",
+			parent_id: null,
+			mappings: [],
+			properties: {},
+		},
+		"ALL.Entity": {
+			id: 2,
+			name: "Entity",
+			path: "ALL.Entity",
+			description: "Entities",
+			color: "BLUE",
+			parent_id: 1,
+			mappings: [],
+			properties: {},
+		},
+		"ALL.Entity.Physical": {
+			id: 3,
+			name: "Physical",
+			path: "ALL.Entity.Physical",
+			description: "Physical entities",
+			color: "GREEN",
+			parent_id: 2,
+			mappings: [],
+			properties: {},
+		},
+		"ALL.Entity.Physical.Person": {
+			id: 4,
+			name: "Person",
+			path: "ALL.Entity.Physical.Person",
+			description: "People",
+			color: "PURPLE",
+			parent_id: 3,
+			mappings: [],
+			properties: {},
+		},
+		"ALL.Entity.Abstract": {
+			id: 5,
+			name: "Abstract",
+			path: "ALL.Entity.Abstract",
+			description: "Abstract entities",
+			color: "YELLOW",
+			parent_id: 2,
+			mappings: [],
+			properties: {},
+		},
+		"ALL.Entity.Abstract.Social_And_Collective": {
+			id: 6,
+			name: "Social_And_Collective",
+			path: "ALL.Entity.Abstract.Social_And_Collective",
+			description: "Social and collective entities",
+			color: "ORANGE",
+			parent_id: 5,
+			mappings: [],
+			properties: {},
+		},
+	},
+};
 
 type EntityItem = {
 	entity: string;
@@ -72,8 +150,10 @@ type EntityItem = {
 };
 
 let entityRequests: URL[] = [];
+let ontologyRequests: URL[] = [];
 let otherRequests: string[] = [];
 let responder: (url: URL) => Response | Promise<Response>;
+let ontologyResponder: (url: URL) => Response | Promise<Response>;
 
 function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -139,6 +219,7 @@ function pagedResponder(url: URL): Response {
 
 function stubFetch() {
 	entityRequests = [];
+	ontologyRequests = [];
 	otherRequests = [];
 	vi.stubGlobal(
 		"fetch",
@@ -152,6 +233,10 @@ function stubFetch() {
 			) {
 				entityRequests.push(url);
 				return responder(url);
+			}
+			if (request.method === "GET" && url.pathname === ONTOLOGY_PATH) {
+				ontologyRequests.push(url);
+				return ontologyResponder(url);
 			}
 			otherRequests.push(`${request.method} ${url.pathname}`);
 			return json({ detail: "Unexpected request", code: 500 }, 500);
@@ -181,6 +266,7 @@ describe("EntityList", () => {
 	beforeEach(() => {
 		navState.setUrl("http://localhost/");
 		responder = () => json(pageOf(DEFAULT_ITEMS));
+		ontologyResponder = () => json(structuredClone(ONTOLOGY_PAYLOAD));
 		stubFetch();
 	});
 
@@ -189,20 +275,26 @@ describe("EntityList", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("shows a loading spinner while the entity counts query is pending", async () => {
-		let resolveFetch!: (res: Response) => void;
+	it("shows loading skeletons while the entity counts query is pending", async () => {
+		let resolveFetch: ((res: Response) => void) | undefined;
 		responder = () =>
 			new Promise<Response>((resolve) => {
 				resolveFetch = resolve;
 			});
 
 		await renderEntityList();
-		await expect
-			.element(page.getByText("Loading entities..."))
-			.toBeVisible();
+		await vi.waitFor(() => {
+			expect(
+				document.querySelectorAll('[data-slot="skeleton"]'),
+			).toHaveLength(PAGE_SIZE + 2);
+			expect(resolveFetch).toBeTypeOf("function");
+		});
 
-		resolveFetch(json(pageOf(DEFAULT_ITEMS)));
+		resolveFetch!(json(pageOf(DEFAULT_ITEMS)));
 		await expect.element(page.getByText("Barack Obama")).toBeVisible();
+		expect(
+			document.querySelectorAll('[data-slot="skeleton"]'),
+		).toHaveLength(0);
 	});
 
 	it("queries GET /analytics/entity_counts with defaults and renders formatted counts", async () => {
@@ -215,15 +307,13 @@ describe("EntityList", () => {
 		await expect.element(page.getByText("1.6667")).toBeVisible();
 
 		expect(otherRequests).toEqual([]);
+		expect(ontologyRequests.length).toBeGreaterThanOrEqual(1);
 		expect(entityRequests.length).toBeGreaterThanOrEqual(1);
 		const url = lastRequest();
 		expect(url.searchParams.get("cursor")).toBe("1");
 		expect(url.searchParams.get("limit")).toBe("20");
 		expect(url.searchParams.get("order_by")).toBe("mention_count");
-		expect(url.searchParams.getAll("nodes")).toEqual([
-			"ALL.Entity",
-			"ALL.State",
-		]);
+		expect(url.searchParams.getAll("nodes")).toEqual(DEFAULT_ENTITY_TYPES);
 	});
 
 	it("renders active sort header as text and allows sorting by other metrics", async () => {
@@ -343,5 +433,80 @@ describe("EntityList", () => {
 			.element(page.getByText("<script>alert(1)</script>"))
 			.toBeVisible();
 		await expect.element(page.getByText("<b>Type</b>")).toBeVisible();
+	});
+
+	it("filters invalid URL nodes against the loaded ontology in the Type selector", async () => {
+		navState.setUrl(
+			`http://localhost/?nodes=${encodeURIComponent(
+				JSON.stringify([
+					"ALL.Entity.Physical",
+					"ALL.Entity.DoesNotExist",
+				]),
+			)}`,
+		);
+		await renderEntityList();
+		await expect.element(page.getByText("Barack Obama")).toBeVisible();
+		await vi.waitFor(() => {
+			expect(ontologyRequests.length).toBeGreaterThanOrEqual(1);
+		});
+
+		await page.getByRole("button", { name: "Type" }).click();
+		await expect
+			.element(page.getByText("Selected Entity Types"))
+			.toBeVisible();
+		await expect.element(page.getByText("Physical")).toBeVisible();
+		await expect
+			.element(page.getByText("Social_And_Collective"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByText("DoesNotExist"))
+			.not.toBeInTheDocument();
+	});
+
+	it("updates URL nodes and re-queries entity_counts when types are changed via EntityTypeSelector", async () => {
+		await renderEntityList();
+		await expect.element(page.getByText("Barack Obama")).toBeVisible();
+
+		await page.getByRole("button", { name: "Type" }).click();
+		await expect
+			.element(page.getByText("Selected Entity Types"))
+			.toBeVisible();
+		await page.getByRole("button", { name: "Select..." }).click();
+
+		const dialog = page.getByRole("dialog");
+		await expect.element(dialog.getByText("Physical")).toBeVisible();
+
+		// Uncheck Physical in the top-level section (0: Select All, 1: Abstract, 2: Physical)
+		const checkboxes = dialog.getByRole("checkbox");
+		await expect.element(checkboxes.nth(2)).toBeChecked();
+		await checkboxes.nth(2).click();
+		await expect.element(checkboxes.nth(2)).not.toBeChecked();
+
+		await dialog
+			.getByRole("button", { name: "Select", exact: true })
+			.click();
+
+		await vi.waitFor(() => {
+			expect(
+				JSON.parse(navState.url.searchParams.get("nodes") ?? "[]"),
+			).toEqual(["ALL.Entity.Abstract.Social_And_Collective"]);
+			expect(lastRequest().searchParams.getAll("nodes")).toEqual([
+				"ALL.Entity.Abstract.Social_And_Collective",
+			]);
+		});
+	});
+
+	it("renders entity counts with empty selected types when ontology fetch fails", async () => {
+		ontologyResponder = () => json({ detail: "boom", code: 500 }, 500);
+		await renderEntityList();
+		await expect.element(page.getByText("Barack Obama")).toBeVisible();
+
+		await page.getByRole("button", { name: "Type" }).click();
+		await expect
+			.element(page.getByText("Selected Entity Types"))
+			.toBeVisible();
+		await expect
+			.element(page.getByText("Physical"))
+			.not.toBeInTheDocument();
 	});
 });

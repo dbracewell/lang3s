@@ -6,6 +6,7 @@
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import NetworkIcon from "@lucide/svelte/icons/network";
 	import { useOntology } from "./context.ts";
+	import { isPathChecked, isStrictDescendant } from "./selection.ts";
 
 	let { maxBreadcrumbs = 4 }: { maxBreadcrumbs?: number } = $props();
 
@@ -13,8 +14,8 @@
 	let searchOpen = $state(false);
 
 	let searchableNodes = $derived(
-		Object.values(ctx.ontology?.nodes ?? {}).filter(
-			(o) => o.path.startsWith(ctx.rootNode) && o.path !== ctx.rootNode,
+		Object.values(ctx.ontology?.nodes ?? {}).filter((o) =>
+			isStrictDescendant(o.path, ctx.rootNode),
 		),
 	);
 </script>
@@ -52,7 +53,7 @@
 								<div class="flex-1 truncate">
 									{o.path.split(".").slice(1).join(" > ")}
 								</div>
-								{#if ctx.checkedNodes.some( (n) => o.path.startsWith(n) )}
+								{#if isPathChecked(o.path, ctx.checkedNodes)}
 									<CheckIcon />
 								{/if}
 							</Command.Item>

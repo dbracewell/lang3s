@@ -242,6 +242,11 @@ class TextObject(BaseModel, metaclass=abc.ABCMeta):
     def __repr__(self) -> str:
         return self.content
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, TextObject):
+            return NotImplemented
+        return type(self) is type(other) and self.id == other.id
+
     def __hash__(self) -> int:
         return hash(self.id)
 

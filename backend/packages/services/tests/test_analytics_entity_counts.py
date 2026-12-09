@@ -228,10 +228,10 @@ def test_queries_with_nodes_and_leaves_attaches_leaf_and_excludes_unmapped():
 @pytest.mark.parametrize(
     ("order_by", "expected_entities"),
     [
-        ("mention_count", ["Alice", "Acme", "joy"]),
-        ("sentence_count", ["Acme", "joy", "Alice"]),
-        ("document_count", ["joy", "Acme", "Alice"]),
-        ("mentions_per_document", ["Alice", "Acme", "joy"]),
+        ("mention_count", ["ALICE", "ACME", "JOY"]),
+        ("sentence_count", ["ACME", "JOY", "ALICE"]),
+        ("document_count", ["JOY", "ACME", "ALICE"]),
+        ("mentions_per_document", ["ALICE", "ACME", "JOY"]),
     ],
 )
 def test_queries_entity_counts_computes_metrics_and_orders_descending(order_by: str, expected_entities: list[str]):
@@ -242,6 +242,7 @@ def test_queries_entity_counts_computes_metrics_and_orders_descending(order_by: 
             "sentence_id": [r[1] for r in ANNOTATIONS],
             "mapping": [r[2] for r in ANNOTATIONS],
             "content": [r[3] for r in ANNOTATIONS],
+            "normalized": [r[3].upper() for r in ANNOTATIONS],
         }
     )
     con = ibis.duckdb.connect()
@@ -251,7 +252,7 @@ def test_queries_entity_counts_computes_metrics_and_orders_descending(order_by: 
     finally:
         con.disconnect()
 
-    assert [r["content"] for r in rows] == expected_entities
+    assert [r["normalized"] for r in rows] == expected_entities
 
 
 # ====================================================================================================================
@@ -264,7 +265,7 @@ def test_entity_counts_default_order_and_item_shape(root: Path):
     assert body == {
         "items": [
             {
-                "entity": "Alice",
+                "entity": "ALICE",
                 "entity_type": "Person",
                 "mention_count": 6,
                 "sentence_count": 2,
@@ -272,7 +273,7 @@ def test_entity_counts_default_order_and_item_shape(root: Path):
                 "mentions_per_document": 6.0,
             },
             {
-                "entity": "Acme",
+                "entity": "ACME",
                 "entity_type": "Organization",
                 "mention_count": 4,
                 "sentence_count": 4,
@@ -280,7 +281,7 @@ def test_entity_counts_default_order_and_item_shape(root: Path):
                 "mentions_per_document": 2.0,
             },
             {
-                "entity": "joy",
+                "entity": "JOY",
                 "entity_type": "Emotion",
                 "mention_count": 3,
                 "sentence_count": 3,
@@ -298,10 +299,10 @@ def test_entity_counts_default_order_and_item_shape(root: Path):
 @pytest.mark.parametrize(
     ("order_by", "expected_entities"),
     [
-        ("mention_count", ["Alice", "Acme", "joy"]),
-        ("sentence_count", ["Acme", "joy", "Alice"]),
-        ("document_count", ["joy", "Acme", "Alice"]),
-        ("mentions_per_document", ["Alice", "Acme", "joy"]),
+        ("mention_count", ["ALICE", "ACME", "JOY"]),
+        ("sentence_count", ["ACME", "JOY", "ALICE"]),
+        ("document_count", ["JOY", "ACME", "ALICE"]),
+        ("mentions_per_document", ["ALICE", "ACME", "JOY"]),
     ],
 )
 def test_entity_counts_order_by_metrics(root: Path, order_by: str, expected_entities: list[str]):
@@ -315,7 +316,7 @@ def test_entity_counts_filters_by_nodes(root: Path):
     response = _client(root, ontology).get(ENTITY_COUNTS_URL, params=[("nodes", "ALL.Entity")])
     assert response.status_code == 200, response.text
     assert ontology.received_paths == [["ALL.Entity"]]
-    assert [item["entity"] for item in response.json()["items"]] == ["Alice", "Acme"]
+    assert [item["entity"] for item in response.json()["items"]] == ["ALICE", "ACME"]
 
 
 def test_entity_counts_empty_ontology_skips_duckdb_and_returns_empty_page(
@@ -367,7 +368,7 @@ def test_entity_counts_accepts_hyphenated_nodes(tmp_path: Path):
     response = _client(tmp_path, ontology).get(ENTITY_COUNTS_URL, params=[("nodes", "ALL.Entity.Pre-Med")])
     assert response.status_code == 200, response.text
     assert ontology.received_paths == [["ALL.Entity.Pre-Med"]]
-    assert [item["entity"] for item in response.json()["items"]] == ["Biology"]
+    assert [item["entity"] for item in response.json()["items"]] == ["BIOLOGY"]
 
 
 def test_entity_counts_missing_snapshots_returns_empty_page(tmp_path: Path):
@@ -390,7 +391,7 @@ def test_entity_counts_counts_distinct_sentences_across_documents(tmp_path: Path
     assert response.status_code == 200, response.text
     assert response.json()["items"] == [
         {
-            "entity": "Alice",
+            "entity": "ALICE",
             "entity_type": "Person",
             "mention_count": 2,
             "sentence_count": 2,
@@ -418,10 +419,10 @@ def test_entity_counts_tie_breaks_by_entity_then_entity_type(tmp_path: Path):
     response = _client(tmp_path, FakeOntologyRepository(ontology_rows)).get(ENTITY_COUNTS_URL)
     assert response.status_code == 200, response.text
     assert [(i["entity"], i["entity_type"]) for i in response.json()["items"]] == [
-        ("Alpha", "Alpha"),
-        ("Beta", "Zebra"),
-        ("Same", "Alpha"),
-        ("Same", "Zebra"),
+        ("ALPHA", "Alpha"),
+        ("BETA", "Zebra"),
+        ("SAME", "Alpha"),
+        ("SAME", "Zebra"),
     ]
 
 
@@ -475,4 +476,81 @@ def test_entity_counts_excludes_null_and_empty_content(tmp_path: Path):
 
     response = _client(tmp_path, FakeOntologyRepository(ontology_rows)).get(ENTITY_COUNTS_URL)
     assert response.status_code == 200, response.text
-    assert [item["entity"] for item in response.json()["items"]] == ["Alice"]
+    assert [item["entity"] for item in response.json()["items"]] == ["ALICE"]
+
+
+def test_entity_counts_groups_by_normalized_across_surface_forms(tmp_path: Path):
+    ontology_rows: list[OntologyRow] = [(1, "ALL", "ALL", None), (2, "ALL.Entity.Person", "Person", "entity:person")]
+    _write_annotations(
+        tmp_path,
+        [
+            ("d1", "s0", "entity:person", "Alice"),
+            ("d1", "s0", "entity:person", "alice"),
+            ("d2", "s1", "entity:person", "ALICE"),
+        ],
+    )
+    response = _client(tmp_path, FakeOntologyRepository(ontology_rows)).get(ENTITY_COUNTS_URL)
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == [
+        {
+            "entity": "ALICE",
+            "entity_type": "Person",
+            "mention_count": 3,
+            "sentence_count": 2,
+            "document_count": 2,
+            "mentions_per_document": 1.5,
+        }
+    ]
+
+
+def test_entity_counts_excludes_null_and_empty_normalized_even_with_content(tmp_path: Path):
+    ontology_rows: list[OntologyRow] = [(1, "ALL", "ALL", None), (2, "ALL.Entity.Person", "Person", "entity:person")]
+    job_dir = tmp_path / GEN / "annotations" / "job-1"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    generations.write_current(tmp_path, GEN)
+    table = pa.Table.from_pylist(
+        [
+            {
+                "annotation_id": "a0",
+                "document_id": "d1",
+                "sentence_id": "s0",
+                "type": "entity",
+                "value": "Entity",
+                "mapping": "entity:person",
+                "content": "Ghost",
+                "normalized": None,
+                "metadata_json": "{}",
+                "source": "test",
+            },
+            {
+                "annotation_id": "a1",
+                "document_id": "d1",
+                "sentence_id": "s1",
+                "type": "entity",
+                "value": "Entity",
+                "mapping": "entity:person",
+                "content": "Empty",
+                "normalized": "",
+                "metadata_json": "{}",
+                "source": "test",
+            },
+            {
+                "annotation_id": "a2",
+                "document_id": "d1",
+                "sentence_id": "s2",
+                "type": "entity",
+                "value": "Entity",
+                "mapping": "entity:person",
+                "content": "Alice",
+                "normalized": "ALICE",
+                "metadata_json": "{}",
+                "source": "test",
+            },
+        ],
+        schema=ANNOTATION_SCHEMA,
+    )
+    pq.write_table(table, job_dir / "part.parquet")
+
+    response = _client(tmp_path, FakeOntologyRepository(ontology_rows)).get(ENTITY_COUNTS_URL)
+    assert response.status_code == 200, response.text
+    assert [item["entity"] for item in response.json()["items"]] == ["ALICE"]

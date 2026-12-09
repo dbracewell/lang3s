@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	AnnotationColors,
 	CONCEPT_COLORS,
+	DEFAULT_ENTITY_TYPES,
 	ONTOLOGY_ROOT,
 	PAGE_SIZE,
 } from "#lib/features/common/constants.ts";
@@ -12,6 +13,15 @@ import {
 describe("PAGE_SIZE", () => {
 	it("is 20", () => {
 		expect(PAGE_SIZE).toBe(20);
+	});
+});
+
+describe("DEFAULT_ENTITY_TYPES", () => {
+	it("defaults to Physical and Social_And_Collective entity subtrees", () => {
+		expect(DEFAULT_ENTITY_TYPES).toEqual([
+			"ALL.Entity.Physical",
+			"ALL.Entity.Abstract.Social_And_Collective",
+		]);
 	});
 });
 

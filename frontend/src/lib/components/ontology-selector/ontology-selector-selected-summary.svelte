@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { useOntology } from "./context.ts";
+	import { isPathChecked } from "./selection.ts";
 
 	const ctx = useOntology();
 
 	let selectedCount = $derived(
 		Object.values(ctx.ontology?.nodes ?? {}).filter((o) =>
-			ctx.checkedNodes.some((c) => o.path.startsWith(c)),
+			isPathChecked(o.path, ctx.checkedNodes),
 		).length,
 	);
 </script>

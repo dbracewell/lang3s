@@ -154,12 +154,13 @@ async def test_redis_queue_source_reconstruct_and_empty_async():
 
 
 def test_format_seconds_negative_and_config_placeholder():
-    from lang3s.core.config import Config, ConfigValidationError
+    from pydantic import ValidationError
+
+    from lang3s.core.config import Config
     from lang3s.core.formatters import format_seconds
 
     assert format_seconds(-65) == "-00:01:05"
     assert format_seconds(3661) == "01:01:01"
 
-    cfg = Config(system_key="replace-with-real-key")
-    with pytest.raises(ConfigValidationError, match="placeholder"):
-        cfg.validate_runtime()
+    with pytest.raises(ValidationError, match="placeholder"):
+        Config(system_key="replace-with-real-key")

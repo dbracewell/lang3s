@@ -1,0 +1,16 @@
+{
+  "use_adapter": true,
+  "dora_rank": 16,
+  "lora_rank": 4,
+  "use_attention": true,
+  "num_attention_heads": 2,
+  "dropout": 0.05,
+  "scheduler_name": "cosine",
+  "warmup_ratio": 0.15,
+  "learning_rate": 0.0002,
+  "window_radius": 2,
+  "use_class_weights": false,
+  "num_epochs": 40,
+  "is_trial": false,
+  "test_split": 0.1
+}

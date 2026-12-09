@@ -239,3 +239,58 @@ def test_ontology_exact_type_and_acronym_sieve():
     bill = {"text": "Bill", "ner_idx": 1, "pos_idx": 12}
     scores = torch.tensor([0.0, -5.0])
     assert _apply_nominal_sieve(lang, bob, [bill], scores, threshold=-1.5) == 0
+
+
+def test_text_annotation_equality_with_populated_cache():
+    doc = Document.create_text_document(
+        document_id="doc-eq",
+        document_title="Eq Test",
+        text_content="He saw her.",
+    )
+    t1 = doc.text.add_annotation(
+        start=0,
+        end=1,
+        type_=AnnotationTypes.TOKEN,
+        value="PRON",
+        content="He",
+        source="core",
+        sentence_index=0,
+    )
+    t2 = doc.text.add_annotation(
+        start=2,
+        end=3,
+        type_=AnnotationTypes.TOKEN,
+        value="PRON",
+        content="her",
+        source="core",
+        sentence_index=0,
+    )
+    doc.text.add_annotation(
+        start=0,
+        end=1,
+        type_=AnnotationTypes.ENTITY,
+        value="Person",
+        content="He",
+        source="ner@gliner",
+        sentence_index=0,
+    )
+    doc.text.add_annotation(
+        start=2,
+        end=3,
+        type_=AnnotationTypes.ENTITY,
+        value="Person",
+        content="her",
+        source="ner@gliner",
+        sentence_index=0,
+    )
+
+    # Populating .entities caches self-referential token entries in _annotations
+    assert len(t1.entities) == 1
+    assert len(t2.entities) == 1
+
+    assert t1 == t1
+    assert t1 != t2
+    assert t1 != "not-an-annotation"
+
+    same_id_copy = t1.model_copy()
+    assert t1 == same_id_copy

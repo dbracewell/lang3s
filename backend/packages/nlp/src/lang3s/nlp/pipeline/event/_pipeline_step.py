@@ -42,8 +42,6 @@ def event_extraction_step(
         docs: List of pipeline documents in the current batch.
         tasks: Optional filter for specific downstream tasks.
 
-    Raises:
-        RuntimeError: If `warmpu_event_extractor()` has not been called prior to execution.
     """
     extractor = get_event_extractor()
 
@@ -102,6 +100,7 @@ def event_extraction_step(
                 content=e.trigger.content,
                 sentence_index=e.trigger.sentence_index,
                 mark_dirty=True,
+                embedding=e.trigger.embedding,
             )
             if e.agent:
                 new_frame[Metadata.AGENT] = e.agent.id

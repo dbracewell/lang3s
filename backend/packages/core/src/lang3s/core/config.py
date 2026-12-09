@@ -8,8 +8,9 @@ constraints at import time to prevent misconfigured runtimes from starting up.
 import re
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, computed_field, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # DuckDB memory limit: a number (integer or decimal) followed by a DuckDB unit.
@@ -25,6 +26,37 @@ _PLACEHOLDER_PREFIXES = (
     "test-only-",
     "disposable-",
 )
+
+
+def _validate_http_url(value: str, field_name: str, *, allow_trailing_slash: bool = True) -> str:
+    """Validate that a string is an HTTP or HTTPS URL with a valid hostname and optional port.
+
+    Args:
+        value: Raw URL string to validate.
+        field_name: Setting name included in validation error messages.
+        allow_trailing_slash: Whether a trailing ``/`` is permitted.
+
+    Returns:
+        The validated URL string unchanged.
+
+    Raises:
+        ValueError: If the URL is empty, contains whitespace, uses a non-HTTP(S) scheme,
+            lacks a hostname, has an out-of-range port, or has a disallowed trailing slash.
+    """
+    if not value or any(ch.isspace() for ch in value):
+        raise ValueError(f"{field_name} must be a non-empty URL without whitespace")
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"{field_name} must be an http:// or https:// URL with a hostname")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{field_name} has an invalid port") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"{field_name} port must be between 1 and 65535")
+    if not allow_trailing_slash and value.endswith("/"):
+        raise ValueError(f"{field_name} must not have a trailing slash")
+    return value
 
 
 def _file_secret(name: str) -> str:
@@ -129,154 +161,117 @@ class Config(BaseSettings):
             )
         return value
 
-    @model_validator(mode="after")
-    def finalize(self) -> "Config":
-        """Post-validation hook to inspect or finalize the loaded settings instance.
+    @field_validator(
+        "annotation_queue_name",
+        "topic_model_queue_name",
+        "analytics_update_queue_name",
+        "events_channel",
+        "ontology_update_channel",
+        "topic_model_finished_channel",
+        "ner_model",
+        "agent_model",
+        "lora_agent_base_model",
+    )
+    @classmethod
+    def _check_non_blank_strings(cls, value: str, info: ValidationInfo) -> str:
+        """Reject empty or whitespace-only identifiers and names."""
+        if not value.strip():
+            raise ValueError(f"{info.field_name} must not be empty or blank")
+        return value
 
-        Returns:
-            The validated and finalized Config instance.
-        """
-        return self
+    @field_validator("redis_host")
+    @classmethod
+    def _check_redis_host(cls, value: str) -> str:
+        """Reject empty Redis hostnames or hostnames containing whitespace."""
+        if not value or any(ch.isspace() for ch in value):
+            raise ValueError("redis_host must be a non-empty hostname or IP address without whitespace")
+        return value
 
-    def validate_runtime(self) -> None:
-        """Validate runtime invariants across configured settings.
+    @field_validator("auth_url")
+    @classmethod
+    def _check_auth_url(cls, value: str) -> str:
+        """Validate that auth_url is an HTTP(S) URL without a trailing slash."""
+        return _validate_http_url(value, "auth_url", allow_trailing_slash=False)
 
-        Checks that vector dimensions fall within supported bounds (0 <= dim < 2000).
+    @field_validator("lora_agent_base_url")
+    @classmethod
+    def _check_lora_agent_base_url(cls, value: str) -> str:
+        """Validate that lora_agent_base_url is an HTTP(S) URL."""
+        return _validate_http_url(value, "lora_agent_base_url", allow_trailing_slash=True)
 
-        Raises:
-            ConfigValidationError: If semantic_embedding_dimension is negative or >= 2000.
-        """
-        if self.semantic_embedding_dimension < 0 or self.semantic_embedding_dimension >= 2000:
-            raise ConfigValidationError(
-                f"SEMANTIC_EMBEDDING_DIMENSION={self.semantic_embedding_dimension} is out of range"
-            )
-        if self.system_key.get_secret_value().startswith(_PLACEHOLDER_PREFIXES):
-            raise ConfigValidationError("SYSTEM_KEY contains a placeholder secret value")
-        if self.database_url and self.database_url.get_secret_value().startswith(_PLACEHOLDER_PREFIXES):
-            raise ConfigValidationError("DATABASE_URL contains a placeholder secret value")
+    @field_validator("agent_base_url")
+    @classmethod
+    def _check_agent_base_url(cls, value: str | None) -> str | None:
+        """Normalize empty strings to None and validate non-empty agent_base_url values."""
+        if value is None or value == "":
+            return None
+        return _validate_http_url(value, "agent_base_url", allow_trailing_slash=True)
 
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def _check_cors_allowed_origins(cls, value: list[str] | None) -> list[str] | None:
+        """Validate that each configured CORS origin is '*' or a clean HTTP(S) origin."""
+        if value is None:
+            return None
+        for origin in value:
+            if origin == "*":
+                continue
+            _validate_http_url(origin, "cors_allowed_origins", allow_trailing_slash=False)
+            parsed = urlsplit(origin)
+            if (
+                parsed.path
+                or parsed.query
+                or parsed.fragment
+                or parsed.username is not None
+                or parsed.password is not None
+            ):
+                raise ValueError("cors_allowed_origins entries must be origins without path, query, fragment, or creds")
+        return value
+
+    @field_validator("system_key", "database_url")
+    @classmethod
+    def _check_not_placeholder_secret(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        """Reject known placeholder secret prefixes."""
+        if value is not None and value.get_secret_value().startswith(_PLACEHOLDER_PREFIXES):
+            env_name = (info.field_name or "secret").upper()
+            raise ValueError(f"{env_name} contains a placeholder secret value")
+        return value
+
+    ####################################################################################
+    # Service settings
+    ####################################################################################
+    main_api_port: int = Field(default=23000, ge=1, le=65535, validation_alias="MAIN_API_PORT")
+    """Port number for the main FastAPI service to listen on (1-65535)."""
+
+    cors_allowed_origins: list[str] | None = Field(default=None, validation_alias="CORS_ALLOWED_ORIGINS")
+    """List of allowed origins for CORS requests; if None, defaults to http://localhost:5173 for local development."""
+
+    ####################################################################################
+    # Authentication and security settings
+    ####################################################################################
     # System API key, loaded by default from Docker secret /run/secrets/SYSTEM_KEY if present, else empty.
-    system_key: SecretStr = Field(default_factory=lambda: SecretStr(_file_secret("SYSTEM_KEY")))
-
-    ####################################################################################
-    # Redis connection and queue settings
-    ####################################################################################
-    # Infrastructure endpoints
-    redis_host: str = Field(default="localhost", validation_alias="REDIS_HOST")
-    """Hostname or IP address of the Redis server used for queueing, caching, and pub/sub."""
-
-    topic_model_queue_name: str = Field(default="topic_model_queue", validation_alias="TOPIC_MODEL_QUEUE_NAME")
-    """Name of the Redis queue used for topic modeling tasks."""
-
-    topic_model_finished_channel: str = Field(
-        default="topic_model_finished", validation_alias="TOPIC_MODEL_FINISHED_CHANNEL"
+    system_key: SecretStr = Field(
+        default_factory=lambda: SecretStr(_file_secret("SYSTEM_KEY")),
+        validate_default=True,
+        validation_alias="SYSTEM_KEY",
     )
-    """Name of the Redis pub/sub channel used to signal completion of topic modeling tasks."""
+    """System API key sent to the frontend /api/verify endpoint, masked as a SecretStr."""
 
-    annotation_queue_name: str = Field(default="annotation_queue", validation_alias="ANNOTATION_QUEUE_NAME")
-    """Name of the Redis queue used for text annotation tasks."""
+    auth_url: str = Field(default="http://lang3s_frontend:3000", validation_alias="AUTH_URL")
+    """Base URL of the frontend auth service (without trailing slash) used for JWKS and token verification."""
 
-    analytics_update_queue_name: str = Field(
-        default="analytics_update_queue", validation_alias="ANALYTICS_UPDATE_QUEUE_NAME"
-    )
-    """Name of the Redis queue used for analytics update tasks."""
-
-    analytics_duckdb_threads: int = Field(default=2, gt=0, validation_alias="ANALYTICS_DUCKDB_THREADS")
-    """Number of threads each analytics DuckDB connection may use. Must be positive."""
-
-    analytics_duckdb_memory_limit: str = Field(default="1GB", validation_alias="ANALYTICS_DUCKDB_MEMORY_LIMIT")
-    """Memory limit for each analytics DuckDB connection: a positive number followed by a DuckDB unit
-    (``B, KB, MB, GB, TB, KiB, MiB, GiB, TiB``), for example ``1GB`` or ``512MiB``."""
-
-    analytics_max_concurrent_queries: int = Field(default=4, gt=0, validation_alias="ANALYTICS_MAX_CONCURRENT_QUERIES")
-    """Maximum number of analytics queries that run at the same time in one API process. Must be positive."""
-
-    analytics_rebuild_batch_size: int = Field(default=500, gt=0, validation_alias="ANALYTICS_REBUILD_BATCH_SIZE")
-    """Most documents an analytics rebuild reads from Postgres and writes to one Parquet file per batch. Must be
-    positive."""
-
-    events_channel: str = Field(default="lang3s-events", validation_alias="EVENTS_CHANNEL")
-    """Name of the Redis pub/sub channel used to publish application events."""
-
-    ontology_update_channel: str = Field(default="ontology_update", validation_alias="ONTOLOGY_UPDATE_CHANNEL")
-    """Name of the Redis pub/sub channel used to broadcast ontology refresh notifications."""
-
-    topic_model_finalize_timeout: float = Field(default=300.0, validation_alias="TOPIC_MODEL_FINALIZE_TIMEOUT")
-    """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
-
-    annotation_job_idle_timeout: float = Field(default=1800.0, gt=0, validation_alias="ANNOTATION_JOB_IDLE_TIMEOUT")
-    """Seconds an active annotation job may go without a batch before the worker marks it failed."""
-
-    ####################################################################################
-    # Document ingestion / parser settings
-    ####################################################################################
-    fallback_unknown_text_mime_to_plain: bool = Field(
-        default=True,
-        validation_alias="FALLBACK_UNKNOWN_TEXT_MIME_TO_PLAIN",
-    )
-    """When True, unrecognized text/* MIME types fall back to the plain text parser;
-    when False, they are rejected/skipped."""
-
-    ####################################################################################
-    # Keyword extraction settings
-    ####################################################################################
-    keyword_extraction_keyword_count: int = Field(default=5, validation_alias="KEYWORD_EXTRACTION_KEYWORD_COUNT")
-    """Number of keywords to extract from a document during keyword extraction."""
-
-    keyword_extraction_diversity: float = Field(default=0.5, validation_alias="KEYWORD_EXTRACTION_DIVERSITY")
-    """Diversity parameter for keyword extraction; 0.0 (minimal diversity) to 1.0 (max diversity)."""
-
-    ####################################################################################
-    # Heavy tagger model settings
-    ####################################################################################
-    tagger_inference_device: Literal["cpu", "cuda", "mps"] = Field(
-        default="cpu",
-        validation_alias="TAGGER_INFERENCE_DEVICE",
-    )
-    """Hardware acceleration device to use for heavy tagging inference ('cpu', 'cuda', or 'mps')."""
-
-    tagger_inference_batch_size: int = Field(default=8, validation_alias="TAGGER_INFERENCE_BATCH_SIZE")
-    """Maximum number of sentences to process in a single inference batch for the heavy tagger."""
-
-    ####################################################################################
-    # Embedding model settings
-    ####################################################################################
-    embedder_inference_device: Literal["cpu", "cuda", "mps"] = "cpu"
-    """Hardware acceleration device to use for embedding inference ('cpu', 'cuda', or 'mps')."""
-
-    embedder_inference_batch_size: int = 8
-    """Maximum number of chunks to process in a single inference batch for the embedder."""
-
-    # Vector dimensions
-    semantic_embedding_dimension: int = Field(default=384, validation_alias="SEMANTIC_EMBEDDING_DIMENSION")
-    """Dimension of the semantic embedding vectors used for document similarity and retrieval."""
-
-    token_embedding_dimension: int = Field(default=768, validation_alias="TOKEN_EMBEDDING_DIMENSION")
-    """Dimension of the token embedding vectors used for NER and other token-level tasks."""
-
-    ####################################################################################
-    # NER model settings
-    ####################################################################################
-    ner_model: str = Field(default="knowledgator/gliner-bi-base-v2.0", validation_alias="NER_MODEL")
-    """Pretrained Hugging Face model identifier or local path for NER inference."""
-
-    ner_confidence_threshold: float = Field(default=0.3, validation_alias="NER_CONFIDENCE_THRESHOLD")
-    """Confidence threshold [0.0, 1.0] for named entity recognition (NER) predictions."""
-
-    ner_inference_device: Literal["cpu", "cuda", "mps"] = Field(default="cpu", validation_alias="NER_INFERENCE_DEVICE")
-    """Hardware acceleration device to use for NER inference ('cpu', 'cuda', or 'mps')."""
-
-    ####################################################################################
-    # Training settings
-    ####################################################################################
-    training_device: Literal["cpu", "cuda", "mps"] = Field(default="cpu", validation_alias="TRAINING_DEVICE")
-    """Hardware acceleration device to use for model training ('cpu', 'cuda', or 'mps')."""
+    @computed_field
+    @property
+    def jwks_url(self) -> str:
+        """JWKS endpoint URL derived from ``auth_url``."""
+        return f"{self.auth_url}/api/auth/jwks"
 
     ####################################################################################
     # Database connection settings
     ####################################################################################
     database_url: SecretStr | None = Field(
         default_factory=lambda: _optional_file_secret("DATABASE_URL"),
+        validate_default=True,
         validation_alias="DATABASE_URL",
     )
     """Database connection URL (credentials included), from the DATABASE_URL environment variable, the
@@ -297,69 +292,211 @@ class Config(BaseSettings):
         return self.database_url.get_secret_value()
 
     ####################################################################################
+    # Redis connection, queue, and pub/sub settings
+    ####################################################################################
+    redis_host: str = Field(default="localhost", validation_alias="REDIS_HOST")
+    """Hostname or IP address of the Redis server used for queueing, caching, and pub/sub."""
+
+    annotation_queue_name: str = Field(default="annotation_queue", validation_alias="ANNOTATION_QUEUE_NAME")
+    """Name of the Redis queue used for text annotation tasks."""
+
+    topic_model_queue_name: str = Field(default="topic_model_queue", validation_alias="TOPIC_MODEL_QUEUE_NAME")
+    """Name of the Redis queue used for topic modeling tasks."""
+
+    analytics_update_queue_name: str = Field(
+        default="analytics_update_queue", validation_alias="ANALYTICS_UPDATE_QUEUE_NAME"
+    )
+    """Name of the Redis queue used for analytics update tasks."""
+
+    events_channel: str = Field(default="lang3s-events", validation_alias="EVENTS_CHANNEL")
+    """Name of the Redis pub/sub channel used to publish application events."""
+
+    ontology_update_channel: str = Field(default="ontology_update", validation_alias="ONTOLOGY_UPDATE_CHANNEL")
+    """Name of the Redis pub/sub channel used to broadcast ontology refresh notifications."""
+
+    topic_model_finished_channel: str = Field(
+        default="topic_model_finished", validation_alias="TOPIC_MODEL_FINISHED_CHANNEL"
+    )
+    """Name of the Redis pub/sub channel used to signal completion of topic modeling tasks."""
+
+    ####################################################################################
+    # Analytics settings
+    ####################################################################################
+    analytics_duckdb_threads: int = Field(default=2, gt=0, validation_alias="ANALYTICS_DUCKDB_THREADS")
+    """Number of threads each analytics DuckDB connection may use. Must be positive."""
+
+    analytics_duckdb_memory_limit: str = Field(default="1GB", validation_alias="ANALYTICS_DUCKDB_MEMORY_LIMIT")
+    """Memory limit for each analytics DuckDB connection: a positive number followed by a DuckDB unit
+    (``B, KB, MB, GB, TB, KiB, MiB, GiB, TiB``), for example ``1GB`` or ``512MiB``."""
+
+    analytics_max_concurrent_queries: int = Field(default=4, gt=0, validation_alias="ANALYTICS_MAX_CONCURRENT_QUERIES")
+    """Maximum number of analytics queries that run at the same time in one API process. Must be positive."""
+
+    analytics_rebuild_batch_size: int = Field(default=500, gt=0, validation_alias="ANALYTICS_REBUILD_BATCH_SIZE")
+    """Most documents an analytics rebuild reads from Postgres and writes to one Parquet file per batch. Must be
+    positive."""
+
+    ####################################################################################
+    # Annotation settings
+    ####################################################################################
+    annotation_job_idle_timeout: float = Field(
+        default=1800.0, gt=0, allow_inf_nan=False, validation_alias="ANNOTATION_JOB_IDLE_TIMEOUT"
+    )
+    """Seconds an active annotation job may go without a batch before the worker marks it failed."""
+
+    ####################################################################################
+    # Document ingestion and parser settings
+    ####################################################################################
+    fallback_unknown_text_mime_to_plain: bool = Field(
+        default=True,
+        validation_alias="FALLBACK_UNKNOWN_TEXT_MIME_TO_PLAIN",
+    )
+    """When True, unrecognized text/* MIME types fall back to the plain text parser;
+    when False, they are rejected/skipped."""
+
+    ####################################################################################
+    # Keyword extraction settings
+    ####################################################################################
+    keyword_extraction_keyword_count: int = Field(default=5, gt=0, validation_alias="KEYWORD_EXTRACTION_KEYWORD_COUNT")
+    """Number of keywords to extract from a document during keyword extraction."""
+
+    keyword_extraction_diversity: float = Field(
+        default=0.5, ge=0.0, le=1.0, allow_inf_nan=False, validation_alias="KEYWORD_EXTRACTION_DIVERSITY"
+    )
+    """Diversity parameter for keyword extraction; 0.0 (minimal diversity) to 1.0 (max diversity)."""
+
+    ####################################################################################
+    # Heavy tagger model settings
+    ####################################################################################
+    tagger_inference_device: Literal["cpu", "cuda", "mps"] = Field(
+        default="cpu",
+        validation_alias="TAGGER_INFERENCE_DEVICE",
+    )
+    """Hardware acceleration device to use for heavy tagging inference ('cpu', 'cuda', or 'mps')."""
+
+    tagger_inference_batch_size: int = Field(default=8, gt=0, validation_alias="TAGGER_INFERENCE_BATCH_SIZE")
+    """Maximum number of sentences to process in a single inference batch for the heavy tagger."""
+
+    ####################################################################################
+    # Embedding model settings
+    ####################################################################################
+    embedder_inference_device: Literal["cpu", "cuda", "mps"] = Field(
+        default="cpu",
+        validation_alias="EMBEDDER_INFERENCE_DEVICE",
+    )
+    """Hardware acceleration device to use for embedding inference ('cpu', 'cuda', or 'mps')."""
+
+    embedder_inference_batch_size: int = Field(default=8, gt=0, validation_alias="EMBEDDER_INFERENCE_BATCH_SIZE")
+    """Maximum number of chunks to process in a single inference batch for the embedder."""
+
+    # Vector dimensions
+    semantic_embedding_dimension: int = Field(
+        default=384, ge=0, lt=2000, validation_alias="SEMANTIC_EMBEDDING_DIMENSION"
+    )
+    """Dimension of the semantic embedding vectors used for document similarity and retrieval."""
+
+    token_embedding_dimension: int = Field(default=768, gt=0, validation_alias="TOKEN_EMBEDDING_DIMENSION")
+    """Dimension of the token embedding vectors used for NER and other token-level tasks."""
+
+    ####################################################################################
+    # NER model settings
+    ####################################################################################
+    ner_model: str = Field(default="knowledgator/gliner-bi-base-v2.0", validation_alias="NER_MODEL")
+    """Pretrained Hugging Face model identifier or local path for NER inference."""
+
+    ner_confidence_threshold: float = Field(
+        default=0.3, ge=0.0, le=1.0, allow_inf_nan=False, validation_alias="NER_CONFIDENCE_THRESHOLD"
+    )
+    """Confidence threshold [0.0, 1.0] for named entity recognition (NER) predictions."""
+
+    ner_inference_device: Literal["cpu", "cuda", "mps"] = Field(default="cpu", validation_alias="NER_INFERENCE_DEVICE")
+    """Hardware acceleration device to use for NER inference ('cpu', 'cuda', or 'mps')."""
+
+    ####################################################################################
+    # Topic modeling settings
+    ####################################################################################
+    topic_model_batch_size: int = Field(default=100, gt=0, validation_alias="TOPIC_MODEL_BATCH_SIZE")
+    """Number of documents to accumulate before performing a partial fit on the topic model."""
+
+    topic_model_reduced_dimension: int = Field(default=200, gt=0, validation_alias="TOPIC_MODEL_REDUCED_DIMENSION")
+    """Reduced dimension for topic modeling after applying dimensionality reduction (e.g., PCA)."""
+
+    topic_model_similarity_threshold: float = Field(
+        default=0.45, ge=0.0, le=1.0, allow_inf_nan=False, validation_alias="TOPIC_MODEL_SIMILARITY_THRESHOLD"
+    )
+    """Similarity threshold [0.0, 1.0] for merging sentences into existing topics during topic modeling."""
+
+    topic_model_fixed_similarity_threshold: float = Field(
+        default=0.6,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+        validation_alias="TOPIC_MODEL_FIXED_SIMILARITY_THRESHOLD",
+    )
+    """Similarity threshold [0.0, 1.0] for merging sentences into fixed topics during topic modeling."""
+
+    topic_model_merge_similarity_threshold: float = Field(
+        default=0.65,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+        validation_alias="TOPIC_MODEL_MERGE_SIMILARITY_THRESHOLD",
+    )
+    """Similarity threshold [0.0, 1.0] for merging topics during topic model maintenance."""
+
+    topic_model_merge_fixed_similarity_threshold: float = Field(
+        default=0.75,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+        validation_alias="TOPIC_MODEL_MERGE_FIXED_SIMILARITY_THRESHOLD",
+    )
+    """Similarity threshold [0.0, 1.0] for merging fixed topics during topic model maintenance."""
+
+    topic_model_min_support: int = Field(default=10, gt=0, validation_alias="TOPIC_MODEL_MIN_SUPPORT")
+    """Minimum number of sentences required for a topic to be considered valid and retained."""
+
+    topic_model_min_document_count: int = Field(default=4, gt=0, validation_alias="TOPIC_MODEL_MIN_DOCUMENT_COUNT")
+    """Minimum number of unique documents required for a topic to be considered valid and retained."""
+
+    topic_model_merge_frequency: int = Field(default=400, gt=0, validation_alias="TOPIC_MODEL_MERGE_FREQUENCY")
+    """Number of documents to process before performing a topic merge operation."""
+
+    topic_model_finalize_timeout: float = Field(
+        default=300.0, gt=0, allow_inf_nan=False, validation_alias="TOPIC_MODEL_FINALIZE_TIMEOUT"
+    )
+    """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
+
+    ####################################################################################
+    # Training settings
+    ####################################################################################
+    training_device: Literal["cpu", "cuda", "mps"] = Field(default="cpu", validation_alias="TRAINING_DEVICE")
+    """Hardware acceleration device to use for model training ('cpu', 'cuda', or 'mps')."""
+
+    ####################################################################################
     # Agent settings
     ####################################################################################
     agent_model: str = Field(default="google/gemma-4-E2B-it", validation_alias="AGENT_MODEL")
     """Name of agent model to use for reasoning and decision-making tasks."""
 
     agent_base_url: str | None = Field(default=None, validation_alias="AGENT_BASE_URL")
-    """Base URL for the agent model provider, loaded from Docker secret or environment variable."""
+    """Base URL for the OpenAI-compatible agent model provider, or None to use the default provider."""
 
-    agent_model_context_window: int = Field(default=9186, validation_alias="AGENT_MODEL_CONTEXT_WINDOW")
+    agent_model_context_window: int = Field(default=9186, gt=0, validation_alias="AGENT_MODEL_CONTEXT_WINDOW")
     """Context window size for the agent model."""
 
     ####################################################################################
-    # Local LoRA Agent settings
+    # Local LoRA agent settings
     ####################################################################################
     lora_agent_base_url: str = Field(default="http://localhost:8000", validation_alias="LORA_AGENT_BASE_URL")
-    """Name of the local LoRA agent model to use for reasoning and decision-making tasks."""
+    """Base URL for the local LoRA agent model server."""
 
     lora_agent_base_model: str = Field(default="qwen-2.5-1.5b", validation_alias="LORA_AGENT_BASE_MODEL")
     """Name of the base model for the local LoRA agent, used for reasoning and decision-making tasks."""
 
     ####################################################################################
-    # Topic modeling settings
-    ####################################################################################
-    topic_model_batch_size: int = Field(default=100, validation_alias="TOPIC_MODEL_BATCH_SIZE")
-    """Number of documents to accumulate before performing a partial fit on the topic model."""
-
-    topic_model_reduced_dimension: int = Field(default=200, validation_alias="TOPIC_MODEL_REDUCED_DIMENSION")
-    """Reduced dimension for topic modeling after applying dimensionality reduction (e.g., PCA)."""
-
-    topic_model_similarity_threshold: float = Field(default=0.45, validation_alias="TOPIC_MODEL_SIMILARITY_THRESHOLD")
-    """Similarity threshold for merging sentences into existing topics during topic modeling."""
-
-    topic_model_fixed_similarity_threshold: float = Field(
-        default=0.6,
-        validation_alias="TOPIC_MODEL_FIXED_SIMILARITY_THRESHOLD",
-    )
-    """Similarity threshold for merging sentences into fixed topics during topic modeling."""
-
-    topic_model_merge_similarity_threshold: float = Field(
-        default=0.65,
-        validation_alias="TOPIC_MODEL_MERGE_SIMILARITY_THRESHOLD",
-    )
-    """Similarity threshold for merging topics during topic model maintenance."""
-
-    topic_model_merge_fixed_similarity_threshold: float = Field(
-        default=0.75,
-        validation_alias="TOPIC_MODEL_MERGE_FIXED_SIMILARITY_THRESHOLD",
-    )
-    """Similarity threshold for merging fixed topics during topic model maintenance."""
-
-    topic_model_min_support: int = Field(default=10, validation_alias="TOPIC_MODEL_MIN_SUPPORT")
-    """Minimum number of sentences required for a topic to be considered valid and retained."""
-
-    topic_model_min_document_count: int = Field(default=4, validation_alias="TOPIC_MODEL_MIN_DOCUMENT_COUNT")
-    """Minimum number of unique documents required for a topic to be considered valid and retained."""
-
-    topic_model_merge_frequency: int = Field(default=400, validation_alias="TOPIC_MODEL_MERGE_FREQUENCY")
-    """Number of documents to process before performing a topic merge operation."""
-
-    ####################################################################################
     # Storage path settings
     ####################################################################################
-
     root_dir: Path = Field(default_factory=lambda: Path.cwd() / "filestore", validation_alias="ROOT_DIR")
     """Root storage directory for files, artifacts, and persisted model checkpoints. Read from ROOT_DIR;
     defaults to ``<cwd>/filestore``, computed each time ``Config()`` is created."""
@@ -392,22 +529,5 @@ class Config(BaseSettings):
         ``CURRENT``) when the job completes."""
         return self.root_dir / "analytics"
 
-    ####################################################################################
-    # Service settings
-    ####################################################################################
-    cors_allowed_origins: list[str] | None = Field(default=None, validation_alias="CORS_ALLOWED_ORIGINS")
-    """List of allowed origins for CORS requests; if None, defaults to localhost:3000 for local development."""
-
-    main_api_port: int = Field(default=23000, validation_alias="MAIN_API_PORT")
-    """Port number for the main FastAPI service to listen on."""
-
-    auth_url: str = Field(default="http://lang3s_frontend:3000", validation_alias="AUTH_URL")
-
-    @computed_field
-    @property
-    def jwks_url(self) -> str:
-        return f"{self.auth_url}/api/auth/jwks"
-
 
 config = Config()
-config.validate_runtime()

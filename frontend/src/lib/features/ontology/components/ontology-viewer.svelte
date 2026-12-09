@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { OntologySelector } from "./ontology-selector";
+	import { OntologySelector } from "#lib/components/ontology-selector/index.ts";
 	import OntologyViewerInformationPanel from "./ontology-viewer-information-panel.svelte";
 
 	let { path }: { path?: string } = $props();

@@ -212,3 +212,27 @@ def test_build_constituent_tree_with_phrase_chunks():
     assert ("NP", 12, 17) in by_label_span
     assert ("NP", 12, 15) in by_label_span
     assert by_label_span[("NP", 12, 15)].grammatical_role == "possessor"
+
+
+def test_hobbs_perform_coref_with_preexisting_pronoun_entities():
+    doc = _make_doc("He saw her.")
+    for token in doc.text.tokens:
+        if token.content.lower() in ("he", "her"):
+            doc.text.add_annotation(
+                content=token.content,
+                type_=AnnotationTypes.ENTITY,
+                value="Person",
+                start=token.start,
+                end=token.end,
+                source="ner@gliner",
+                sentence_index=token.sentence_index,
+                embedding=token.embedding,
+            )
+    doc.text.clear_cache()
+
+    # Accessing token.entities populates each token's _annotations cache before coref runs
+    for token in doc.text.tokens:
+        _ = token.entities
+
+    HobbsCoref().perform_coref(doc)
+    assert len(doc.text.entities) == 2
