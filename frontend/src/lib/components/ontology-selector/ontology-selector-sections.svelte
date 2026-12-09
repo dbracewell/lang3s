@@ -5,6 +5,15 @@
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import type { Snippet } from "svelte";
 	import { useOntology, type Section, type SectionItem } from "./context.ts";
+	import {
+		areAllSectionChecked,
+		isPathChecked,
+		isPathDisabled,
+		isPathHighlighted,
+		isSectionParentChecked,
+		toggleEntryChecked,
+		toggleSectionChecked,
+	} from "./selection.ts";
 
 	let {
 		class: className,
@@ -31,57 +40,18 @@
 		endRef?.scrollIntoView();
 	});
 
-	function isSelected(path: string, checkedNodes?: string[]) {
-		if (checkedNodes == null || checkedNodes.length === 0) {
-			return false;
-		}
-		return checkedNodes.some(
-			(p) => path.startsWith(p) || p.startsWith(path),
-		);
-	}
-
-	function isSectionParentChecked(section: { path: string }[]) {
-		return section.some((o) =>
-			ctx.checkedNodes.some((p) => o.path.startsWith(p) && o.path !== p),
-		);
-	}
-
-	function areAllSectionChecked(section: { path: string }[]) {
-		return (
-			section.length > 0 &&
-			section.every((o) =>
-				ctx.checkedNodes.some((p) => o.path.startsWith(p)),
-			)
-		);
-	}
-
 	function toggleSectionAll(section: { path: string }[], checked: boolean) {
 		if (!ctx.setCheckedNodes) return;
-		if (checked) {
-			ctx.setCheckedNodes((prev) => {
-				const toKeep = prev.filter(
-					(p) => !section.some((o) => p.startsWith(o.path)),
-				);
-				return [...toKeep, ...section.map((o) => o.path)];
-			});
-		} else {
-			ctx.setCheckedNodes((prev) =>
-				prev.filter((n) => !section.some((p) => p.path === n)),
-			);
-		}
+		ctx.setCheckedNodes((prev) =>
+			toggleSectionChecked(prev, section, checked),
+		);
 	}
 
-	function toggleEntry(o: SectionItem, checked: boolean) {
+	function toggleEntry(o: SectionItem, section: Section, checked: boolean) {
 		if (!ctx.setCheckedNodes) return;
-		if (checked) {
-			ctx.setCheckedNodes((prev) =>
-				prev.some((p) => o.path.startsWith(p))
-					? prev
-					: [...prev.filter((p) => !p.startsWith(o.path)), o.path],
-			);
-		} else {
-			ctx.setCheckedNodes((prev) => prev.filter((n) => n !== o.path));
-		}
+		ctx.setCheckedNodes((prev) =>
+			toggleEntryChecked(prev, o.path, section, checked),
+		);
 	}
 
 	let toolButtonSnippets = $derived(
@@ -96,8 +66,15 @@
 <div class="scrollable flex h-full flex-1 flex-col gap-2 overflow-auto">
 	<div class="flex w-fit flex-1 gap-1.5">
 		{#each ctx.sections as section, i (i)}
-			{@const allChecked = areAllSectionChecked(section)}
-			{@const parentChecked = isSectionParentChecked(section)}
+			{@const allChecked = areAllSectionChecked(
+				section,
+				ctx.checkedNodes,
+			)}
+			{@const parentChecked = isSectionParentChecked(
+				section,
+				ctx.checkedNodes,
+				i,
+			)}
 			<div class="flex flex-col">
 				<div
 					class="flex h-full w-50 flex-col rounded border bg-card"
@@ -135,7 +112,7 @@
 										className,
 										ctx.breadcrumbs.includes(o.name)
 											? " bg-accent!"
-											: isSelected(
+											: isPathHighlighted(
 														o.path,
 														ctx.checkedNodes,
 												  )
@@ -146,16 +123,21 @@
 									{#if ctx.setCheckedNodes != null}
 										<Checkbox
 											class="size-4"
-											checked={ctx.checkedNodes.some(
-												(p) => o.path.startsWith(p),
+											checked={isPathChecked(
+												o.path,
+												ctx.checkedNodes,
 											)}
-											disabled={ctx.checkedNodes.some(
-												(p) =>
-													o.path.startsWith(p) &&
-													o.path !== p,
+											disabled={isPathDisabled(
+												o.path,
+												ctx.checkedNodes,
+												i,
 											)}
 											onCheckedChange={(checked) =>
-												toggleEntry(o, !!checked)}
+												toggleEntry(
+													o,
+													section,
+													!!checked,
+												)}
 										/>
 									{/if}
 									<div class="flex flex-1 items-center gap-2">

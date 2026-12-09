@@ -10,6 +10,7 @@ algorithm for pronoun resolution.
 import re
 import threading
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from typing import Any
 
 import torch
@@ -26,6 +27,68 @@ from ._coref_ranker import (
 )
 from ._helper import should_perform_coref
 from ._hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
+
+_PERSON_HONORIFICS = frozenset({"mr", "mrs", "ms", "miss", "dr", "prof", "rev", "fr", "sr", "jr", "sir", "madam"})
+
+
+def _person_name_words(text: str, common_person_titles: Collection[str]) -> set[str]:
+    """Extract normalized non-title words from a person mention string."""
+    words: set[str] = set()
+    for token in text.split():
+        cleaned = re.sub(r"\W+", "", token).lower()
+        if cleaned and cleaned not in common_person_titles and cleaned not in _PERSON_HONORIFICS:
+            words.add(cleaned)
+    return words
+
+
+def _is_incompatible_person_pair(
+    m_ner: Any,
+    m_pos: str,
+    m_text: str,
+    c_ner: Any,
+    c_pos: str,
+    c_text: str,
+    common_person_titles: Collection[str],
+) -> bool:
+    """Return True if two non-pronoun Person mentions have zero overlapping name words."""
+    if m_ner != 1 or c_ner != 1:
+        return False
+    if m_pos == "PRON" or c_pos == "PRON":
+        return False
+    if m_text.strip().lower() in common_person_titles or c_text.strip().lower() in common_person_titles:
+        return False
+    m_words = _person_name_words(m_text, common_person_titles)
+    c_words = _person_name_words(c_text, common_person_titles)
+    if not m_words or not c_words:
+        return False
+    return len(m_words.intersection(c_words)) == 0
+
+
+def _clusters_have_incompatible_persons(
+    members_a: list[dict[str, Any]],
+    members_b: list[dict[str, Any]],
+    common_person_titles: Collection[str],
+) -> bool:
+    """Return True if merging two clusters would combine distinct Person names."""
+    for ma in members_a:
+        ma_ner = ma.get("ner_idx")
+        ma_pos = REVERSE_POS_MAP.get(int(ma.get("pos_idx", 0)), "DEFAULT")
+        ma_text = str(ma.get("cleaned") or ma.get("text") or "")
+        for mb in members_b:
+            mb_ner = mb.get("ner_idx")
+            mb_pos = REVERSE_POS_MAP.get(int(mb.get("pos_idx", 0)), "DEFAULT")
+            mb_text = str(mb.get("cleaned") or mb.get("text") or "")
+            if _is_incompatible_person_pair(
+                ma_ner,
+                ma_pos,
+                ma_text,
+                mb_ner,
+                mb_pos,
+                mb_text,
+                common_person_titles,
+            ):
+                return True
+    return False
 
 
 def _apply_nominal_sieve(
@@ -56,36 +119,32 @@ def _apply_nominal_sieve(
     # 1. Get the neural network's top choice
     predicted_idx: int = torch.argmax(all_scores).item()  # type: ignore
 
-    m_pos = REVERSE_POS_MAP.get(int(mention.get("pos_idx")), "DEFAULT")
+    m_pos = REVERSE_POS_MAP.get(int(mention.get("pos_idx", 0)), "DEFAULT")
     m_gen = mention.get("gender_idx")
     m_ner = mention.get("ner_idx")
-    m_text_raw = mention.get("text")
-    m_text_clean = str(mention.get("cleaned"))
+    m_text_raw = str(mention.get("text") or "")
+    m_text_clean = str(mention.get("cleaned") or m_text_raw)
     m_text_lower = m_text_raw.lower()
 
     if predicted_idx > 0:
         predicted_cand = candidates[predicted_idx - 1]
         predicted_type = predicted_cand.get("ner_idx")
-        predicted_pos = REVERSE_POS_MAP.get(int(predicted_cand.get("pos_idx")), "DEFAULT")
-        predicted_text = str(predicted_cand.get("cleaned"))
+        predicted_pos = REVERSE_POS_MAP.get(int(predicted_cand.get("pos_idx", 0)), "DEFAULT")
+        predicted_text = str(predicted_cand.get("cleaned") or predicted_cand.get("text") or "")
 
         # Don't allow "it" to be corefed to Person
         is_it_person = m_text_lower == "it" and predicted_type == 1
 
-        if (
-            predicted_type == 1
-            and m_ner == 1
-            and m_pos != "PRON"
-            and predicted_pos != "PRON"
-            and predicted_text.lower() not in language_obj.common_person_titles
-            and m_text_clean.lower() not in language_obj.common_person_titles
+        if _is_incompatible_person_pair(
+            m_ner,
+            m_pos,
+            m_text_clean,
+            predicted_type,
+            predicted_pos,
+            predicted_text,
+            language_obj.common_person_titles,
         ):
-            # Both are person and neither are pronouns or titles,
-            # so they have to have some overlap
-            m_words = {re.sub(r"\W+", "", s).lower() for s in m_text_clean.split(" ") if s}
-            c_words = {re.sub(r"\W+", "", s).lower() for s in predicted_text.split(" ") if s}
-            if len(m_words.intersection(c_words)) == 0:
-                predicted_idx = 0
+            predicted_idx = 0
 
         if predicted_idx != 0 and not is_it_person:
             return predicted_idx
@@ -97,14 +156,25 @@ def _apply_nominal_sieve(
         c = candidates[i]
         score = all_scores[i + 1].item()
 
-        c_pos = REVERSE_POS_MAP.get(int(c.get("pos_idx")), "DEFAULT")
+        c_pos = REVERSE_POS_MAP.get(int(c.get("pos_idx", 0)), "DEFAULT")
         c_gen = c.get("gender_idx")
         c_ner = c.get("ner_idx")
-        c_text_raw = c.get("text")
-        c_text_clean: str = str(c.get("cleaned"))
+        c_text_raw = str(c.get("text") or "")
+        c_text_clean: str = str(c.get("cleaned") or c_text_raw)
         c_text_lower = c_text_raw.lower()
 
-        if m_text_clean == "it" and c_ner == 1:  # No it => Person
+        if m_text_lower == "it" and c_ner == 1:  # No it => Person
+            continue
+
+        if _is_incompatible_person_pair(
+            m_ner,
+            m_pos,
+            m_text_clean,
+            c_ner,
+            c_pos,
+            c_text_clean,
+            language_obj.common_person_titles,
+        ):
             continue
 
         if m_text_lower == c_text_lower and len(m_text_lower) > 1:
@@ -136,8 +206,12 @@ def _apply_nominal_sieve(
                     return i + 1
 
             # Acronyms like BBB => Better Business Bureau (require at least one side to be all-caps acronym)
-            m_is_acronym = len(m_text_clean) >= 2 and m_text_clean.isupper()
-            c_is_acronym = len(c_text_clean) >= 2 and c_text_clean.isupper()
+            m_is_acronym = (
+                len(m_text_clean) >= 2 and not any(ch.isspace() for ch in m_text_clean) and m_text_clean.isupper()
+            )
+            c_is_acronym = (
+                len(c_text_clean) >= 2 and not any(ch.isspace() for ch in c_text_clean) and c_text_clean.isupper()
+            )
             if m_is_acronym ^ c_is_acronym:
                 clean_m = (
                     m_text_clean if m_is_acronym else "".join([c[0] for c in m_text_clean.split() if c[0].isupper()])
@@ -169,12 +243,16 @@ def _apply_nominal_sieve(
     return predicted_idx
 
 
-def _extract_entity_clusters(resolved_mentions):
+def _extract_entity_clusters(
+    resolved_mentions: list[dict[str, Any]],
+    common_person_titles: Collection[str] = (),
+):
     """
     Uses Union-Find to group pairwise coreference links into global entity clusters.
     """
     # 1. Initialize every mention as its own cluster parent
     parent = {m["id"]: m["id"] for m in resolved_mentions}
+    cluster_members: dict[Any, list[dict[str, Any]]] = {m["id"]: [m] for m in resolved_mentions}
 
     # Path compression: Flattens the tree so future lookups are O(1)
     def find(i):
@@ -188,7 +266,15 @@ def _extract_entity_clusters(resolved_mentions):
         root_i = find(i)
         root_j = find(j)
         if root_i != root_j:
+            if _clusters_have_incompatible_persons(
+                cluster_members[root_i],
+                cluster_members[root_j],
+                common_person_titles,
+            ):
+                return
             parent[root_i] = root_j
+            cluster_members[root_j].extend(cluster_members[root_i])
+            del cluster_members[root_i]
 
     # 2. Apply the coreference links we found via PyTorch + Sieve
     for m in resolved_mentions:
@@ -248,7 +334,7 @@ class InDocumentCoref:
         """
         Loads the model from a saved checkpoint and prepares it for inference.
         """
-        filepath = config.models_dir / "coref-old.pt"
+        filepath = config.models_dir / "coref.pt"
         checkpoint = torch.load(filepath, map_location=device, weights_only=True)
         coref_ranker = cls(device=device)
         coref_ranker._model = FastCorefRanker(
@@ -374,7 +460,10 @@ class InDocumentCoref:
             mention_id_map: dict[str, TextAnnotation] = {entity.id: entity for entity in mentions}
             features = [create_coref_mention(mention) for mention in mentions]
             self.process_document_batched(document.language, mentions, features)
-            resolved_mentions = _extract_entity_clusters(features)
+            resolved_mentions = _extract_entity_clusters(
+                features,
+                common_person_titles=language.common_person_titles,
+            )
 
             for cluster in resolved_mentions:
                 canonical_id = cluster["canonical_id"]

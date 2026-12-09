@@ -4,8 +4,10 @@
 	import { resolve } from "$app/paths";
 	import RouteIcon from "@lucide/svelte/icons/route";
 	import TablePropertiesIcon from "@lucide/svelte/icons/table-properties";
-	import { useOntology } from "./ontology-selector";
-	import { useSyncPathParam } from "./ontology-selector/use-sync-path-param.svelte.ts";
+	import {
+		useOntology,
+		useSyncPathParam,
+	} from "#lib/components/ontology-selector/index.ts";
 
 	const ctx = useOntology();
 

@@ -58,7 +58,7 @@ class AnalyticsRepository:
         return EntityCountResponse(
             items=[
                 EntityCountItem(
-                    entity=str(r["content"]),
+                    entity=str(r["normalized"]),
                     entity_type=str(r["leaf"]),
                     mentions_per_document=float(r["mentions_per_document"]),
                     sentence_count=int(r["sentence_count"]),

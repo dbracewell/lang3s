@@ -14,7 +14,7 @@ import importlib
 from pathlib import Path
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from lang3s.core.config import Config, ConfigValidationError
 
@@ -328,13 +328,12 @@ def test_s023_c5_system_key_passed_as_a_keyword_is_a_secret(ws: Workspace):
 
 
 def test_s023_c5_placeholder_system_key_still_fails_runtime_validation(ws: Workspace):
-    """story 023 criterion 5: validate_runtime still reads the secret value and rejects a placeholder SYSTEM_KEY."""
-    with pytest.raises(ConfigValidationError, match="SYSTEM_KEY"):
-        Config(system_key="replace-with-real-key").validate_runtime()
+    """story 023 criterion 5: Config rejects a placeholder SYSTEM_KEY during validation."""
+    with pytest.raises(ValidationError, match="SYSTEM_KEY"):
+        Config(system_key="replace-with-real-key")
 
 
 def test_s023_c5_real_system_key_passes_runtime_validation(ws: Workspace):
-    """story 023 criterion 5 (control): a non-placeholder secret passes validate_runtime."""
+    """story 023 criterion 5 (control): a non-placeholder secret passes validation."""
     cfg = Config(system_key=RAW_SYSTEM_KEY)
-    cfg.validate_runtime()
     assert cfg.system_key.get_secret_value() == RAW_SYSTEM_KEY

@@ -400,8 +400,30 @@ def ner_pipeline_step(
     filtered_docs = [doc for doc in unwrapped if doc.language == "en" and doc.text is not None]
     if not filtered_docs:
         return
+
     model = get_ner_model()
     model.process(filtered_docs)
+
+    for doc in filtered_docs:
+        language = get_language(doc.language)
+        covered_entity_tokens = {idx for ent in doc.text.entities for idx in range(ent.start, ent.end)}
+        added_pronoun_entity = False
+        for token in doc.text.tokens:
+            if language.is_person_pronoun(token) and token.start not in covered_entity_tokens:
+                doc.text.add_annotation(
+                    content=token.content,
+                    type_="entity",
+                    value="Person",
+                    start=token.start,
+                    end=token.end,
+                    source="ner@heuristic",
+                    sentence_index=token.sentence_index,
+                    embedding=token.embedding,
+                )
+                covered_entity_tokens.add(token.start)
+                added_pronoun_entity = True
+        if added_pronoun_entity:
+            doc.text.clear_cache()
 
 
 def warmup_ner() -> None:

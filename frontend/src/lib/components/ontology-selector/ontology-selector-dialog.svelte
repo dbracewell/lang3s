@@ -8,10 +8,13 @@
 	import * as Dialog from "#lib/components/ui/dialog/index.ts";
 	import { cn } from "#lib/utils.ts";
 	import type { Snippet } from "svelte";
-	import {
-		OntologySelector,
-		type SetCheckedNodesFn,
-	} from "./ontology-selector";
+	import { type SetCheckedNodesFn } from "./context.ts";
+	import OntologySelectorBreadCrumbs from "./ontology-selector-breadcrumbs.svelte";
+	import OntologySelectorContainer from "./ontology-selector-container.svelte";
+	import OntologySelectorProvider from "./ontology-selector-provider.svelte";
+	import OntologySelectorSections from "./ontology-selector-sections.svelte";
+	import OntologySelectorSelectedInformation from "./ontology-selector-selected-information.svelte";
+	import OntologySelectorSelectionSummary from "./ontology-selector-selected-summary.svelte";
 
 	let {
 		open = $bindable(false),
@@ -72,20 +75,20 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="flex min-h-0 w-full flex-1 flex-col justify-between gap-2">
-			<OntologySelector.Provider
+			<OntologySelectorProvider
 				{rootNode}
 				checkedNodes={onSelect ? checkedNodes : undefined}
 				setCheckedNodes={onSelect ? setCheckedNodes : undefined}
 			>
-				<OntologySelector.Container>
-					<OntologySelector.BreadCrumbs />
-					<OntologySelector.Sections />
-					<OntologySelector.SelectedInformation
+				<OntologySelectorContainer>
+					<OntologySelectorBreadCrumbs />
+					<OntologySelectorSections />
+					<OntologySelectorSelectedInformation
 						class="min-w-full p-1!"
 						showPath={false}
 						showName={false}
 					/>
-					<OntologySelector.SelectionSummary />
+					<OntologySelectorSelectionSummary />
 					{#if onSelect}
 						<Button
 							type="button"
@@ -97,8 +100,8 @@
 							Select
 						</Button>
 					{/if}
-				</OntologySelector.Container>
-			</OntologySelector.Provider>
+				</OntologySelectorContainer>
+			</OntologySelectorProvider>
 		</div>
 	</Dialog.Content>
 </Dialog.Root>

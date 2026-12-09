@@ -1,14 +1,22 @@
 <script lang="ts">
 	import { client } from "#lib/api.ts";
-	import { entityCountsOptions } from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+	import {
+		entityCountsOptions,
+		ontologyGetOptions,
+	} from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+
 	import type { EntityCountOrderBy } from "#lib/clients/core/index.ts";
 	import HelpTooltip from "#lib/components/help-tooltip.svelte";
 	import * as Alert from "#lib/components/ui/alert/index.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
-	import { Spinner } from "#lib/components/ui/spinner/index.ts";
+	import { Skeleton } from "#lib/components/ui/skeleton/index.ts";
 	import * as Table from "#lib/components/ui/table/index.ts";
+	import EntityTypeSelector from "#lib/features/analytics/components/entity-type-selector.svelte";
 	import { isValidOrderBy } from "#lib/features/analytics/types.ts";
-	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
+	import {
+		DEFAULT_ENTITY_TYPES,
+		PAGE_SIZE,
+	} from "#lib/features/common/constants.ts";
 	import { isNotFoundError } from "#lib/features/common/errors.ts";
 	import ArrowDown from "@lucide/svelte/icons/arrow-down";
 	import { createQuery } from "@tanstack/svelte-query";
@@ -32,7 +40,7 @@
 			},
 			defaultValue: "mention_count" as EntityCountOrderBy,
 		},
-		nodes: ssp.array(["ALL.Entity", "ALL.State"]),
+		nodes: ssp.array(DEFAULT_ENTITY_TYPES),
 	});
 
 	const entityCountsQuery = createQuery(() =>
@@ -45,6 +53,20 @@
 				nodes: params.nodes,
 			},
 		}),
+	);
+
+	const ontologyNodes = createQuery(() => ({
+		...ontologyGetOptions({
+			client: client,
+		}),
+	}));
+
+	const validNodes = $derived(
+		ontologyNodes.data != null
+			? params.nodes.filter(
+					(node) => node in (ontologyNodes.data?.nodes ?? {}),
+				)
+			: [],
 	);
 
 	function formatValue(num: number): string {
@@ -80,24 +102,26 @@
 		</Button>
 	{/if}
 {/snippet}
-
 <div class="flex min-h-0 flex-1 flex-col overflow-clip rounded-lg border">
 	{#if entityCountsQuery.isPending}
-		<div
-			class="flex flex-1 items-center justify-center gap-2 py-8 text-muted-foreground"
-		>
-			<Spinner class="size-10" />
-			<span>Loading entities...</span>
+		<div class="flex flex-1 flex-col gap-1">
+			<Skeleton class="h-10 w-full" />
+			{#each Array(PAGE_SIZE) as _, index (index)}
+				<Skeleton class="h-8 w-full" />
+			{/each}
+			<Skeleton class="h-10 w-full" />
 		</div>
 	{:else if entityCountsQuery.isError}
-		<Alert.Root variant="destructive">
-			<Alert.Title>Failed to load entities</Alert.Title>
-			<Alert.Description>
-				{isNotFoundError(entityCountsQuery.error)
-					? "No ontology node key has that name."
-					: "Failed to load entities."}
-			</Alert.Description>
-		</Alert.Root>
+		<div class="flex flex-1 items-center justify-center p-4">
+			<Alert.Root variant="destructive">
+				<Alert.Title>Failed to load entities</Alert.Title>
+				<Alert.Description>
+					{isNotFoundError(entityCountsQuery.error)
+						? "No ontology node key has that name."
+						: "Failed to load entities."}
+				</Alert.Description>
+			</Alert.Root>
+		</div>
 	{:else if entityCountsQuery.data}
 		{@const items = entityCountsQuery.data.items}
 		{@const total = entityCountsQuery.data.total ?? 0}
@@ -116,7 +140,14 @@
 				<Table.Header class="sticky top-0 bg-muted">
 					<Table.Row>
 						<Table.Head>Entity</Table.Head>
-						<Table.Head>Type</Table.Head>
+						<Table.Head
+							><EntityTypeSelector
+								nodes={validNodes}
+								onSelect={(selectedNodes) => {
+									params.nodes = selectedNodes;
+								}}
+							/></Table.Head
+						>
 						<Table.Head>
 							<div class="flex items-center gap-1">
 								{@render sortButton({

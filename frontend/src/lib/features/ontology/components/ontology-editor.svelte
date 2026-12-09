@@ -8,7 +8,7 @@
 		OntologySelector,
 		type Section,
 		type SectionItem,
-	} from "./ontology-selector";
+	} from "#lib/components/ontology-selector/index.ts";
 
 	let { selectedNode }: { selectedNode?: string } = $props();
 </script>

@@ -31,8 +31,10 @@
 	import AddPropertyDialog from "./add-property-dialog.svelte";
 	import AnnotationTypeValueFormDialog from "./annotation-type-value-form-dialog.svelte";
 	import ColorPickerDialog from "./color-picker-dialog.svelte";
-	import { useOntology } from "./ontology-selector";
-	import { useSyncPathParam } from "./ontology-selector/use-sync-path-param.svelte.ts";
+	import {
+		useOntology,
+		useSyncPathParam,
+	} from "#lib/components/ontology-selector/index.ts";
 
 	const ctx = useOntology();
 	const queryClient = useQueryClient();

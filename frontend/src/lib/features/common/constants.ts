@@ -1,5 +1,10 @@
 export const PAGE_SIZE = 20;
 
+export const DEFAULT_ENTITY_TYPES = [
+	"ALL.Entity.Physical",
+	"ALL.Entity.Abstract.Social_And_Collective",
+];
+
 export const ONTOLOGY_ROOT = "ALL";
 
 export const AnnotationColors: Record<string, string> = {

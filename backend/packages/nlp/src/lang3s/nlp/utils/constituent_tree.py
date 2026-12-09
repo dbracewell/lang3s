@@ -769,6 +769,7 @@ def build_constituent_tree(sentence: TextAnnotation) -> ConstituentNode | None:
         subj_tokens = [
             c for c in children if c.get(Metadata.RELATION) in SUBJECT_DEPS or c.get(Metadata.RELATION) == "expl"
         ]
+        subj_token_starts = {c.start for c in subj_tokens}
         first_subj_start = subj_tokens[0].start if subj_tokens else vp_start
 
         left_of_vp_tokens: list[TextAnnotation] = []
@@ -781,7 +782,7 @@ def build_constituent_tree(sentence: TextAnnotation) -> ConstituentNode | None:
                 continue
             if c_dep in ("mark", "prt") and c_chunk is None:
                 continue
-            if c in subj_tokens:
+            if c.start in subj_token_starts:
                 left_of_vp_tokens.append(c)
             elif c.start < first_subj_start and (
                 c_dep in CLAUSE_DEPS

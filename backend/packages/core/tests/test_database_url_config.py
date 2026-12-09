@@ -3,6 +3,7 @@
 import importlib
 
 import pytest
+from pydantic import ValidationError
 
 from lang3s.core.config import Config, ConfigValidationError
 
@@ -57,6 +58,5 @@ def test_database_url_is_masked_in_repr_and_dump(no_database_url, monkeypatch):
 
 def test_placeholder_database_url_is_rejected(no_database_url, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "replace-with-database-url")
-    cfg = Config(_env_file=None)
-    with pytest.raises(ConfigValidationError, match="DATABASE_URL contains a placeholder"):
-        cfg.validate_runtime()
+    with pytest.raises(ValidationError, match="DATABASE_URL contains a placeholder"):
+        Config(_env_file=None)
