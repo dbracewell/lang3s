@@ -10,11 +10,11 @@ from lang3s.core.schema import (
     Job,
     JobAnnotateRequest,
     JobCreateRequest,
-    JobListResponse,
     JobType,
 )
 
 REQUEST_TIMEOUT_SECONDS = 30
+LIST_PAGE_SIZE = 100
 
 
 class JobService:
@@ -23,13 +23,23 @@ class JobService:
         self.api_key: str = api_key
 
     def list_jobs(self) -> list[Job]:
-        response = requests.get(
-            self._base_url,
-            headers={"Authorization": f"Bearer {self.api_key}"},
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
-        return JobListResponse.model_validate(response.json()).root
+        """Return every job visible to this API key, following ``next_cursor`` across pages."""
+        jobs: list[Job] = []
+        cursor = 1
+        while True:
+            response = requests.get(
+                self._base_url,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                params={"cursor": cursor, "limit": LIST_PAGE_SIZE},
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            page = response.json()
+            jobs.extend(Job.model_validate(item) for item in page["items"])
+            next_cursor = page.get("next_cursor")
+            if not isinstance(next_cursor, int) or next_cursor <= cursor:
+                return jobs
+            cursor = next_cursor
 
     def create(self, request: JobCreateRequest) -> Job:
         response = requests.post(

@@ -20,13 +20,13 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from lang3s.core.schema import JobListResponse
 from lang3s.services.apps.main import global_coded_exception_handler
 from lang3s.services.common import security
 from lang3s.services.common.deps import get_redis_client
 from lang3s.services.common.exceptions import CodedException, ErrorDetail, UnauthorizedException
 from lang3s.services.common.security import AuthedUser, AuthTokenError, require_auth, verify_jwks_token
 from lang3s.services.domain.job.router import get_jobs_repository, jobs_router
+from lang3s.services.domain.job.schemas import JobListResponse
 
 INTERNAL_MESSAGES = ("Invalid token", "Missing token subject")
 
@@ -150,8 +150,9 @@ def _jobs_app() -> tuple[TestClient, AsyncMock]:
         return await global_coded_exception_handler(request, exc)
 
     app.include_router(jobs_router)
+
     repo = AsyncMock()
-    repo.list_jobs.return_value = JobListResponse.model_validate([])
+    repo.list_jobs.return_value = JobListResponse(items=[])
     app.dependency_overrides[get_jobs_repository] = lambda: repo
     app.dependency_overrides[get_redis_client] = lambda: AsyncMock()
     return TestClient(app, raise_server_exceptions=False), repo

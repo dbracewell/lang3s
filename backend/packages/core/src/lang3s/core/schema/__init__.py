@@ -11,7 +11,6 @@ from ._job import (
     Job,
     JobAnnotateRequest,
     JobCreateRequest,
-    JobListResponse,
     JobMessage,
     JobStatus,
     JobType,
@@ -30,5 +29,4 @@ __all__ = [
     "JobUpdateRequest",
     "JobStatus",
     "JobType",
-    "JobListResponse",
 ]

@@ -29,7 +29,6 @@ from lang3s.core.schema import (
     Job,
     JobAnnotateRequest,
     JobCreateRequest,
-    JobListResponse,
     JobMessage,
     JobStatus,
     JobType,
@@ -54,6 +53,7 @@ from lang3s.services.domain.job.models import JobModel
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository, jobs_router
+from lang3s.services.domain.job.schemas import JobListQuery, JobListResponse
 
 SERVICES_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_INI = SERVICES_DIR / "alembic.ini"
@@ -367,13 +367,17 @@ async def test_repository_list_jobs_and_delete():
     scalars_result.all.return_value = [_make_job_model(job_id=10, user_id="u-1")]
     session.scalars.return_value = scalars_result
 
+    session.scalar.return_value = 21
+
     repo = JobRepository(session)
-    res = await repo.list_jobs(limit=10, offset=20, user_id="u-1")
-    assert len(res.root) == 1
+    # Story 094: list_jobs takes a JobListQuery (cursor/limit paging) and returns a paginated response.
+    res = await repo.list_jobs(JobListQuery(cursor=3, limit=10), user_id="u-1")
+    assert len(res.items) == 1
+    assert (res.total, res.total_pages, res.next_cursor, res.previous_cursor) == (21, 3, None, 2)
     stmt = session.scalars.call_args.args[0]
     compiled = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert "WHERE jobs.user_id = 'u-1'" in compiled
-    assert "ORDER BY jobs.created_at DESC, jobs.id DESC" in compiled
+    assert "ORDER BY jobs.id DESC" in compiled
     assert "LIMIT 10" in compiled
     assert "OFFSET 20" in compiled
 
@@ -461,15 +465,15 @@ def test_router_list_scoping_create_201_update_guards_429_and_event_user_id():
     redis = AsyncMock()
     redis.publish_message = AsyncMock(return_value=1)
 
-    # list_jobs scoping and pagination forwarding
+    # list_jobs scoping and pagination forwarding (story 094: cursor/limit JobListQuery)
     repo = AsyncMock()
-    repo.list_jobs.return_value = JobListResponse.model_validate([])
-    assert _build_test_client(owner, repo, redis).get("/job?limit=15&offset=30").status_code == 200
-    repo.list_jobs.assert_awaited_with(limit=15, offset=30, user_id="owner-1")
+    repo.list_jobs.return_value = JobListResponse(items=[])
+    assert _build_test_client(owner, repo, redis).get("/job?cursor=3&limit=15").status_code == 200
+    repo.list_jobs.assert_awaited_with(JobListQuery(cursor=3, limit=15), user_id="owner-1")
 
     repo.list_jobs.reset_mock()
     assert _build_test_client(admin, repo, redis).get("/job").status_code == 200
-    repo.list_jobs.assert_awaited_with(limit=50, offset=0, user_id=None)
+    repo.list_jobs.assert_awaited_with(JobListQuery(), user_id=None)
 
     # POST /job returns 201
     created = _make_job(job_id=3, user_id="owner-1")

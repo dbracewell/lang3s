@@ -6,7 +6,6 @@ from lang3s.core.schema import (
     Job,
     JobAnnotateRequest,
     JobCreateRequest,
-    JobListResponse,
     JobStatus,
     JobType,
     JobUpdateRequest,
@@ -18,6 +17,7 @@ from lang3s.services.common.permissions import PermissionAction, Permissions
 from lang3s.services.common.security import AuthedUser, AuthenticatedUserDep
 
 from .repository import JobRepository
+from .schemas import JobListQuery, JobListResponse
 
 jobs_router = APIRouter(
     prefix="/job",
@@ -116,14 +116,13 @@ async def delete_job(
     responses={200: {"model": JobListResponse}},
 )
 async def list_jobs(
+    query: Annotated[JobListQuery, Query()],
     repository: JobRepositoryDep,
     user: AuthenticatedUserDep,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> JobListResponse:
     _require_permission(user, Permissions.job.list)
     owner_id = None if user.role == "admin" else user.user_id
-    return await repository.list_jobs(limit=limit, offset=offset, user_id=owner_id)
+    return await repository.list_jobs(query, user_id=owner_id)
 
 
 @jobs_router.post(
