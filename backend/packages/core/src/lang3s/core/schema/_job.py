@@ -1,8 +1,8 @@
 import datetime
 import enum
-from typing import Annotated, Any
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, WithJsonSchema, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ._file import File
 
@@ -40,16 +40,20 @@ class Job(BaseModel):
     completed: int
     failed: int
     created_at: datetime.datetime
-    started_at: Annotated[
-        datetime.datetime | None,
-        WithJsonSchema({"type": "string", "format": "date-time", "nullable": True}),
-    ] = None
-    completed_at: Annotated[
-        datetime.datetime | None,
-        WithJsonSchema({"type": "string", "format": "date-time", "nullable": True}),
-    ] = None
+    started_at: datetime.datetime | None = None
+    completed_at: datetime.datetime | None = None
     metadata_json: dict[str, Any] = Field(default_factory=dict)
     deleting: bool = False
+
+    @field_validator("created_at", "started_at", "completed_at", mode="after")
+    @classmethod
+    def _to_utc(cls, value: datetime.datetime | None) -> datetime.datetime | None:
+        """Normalise timestamps to UTC: naive values are read as UTC, aware values are converted."""
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=datetime.timezone.utc)
+        return value.astimezone(datetime.timezone.utc)
 
     @property
     def progress(self) -> float:
@@ -94,7 +98,3 @@ class JobMessage(BaseModel):
     job_id: int
     content: dict[str, Any] = Field(default_factory=dict)
     status: JobStatus = Field(default=JobStatus.Running)
-
-
-class JobListResponse(RootModel[list[Job]]):
-    pass

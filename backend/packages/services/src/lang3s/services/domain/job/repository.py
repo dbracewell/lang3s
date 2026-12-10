@@ -1,7 +1,8 @@
 import datetime
+import math
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Float, SQLColumnExpression, case, cast, func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +13,6 @@ from lang3s.core.schema import (
     Job,
     JobAnnotateRequest,
     JobCreateRequest,
-    JobListResponse,
     JobMessage,
     JobStatus,
     JobType,
@@ -25,6 +25,42 @@ from lang3s.services.common.exceptions import (
 )
 
 from .models import JobModel
+from .schemas import JobListQuery, JobListResponse, JobOrderBy
+
+_STATUS_SORT_RANK: dict[JobStatus, int] = {
+    JobStatus.Running: 0,
+    JobStatus.Waiting: 1,
+    JobStatus.Failed: 2,
+    JobStatus.Cancelled: 3,
+    JobStatus.Completed: 4,
+}
+"""Rank of each status when sorting by ``status``: active jobs first, finished jobs last."""
+
+
+def _sort_column(order_by: JobOrderBy) -> SQLColumnExpression[Any]:
+    """Return the SQL expression that ``GET /job`` sorts by for ``order_by``."""
+    match order_by:
+        case "id":
+            return JobModel.id
+        case "name":
+            return func.lower(JobModel.name)
+        case "status":
+            return case(*((JobModel.status == status, rank) for status, rank in _STATUS_SORT_RANK.items()))
+        case "started_at":
+            return JobModel.started_at
+        case "elapsed":
+            # Unfinished jobs have been running until now; finished jobs stop at completed_at.
+            end = func.coalesce(
+                JobModel.completed_at,
+                case((JobModel.status.in_([JobStatus.Waiting, JobStatus.Running]), func.now())),
+            )
+            return end - JobModel.started_at
+        case "progress":
+            return case(
+                (JobModel.total > 0, cast(JobModel.completed + JobModel.failed, Float) / JobModel.total),
+                (JobModel.status == JobStatus.Completed, 1.0),
+                else_=0.0,
+            )
 
 
 class JobRepository:
@@ -65,18 +101,34 @@ class JobRepository:
         await self._session.commit()
         return snapshot
 
-    async def list_jobs(
-        self,
-        *,
-        limit: int = 50,
-        offset: int = 0,
-        user_id: str | None = None,
-    ) -> JobListResponse:
-        stmt = select(JobModel).order_by(JobModel.created_at.desc(), JobModel.id.desc()).offset(offset).limit(limit)
+    async def list_jobs(self, query: JobListQuery, *, user_id: str | None = None) -> JobListResponse:
+        """Return one page of jobs sorted and filtered by ``query``, scoped to ``user_id`` when given."""
+        conditions: list[SQLColumnExpression[bool]] = []
         if user_id is not None:
-            stmt = stmt.where(JobModel.user_id == user_id)
+            conditions.append(JobModel.user_id == user_id)
+        if query.name:
+            conditions.append(JobModel.name.icontains(query.name, autoescape=True))
+        if query.status is not None:
+            conditions.append(JobModel.status == query.status)
+
+        total = await self._session.scalar(select(func.count(JobModel.id)).where(*conditions)) or 0
+
+        column = _sort_column(query.order_by)
+        direction = column.asc() if query.order == "asc" else column.desc()
+        # ``id`` is unique, so it needs no null handling or tiebreak.
+        order_by = [direction] if query.order_by == "id" else [direction.nulls_last(), JobModel.id.desc()]
+        stmt = select(JobModel).where(*conditions).order_by(*order_by).offset(query.offset).limit(query.limit)
         result = await self._session.scalars(stmt)
-        return JobListResponse.model_validate([Job.model_validate(job) for job in result.all()])
+
+        total_pages = math.ceil(total / query.limit) if query.limit > 0 else 0
+        cursor = query.cursor
+        return JobListResponse(
+            items=[Job.model_validate(job) for job in result.all()],
+            total=total,
+            total_pages=total_pages,
+            next_cursor=cursor + 1 if cursor < total_pages else None,
+            previous_cursor=min(cursor - 1, total_pages) if cursor > 1 and total_pages > 0 else None,
+        )
 
     async def create(self, create_request: JobCreateRequest, user_id: str) -> Job:
         job = JobModel(
