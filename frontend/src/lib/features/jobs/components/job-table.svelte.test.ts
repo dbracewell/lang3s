@@ -2,12 +2,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
+import { goto } from "$app/navigation";
 import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 import {
 	eventBus,
 	type EventPayloadMap,
 } from "#lib/features/common/events/index.ts";
 import { JOB_STATUS_COLORS, JobTable } from "#lib/features/jobs/index.ts";
+import { MAX_JOB_PAGE } from "#lib/features/jobs/schemas.ts";
 
 // Story 095-job-tracker-page.
 //   criterion 2: the table (Id, Name, Status, Start Time, Elapsed, Progress) shows PAGE_SIZE rows per page from
@@ -22,6 +24,18 @@ import { JOB_STATUS_COLORS, JobTable } from "#lib/features/jobs/index.ts";
 //                successes and failures with toasts, then refetches.
 //   criterion 6: `job:update` patches the matching row on the current page; a new, deleted or filtered-out job
 //                triggers at most one refetch per second.
+//
+// Story 096-job-table-offset-pagination.
+//   criterion 1: the footer renders the shared `#lib/components/offset-pagination.svelte` page links, with the
+//                `N jobs` count beside them in the fixed footer.
+//   criterion 2: the page is kept in the `offset` search param (sanitizeOffsetParam), not `page`; GET /job is
+//                called with cursor = floor(offset / PAGE_SIZE) + 1.
+//   criterion 3: a page link sets offset = (page - 1) * PAGE_SIZE and keeps sort, dir, name and status; changing
+//                the sort or applying filters removes `offset`.
+//   criterion 4: an offset at or past the last job is replaced (no new history entry) by the last real page's
+//                offset once the server has answered; a missing, negative or non-numeric offset shows page 1.
+//   criterion 5: when all jobs fit on one page no page links are shown, but the job count is.
+// Tests that changed for story 096 name its criteria as "096 cN"; the rest are story 095 tests.
 //
 // `fetch` is stubbed so the real generated client runs. Events go straight onto the shared `eventBus`; the SSE
 // stream is replaced so no SharedWorker or network connection is opened.
@@ -71,6 +85,26 @@ vi.mock("#lib/workers/sse-client.svelte.ts", () => ({
 		signOut() {}
 	},
 }));
+
+// Wraps the shared OffsetPagination component so tests can see that the job table renders it, and with what.
+const offsetPaginationProps = vi.hoisted(
+	() => [] as { total: number; offset: number; perPage: number }[],
+);
+
+vi.mock("#lib/components/offset-pagination.svelte", async (importOriginal) => {
+	const original = (
+		await importOriginal<
+			typeof import("#lib/components/offset-pagination.svelte")
+		>()
+	).default;
+	function OffsetPaginationSpy(
+		...args: Parameters<typeof original>
+	): ReturnType<typeof original> {
+		offsetPaginationProps.push(args[1]);
+		return original(...args);
+	}
+	return { default: OffsetPaginationSpy };
+});
 
 vi.mock("$app/env/public", () => ({
 	PUBLIC_BACKEND_URL: "http://backend.test/api/py",
@@ -241,6 +275,18 @@ function stubFetch() {
 }
 
 const lastRequest = () => listRequests[listRequests.length - 1]!;
+const cursors = () => listRequests.map((url) => url.searchParams.get("cursor"));
+
+/** True when `goto` replaced the current history entry with a URL whose `offset` is `offset`. */
+function replacedWithOffset(offset: string | null): boolean {
+	return vi.mocked(goto).mock.calls.some(([href, options]) => {
+		const url = new URL(String(href), "http://localhost/system/jobs");
+		const opts = options as { replace?: boolean } | undefined;
+		return (
+			url.searchParams.get("offset") === offset && opts?.replace === true
+		);
+	});
+}
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let queryClient: QueryClient;
@@ -325,6 +371,8 @@ const button = (name: string) =>
 
 beforeEach(() => {
 	navState.setUrl("http://localhost/system/jobs");
+	vi.mocked(goto).mockClear();
+	offsetPaginationProps.length = 0;
 	toastMock.success.mockReset();
 	toastMock.error.mockReset();
 	confirmMock.mockReset();
@@ -386,7 +434,7 @@ describe("JobTable listing (criterion 2)", () => {
 		await expect.element(button("Page 3")).toBeVisible();
 	});
 
-	it("clicking a page link requests that page and stores it in the URL", async () => {
+	it("clicking a page link requests that page and stores its offset in the URL (096 c2, c3)", async () => {
 		listResponder = (url) => {
 			const cursor = Number(url.searchParams.get("cursor") ?? "1");
 			const items =
@@ -408,7 +456,8 @@ describe("JobTable listing (criterion 2)", () => {
 
 		await expect.element(page.getByText("Page two job")).toBeVisible();
 		expect(lastRequest().searchParams.get("cursor")).toBe("2");
-		expect(navState.url.searchParams.get("page")).toBe("2");
+		expect(navState.url.searchParams.get("offset")).toBe(String(PAGE_SIZE));
+		expect(navState.url.searchParams.has("page")).toBe(false);
 	});
 
 	it("shows loading skeletons while the list is pending", async () => {
@@ -498,6 +547,138 @@ describe("JobTable listing (criterion 2)", () => {
 	});
 });
 
+describe("JobTable shared offset pagination (096 c1, c3, c5)", () => {
+	function manyPages(url: URL) {
+		const cursor = Number(url.searchParams.get("cursor") ?? "1");
+		return json(
+			pageOf(
+				cursor === 1
+					? jobs
+					: [
+							{
+								...jobs[2]!,
+								id: 90 + cursor,
+								name: `Page ${cursor} job`,
+							},
+						],
+				{
+					total: 2 * PAGE_SIZE + 5,
+					total_pages: 3,
+					next_cursor: cursor < 3 ? cursor + 1 : null,
+					previous_cursor: cursor > 1 ? cursor - 1 : null,
+				},
+			),
+		);
+	}
+
+	it("renders OffsetPagination with the job total, offset and PAGE_SIZE (c1)", async () => {
+		navState.setUrl(`http://localhost/system/jobs?offset=${PAGE_SIZE}`);
+		listResponder = manyPages;
+		await renderTable();
+		await expect.element(page.getByText("Page 2 job")).toBeVisible();
+
+		await vi.waitFor(() =>
+			expect(offsetPaginationProps.length).toBeGreaterThan(0),
+		);
+		const props = offsetPaginationProps[offsetPaginationProps.length - 1]!;
+		expect(props.total).toBe(2 * PAGE_SIZE + 5);
+		expect(props.offset).toBe(PAGE_SIZE);
+		expect(props.perPage).toBe(PAGE_SIZE);
+		await expect
+			.element(button("Page 2"))
+			.toHaveAttribute("aria-current", "page");
+	});
+
+	it("shows the job count beside the page links in the fixed footer (c1)", async () => {
+		listResponder = manyPages;
+		await renderLoaded();
+
+		const pagination = document.querySelector('[data-slot="pagination"]');
+		expect(pagination).not.toBeNull();
+		const count = Array.from(document.querySelectorAll("span")).find(
+			(el) => el.textContent?.trim() === `${2 * PAGE_SIZE + 5} jobs`,
+		);
+		expect(count).toBeDefined();
+		expect(count!.parentElement!.contains(pagination)).toBe(true);
+		expect(count!.closest("table")).toBeNull();
+		expect(
+			document.querySelectorAll('[data-slot="pagination"]'),
+		).toHaveLength(1);
+	});
+
+	it("a page link sets offset to (page - 1) * PAGE_SIZE and keeps sort, dir, name and status (c3)", async () => {
+		navState.setUrl(
+			"http://localhost/system/jobs?sort=name&dir=asc&name=alpha&status=running",
+		);
+		listResponder = manyPages;
+		await renderLoaded();
+
+		await button("Page 3").click();
+
+		await expect.element(page.getByText("Page 3 job")).toBeVisible();
+		const url = navState.url;
+		expect(url.searchParams.get("offset")).toBe(String(2 * PAGE_SIZE));
+		expect(url.searchParams.get("sort")).toBe("name");
+		expect(url.searchParams.get("dir")).toBe("asc");
+		expect(url.searchParams.get("name")).toBe("alpha");
+		expect(url.searchParams.get("status")).toBe("running");
+		expect(url.searchParams.has("page")).toBe(false);
+		const request = lastRequest();
+		expect(request.searchParams.get("cursor")).toBe("3");
+		expect(request.searchParams.get("order_by")).toBe("name");
+		expect(request.searchParams.get("order")).toBe("asc");
+		expect(request.searchParams.get("name")).toBe("alpha");
+		expect(request.searchParams.get("status")).toBe("running");
+	});
+
+	it("going back to page 1 sets offset 0 (c3)", async () => {
+		navState.setUrl(`http://localhost/system/jobs?offset=${PAGE_SIZE}`);
+		listResponder = manyPages;
+		await renderTable();
+		await expect.element(page.getByText("Page 2 job")).toBeVisible();
+
+		await button("Page 1").click();
+
+		await expect
+			.element(page.getByText("Ingest alpha", { exact: true }))
+			.toBeVisible();
+		expect(navState.url.searchParams.get("offset")).toBe("0");
+		expect(lastRequest().searchParams.get("cursor")).toBe("1");
+	});
+
+	it("shows no page links but still the count when all jobs fit on one page (c5)", async () => {
+		listResponder = () =>
+			json(pageOf(jobs, { total: jobs.length, total_pages: 1 }));
+		await renderLoaded();
+
+		await expect
+			.element(page.getByText(`${jobs.length} jobs`))
+			.toBeVisible();
+		expect(document.querySelector('[data-slot="pagination"]')).toBeNull();
+		await expect.element(button("Page 1")).not.toBeInTheDocument();
+	});
+
+	it("shows no page links when exactly PAGE_SIZE jobs fit on one page (c5)", async () => {
+		listResponder = () =>
+			json(pageOf(jobs, { total: PAGE_SIZE, total_pages: 1 }));
+		await renderLoaded();
+
+		await expect.element(page.getByText(`${PAGE_SIZE} jobs`)).toBeVisible();
+		expect(document.querySelector('[data-slot="pagination"]')).toBeNull();
+	});
+
+	it("shows page links once the jobs need a second page (c5)", async () => {
+		listResponder = () =>
+			json(pageOf(jobs, { total: PAGE_SIZE + 1, total_pages: 2 }));
+		await renderLoaded();
+
+		await expect
+			.element(page.getByText(`${PAGE_SIZE + 1} jobs`))
+			.toBeVisible();
+		await expect.element(button("Page 2")).toBeVisible();
+	});
+});
+
 describe("JobTable sorting, filtering and URL state (criterion 3)", () => {
 	it("marks the default Id column as sorted descending", async () => {
 		await renderLoaded();
@@ -513,9 +694,9 @@ describe("JobTable sorting, filtering and URL state (criterion 3)", () => {
 			.not.toHaveAttribute("aria-sort", "descending");
 	});
 
-	it("restores page, sort and filters from the URL", async () => {
+	it("restores offset, sort and filters from the URL (096 c2)", async () => {
 		navState.setUrl(
-			"http://localhost/system/jobs?page=2&sort=name&dir=asc&name=alpha&status=running",
+			`http://localhost/system/jobs?offset=${PAGE_SIZE}&sort=name&dir=asc&name=alpha&status=running`,
 		);
 		listResponder = () =>
 			json(
@@ -534,8 +715,8 @@ describe("JobTable sorting, filtering and URL state (criterion 3)", () => {
 			.toHaveAttribute("aria-sort", "ascending");
 	});
 
-	it("clicking Name sorts ascending, returns to page 1 and updates the URL", async () => {
-		navState.setUrl("http://localhost/system/jobs?page=2");
+	it("clicking Name sorts ascending, removes offset and updates the URL (096 c3)", async () => {
+		navState.setUrl(`http://localhost/system/jobs?offset=${PAGE_SIZE}`);
 		listResponder = (url) => {
 			const cursor = Number(url.searchParams.get("cursor") ?? "1");
 			return json(
@@ -559,7 +740,7 @@ describe("JobTable sorting, filtering and URL state (criterion 3)", () => {
 		});
 		expect(navState.url.searchParams.get("sort")).toBe("name");
 		expect(navState.url.searchParams.get("dir")).toBe("asc");
-		expect(navState.url.searchParams.get("page") ?? "1").toBe("1");
+		expect(navState.url.searchParams.has("offset")).toBe(false);
 		await expect
 			.element(header("Name"))
 			.toHaveAttribute("aria-sort", "ascending");
@@ -622,8 +803,8 @@ describe("JobTable sorting, filtering and URL state (criterion 3)", () => {
 			.toHaveAttribute("aria-sort", "descending");
 	});
 
-	it("applying filters queries name and status server-side, returns to page 1 and updates the URL", async () => {
-		navState.setUrl("http://localhost/system/jobs?page=3");
+	it("applying filters queries name and status server-side, removes offset and updates the URL (096 c3)", async () => {
+		navState.setUrl(`http://localhost/system/jobs?offset=${2 * PAGE_SIZE}`);
 		listResponder = (url) => {
 			const cursor = Number(url.searchParams.get("cursor") ?? "1");
 			return json(
@@ -652,7 +833,7 @@ describe("JobTable sorting, filtering and URL state (criterion 3)", () => {
 		});
 		expect(navState.url.searchParams.get("name")).toBe("alpha");
 		expect(navState.url.searchParams.get("status")).toBe("running");
-		expect(navState.url.searchParams.get("page") ?? "1").toBe("1");
+		expect(navState.url.searchParams.has("offset")).toBe(false);
 	});
 
 	it("clearing filters drops name and status from the request", async () => {
@@ -1053,9 +1234,7 @@ describe("JobTable live updates (criterion 6)", () => {
 	);
 });
 
-// Review fixes for story 095 (approved in the Refactor phase). Each block names the review item it covers.
-
-describe("JobTable URL page clamping (criterion 3, review C3A)", () => {
+describe("JobTable URL offset clamping (096 c4)", () => {
 	function twoPages(url: URL) {
 		const cursor = Number(url.searchParams.get("cursor") ?? "1");
 		const items =
@@ -1073,8 +1252,10 @@ describe("JobTable URL page clamping (criterion 3, review C3A)", () => {
 		);
 	}
 
-	it("a URL page past the last page moves to the last page", async () => {
-		navState.setUrl("http://localhost/system/jobs?page=5");
+	it("replaces an offset past the last job with the last page's offset", async () => {
+		navState.setUrl(
+			`http://localhost/system/jobs?offset=${4 * PAGE_SIZE}&sort=name&dir=asc`,
+		);
 		listResponder = twoPages;
 		await renderTable();
 
@@ -1083,11 +1264,41 @@ describe("JobTable URL page clamping (criterion 3, review C3A)", () => {
 		);
 		expect(listRequests[0]!.searchParams.get("cursor")).toBe("5");
 		await expect.element(page.getByText("Page two job")).toBeVisible();
-		expect(navState.url.searchParams.get("page")).toBe("2");
+		expect(navState.url.searchParams.get("offset")).toBe(String(PAGE_SIZE));
+		expect(navState.url.searchParams.get("sort")).toBe("name");
+		expect(navState.url.searchParams.get("dir")).toBe("asc");
+		expect(replacedWithOffset(String(PAGE_SIZE))).toBe(true);
 	});
 
-	it("a URL page past the end of an empty list moves to page 1", async () => {
-		navState.setUrl("http://localhost/system/jobs?page=3");
+	it("replaces an offset exactly at the job total with the last page's offset", async () => {
+		navState.setUrl(`http://localhost/system/jobs?offset=${2 * PAGE_SIZE}`);
+		listResponder = twoPages;
+		await renderTable();
+
+		await expect.element(page.getByText("Page two job")).toBeVisible();
+		expect(listRequests[0]!.searchParams.get("cursor")).toBe("3");
+		expect(navState.url.searchParams.get("offset")).toBe(String(PAGE_SIZE));
+		expect(replacedWithOffset(String(PAGE_SIZE))).toBe(true);
+	});
+
+	it("clamps an absurdly large offset with a valid capped request instead of an error", async () => {
+		navState.setUrl(
+			`http://localhost/system/jobs?offset=${MAX_JOB_PAGE * PAGE_SIZE * 10}`,
+		);
+		listResponder = twoPages;
+		await renderTable();
+
+		await expect.element(page.getByText("Page two job")).toBeVisible();
+		expect(document.body.textContent).not.toContain("Failed to load jobs");
+		expect(listRequests[0]!.searchParams.get("cursor")).toBe(
+			String(MAX_JOB_PAGE),
+		);
+		expect(navState.url.searchParams.get("offset")).toBe(String(PAGE_SIZE));
+		expect(replacedWithOffset(String(PAGE_SIZE))).toBe(true);
+	});
+
+	it("an offset past the end of an empty list moves to the first page", async () => {
+		navState.setUrl(`http://localhost/system/jobs?offset=${2 * PAGE_SIZE}`);
 		listResponder = () => json(pageOf([], { total: 0, total_pages: 0 }));
 		await renderTable();
 
@@ -1095,22 +1306,172 @@ describe("JobTable URL page clamping (criterion 3, review C3A)", () => {
 			expect(lastRequest().searchParams.get("cursor")).toBe("1"),
 		);
 		await expect.element(page.getByText("No jobs found.")).toBeVisible();
-		expect(navState.url.searchParams.get("page") ?? "1").toBe("1");
+		await vi.waitFor(() =>
+			expect(navState.url.searchParams.get("offset") ?? "0").toBe("0"),
+		);
+		expect(replacedWithOffset(null) || replacedWithOffset("0")).toBe(true);
 	});
 
-	it("keeps a URL page that is within range", async () => {
-		navState.setUrl("http://localhost/system/jobs?page=2");
+	it("keeps an offset that is within range", async () => {
+		navState.setUrl(`http://localhost/system/jobs?offset=${PAGE_SIZE}`);
 		listResponder = twoPages;
 		await renderTable();
 
 		await expect.element(page.getByText("Page two job")).toBeVisible();
 		await sleep(200);
-		expect(
-			listRequests.map((url) => url.searchParams.get("cursor")),
-		).not.toContain("1");
-		expect(navState.url.searchParams.get("page")).toBe("2");
+		expect(cursors()).not.toContain("1");
+		expect(navState.url.searchParams.get("offset")).toBe(String(PAGE_SIZE));
+		expect(vi.mocked(goto)).not.toHaveBeenCalled();
+	});
+
+	it("keeps the last job's offset, one below the total", async () => {
+		navState.setUrl(
+			`http://localhost/system/jobs?offset=${2 * PAGE_SIZE - 1}`,
+		);
+		listResponder = twoPages;
+		await renderTable();
+
+		await expect.element(page.getByText("Page two job")).toBeVisible();
+		await sleep(200);
+		expect(cursors()).toEqual(cursors().map(() => "2"));
+		expect(navState.url.searchParams.get("offset")).toBe(
+			String(2 * PAGE_SIZE - 1),
+		);
+	});
+
+	/** True when every `goto` call replaced the current history entry. */
+	const onlyReplaced = () =>
+		vi
+			.mocked(goto)
+			.mock.calls.every(
+				([, options]) =>
+					(options as { replace?: boolean } | undefined)?.replace ===
+					true,
+			);
+
+	it("waits for the server before clamping an offset after navigating away from a small list", async () => {
+		navState.setUrl("http://localhost/system/jobs?status=failed");
+		let resolveUnfiltered: (response: Response) => void = () => {};
+		const unfiltered = new Promise<Response>((resolve) => {
+			resolveUnfiltered = resolve;
+		});
+		listResponder = (url) =>
+			url.searchParams.has("status")
+				? json(pageOf(jobs, { total: jobs.length, total_pages: 1 }))
+				: unfiltered;
+		await renderLoaded();
+		await expect
+			.element(page.getByText(`${jobs.length} jobs`))
+			.toBeVisible();
+		vi.mocked(goto).mockClear();
+
+		// Back/forward or a link to an unfiltered page 3; its response is still pending.
+		navState.setUrl(`http://localhost/system/jobs?offset=${2 * PAGE_SIZE}`);
+		await vi.waitFor(() => {
+			expect(lastRequest().searchParams.get("cursor")).toBe("3");
+			expect(lastRequest().searchParams.has("status")).toBe(false);
+		});
+		await sleep(300);
+
+		// The previous (filtered, 4-job) page is shown as placeholder data meanwhile.
+		await expect
+			.element(page.getByText("Ingest alpha", { exact: true }))
+			.toBeVisible();
+		expect(vi.mocked(goto)).not.toHaveBeenCalled();
+		expect(replacedWithOffset("0")).toBe(false);
+		expect(navState.url.searchParams.get("offset")).toBe(
+			String(2 * PAGE_SIZE),
+		);
+
+		resolveUnfiltered(
+			json(
+				pageOf([{ ...jobs[2]!, id: 77, name: "Page three job" }], {
+					total: 3 * PAGE_SIZE,
+					total_pages: 3,
+					previous_cursor: 2,
+				}),
+			),
+		);
+
+		await expect.element(page.getByText("Page three job")).toBeVisible();
+		await sleep(300);
+		expect(navState.url.searchParams.get("offset")).toBe(
+			String(2 * PAGE_SIZE),
+		);
+		expect(vi.mocked(goto)).not.toHaveBeenCalled();
+		const unfilteredCursors = listRequests
+			.filter((url) => !url.searchParams.has("status"))
+			.map((url) => url.searchParams.get("cursor"));
+		expect(unfilteredCursors).toEqual(unfilteredCursors.map(() => "3"));
+	});
+
+	it("moves to offset 0 when a refetch shrinks the list to a single page", async () => {
+		navState.setUrl(
+			`http://localhost/system/jobs?offset=${PAGE_SIZE}&sort=name&dir=asc`,
+		);
+		listResponder = twoPages;
+		await renderTable();
+		await expect.element(page.getByText("Page two job")).toBeVisible();
+		await expect.element(button("Page 2")).toBeVisible();
+		vi.mocked(goto).mockClear();
+
+		// Jobs deleted elsewhere: only the four fixtures are left.
+		listResponder = (url) =>
+			json(
+				pageOf(url.searchParams.get("cursor") === "1" ? jobs : [], {
+					total: jobs.length,
+					total_pages: 1,
+				}),
+			);
+		await button("Refresh jobs").click();
+
+		await vi.waitFor(() =>
+			expect(navState.url.searchParams.get("offset")).toBe("0"),
+		);
+		await expect
+			.element(page.getByText("Ingest alpha", { exact: true }))
+			.toBeVisible();
+		expect(replacedWithOffset("0")).toBe(true);
+		expect(onlyReplaced()).toBe(true);
+		expect(navState.url.searchParams.get("sort")).toBe("name");
+		expect(navState.url.searchParams.get("dir")).toBe("asc");
+		expect(lastRequest().searchParams.get("cursor")).toBe("1");
+		await expect
+			.element(page.getByText(`${jobs.length} jobs`))
+			.toBeVisible();
+		expect(document.querySelector('[data-slot="pagination"]')).toBeNull();
+		await expect.element(button("Page 1")).not.toBeInTheDocument();
+	});
+
+	it("removes the offset when a refetch empties the list", async () => {
+		navState.setUrl(
+			`http://localhost/system/jobs?offset=${PAGE_SIZE}&sort=name&dir=asc&name=Ingest`,
+		);
+		listResponder = twoPages;
+		await renderTable();
+		await expect.element(page.getByText("Page two job")).toBeVisible();
+		vi.mocked(goto).mockClear();
+
+		listResponder = () => json(pageOf([], { total: 0, total_pages: 0 }));
+		await button("Refresh jobs").click();
+
+		await vi.waitFor(() =>
+			expect(navState.url.searchParams.has("offset")).toBe(false),
+		);
+		await expect.element(page.getByText("No jobs found.")).toBeVisible();
+		expect(replacedWithOffset(null)).toBe(true);
+		expect(onlyReplaced()).toBe(true);
+		expect(navState.url.searchParams.get("sort")).toBe("name");
+		expect(navState.url.searchParams.get("dir")).toBe("asc");
+		expect(navState.url.searchParams.get("name")).toBe("Ingest");
+		await vi.waitFor(() =>
+			expect(lastRequest().searchParams.get("cursor")).toBe("1"),
+		);
+		expect(lastRequest().searchParams.get("name")).toBe("Ingest");
 	});
 });
+
+// Review fixes for story 095 (approved in the Refactor phase). Each block names the review item it covers.
 
 describe("JobTable URL validation (criterion 3, review C3B)", () => {
 	const allRequests = (key: string) =>
@@ -1132,11 +1493,18 @@ describe("JobTable URL validation (criterion 3, review C3B)", () => {
 		expect(listRequests.length).toBeGreaterThan(0);
 	}
 
-	it.each(["0", "-3", "abc", "2abc", "1.5", "1000001"])(
-		"treats ?page=%s as page 1 and never requests it",
+	it("shows the first page when offset is missing (096 c4)", async () => {
+		await renderExpectingRows();
+		await sleep(200);
+
+		expect(allRequests("cursor")).toEqual(listRequests.map(() => "1"));
+	});
+
+	it.each(["-3", "-20", "abc", "2abc", "1.5", "", "1e999"])(
+		"treats ?offset=%s as the first page and never requests another (096 c4)",
 		async (value) => {
 			navState.setUrl(
-				`http://localhost/system/jobs?page=${encodeURIComponent(value)}`,
+				`http://localhost/system/jobs?offset=${encodeURIComponent(value)}`,
 			);
 			await renderExpectingRows();
 			await sleep(200);
@@ -1145,20 +1513,40 @@ describe("JobTable URL validation (criterion 3, review C3B)", () => {
 		},
 	);
 
-	it("accepts the largest allowed page, 1000000", async () => {
-		navState.setUrl("http://localhost/system/jobs?page=1000000");
-		listResponder = (url) =>
-			json(
-				pageOf(jobs, {
-					total: 1_000_000 * PAGE_SIZE,
-					total_pages: 1_000_000,
-					previous_cursor: Number(url.searchParams.get("cursor")) - 1,
-				}),
-			);
+	it("ignores a legacy ?page= param (096 c2)", async () => {
+		navState.setUrl("http://localhost/system/jobs?page=3");
+		listResponder = () =>
+			json(pageOf(jobs, { total: 3 * PAGE_SIZE, total_pages: 3 }));
 		await renderExpectingRows();
+		await sleep(200);
 
-		expect(listRequests[0]!.searchParams.get("cursor")).toBe("1000000");
+		expect(allRequests("cursor")).toEqual(listRequests.map(() => "1"));
 	});
+
+	it.each([
+		[0, "1"],
+		[PAGE_SIZE - 1, "1"],
+		[PAGE_SIZE, "2"],
+		[PAGE_SIZE + 3, "2"],
+		[2 * PAGE_SIZE, "3"],
+	])(
+		"requests cursor floor(offset / PAGE_SIZE) + 1 for ?offset=%i (096 c2)",
+		async (offset, cursor) => {
+			navState.setUrl(`http://localhost/system/jobs?offset=${offset}`);
+			listResponder = (url) =>
+				json(
+					pageOf(jobs, {
+						total: 5 * PAGE_SIZE,
+						total_pages: 5,
+						previous_cursor:
+							Number(url.searchParams.get("cursor")) - 1 || null,
+					}),
+				);
+			await renderExpectingRows();
+
+			expect(listRequests[0]!.searchParams.get("cursor")).toBe(cursor);
+		},
+	);
 
 	it("falls back to the id sort for an unknown sort key", async () => {
 		navState.setUrl("http://localhost/system/jobs?sort=password");

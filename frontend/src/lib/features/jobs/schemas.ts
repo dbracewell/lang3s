@@ -24,10 +24,3 @@ export type JobFilters = z.infer<typeof JobFiltersSchema>;
 
 /** Largest page the `GET /job` endpoint accepts as a cursor. */
 export const MAX_JOB_PAGE = 1_000_000;
-
-/** A `?page=` URL value: plain digits naming a page the API accepts. */
-export const JobPageParamSchema = z
-	.string()
-	.regex(/^\d+$/)
-	.transform(Number)
-	.pipe(z.int().min(1).max(MAX_JOB_PAGE));
