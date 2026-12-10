@@ -976,7 +976,8 @@ describe("listUsers", () => {
 		},
 	);
 
-	it("lists from offset 0 by default with a page-size limit", async () => {
+	// Story 097-users-table-sorting, criterion 2: with neither sortBy nor sortDirection, sort by createdAt desc.
+	it("lists from offset 0 by default with a page-size limit, newest first", async () => {
 		const headers = signedInAs("admin");
 		mocks.api.listUsers.mockResolvedValue(listed);
 
@@ -984,11 +985,16 @@ describe("listUsers", () => {
 
 		expect(mocks.api.listUsers).toHaveBeenCalledWith({
 			headers,
-			query: { offset: 0, limit: PAGE_SIZE },
+			query: {
+				offset: 0,
+				limit: PAGE_SIZE,
+				sortBy: "createdAt",
+				sortDirection: "desc",
+			},
 		});
 	});
 
-	it("passes the requested offset", async () => {
+	it("passes the requested offset with the default sort", async () => {
 		const headers = signedInAs("admin");
 		mocks.api.listUsers.mockResolvedValue(listed);
 
@@ -996,8 +1002,164 @@ describe("listUsers", () => {
 
 		expect(mocks.api.listUsers).toHaveBeenCalledWith({
 			headers,
-			query: { offset: 20, limit: PAGE_SIZE },
+			query: {
+				offset: 20,
+				limit: PAGE_SIZE,
+				sortBy: "createdAt",
+				sortDirection: "desc",
+			},
 		});
+	});
+
+	describe("sorting (story 097-users-table-sorting)", () => {
+		// Criterion 2: optional sortBy and sortDirection are accepted and passed to better-auth.
+		it.each(["name", "email", "role", "createdAt"])(
+			"accepts sortBy %s",
+			(sortBy) => {
+				const schema = remote(listUsers).schema;
+				expect(schema?.safeParse({ sortBy }).success).toBe(true);
+				expect(
+					schema?.safeParse({
+						offset: 20,
+						sortBy,
+						sortDirection: "asc",
+					}).success,
+				).toBe(true);
+			},
+		);
+
+		it.each(["asc", "desc"])(
+			"accepts sortDirection %s",
+			(sortDirection) => {
+				const schema = remote(listUsers).schema;
+				expect(schema?.safeParse({ sortDirection }).success).toBe(true);
+			},
+		);
+
+		it.each([
+			["name", "asc"],
+			["email", "desc"],
+			["role", "asc"],
+			["createdAt", "asc"],
+		] as const)(
+			"passes sortBy %s and sortDirection %s with the offset and page-size limit",
+			async (sortBy, sortDirection) => {
+				const headers = signedInAs("admin");
+				mocks.api.listUsers.mockResolvedValue(listed);
+
+				await remote(listUsers).fn({
+					offset: 40,
+					sortBy,
+					sortDirection,
+				});
+
+				expect(mocks.api.listUsers).toHaveBeenCalledTimes(1);
+				expect(mocks.api.listUsers).toHaveBeenCalledWith({
+					headers,
+					query: {
+						offset: 40,
+						limit: PAGE_SIZE,
+						sortBy,
+						sortDirection,
+					},
+				});
+			},
+		);
+
+		it("defaults the direction to desc when only sortBy is given", async () => {
+			const headers = signedInAs("admin");
+			mocks.api.listUsers.mockResolvedValue(listed);
+
+			await remote(listUsers).fn({ sortBy: "name" });
+
+			expect(mocks.api.listUsers).toHaveBeenCalledWith({
+				headers,
+				query: {
+					offset: 0,
+					limit: PAGE_SIZE,
+					sortBy: "name",
+					sortDirection: "desc",
+				},
+			});
+		});
+
+		it("defaults the column to createdAt when only sortDirection is given", async () => {
+			const headers = signedInAs("admin");
+			mocks.api.listUsers.mockResolvedValue(listed);
+
+			await remote(listUsers).fn({ sortDirection: "asc" });
+
+			expect(mocks.api.listUsers).toHaveBeenCalledWith({
+				headers,
+				query: {
+					offset: 0,
+					limit: PAGE_SIZE,
+					sortBy: "createdAt",
+					sortDirection: "asc",
+				},
+			});
+		});
+
+		// Criterion 3: any other value is a validation error. SvelteKit validates the input against the schema
+		// before the handler (and so better-auth) runs.
+		it.each([
+			"banned",
+			"password",
+			"id",
+			"",
+			"Name",
+			"created_at",
+			1,
+			null,
+		])("rejects sortBy %j", (sortBy) => {
+			const schema = remote(listUsers).schema;
+			expect(schema?.safeParse({ sortBy }).success).toBe(false);
+			expect(
+				schema?.safeParse({ offset: 0, sortBy, sortDirection: "asc" })
+					.success,
+			).toBe(false);
+			expect(mocks.api.listUsers).not.toHaveBeenCalled();
+		});
+
+		it.each(["ASC", "Desc", "up", "ascending", "", 1, null])(
+			"rejects sortDirection %j",
+			(sortDirection) => {
+				const schema = remote(listUsers).schema;
+				expect(schema?.safeParse({ sortDirection }).success).toBe(
+					false,
+				);
+				expect(
+					schema?.safeParse({ sortBy: "name", sortDirection })
+						.success,
+				).toBe(false);
+				expect(mocks.api.listUsers).not.toHaveBeenCalled();
+			},
+		);
+
+		it("rejects with 401 when signed out, even with a valid sort", async () => {
+			await expectHttpError(
+				remote(listUsers).fn({ sortBy: "name", sortDirection: "asc" }),
+				401,
+				"Unauthorized",
+			);
+			expect(mocks.api.listUsers).not.toHaveBeenCalled();
+		});
+
+		it.each(["user", "analyst", "modeller", "dataLoader"] as const)(
+			"rejects with 403 for a %s with a valid sort",
+			async (role) => {
+				signedInAs(role);
+				await expectHttpError(
+					remote(listUsers).fn({
+						sortBy: "email",
+						sortDirection: "desc",
+					}),
+					403,
+					"Forbidden",
+				);
+				expect(mocks.api.listUsers).not.toHaveBeenCalled();
+			},
+		);
 	});
 
 	it("returns the total and only the public user fields", async () => {
@@ -1020,6 +1182,41 @@ describe("listUsers", () => {
 				},
 			],
 		});
+	});
+
+	// The client user schema needs image as string | null; better-auth may omit it or return null.
+	it("returns image as null when better-auth omits it or returns null", async () => {
+		signedInAs("admin");
+		const base = listed.users[0];
+		mocks.api.listUsers.mockResolvedValue({
+			total: 2,
+			users: [
+				{ ...base, id: "u1", image: undefined },
+				{ ...base, id: "u2", image: null },
+			],
+		});
+
+		const result = (await remote(listUsers).fn({})) as {
+			users: object[];
+		};
+
+		const expected = (id: string) => ({
+			id,
+			name: base.name,
+			email: base.email,
+			emailVerified: base.emailVerified,
+			image: null,
+			role: base.role,
+			createdAt: base.createdAt,
+			updatedAt: base.updatedAt,
+		});
+		expect(result).toStrictEqual({
+			total: 2,
+			users: [expected("u1"), expected("u2")],
+		});
+		for (const user of result.users) {
+			expect("image" in user && user.image === null).toBe(true);
+		}
 	});
 });
 

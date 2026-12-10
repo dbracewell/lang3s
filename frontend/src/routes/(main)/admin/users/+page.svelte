@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
 	import FieldIssues from "#lib/components/field-issues.svelte";
-	import OffsetPagination from "#lib/components/offset-pagination.svelte";
-	import { Badge } from "#lib/components/ui/badge/index.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import {
 		Dialog,
@@ -17,20 +15,13 @@
 	import { Label } from "#lib/components/ui/label/index.ts";
 	import { Spinner } from "#lib/components/ui/spinner/index.ts";
 	import {
-		Table,
-		TableBody,
-		TableCaption,
-		TableCell,
-		TableHead,
-		TableHeader,
-		TableRow,
-	} from "#lib/components/ui/table/index.ts";
-	import {
 		createUser,
 		deleteUser,
 		listUsers,
 	} from "#lib/features/auth/auth.remote.ts";
+	import UsersTable from "#lib/features/auth/components/users-table.svelte";
 	import { UserRoles } from "#lib/features/auth/permissions.ts";
+	import { parseUserSort } from "#lib/features/auth/schemas.ts";
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
 	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
@@ -79,11 +70,52 @@
 	let parsed = $derived(
 		sanitizeOffsetParam(page.url.searchParams.get("offset")),
 	);
-	let usersData = $derived(await listUsers({ offset: parsed }));
+	let sort = $derived(parseUserSort(page.url.searchParams));
+	let usersData = $derived(
+		await listUsers({
+			offset: parsed,
+			sortBy: sort.sortBy,
+			sortDirection: sort.sortDirection,
+		}),
+	);
+	type ListedUser = (typeof usersData.users)[number];
 
 	let rangeStart = $derived(usersData.total === 0 ? 0 : parsed + 1);
 	let rangeEnd = $derived(Math.min(parsed + PAGE_SIZE, usersData.total));
 </script>
+
+{#snippet deleteUserAction(user: ListedUser)}
+	{#if user.id !== currentUser.current.id}
+		{@const deleteForm = deleteUser.for(user.id)}
+		<form
+			{...deleteForm.enhance(async ({ submit }) => {
+				await confirm({
+					title: `Delete ${user.name}?`,
+					description: `This permanently deletes ${user.email}. This cannot be undone.`,
+					confirmText: "Delete",
+					confirmVariant: "destructive",
+					onConfirm: async () => {
+						if (await submit()) {
+							toast.success("User deleted");
+						} else {
+							toast.error("Failed to delete user");
+						}
+					},
+				}).catch(() => toast.error("Failed to delete user"));
+			})}
+		>
+			<input {...deleteForm.fields.id.as("hidden", user.id)} />
+			<Button
+				type="submit"
+				variant="ghostDestructive"
+				size="icon"
+				aria-label={`Delete ${user.name}`}
+			>
+				<Trash2Icon />
+			</Button>
+		</form>
+	{/if}
+{/snippet}
 
 {#snippet createUserDialog()}
 	<Dialog
@@ -229,127 +261,12 @@
 		</div>
 	</header>
 
-	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div
-		class="scrollable min-h-0 flex-1 [scrollbar-gutter:stable] overflow-auto rounded-md border border-border bg-card"
-		tabindex="0"
-		role="region"
-		aria-labelledby="users-table-heading"
-	>
-		<Table
-			containerClass="overflow-visible"
-			class="border-separate border-spacing-0"
-		>
-			<TableCaption class="sr-only">
-				Registered users directory
-			</TableCaption>
-			<TableHeader class="sticky top-0 z-10">
-				<TableRow class="bg-muted">
-					<TableHead scope="col">Name</TableHead>
-					<TableHead scope="col">Email</TableHead>
-					<TableHead scope="col">Role</TableHead>
-					<TableHead
-						scope="col"
-						class="text-right">Created</TableHead
-					>
-					<TableHead
-						scope="col"
-						class="w-12"
-					>
-						<span class="sr-only">Actions</span>
-					</TableHead>
-				</TableRow>
-			</TableHeader>
-			<TableBody>
-				{#each usersData.users as user (user.id)}
-					<TableRow class="bg-alternate-row odd:bg-row">
-						<TableCell class="font-medium whitespace-nowrap">
-							{user.name}
-						</TableCell>
-						<TableCell
-							class="whitespace-nowrap text-muted-foreground"
-						>
-							{user.email}
-						</TableCell>
-						<TableCell>
-							<Badge
-								variant={user.role === "admin"
-									? "default"
-									: "secondary"}
-							>
-								{user.role}
-							</Badge>
-						</TableCell>
-						<TableCell
-							class="text-right whitespace-nowrap text-muted-foreground"
-						>
-							{new Date(user.createdAt).toLocaleDateString()}
-						</TableCell>
-						<TableCell class="text-right">
-							{#if user.id !== currentUser.current.id}
-								{@const deleteForm = deleteUser.for(user.id)}
-								<form
-									{...deleteForm.enhance(
-										async ({ submit }) => {
-											await confirm({
-												title: `Delete ${user.name}?`,
-												description: `This permanently deletes ${user.email}. This cannot be undone.`,
-												confirmText: "Delete",
-												confirmVariant: "destructive",
-												onConfirm: async () => {
-													if (await submit()) {
-														toast.success(
-															"User deleted",
-														);
-													} else {
-														toast.error(
-															"Failed to delete user",
-														);
-													}
-												},
-											}).catch(() =>
-												toast.error(
-													"Failed to delete user",
-												),
-											);
-										},
-									)}
-								>
-									<input
-										{...deleteForm.fields.id.as(
-											"hidden",
-											user.id,
-										)}
-									/>
-									<Button
-										type="submit"
-										variant="ghostDestructive"
-										size="icon"
-										aria-label={`Delete ${user.name}`}
-									>
-										<Trash2Icon />
-									</Button>
-								</form>
-							{/if}
-						</TableCell>
-					</TableRow>
-				{:else}
-					<TableRow>
-						<TableCell
-							colspan={5}
-							class="h-24 text-center text-muted-foreground"
-						>
-							No users found.
-						</TableCell>
-					</TableRow>
-				{/each}
-			</TableBody>
-		</Table>
-	</div>
-
-	<OffsetPagination
+	<UsersTable
+		users={usersData.users}
 		total={usersData.total}
 		offset={parsed}
-		perPage={PAGE_SIZE}
+		sortBy={sort.sortBy}
+		sortDirection={sort.sortDirection}
+		rowActions={deleteUserAction}
 	/>
 </section>
