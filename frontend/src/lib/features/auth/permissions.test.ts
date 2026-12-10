@@ -55,7 +55,9 @@ const JOB = ["list", "get", "delete", "create"];
 const METADATA = ["edit"];
 const ONTOLOGY = ["edit"];
 const ANALYTICS = ["rebuild"];
-const DOCUMENT = ["reannotate"];
+// Story 100-delete-all-documents-endpoint: `document:delete-all` joins the document asset, granted to admin only.
+const DOCUMENT = ["reannotate", "delete-all"];
+const DOCUMENT_REANNOTATE = ["reannotate"];
 
 describe("UserRoles", () => {
 	it("lists exactly the five roles in order", () => {
@@ -105,6 +107,7 @@ describe("Permissions", () => {
 			"ontology:edit",
 			"analytics:rebuild",
 			"document:reannotate",
+			"document:delete-all",
 		]);
 	});
 });
@@ -178,7 +181,7 @@ describe("role statements", () => {
 			job: JOB,
 			metadata: METADATA,
 			ontology: ONTOLOGY,
-			document: DOCUMENT,
+			document: DOCUMENT_REANNOTATE,
 			...userAc.statements,
 		});
 	});
@@ -188,7 +191,7 @@ describe("role statements", () => {
 			project: PROJECT,
 			apiKey: API_KEY,
 			job: JOB,
-			document: DOCUMENT,
+			document: DOCUMENT_REANNOTATE,
 			...userAc.statements,
 		});
 	});
@@ -219,7 +222,9 @@ const ASSET_GRANTS: [string, readonly string[], string[]][] = [
 	// Story 059-analytics-rebuild-from-postgres AC7: only admin may rebuild the analytics snapshot.
 	["analytics", ANALYTICS, ["admin"]],
 	// Story 062-reannotate-api: admin, modeller and dataLoader may start a reannotation.
-	["document", DOCUMENT, ["admin", "modeller", "dataLoader"]],
+	["document", DOCUMENT_REANNOTATE, ["admin", "modeller", "dataLoader"]],
+	// Story 100-delete-all-documents-endpoint: only admin may delete every document.
+	["document", ["delete-all"], ["admin"]],
 	["user", adminAc.statements.user, ["admin"]],
 	["session", ["list", "revoke", "delete"], ["admin"]],
 ];
@@ -302,9 +307,10 @@ describe("document:reannotate permission", () => {
 		expect(Permissions).toContain("document:reannotate");
 	});
 
-	it("is the only document action", () => {
+	it("is the first of the document actions, followed by delete-all", () => {
 		expect(Permissions.filter((p) => p.startsWith("document:"))).toEqual([
 			"document:reannotate",
+			"document:delete-all",
 		]);
 	});
 
@@ -314,8 +320,16 @@ describe("document:reannotate permission", () => {
 		["dataLoader", dataLoader],
 	] as const)("%s holds it", (_name, role) => {
 		const statements = role.statements as Record<string, readonly string[]>;
-		expect(statements.document).toEqual(["reannotate"]);
+		expect(statements.document).toContain("reannotate");
 		expect(authorized(role, "document", ["reannotate"])).toBe(true);
+	});
+
+	it.each([
+		["modeller", modeller],
+		["dataLoader", dataLoader],
+	] as const)("%s holds only reannotate on documents", (_name, role) => {
+		const statements = role.statements as Record<string, readonly string[]>;
+		expect(statements.document).toEqual(["reannotate"]);
 	});
 
 	it.each([
@@ -326,4 +340,57 @@ describe("document:reannotate permission", () => {
 		expect(statements.document).toBeUndefined();
 		expect(authorized(role, "document", ["reannotate"])).toBe(false);
 	});
+});
+
+// Story 100-delete-all-documents-endpoint AC1: a new `document:delete-all` permission, granted to admin only. The
+// other roles keep their current permissions.
+describe("document:delete-all permission", () => {
+	it("is a known permission", () => {
+		expect(Permissions).toContain("document:delete-all");
+	});
+
+	it("is declared on the document asset of the access-control statements", () => {
+		const statements = ac.statements as Record<string, readonly string[]>;
+		expect(statements.document).toEqual(["reannotate", "delete-all"]);
+	});
+
+	it("admin holds it alongside reannotate", () => {
+		const statements = admin.statements as Record<
+			string,
+			readonly string[]
+		>;
+		expect(statements.document).toEqual(["reannotate", "delete-all"]);
+		expect(admin.authorize({ document: ["delete-all"] }).success).toBe(
+			true,
+		);
+		expect(
+			admin.authorize({ document: ["reannotate", "delete-all"] }).success,
+		).toBe(true);
+	});
+
+	it.each([
+		["user", user],
+		["analyst", analyst],
+		["modeller", modeller],
+		["dataLoader", dataLoader],
+	] as const)("%s does not hold it", (_name, role) => {
+		const statements = (role.statements ?? {}) as Record<
+			string,
+			readonly string[] | undefined
+		>;
+		expect(statements.document ?? []).not.toContain("delete-all");
+		expect(authorized(role, "document", ["delete-all"])).toBe(false);
+	});
+
+	it.each([
+		["modeller", modeller],
+		["dataLoader", dataLoader],
+	] as const)(
+		"%s is not authorized for reannotate and delete-all together",
+		(_name, role) => {
+			expect(
+				authorized(role, "document", ["reannotate", "delete-all"]),
+			).toBe(false);
+		},
+	);
 });

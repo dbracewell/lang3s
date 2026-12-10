@@ -32,6 +32,12 @@ class DocumentListResponse(PaginatedResponse[DocumentInfo]):
     pass
 
 
+class DocumentsDeleteAllResponse(BaseModel):
+    """The number of documents ``DELETE /documents`` deleted."""
+
+    deleted: int
+
+
 class ReannotateRequest(BaseModel):
     """Start a reannotation of either the listed documents or (``all: true``) every stored document."""
 

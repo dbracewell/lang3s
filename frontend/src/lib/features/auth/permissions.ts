@@ -23,7 +23,7 @@ const permissionsByAsset = {
 	metadata: ["edit"],
 	ontology: ["edit"],
 	analytics: ["rebuild"],
-	document: ["reannotate"],
+	document: ["reannotate", "delete-all"],
 } as const;
 
 type Statements = typeof permissionsByAsset;
@@ -58,7 +58,7 @@ export const admin = ac.newRole({
 	metadata: ["edit"],
 	ontology: ["edit"],
 	analytics: ["rebuild"],
-	document: ["reannotate"],
+	document: ["reannotate", "delete-all"],
 	...adminAc.statements,
 });
 

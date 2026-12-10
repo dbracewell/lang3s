@@ -135,3 +135,50 @@ def test_story_062_user_and_analyst_claims_do_not_grant_document_reannotate(role
 def test_story_062_other_document_claims_do_not_grant_reannotate(claims: dict[str, list[str]]):
     user = AuthedUser(user_id="u10", role="admin", permissions=claims)
     assert not user.has_permission(Permissions.document.reannotate)
+
+
+# Story 100-delete-all-documents-endpoint AC1: a new `document:delete-all` permission, granted on the frontend to the
+# admin role only. The other roles keep their current permissions. The backend checks the JWT claim, never the role.
+DELETE_ALL_ADMIN_CLAIMS: dict[str, list[str]] = {**ADMIN_CLAIMS, "document": ["reannotate", "delete-all"]}
+NO_DELETE_ALL_CLAIMS: dict[str, dict[str, list[str]]] = {
+    "user": NON_ADMIN_CLAIMS["user"],
+    "analyst": NON_ADMIN_CLAIMS["analyst"],
+    "modeller": REANNOTATE_CLAIMS["modeller"],
+    "dataLoader": REANNOTATE_CLAIMS["dataLoader"],
+}
+
+
+def test_story_100_document_delete_all_checks_the_document_category():
+    assert Permissions.document.delete_all == PermissionAction("document", "delete-all")
+
+
+def test_story_100_document_reannotate_is_unchanged():
+    assert Permissions.document.reannotate == PermissionAction("document", "reannotate")
+
+
+def test_story_100_admin_claims_grant_document_delete_all_and_still_reannotate():
+    user = AuthedUser(user_id="a100", role="admin", permissions=DELETE_ALL_ADMIN_CLAIMS)
+    assert user.has_permission(Permissions.document.delete_all)
+    assert user.has_permission(Permissions.document.reannotate)
+
+
+@pytest.mark.parametrize("role", sorted(NO_DELETE_ALL_CLAIMS))
+def test_story_100_non_admin_role_claims_do_not_grant_document_delete_all(role: str):
+    user = AuthedUser(user_id=f"u-{role}", role=role, permissions=NO_DELETE_ALL_CLAIMS[role])
+    assert not user.has_permission(Permissions.document.delete_all)
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"document": ["reannotate"]},
+        {"document": []},
+        {"document": ["delete"]},
+        {"documents": ["delete-all"]},
+        {"document": ["delete_all"]},
+    ],
+    ids=["reannotate-only", "empty", "delete", "wrong-category", "underscore-name"],
+)
+def test_story_100_other_document_claims_do_not_grant_delete_all(claims: dict[str, list[str]]):
+    user = AuthedUser(user_id="u100", role="admin", permissions=claims)
+    assert not user.has_permission(Permissions.document.delete_all)

@@ -1,8 +1,10 @@
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.exc import IntegrityError
 
+from lang3s.core import config
 from lang3s.core.logger import get_logger
 from lang3s.core.schema import Job, JobCreateRequest, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.schema import Document
@@ -17,12 +19,14 @@ from lang3s.services.common.exceptions import (
 from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.security import AuthenticatedUserDep
+from lang3s.services.domain.analytics.cleanup import clear_analytics_data
+from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository
 
 from .reannotation import start_reannotation
 from .repository import TextRepository
-from .schemas import DocumentListResponse, ReannotateRequest
+from .schemas import DocumentListResponse, DocumentsDeleteAllResponse, ReannotateRequest
 
 logger = get_logger(__name__)
 
@@ -159,6 +163,46 @@ async def reannotate(
         await _mark_failed(jobs, job.id)
         raise
     return job
+
+
+@documents_router.delete(
+    "",
+    operation_id="documentsDeleteAll",
+    status_code=status.HTTP_200_OK,
+    response_model=DocumentsDeleteAllResponse,
+    responses={
+        403: {"model": ErrorDetail, "description": "Forbidden"},
+        409: {"model": ErrorDetail, "description": "A job is queued or running, or the analytics lock is held"},
+    },
+)
+async def delete_all_documents(
+    jobs: JobRepositoryDep,
+    texts: TextRepositoryDep,
+    user: AuthenticatedUserDep,
+    redis: RedisDep,
+) -> DocumentsDeleteAllResponse:
+    """Delete every document with its texts, annotations, topics and analytics data."""
+    if not user.has_permission(Permissions.document.delete_all):
+        raise ForbiddenException()
+    # Holding the analytics lock keeps rebuilds and job publishes from starting while rows and files are deleted.
+    lock = redis.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=0)
+    if not await lock.acquire(blocking=False):
+        raise ConflictException("Another analytics update or document delete is running")
+    try:
+        if await jobs.count_active() > 0:
+            raise ConflictException("A job is queued or running")
+        deleted = await texts.delete_all_documents()
+        try:
+            await asyncio.to_thread(clear_analytics_data, config.analytics_data_dir)
+        except Exception:
+            logger.exception("Deleted %s documents but could not clear the analytics data", deleted)
+            raise
+    finally:
+        try:
+            await lock.release()
+        except Exception:
+            logger.exception("Failed to release the analytics lock after deleting all documents")
+    return DocumentsDeleteAllResponse(deleted=deleted)
 
 
 def _is_single_active_reannotation_violation(exc: IntegrityError) -> bool:
