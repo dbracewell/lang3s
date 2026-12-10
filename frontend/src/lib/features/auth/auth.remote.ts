@@ -15,7 +15,9 @@ import {
 import {
 	createUserSchema,
 	installSchema,
+	sortDirectionSchema,
 	userLoginSchema,
+	userSortBySchema,
 } from "#lib/features/auth/schemas.ts";
 import type { CurrentUser } from "#lib/features/auth/user-context.ts";
 import { PAGE_SIZE } from "#lib/features/common/constants.ts";
@@ -175,12 +177,16 @@ export const createApiKey = form(
 );
 
 export const listUsers = query(
-	z.object({ offset: z.number().optional() }),
-	async ({ offset = 0 }) => {
+	z.object({
+		offset: z.number().optional(),
+		sortBy: userSortBySchema.optional(),
+		sortDirection: sortDirectionSchema.optional(),
+	}),
+	async ({ offset = 0, sortBy = "createdAt", sortDirection = "desc" }) => {
 		const { headers } = requirePermission("user:list");
 		const users = await auth.api.listUsers({
 			headers,
-			query: { offset, limit: PAGE_SIZE },
+			query: { offset, limit: PAGE_SIZE, sortBy, sortDirection },
 		});
 		return {
 			total: users.total,
@@ -189,7 +195,7 @@ export const listUsers = query(
 				name: u.name,
 				email: u.email,
 				emailVerified: u.emailVerified,
-				image: u.image,
+				image: u.image ?? null,
 				role: u.role as UserRole,
 				createdAt: u.createdAt,
 				updatedAt: u.updatedAt,
