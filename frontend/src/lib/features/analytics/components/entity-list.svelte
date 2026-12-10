@@ -7,47 +7,65 @@
 
 	import type { EntityCountOrderBy } from "#lib/clients/core/index.ts";
 	import HelpTooltip from "#lib/components/help-tooltip.svelte";
+	import OffsetPagination from "#lib/components/offset-pagination.svelte";
 	import * as Alert from "#lib/components/ui/alert/index.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import { Skeleton } from "#lib/components/ui/skeleton/index.ts";
 	import * as Table from "#lib/components/ui/table/index.ts";
 	import EntityTypeSelector from "#lib/features/analytics/components/entity-type-selector.svelte";
+	import { MAX_ENTITY_PAGE } from "#lib/features/analytics/schemas.ts";
 	import { isValidOrderBy } from "#lib/features/analytics/types.ts";
 	import {
 		DEFAULT_ENTITY_TYPES,
 		PAGE_SIZE,
 	} from "#lib/features/common/constants.ts";
 	import { isNotFoundError } from "#lib/features/common/errors.ts";
+	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
 	import ArrowDown from "@lucide/svelte/icons/arrow-down";
 	import { createQuery } from "@tanstack/svelte-query";
 	import { queryParameters, ssp } from "sveltekit-search-params";
+	import { goto } from "$app/navigation";
+	import { page } from "$app/state";
 
-	const params = queryParameters({
-		cursor: {
-			encode: (value: number) => String(value),
-			decode: (value: string | null) => {
-				const parsed = parseInt(value ?? "1");
-				if (!isNaN(parsed) && parsed > 0) return parsed;
-				return 1;
+	const params = queryParameters(
+		{
+			offset: {
+				encode: (value: number) =>
+					value === 0 ? undefined : String(value),
+				decode: (value: string | null) => sanitizeOffsetParam(value),
+				defaultValue: 0,
 			},
-			defaultValue: 1,
-		},
-		order_by: {
-			encode: (value: EntityCountOrderBy) => value,
-			decode: (value: string | null) => {
-				if (isValidOrderBy(value)) return value;
-				return "mention_count";
+			order_by: {
+				encode: (value: EntityCountOrderBy) => value,
+				decode: (value: string | null) => {
+					if (isValidOrderBy(value)) return value;
+					return "mention_count";
+				},
+				defaultValue: "mention_count" as EntityCountOrderBy,
 			},
-			defaultValue: "mention_count" as EntityCountOrderBy,
+			nodes: ssp.array(DEFAULT_ENTITY_TYPES),
 		},
-		nodes: ssp.array(DEFAULT_ENTITY_TYPES),
+		{ showDefaults: false },
+	);
+
+	// The list used to page with a `cursor` param. Drop a stale one from the URL, replacing the
+	// current history entry, so page links (which copy the URL) never carry it along.
+	$effect(() => {
+		if (!page.url.searchParams.has("cursor")) return;
+		const url = new URL(page.url.href);
+		url.searchParams.delete("cursor");
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		void goto(url, { replace: true, reset: false });
 	});
 
 	const entityCountsQuery = createQuery(() =>
 		entityCountsOptions({
 			client,
 			query: {
-				cursor: params.cursor,
+				cursor: Math.min(
+					Math.floor(params.offset / PAGE_SIZE) + 1,
+					MAX_ENTITY_PAGE,
+				),
 				limit: PAGE_SIZE,
 				order_by: params.order_by,
 				nodes: params.nodes,
@@ -95,7 +113,7 @@
 			type="button"
 			onclick={() => {
 				params.order_by = value;
-				params.cursor = 1;
+				params.offset = 0;
 			}}
 		>
 			{label}
@@ -125,11 +143,8 @@
 	{:else if entityCountsQuery.data}
 		{@const items = entityCountsQuery.data.items}
 		{@const total = entityCountsQuery.data.total ?? 0}
-		{@const totalPages = entityCountsQuery.data.total_pages ?? 0}
-		{@const previousCursor = entityCountsQuery.data.previous_cursor ?? null}
-		{@const nextCursor = entityCountsQuery.data.next_cursor ?? null}
 
-		{#if items.length === 0}
+		{#if total === 0}
 			<p
 				class="flex flex-1 items-center justify-center py-8 text-sm text-muted-foreground"
 			>
@@ -145,6 +160,7 @@
 								nodes={validNodes}
 								onSelect={(selectedNodes) => {
 									params.nodes = selectedNodes;
+									params.offset = 0;
 								}}
 							/></Table.Head
 						>
@@ -222,37 +238,15 @@
 			<div
 				class="flex items-center justify-between gap-4 border-t bg-muted p-2"
 			>
-				<span class="text-sm text-muted-foreground">
-					Page {params.cursor} of {totalPages} ({total} total)
+				<span class="text-sm whitespace-nowrap text-muted-foreground">
+					{total} total
 				</span>
-				<div class="flex items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						type="button"
-						disabled={previousCursor == null}
-						onclick={() => {
-							if (previousCursor != null) {
-								params.cursor = previousCursor;
-							}
-						}}
-					>
-						Previous
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						type="button"
-						disabled={nextCursor == null}
-						onclick={() => {
-							if (nextCursor != null) {
-								params.cursor = nextCursor;
-							}
-						}}
-					>
-						Next
-					</Button>
-				</div>
+				<OffsetPagination
+					{total}
+					offset={params.offset}
+					perPage={PAGE_SIZE}
+					class="mx-0 w-auto"
+				/>
 			</div>
 		{/if}
 	{/if}

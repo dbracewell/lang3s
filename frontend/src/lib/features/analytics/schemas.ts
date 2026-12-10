@@ -185,3 +185,6 @@ export function metadataKeyNames(
 		.map((entry) => entry.name)
 		.sort((a, b) => a.localeCompare(b));
 }
+
+/** Largest page the `GET /analytics/entity_counts` endpoint accepts as a cursor. */
+export const MAX_ENTITY_PAGE = 1_000_000;
