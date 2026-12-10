@@ -151,6 +151,15 @@ export const zJobAnnotateRequest = z.object({
     complete: z.boolean().optional().default(false)
 });
 
+export const zJobOrderBy = z.enum([
+    'id',
+    'name',
+    'status',
+    'started_at',
+    'elapsed',
+    'progress'
+]);
+
 /**
  * JobStatus
  */
@@ -186,8 +195,8 @@ export const zJob = z.object({
     completed: z.int(),
     failed: z.int(),
     created_at: z.iso.datetime({ local: true }),
-    started_at: z.iso.datetime({ local: true }).optional(),
-    completed_at: z.iso.datetime({ local: true }).optional(),
+    started_at: z.iso.datetime({ local: true }).nullish(),
+    completed_at: z.iso.datetime({ local: true }).nullish(),
     metadata_json: z.record(z.string(), z.unknown()).optional(),
     deleting: z.boolean().optional().default(false)
 });
@@ -203,8 +212,16 @@ export const zJobCreateRequest = z.object({
 
 /**
  * JobListResponse
+ *
+ * One page of jobs with paging totals and cursors.
  */
-export const zJobListResponse = z.array(zJob);
+export const zJobListResponse = z.object({
+    items: z.array(zJob),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
 
 /**
  * JobUpdateRequest
@@ -344,6 +361,8 @@ export const zOntologyNameExists = z.object({
     exists: z.boolean()
 });
 
+export const zOntologyNodePath = z.string().min(1).max(255).regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/);
+
 /**
  * OntologyProperty
  *
@@ -450,6 +469,8 @@ export const zReannotateRequest = z.object({
     reason: zReannotateReason,
     note: z.string().max(500).nullish()
 });
+
+export const zSortOrder = z.enum(['asc', 'desc']);
 
 /**
  * TextAnnotation
@@ -655,8 +676,12 @@ export const zJobsGetRunningCountPath = z.object({
 export const zJobsGetRunningCountResponse = z.int();
 
 export const zJobsListJobsQuery = z.object({
-    limit: z.int().gte(1).lte(200).optional().default(50),
-    offset: z.int().gte(0).optional().default(0)
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    order_by: zJobOrderBy.optional().default('id'),
+    order: zSortOrder.optional().default('desc'),
+    name: z.string().max(200).nullish(),
+    status: zJobStatus.nullish()
 });
 
 /**
@@ -688,7 +713,7 @@ export const zJobsAnnotateResponse = zJob;
 export const zEntityCountsQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),
     limit: z.int().gte(5).lte(100).optional().default(25),
-    nodes: z.array(z.string()).max(25).nullish(),
+    nodes: z.array(zOntologyNodePath).max(25).nullish(),
     order_by: zEntityCountOrderBy.optional().default('mention_count')
 });
 
@@ -704,7 +729,7 @@ export const zAnalyticsQueryQuery = z.object({
     display: zAnalyticsDisplay.nullish(),
     value: zAnalyticsValue,
     keys: z.array(zMetadataKey).max(50).nullish(),
-    nodes: z.array(z.string()).max(25).nullish(),
+    nodes: z.array(zOntologyNodePath).max(25).nullish(),
     aggregation: zMetadataAggregation.nullish()
 });
 

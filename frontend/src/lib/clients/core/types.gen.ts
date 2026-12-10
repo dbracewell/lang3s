@@ -508,11 +508,11 @@ export type Job = {
     /**
      * Started At
      */
-    started_at?: string;
+    started_at?: string | null;
     /**
      * Completed At
      */
-    completed_at?: string;
+    completed_at?: string | null;
     /**
      * Metadata Json
      */
@@ -562,8 +562,33 @@ export type JobCreateRequest = {
 
 /**
  * JobListResponse
+ *
+ * One page of jobs with paging totals and cursors.
  */
-export type JobListResponse = Array<Job>;
+export type JobListResponse = {
+    /**
+     * Items
+     */
+    items: Array<Job>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
+export type JobOrderBy = 'id' | 'name' | 'status' | 'started_at' | 'elapsed' | 'progress';
 
 /**
  * JobStatus
@@ -705,6 +730,8 @@ export type OntologyNameExists = {
     exists: boolean;
 };
 
+export type OntologyNodePath = string;
+
 /**
  * OntologyProperty
  *
@@ -766,6 +793,8 @@ export type ReannotateRequest = {
      */
     note?: string | null;
 };
+
+export type SortOrder = 'asc' | 'desc';
 
 /**
  * Text
@@ -1644,13 +1673,23 @@ export type JobsListJobsData = {
     path?: never;
     query?: {
         /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
          * Limit
          */
         limit?: number;
+        order_by?: JobOrderBy;
+        order?: SortOrder;
         /**
-         * Offset
+         * Name
          */
-        offset?: number;
+        name?: string | null;
+        /**
+         * Status
+         */
+        status?: JobStatus | null;
     };
     url: '/job';
 };
@@ -1851,7 +1890,7 @@ export type EntityCountsData = {
         /**
          * Nodes
          */
-        nodes?: Array<string> | null;
+        nodes?: Array<OntologyNodePath> | null;
         order_by?: EntityCountOrderBy;
     };
     url: '/analytics/entity_counts';
@@ -1912,7 +1951,7 @@ export type AnalyticsQueryData = {
         /**
          * Nodes
          */
-        nodes?: Array<string> | null;
+        nodes?: Array<OntologyNodePath> | null;
         /**
          * Aggregation
          */

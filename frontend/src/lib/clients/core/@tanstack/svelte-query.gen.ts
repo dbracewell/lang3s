@@ -458,7 +458,7 @@ export const jobsListJobsInfiniteOptions = (options?: Options<JobsListJobsData>)
             // @ts-ignore
             const page: Pick<QueryKey<Options<JobsListJobsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
                 query: {
-                    offset: pageParam
+                    cursor: pageParam
                 }
             };
             const params = createInfiniteParams(queryKey, page);
