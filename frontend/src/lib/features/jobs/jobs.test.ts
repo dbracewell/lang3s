@@ -13,7 +13,6 @@ import {
 } from "./jobs.ts";
 import {
 	JobFiltersSchema,
-	JobPageParamSchema,
 	JobSortKeySchema,
 	MAX_JOB_PAGE,
 	SortDirectionSchema,
@@ -445,38 +444,8 @@ describe("job schemas (criterion 3)", () => {
 	});
 });
 
-describe("JobPageParamSchema (criterion 3)", () => {
-	it("parses plain digit strings within range to numbers", () => {
-		expect(JobPageParamSchema.parse("1")).toBe(1);
-		expect(JobPageParamSchema.parse("42")).toBe(42);
-		expect(JobPageParamSchema.parse(String(MAX_JOB_PAGE))).toBe(
-			MAX_JOB_PAGE,
-		);
+describe("MAX_JOB_PAGE (story 096 criterion 4)", () => {
+	it("is the largest cursor GET /job accepts", () => {
 		expect(MAX_JOB_PAGE).toBe(1_000_000);
-	});
-
-	it("rejects pages outside 1..MAX_JOB_PAGE", () => {
-		expect(JobPageParamSchema.safeParse("0").success).toBe(false);
-		expect(
-			JobPageParamSchema.safeParse(String(MAX_JOB_PAGE + 1)).success,
-		).toBe(false);
-	});
-
-	it("rejects numeric forms that are not plain digits", () => {
-		for (const value of ["1e3", "0x10", "x2", "2x", ""]) {
-			expect(JobPageParamSchema.safeParse(value).success).toBe(false);
-		}
-	});
-
-	// Number(" 2") and Number("+2") are 2, so only the start anchor rejects these.
-	it("rejects leading characters before the digits", () => {
-		expect(JobPageParamSchema.safeParse(" 2").success).toBe(false);
-		expect(JobPageParamSchema.safeParse("+2").success).toBe(false);
-	});
-
-	// Number("2 ") is 2, so only the end anchor rejects this.
-	it("rejects trailing characters after the digits", () => {
-		expect(JobPageParamSchema.safeParse("2 ").success).toBe(false);
-		expect(JobPageParamSchema.safeParse("2\n").success).toBe(false);
 	});
 });

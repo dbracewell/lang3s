@@ -9,15 +9,16 @@
 	import type { Job, JobListResponse } from "#lib/clients/core/types.gen.ts";
 	import { zJobStatus } from "#lib/clients/core/zod.gen.ts";
 	import { confirm } from "#lib/components/confirmation-dialog/index.ts";
+	import OffsetPagination from "#lib/components/offset-pagination.svelte";
 	import * as Alert from "#lib/components/ui/alert/index.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import { Checkbox } from "#lib/components/ui/checkbox/index.ts";
-	import * as Pagination from "#lib/components/ui/pagination/index.ts";
 	import { Progress } from "#lib/components/ui/progress/index.ts";
 	import { Skeleton } from "#lib/components/ui/skeleton/index.ts";
 	import * as Table from "#lib/components/ui/table/index.ts";
 	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 	import { useSubscribeEvent } from "#lib/features/common/events/index.ts";
+	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
 	import { cn } from "#lib/utils.ts";
 	import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
 	import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
@@ -34,6 +35,8 @@
 	import { SvelteMap } from "svelte/reactivity";
 	import { toast } from "svelte-sonner";
 	import { queryParameters } from "sveltekit-search-params";
+	import { goto } from "$app/navigation";
+	import { page } from "$app/state";
 	import {
 		formatDuration,
 		formatTimestamp,
@@ -45,8 +48,8 @@
 	} from "../jobs.ts";
 	import {
 		JobFiltersSchema,
-		JobPageParamSchema,
 		JobSortKeySchema,
+		MAX_JOB_PAGE,
 		SortDirectionSchema,
 		type JobFilters,
 		type JobSortKey,
@@ -56,11 +59,11 @@
 	import JobStatusBadge from "./job-status-badge.svelte";
 
 	const params = queryParameters({
-		page: {
-			encode: (value: number) => String(value),
-			decode: (value: string | null) =>
-				JobPageParamSchema.safeParse(value).data ?? 1,
-			defaultValue: 1,
+		offset: {
+			encode: (value: number) =>
+				value === 0 ? undefined : String(value),
+			decode: (value: string | null) => sanitizeOffsetParam(value),
+			defaultValue: 0,
 		},
 		sort: {
 			encode: (value: JobSortKey) => value,
@@ -100,7 +103,10 @@
 	const listOptions = $derived({
 		client,
 		query: {
-			cursor: params.page,
+			cursor: Math.min(
+				Math.floor(params.offset / PAGE_SIZE) + 1,
+				MAX_JOB_PAGE,
+			),
 			limit: PAGE_SIZE,
 			order_by: params.sort,
 			order: params.dir,
@@ -116,17 +122,25 @@
 
 	const rows = $derived(jobsQuery.data?.items ?? []);
 	const total = $derived(jobsQuery.data?.total ?? 0);
-	const totalPages = $derived(jobsQuery.data?.total_pages ?? 0);
 
-	// A URL page past the end (a hand-edited URL, or jobs deleted elsewhere) moves to the
-	// last real page once the server has answered for the current query.
+	// OffsetPagination moves an offset at or past its total to the last real page, so it only
+	// sees the settled total. While a new page loads, the placeholder's total (from the previous
+	// query, e.g. before going back from a filtered list) never puts the offset out of range.
+	const paginationTotal = $derived(
+		jobsQuery.isPlaceholderData
+			? Math.max(total, params.offset + 1)
+			: total,
+	);
+
+	// OffsetPagination only clamps when there are jobs; an offset into an empty list goes back
+	// to the first page, replacing the current history entry.
 	$effect(() => {
 		if (jobsQuery.data == null || jobsQuery.isPlaceholderData) return;
-		const last = jobsQuery.data.total_pages ?? 0;
-		if (last > 0 && params.page > last) {
-			params.page = last;
-		} else if (last === 0 && params.page > 1) {
-			params.page = 1;
+		if ((jobsQuery.data.total ?? 0) === 0 && params.offset > 0) {
+			const url = new URL(page.url.href);
+			url.searchParams.delete("offset");
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			void goto(url, { replace: true, reset: false });
 		}
 	});
 
@@ -296,7 +310,7 @@
 			params.sort = key;
 			params.dir = key === "name" ? "asc" : "desc";
 		}
-		params.page = 1;
+		params.offset = 0;
 	}
 
 	function ariaSort(key: JobSortKey) {
@@ -307,7 +321,7 @@
 	function applyFilters(next: JobFilters) {
 		params.name = next.name;
 		params.status = next.status;
-		params.page = 1;
+		params.offset = 0;
 	}
 </script>
 
@@ -548,40 +562,12 @@
 			<span class="text-sm whitespace-nowrap text-muted-foreground">
 				{total} job{total === 1 ? "" : "s"}
 			</span>
-			<Pagination.Root
-				count={total}
+			<OffsetPagination
+				total={paginationTotal}
+				offset={params.offset}
 				perPage={PAGE_SIZE}
-				page={Math.min(params.page, Math.max(totalPages, 1))}
-				onPageChange={(page) => {
-					params.page = page;
-				}}
 				class="mx-0 w-auto"
-			>
-				{#snippet children({ pages, currentPage: active })}
-					<Pagination.Content>
-						<Pagination.Item>
-							<Pagination.Previous />
-						</Pagination.Item>
-						{#each pages as page (page.key)}
-							{#if page.type === "ellipsis"}
-								<Pagination.Item>
-									<Pagination.Ellipsis />
-								</Pagination.Item>
-							{:else}
-								<Pagination.Item>
-									<Pagination.Link
-										{page}
-										isActive={active === page.value}
-									/>
-								</Pagination.Item>
-							{/if}
-						{/each}
-						<Pagination.Item>
-							<Pagination.Next />
-						</Pagination.Item>
-					</Pagination.Content>
-				{/snippet}
-			</Pagination.Root>
+			/>
 		</div>
 	{/if}
 </div>
