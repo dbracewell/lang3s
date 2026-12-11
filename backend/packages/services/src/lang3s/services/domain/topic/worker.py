@@ -90,6 +90,12 @@ async def topic_model_worker():
                                 config.topic_model_finished_channel,
                                 task.id,
                             )
+                    elif task.method == TaskMethod.RESET:
+                        try:
+                            topic_model.reset()
+                            logger.info("Topic model reset: dropped all topics and the reducer")
+                        except Exception:
+                            logger.exception("Failed to reset the topic model")
 
                     continue
         except Exception:
