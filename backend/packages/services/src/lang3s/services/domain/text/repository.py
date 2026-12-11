@@ -1,7 +1,9 @@
 import datetime
+import typing
 
 import numpy as np
-from sqlalchemy import Boolean, cast, func, not_, select, text
+from sqlalchemy import Boolean, cast, delete, func, not_, select, text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lang3s.nlp.schema import Document as DocumentSchema
@@ -10,6 +12,7 @@ from lang3s.services.common.adapters import db_to_document
 from lang3s.services.common.exceptions import NotFoundException
 from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel, TextModel
+from lang3s.services.domain.topic.models import SentenceTopicModel, TopicModel
 
 from .schemas import DocumentInfo, DocumentListResponse
 
@@ -75,6 +78,23 @@ class TextRepository:
         if created_before is not None:
             stmt = stmt.where(DocumentModel.created_at <= created_before)
         return await self.session.scalar(stmt) or 0
+
+    async def delete_all_documents(self) -> int:
+        """Delete every document with its texts, annotations, topics and sentence topics; return how many documents.
+
+        Children are deleted before the tables they reference. ``topics`` has no foreign key to ``documents``, so it is
+        deleted explicitly. On any error the transaction is rolled back and the error re-raised.
+        """
+        try:
+            for model in (SentenceTopicModel, TopicModel, TextAnnotationModel, TextModel):
+                await self.session.execute(delete(model))
+            result = await self.session.execute(delete(DocumentModel))
+            deleted = typing.cast(CursorResult[typing.Any], result).rowcount
+            await self.session.commit()
+        except BaseException:
+            await self.session.rollback()
+            raise
+        return deleted
 
     async def reannotation_documents(
         self,

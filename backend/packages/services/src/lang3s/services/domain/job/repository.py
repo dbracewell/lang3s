@@ -92,6 +92,11 @@ class JobRepository:
         )
         return await self._session.scalar(stmt) or 0
 
+    async def count_active(self) -> int:
+        """Return the number of jobs of any type that are waiting or running."""
+        stmt = select(func.count(JobModel.id)).where(JobModel.status.in_([JobStatus.Waiting, JobStatus.Running]))
+        return await self._session.scalar(stmt) or 0
+
     async def delete(self, job_id: int) -> Job:
         job = await self._session.get(JobModel, job_id)
         if job is None:

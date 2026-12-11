@@ -75,6 +75,7 @@ class AnalyticsPermissions(PermissionCategory):
 @dataclass(frozen=True)
 class DocumentPermissions(PermissionCategory):
     reannotate = PermissionAction("document", "reannotate")
+    delete_all = PermissionAction("document", "delete-all")
 
 
 class Permissions:
