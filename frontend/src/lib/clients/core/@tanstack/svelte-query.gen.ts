@@ -4,7 +4,7 @@ import { type InfiniteData, infiniteQueryOptions, type MutationOptions, queryOpt
 
 import { client } from '../client.gen';
 import { ApiClient, type Options } from '../sdk.gen';
-import type { AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
+import type { AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -364,6 +364,25 @@ export const documentsReannotateMutation = (options?: Partial<Options<DocumentsR
     const mutationOptions: MutationOptions<DocumentsReannotateResponse, DocumentsReannotateError, Options<DocumentsReannotateData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await ApiClient.__registry.get().documentsReannotate({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Delete All Documents
+ *
+ * Delete every document with its texts, annotations, topics and analytics data.
+ */
+export const documentsDeleteAllMutation = (options?: Partial<Options<DocumentsDeleteAllData>>): MutationOptions<DocumentsDeleteAllResponse2, DocumentsDeleteAllError, Options<DocumentsDeleteAllData>> => {
+    const mutationOptions: MutationOptions<DocumentsDeleteAllResponse2, DocumentsDeleteAllError, Options<DocumentsDeleteAllData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await ApiClient.__registry.get().documentsDeleteAll({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
