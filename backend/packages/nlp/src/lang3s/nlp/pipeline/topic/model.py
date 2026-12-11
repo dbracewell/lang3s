@@ -14,12 +14,11 @@ from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 from lang3s.nlp.schema.search import AnnotationSearch
 from lang3s.nlp.schema.topic import Topic
 
+from ._constants import REDUCER_FILE_NAME
 from .naming import generate_topic_names
 from .typedefs import TopicCollection, TopicInfo, TopicReader, TopicWriter
 
 logger = get_logger("TOPIC_MODEL")
-
-REDUCER_FILE_NAME = "topic_reducer.npz"
 
 
 def _working_copy(topic: TopicInfo) -> TopicInfo:
@@ -36,14 +35,7 @@ def _working_copy(topic: TopicInfo) -> TopicInfo:
 
 class Lang3sTopicModel:
     def __init__(self) -> None:
-        self._batch: list[np.ndarray] = []
-        self._merge_docs: int = 0
-        self._batch_docs: int = 0
-        self._next_doc_id: int = 0
-        self._batch_ids: list[int] = []
-        self._batch_keyphrases: dict[int, list[str] | None] = {}
-        self._topics: TopicCollection = TopicCollection()
-        self._to_remove: list[TopicInfo] = []
+        self._clear_state()
 
         reducer_path = config.models_dir / REDUCER_FILE_NAME
         legacy_path = config.models_dir / "topic_reducer.pkl"
@@ -56,6 +48,25 @@ class Lang3sTopicModel:
                     "so the topic reducer starts unfitted."
                 )
             self._reducer = OnlineReducer(config.topic_model_reduced_dimension)
+
+    def _clear_state(self) -> None:
+        """Set the topics, pending removals and batch state to empty."""
+        self._batch: list[np.ndarray] = []
+        self._merge_docs: int = 0
+        self._batch_docs: int = 0
+        self._next_doc_id: int = 0
+        self._batch_ids: list[int] = []
+        self._batch_keyphrases: dict[int, list[str] | None] = {}
+        self._topics: TopicCollection = TopicCollection()
+        self._to_remove: list[TopicInfo] = []
+
+    def reset(self) -> None:
+        """Drop every topic, pending removal and batched document, and start over with a fresh, unfitted reducer.
+
+        The saved reducer file is not read.
+        """
+        self._clear_state()
+        self._reducer = OnlineReducer(config.topic_model_reduced_dimension)
 
     def save_reducer(self) -> None:
         """Save the fitted reducer under ``config.models_dir`` so a restart can transform stored topics.

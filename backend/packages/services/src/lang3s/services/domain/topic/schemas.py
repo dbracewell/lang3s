@@ -7,6 +7,7 @@ from pydantic import BaseModel
 class TaskMethod(StrEnum):
     ADD = "add"
     FINALIZE = "finalize"
+    RESET = "reset"
 
 
 class Task(BaseModel):

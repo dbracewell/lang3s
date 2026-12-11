@@ -23,6 +23,7 @@ from lang3s.services.domain.analytics.cleanup import clear_analytics_data
 from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository
+from lang3s.services.domain.topic.reset import delete_reducer_file, request_topic_reset
 
 from .reannotation import start_reannotation
 from .repository import TextRepository
@@ -181,7 +182,7 @@ async def delete_all_documents(
     user: AuthenticatedUserDep,
     redis: RedisDep,
 ) -> DocumentsDeleteAllResponse:
-    """Delete every document with its texts, annotations, topics and analytics data."""
+    """Delete every document with its texts, annotations, topics and analytics data, and reset the topic model."""
     if not user.has_permission(Permissions.document.delete_all):
         raise ForbiddenException()
     # Holding the analytics lock keeps rebuilds and job publishes from starting while rows and files are deleted.
@@ -197,6 +198,15 @@ async def delete_all_documents(
         except Exception:
             logger.exception("Deleted %s documents but could not clear the analytics data", deleted)
             raise
+        try:
+            await asyncio.to_thread(delete_reducer_file)
+        except Exception:
+            logger.exception("Deleted %s documents but could not delete the topic reducer file", deleted)
+            raise
+        try:
+            await request_topic_reset(redis)
+        except Exception:
+            logger.exception("Deleted %s documents but could not ask the topic worker to reset", deleted)
     finally:
         try:
             await lock.release()

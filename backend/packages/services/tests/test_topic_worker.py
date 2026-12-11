@@ -1080,3 +1080,351 @@ async def test_c1_a_failed_search_still_closes_its_session(monkeypatch: pytest.M
         await search.embedding_search(embedding=[0.1], annotation_type="sentence")
 
     assert len(factory.sessions) == 1 and factory.sessions[0].closed
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Story 102 (AC2, AC3): a RESET task (``TaskMethod.RESET = "reset"``, queued by ``DELETE /documents``) makes the
+# running worker call ``reset()`` on its own model (no new model, no restart, no re-read from the database) and log it
+# at INFO, in queue order, before it processes the next task. A failing reset is logged with ``logger.exception`` and
+# the worker goes on to the next task. RESET publishes nothing on ``topic_model_finished_channel``.
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class _Story102Env(_Story082Env):
+    """The story-082 recording env, with a model that also records ``reset`` and ADD's partial fit."""
+
+    def __init__(self, reset_error: BaseException | None = None, **kwargs):
+        super().__init__(**kwargs)
+        self.reset_error = reset_error
+        self.reset_models: list[object] = []
+        self.fit_calls: list[object] = []
+
+    def model_class(self):
+        env = self
+        base = super().model_class()
+
+        class ResettableTopicModel(base):
+            def reset(self, *args, **kwargs):
+                env.events.append("reset")
+                env.reset_models.append(self)
+                assert args == () and kwargs == {}, "reset takes no arguments"
+                if env.reset_error is not None:
+                    raise env.reset_error
+
+            def partial_fit_document_sentences(self, embeddings, *args, **kwargs):
+                env.events.append("partial_fit")
+                env.fit_calls.append(embeddings)
+
+        return ResettableTopicModel
+
+
+@pytest.fixture
+def story102(monkeypatch: pytest.MonkeyPatch):
+    def install(effects: list, **kwargs) -> _Story102Env:
+        env = _Story102Env(**kwargs)
+        logger_mock = MagicMock()
+
+        async def fake_sleep(delay: float, *args, **kw):
+            return None
+
+        search_module = importlib.import_module("lang3s.services.domain.topic.search")
+        monkeypatch.setattr(worker, "async_db_session", env.db_session())
+        monkeypatch.setattr(worker, "TopicRepository", env.topic_repository)
+        monkeypatch.setattr(search_module, "async_db_session", env.db_session())
+        monkeypatch.setattr(search_module, "SearchRepository", env.search_repository)
+        monkeypatch.setattr(worker, "Lang3sTopicModel", env.model_class())
+        monkeypatch.setattr(worker, "RedisAsyncClient", env.redis_class(effects))
+        monkeypatch.setattr(worker, "logger", logger_mock)
+        monkeypatch.setattr(worker.asyncio, "sleep", fake_sleep)
+        env.logger = logger_mock  # type: ignore[attr-defined]
+        return env
+
+    return install
+
+
+def _reset(task_id: str = "reset-102"):
+    from lang3s.services.domain.topic.schemas import Task, TaskMethod
+
+    # TaskMethod("reset") is TaskMethod.RESET once it exists; until then this raises ValueError.
+    return Task(method=TaskMethod("reset"), id=task_id, data=None)
+
+
+def _add(embeddings, task_id: str = "doc-1"):
+    import base64
+    import io
+
+    import numpy as np
+
+    from lang3s.services.domain.topic.schemas import Task, TaskMethod
+
+    with io.BytesIO() as buf:
+        np.save(buf, np.asarray(embeddings, dtype=np.float32))
+        data = base64.b64encode(buf.getvalue()).decode("utf-8")
+    return Task(method=TaskMethod.ADD, id=task_id, data=data)
+
+
+def test_102_ac2_task_method_reset_is_the_reset_string():
+    from lang3s.services.domain.topic.schemas import Task, TaskMethod
+
+    assert getattr(TaskMethod, "RESET") == "reset"
+    task = Task.model_validate({"method": "reset", "id": "abc", "data": None})
+    assert task.method == getattr(TaskMethod, "RESET")
+    # Existing methods are unchanged.
+    assert TaskMethod.ADD == "add" and TaskMethod.FINALIZE == "finalize"
+
+
+@pytest.mark.anyio
+async def test_102_ac2_reset_task_resets_the_running_model_once_without_a_restart(story102):
+    effects: list = [_reset(), _StopWorker]
+    env = story102(effects)
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["reset"]
+    # The same model instance is reset: no new model, and the stored topics are not read again.
+    (model,) = env.models
+    assert env.reset_models == [model]
+    assert len(env.read_calls) == 1
+    assert effects == []
+    assert not env.logger.exception.called
+
+
+@pytest.mark.anyio
+async def test_102_ac2_reset_task_is_logged_at_info(story102):
+    env = story102([_reset(), _StopWorker])
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    messages = [" ".join(str(a) for a in c.args).lower() for c in env.logger.info.call_args_list]
+    assert any("reset" in m for m in messages), messages
+
+
+@pytest.mark.anyio
+async def test_102_ac2_reset_task_publishes_no_finished_message(story102):
+    env = story102([_reset(), _StopWorker])
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.published == []
+    assert "publish" not in env.events
+
+
+@pytest.mark.anyio
+async def test_102_ac2_reset_runs_before_the_next_add_and_finalize(story102):
+    from lang3s.core import config
+
+    effects: list = [_reset(), _add([[1.0, 0.0], [0.0, 1.0]]), _finalize("job-102"), _StopWorker]
+    env = story102(effects)
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["reset", "partial_fit", "flush", "write_topics", "save_reducer", "recompute", "publish"]
+    assert env.published == [(config.topic_model_finished_channel, "job-102")]
+    assert len(env.models) == 1
+    assert effects == []
+
+
+@pytest.mark.anyio
+async def test_102_ac2_tasks_queued_before_a_reset_are_processed_before_it(story102):
+    effects: list = [_add([[1.0, 0.0]], "doc-old"), _reset(), _add([[0.0, 1.0]], "doc-new"), _StopWorker]
+    env = story102(effects)
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["partial_fit", "reset", "partial_fit"]
+
+
+@pytest.mark.anyio
+async def test_102_ac2_two_resets_reset_twice(story102):
+    env = story102([_reset("r1"), _reset("r2"), _StopWorker])
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.events == ["reset", "reset"]
+    assert len(env.models) == 1
+
+
+@pytest.mark.anyio
+async def test_102_ac2_failed_reset_is_logged_and_the_next_task_is_still_processed(
+    story102, capsys: pytest.CaptureFixture[str]
+):
+    from lang3s.core import config
+
+    effects: list = [_reset(), _add([[1.0, 0.0]]), _finalize("job-after"), _StopWorker]
+    env = story102(effects, reset_error=RuntimeError("reset failed"))
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert env.logger.exception.call_count == 1
+    assert env.events == ["reset", "partial_fit", "flush", "write_topics", "save_reducer", "recompute", "publish"]
+    assert env.published == [(config.topic_model_finished_channel, "job-after")]
+    # The worker kept its model and did not reconnect, sleep or restart because of the failed reset.
+    assert len(env.models) == 1
+    assert effects == []
+    assert capsys.readouterr().out == ""
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Story 102 (AC3), with a real Lang3sTopicModel: the worker loaded stored topics and a saved reducer at startup; after
+# [RESET, ADD..., FINALIZE] the topic writer receives only topics learned from the post-reset documents, and no
+# pre-reset topic is written or passed for removal.
+# ---------------------------------------------------------------------------------------------------------------------
+
+_102_FULL = 16
+_102_REDUCED = 8
+
+
+def _102_unit(v):
+    import numpy as np
+
+    return (v / np.linalg.norm(v)).astype(np.float32)
+
+
+def _102_axis(i: int):
+    import numpy as np
+
+    v = np.zeros(_102_FULL, dtype=np.float32)
+    v[i] = 1.0
+    return v
+
+
+async def _102_run_real_worker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pre_reset_axes: tuple[int, ...] = ()
+) -> list[dict]:
+    """Run the worker with a real Lang3sTopicModel over ``[ADD per pre-reset axis..., RESET, ADD x4, FINALIZE]``.
+
+    The worker starts with a saved, fitted reducer and two stored topics ("economy" on axis 0, "sports" on axis 1).
+    The post-reset documents form two clusters: axis 0 (where "economy" was) and axis 5. Returns the topic writes.
+    """
+    import numpy as np
+
+    from lang3s.core import config
+    from lang3s.ml.decomposition.online import OnlineReducer
+    from lang3s.nlp.pipeline.topic import model as model_module
+    from lang3s.nlp.schema.topic import Topic
+
+    monkeypatch.setattr(config, "root_dir", tmp_path)
+    monkeypatch.setattr(config, "topic_model_reduced_dimension", _102_REDUCED)
+    monkeypatch.setattr(config, "topic_model_similarity_threshold", 0.37)
+    monkeypatch.setattr(config, "topic_model_fixed_similarity_threshold", 0.9)
+    monkeypatch.setattr(config, "topic_model_batch_size", 10_000)
+    monkeypatch.setattr(config, "topic_model_merge_frequency", 10_000)
+    monkeypatch.setattr(config, "topic_model_merge_similarity_threshold", 0.9)
+    monkeypatch.setattr(config, "topic_model_merge_fixed_similarity_threshold", 0.95)
+    monkeypatch.setattr(config, "topic_model_min_support", 1)
+    monkeypatch.setattr(config, "topic_model_min_document_count", 1)
+    monkeypatch.setattr(model_module, "logger", MagicMock())
+    monkeypatch.setattr(model_module, "generate_topic_names", AsyncMock())
+
+    # The worker starts with a saved, fitted reducer and two stored topics, as before DELETE /documents.
+    saved = OnlineReducer(_102_REDUCED)
+    saved.fit_batch(np.random.default_rng(0).standard_normal((40, _102_FULL)).astype(np.float32))
+    config.models_dir.mkdir(parents=True, exist_ok=True)
+    saved.save(config.models_dir / "topic_reducer.npz")
+    stored = [
+        Topic(id=7, name="economy", embedding=_102_axis(0), sentence_count=20, document_count=6),
+        Topic(id=12, name="sports", embedding=_102_axis(1), sentence_count=20, document_count=6),
+    ]
+
+    writes: list[dict] = []
+
+    async def write_topics(to_update, to_remove):
+        to_update = list(to_update)
+        writes.append({"to_update": to_update, "to_remove": list(to_remove)})
+        return [t.model_copy(update={"id": 500 + i, "is_existing": True}) for i, t in enumerate(to_update)]
+
+    def topic_repository(session: object) -> AsyncMock:
+        repo = AsyncMock(name="TopicRepository")
+        repo.read_topics = AsyncMock(return_value=stored)
+        repo.write_topics = AsyncMock(side_effect=write_topics)
+        repo.recompute_sentence_topics = AsyncMock()
+        return repo
+
+    search = MagicMock(name="search")
+    search.embedding_search = AsyncMock(return_value=[object()] * 20)
+    search.embedding_document_search = AsyncMock(return_value=[object()] * 5)
+
+    @asynccontextmanager
+    async def db_session(*args, **kwargs):
+        yield MagicMock(name="session")
+
+    rng = np.random.default_rng(7)
+    # Pre-reset documents, queued before the RESET: one tight document per given axis.
+    pre_adds = []
+    for n, axis in enumerate(pre_reset_axes):
+        sentences = [_102_unit(_102_axis(axis) + rng.normal(0, 0.02, _102_FULL)) for _ in range(6)]
+        pre_adds.append(_add(sentences, f"pre-doc-{n}"))
+    adds = []
+    # Post-reset documents: one cluster where the old "economy" topic was (axis 0), one at axis 5.
+    for n, axis in enumerate((0, 0, 5, 5)):
+        sentences = [_102_unit(_102_axis(axis) + rng.normal(0, 0.02, _102_FULL)) for _ in range(6)]
+        adds.append(_add(sentences, f"doc-{n}"))
+    effects: list = [*pre_adds, _reset(), *adds, _finalize("job-after-reset"), _StopWorker]
+    published: list[tuple[str, str]] = []
+
+    async def fake_sleep(delay: float, *args, **kw):
+        return None
+
+    monkeypatch.setattr(worker, "async_db_session", db_session)
+    monkeypatch.setattr(worker, "TopicRepository", topic_repository)
+    monkeypatch.setattr(worker, "SessionPerCallSearch", lambda *a, **kw: search)
+    monkeypatch.setattr(worker, "RedisAsyncClient", _redis_client_factory(effects, published, []))
+    monkeypatch.setattr(worker, "logger", MagicMock())
+    monkeypatch.setattr(worker.asyncio, "sleep", fake_sleep)
+
+    with pytest.raises(_StopWorker):
+        await worker.topic_model_worker()
+
+    assert effects == []
+    assert published == [(config.topic_model_finished_channel, "job-after-reset")]
+    return writes
+
+
+def _102_assert_only_post_reset_topics(writes: list[dict]) -> list:
+    (call,) = writes
+    written = call["to_update"]
+    assert written, "the topics learned from the post-reset documents must be written"
+    assert call["to_remove"] == [], "no pre-reset topic may be passed for removal"
+    for topic in written:
+        assert topic.is_existing is False, f"pre-reset topic {topic.id} ({topic.name}) was written"
+        assert topic.id not in {7, 12}
+        assert topic.name not in {"economy", "sports"}
+    assert len(written) == 2
+    return written
+
+
+@pytest.mark.anyio
+async def test_102_ac3_after_a_reset_the_real_model_writes_only_post_reset_topics(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    writes = await _102_run_real_worker(monkeypatch, tmp_path)
+
+    _102_assert_only_post_reset_topics(writes)
+
+
+@pytest.mark.anyio
+async def test_102_ac3_a_document_added_before_the_reset_is_not_learned_after_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    import numpy as np
+
+    # A pre-reset ADD on axis 9, a direction no stored topic and no post-reset document uses, is queued before RESET.
+    pre_axis = 9
+    writes = await _102_run_real_worker(monkeypatch, tmp_path, pre_reset_axes=(pre_axis,))
+
+    written = _102_assert_only_post_reset_topics(writes)
+    direction = _102_axis(pre_axis)
+    for topic in written:
+        embedding = np.asarray(topic.embedding, dtype=np.float32)
+        similarity = float(embedding @ direction / np.linalg.norm(embedding))
+        assert similarity < 0.2, f"topic {topic.id} ({topic.name}) points at the pre-reset document ({similarity:.2f})"
+    # The written topics are the two post-reset clusters (axes 0 and 5), not the pre-reset one.
+    dominant = sorted(int(np.argmax(np.abs(np.asarray(t.embedding)))) for t in written)
+    assert dominant == [0, 5]

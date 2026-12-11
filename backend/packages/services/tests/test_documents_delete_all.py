@@ -1048,3 +1048,416 @@ def test_ac2_clear_analytics_data_removes_current_before_any_other_entry(tmp_pat
     finally:
         for path in locked:
             path.chmod(0o700)
+
+
+# ====================================================================================================================
+# Story 102-topic-worker-reset-on-delete-all: DELETE /documents also resets the topic model.
+#
+# Interface under test (agreed design, human-approved):
+# - New module ``lang3s.services.domain.topic.reset``: ``delete_reducer_file() -> None`` removes
+#   ``config.models_dir / REDUCER_FILE_NAME`` (``topic_reducer.npz``; a missing file is fine), and
+#   ``async request_topic_reset(client) -> None`` enqueues on ``config.topic_model_queue_name`` one
+#   ``Task(method=TaskMethod.RESET, id=<non-empty unique str>, data=None)`` through ``client.enqueue``.
+# - ``delete_all_documents``: after the analytics cleanup succeeds, still holding the lock,
+#   ``await asyncio.to_thread(delete_reducer_file)`` (a failure is logged and re-raised: generic 500, no reset is
+#   requested), then ``await request_topic_reset(redis)`` with the request's Redis client (a failure is logged with
+#   ``logger.exception`` and the response is still 200 ``{"deleted": n}``). Both helpers are imported into the router
+#   module. Order: delete rows -> clear analytics -> delete reducer file -> request reset -> release lock.
+#
+# Story ACs: AC1 (reducer file gone after a successful delete), AC2 (the running worker is told to reset; the worker
+# side is in ``test_topic_worker.py``), AC4 (a failed reset request still returns 200 and is logged).
+# ====================================================================================================================
+RESET_MODULE = "lang3s.services.domain.topic.reset"
+REDUCER_FILE = "topic_reducer.npz"
+
+
+def _reset_module() -> ModuleType:
+    return importlib.import_module(RESET_MODULE)
+
+
+def _reducer_path() -> Path:
+    return config.models_dir / REDUCER_FILE
+
+
+def _write_reducer_file() -> Path:
+    path = _reducer_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"PK\x03\x04 fitted reducer")
+    return path
+
+
+def _enqueued(redis: MagicMock) -> list[tuple[str, Any]]:
+    """(queue name, item) for every awaited ``redis.enqueue`` call, whether passed by position or by keyword."""
+    out: list[tuple[str, Any]] = []
+    for c in redis.enqueue.await_args_list:
+        args, kwargs = c.args, c.kwargs
+        queue = args[0] if args else kwargs["queue_name"]
+        item = args[1] if len(args) > 1 else kwargs["item"]
+        out.append((queue, item))
+    return out
+
+
+def _task_field(item: Any, name: str) -> Any:
+    return item[name] if isinstance(item, dict) else getattr(item, name)
+
+
+def _assert_one_reset_task(redis: MagicMock) -> Any:
+    enqueued = _enqueued(redis)
+    assert len(enqueued) == 1, enqueued
+    ((queue, item),) = enqueued
+    assert queue == config.topic_model_queue_name
+    assert _task_field(item, "method") == "reset"
+    task_id = _task_field(item, "id")
+    assert isinstance(task_id, str) and task_id
+    assert _task_field(item, "data") is None
+    return item
+
+
+class ResetHarness(RouteHarness):
+    """The story-100 route harness, with ``delete_reducer_file`` and ``request_topic_reset`` in the router module
+    replaced by recorders. The recording ``delete_reducer_file`` still removes the real file under ``tmp_path``."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **kwargs: Any) -> None:
+        super().__init__(monkeypatch, tmp_path, **kwargs)
+        self.lock_held_during_reducer_delete: bool | None = None
+        self.lock_held_during_reset_request: bool | None = None
+        self.reducer_delete_threads: list[int] = []
+        self.reset_clients: list[Any] = []
+        self.delete_reducer_file = MagicMock(name="delete_reducer_file", side_effect=self._delete_reducer)
+        self.request_topic_reset = AsyncMock(name="request_topic_reset", side_effect=self._request_reset)
+        monkeypatch.setattr(text_router_module, "delete_reducer_file", self.delete_reducer_file, raising=False)
+        monkeypatch.setattr(text_router_module, "request_topic_reset", self.request_topic_reset, raising=False)
+
+    def _delete_reducer(self, *_a: Any, **_kw: Any) -> None:
+        self.events.append("delete-reducer")
+        self.lock_held_during_reducer_delete = self.lock.held
+        self.reducer_delete_threads.append(threading.get_ident())
+        _reset_module().delete_reducer_file()
+
+    async def _request_reset(self, client: Any, *_a: Any, **_kw: Any) -> None:
+        self.events.append("request-reset")
+        self.lock_held_during_reset_request = self.lock.held
+        self.reset_clients.append(client)
+
+
+@pytest.fixture
+def reset_route(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ResetHarness:
+    return ResetHarness(monkeypatch, tmp_path)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Helpers: delete_reducer_file and request_topic_reset
+# --------------------------------------------------------------------------------------------------------------------
+def test_102_ac1_delete_reducer_file_removes_topic_reducer_npz_under_models_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setattr(config, "root_dir", tmp_path)
+    path = _write_reducer_file()
+    assert path == tmp_path / "models" / "topic_reducer.npz"
+
+    result = _reset_module().delete_reducer_file()
+
+    assert result is None
+    assert not path.exists()
+
+
+def test_102_ac1_delete_reducer_file_uses_the_topic_model_file_name():
+    from lang3s.nlp.pipeline.topic.model import REDUCER_FILE_NAME
+
+    assert REDUCER_FILE_NAME == REDUCER_FILE
+
+
+def test_102_ac1_delete_reducer_file_leaves_other_model_files_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setattr(config, "root_dir", tmp_path)
+    _write_reducer_file()
+    adapter = config.adapters_dir / "adapter.safetensors"
+    adapter.parent.mkdir(parents=True)
+    adapter.write_bytes(b"\x00")
+    legacy = config.models_dir / "other.npz"
+    legacy.write_bytes(b"\x00")
+
+    _reset_module().delete_reducer_file()
+
+    assert adapter.exists() and legacy.exists()
+    assert sorted(os.listdir(config.models_dir)) == ["adapters", "other.npz"]
+
+
+@pytest.mark.parametrize("models_dir_exists", [True, False], ids=["empty-models-dir", "no-models-dir"])
+def test_102_ac1_delete_reducer_file_with_no_file_is_a_no_op(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models_dir_exists: bool
+):
+    monkeypatch.setattr(config, "root_dir", tmp_path)
+    if models_dir_exists:
+        config.models_dir.mkdir()
+
+    _reset_module().delete_reducer_file()
+
+    assert not _reducer_path().exists()
+    assert config.models_dir.exists() is models_dir_exists
+
+
+@pytest.mark.anyio
+async def test_102_ac2_request_topic_reset_enqueues_one_reset_task_on_the_topic_queue():
+    redis = MagicMock(name="redis")
+    redis.enqueue = AsyncMock(return_value=1)
+    redis.enqueue_many = AsyncMock(return_value=1)
+    redis.publish_message = AsyncMock(return_value=1)
+
+    result = await _reset_module().request_topic_reset(redis)
+
+    assert result is None
+    item = _assert_one_reset_task(redis)
+    from lang3s.services.domain.topic.schemas import Task
+
+    # The worker dequeues it as a Task.
+    assert Task.model_validate(item if isinstance(item, dict) else item.model_dump()).method == "reset"
+    redis.enqueue_many.assert_not_awaited()
+    redis.publish_message.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_102_ac2_each_reset_request_has_its_own_task_id():
+    redis = MagicMock(name="redis")
+    redis.enqueue = AsyncMock(return_value=1)
+
+    await _reset_module().request_topic_reset(redis)
+    await _reset_module().request_topic_reset(redis)
+
+    ids = [_task_field(item, "id") for _, item in _enqueued(redis)]
+    assert len(ids) == 2 and ids[0] != ids[1]
+
+
+@pytest.mark.anyio
+async def test_102_ac4_request_topic_reset_lets_an_enqueue_failure_reach_the_caller():
+    redis = MagicMock(name="redis")
+    redis.enqueue = AsyncMock(side_effect=ConnectionError("redis://secret@cache:6379 refused"))
+
+    with pytest.raises(ConnectionError):
+        await _reset_module().request_topic_reset(redis)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# AC1: after DELETE /documents succeeds, topic_reducer.npz no longer exists
+# --------------------------------------------------------------------------------------------------------------------
+def test_102_ac1_successful_delete_removes_the_reducer_file(route: RouteHarness):
+    path = _write_reducer_file()
+
+    response = route.delete()
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"deleted": 7}
+    assert not path.exists()
+
+
+def test_102_ac1_successful_delete_without_a_reducer_file_still_returns_200(route: RouteHarness):
+    assert not _reducer_path().exists()
+
+    response = route.delete()
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"deleted": 7}
+    assert not _reducer_path().exists()
+
+
+def test_102_ac1_router_deletes_the_reducer_file_once_while_holding_the_lock(reset_route: ResetHarness):
+    path = _write_reducer_file()
+
+    response = reset_route.delete()
+
+    assert response.status_code == 200, response.text
+    reset_route.delete_reducer_file.assert_called_once_with()
+    assert reset_route.lock_held_during_reducer_delete is True
+    assert not path.exists()
+
+
+def test_102_ac1_reducer_file_is_deleted_off_the_event_loop_thread(reset_route: ResetHarness):
+    loop_threads: list[int] = []
+    original_delete = reset_route.texts.delete_all_documents.side_effect
+
+    async def _delete_on_loop(*args: Any, **kwargs: Any) -> int:
+        loop_threads.append(threading.get_ident())
+        return await original_delete(*args, **kwargs)
+
+    reset_route.texts.delete_all_documents.side_effect = _delete_on_loop
+
+    response = reset_route.delete()
+
+    assert response.status_code == 200, response.text
+    assert len(loop_threads) == 1 and len(reset_route.reducer_delete_threads) == 1
+    assert reset_route.reducer_delete_threads[0] != loop_threads[0], "delete_reducer_file blocks the event loop"
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# AC2: after DELETE /documents succeeds, the running topic worker is told to reset
+# --------------------------------------------------------------------------------------------------------------------
+def test_102_ac2_successful_delete_enqueues_one_reset_task_on_the_topic_queue(route: RouteHarness):
+    response = route.delete()
+
+    assert response.status_code == 200, response.text
+    _assert_one_reset_task(route.redis)
+    route.redis.enqueue_many.assert_not_awaited()
+
+
+def test_102_ac2_router_requests_the_reset_once_with_the_request_redis_client(reset_route: ResetHarness):
+    response = reset_route.delete()
+
+    assert response.status_code == 200, response.text
+    reset_route.request_topic_reset.assert_awaited_once()
+    assert reset_route.reset_clients == [reset_route.redis]
+
+
+def test_102_ac2_reset_is_requested_after_rows_analytics_and_reducer_are_deleted_and_before_the_lock_is_released(
+    reset_route: ResetHarness,
+):
+    response = reset_route.delete()
+
+    assert response.status_code == 200, response.text
+    assert reset_route.events == [
+        "acquire",
+        "count-active",
+        "delete-rows",
+        "clear-files",
+        "delete-reducer",
+        "request-reset",
+        "release",
+    ]
+    assert reset_route.lock_held_during_reset_request is True
+
+
+@pytest.mark.parametrize("deleted", [0, 3])
+def test_102_ac2_reset_is_requested_even_when_no_documents_were_deleted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, deleted: int
+):
+    # Stale topics and a stale reducer can outlive their documents, so an empty corpus is reset too.
+    harness = ResetHarness(monkeypatch, tmp_path, deleted=deleted)
+
+    response = harness.delete()
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"deleted": deleted}
+    harness.delete_reducer_file.assert_called_once()
+    harness.request_topic_reset.assert_awaited_once()
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# AC4: if the worker cannot be told to reset, DELETE /documents still returns 200 and the failure is logged
+# --------------------------------------------------------------------------------------------------------------------
+def test_102_ac4_reset_request_failure_still_returns_200_and_is_logged(
+    reset_route: ResetHarness, caplog: pytest.LogCaptureFixture
+):
+    path = _write_reducer_file()
+    reset_route.request_topic_reset.side_effect = ConnectionError("redis://secret@cache:6379 refused")
+
+    with caplog.at_level(logging.ERROR, logger=text_router_module.__name__):
+        response = reset_route.delete()
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"deleted": 7}
+    assert "secret" not in response.text
+    reset_route.request_topic_reset.assert_awaited_once()
+    errors = _router_errors(caplog)
+    assert errors, "a failed reset request must log an ERROR from the text router"
+    assert any(r.exc_info for r in errors), "the failure is logged with its traceback (logger.exception)"
+    # Everything else still happened, and the lock is released.
+    assert not path.exists()
+    reset_route.texts.delete_all_documents.assert_awaited_once()
+    reset_route.clear_analytics_data.assert_called_once()
+    reset_route.lock.release.assert_awaited_once()
+    assert not reset_route.lock.held
+
+
+def test_102_ac4_redis_enqueue_failure_still_returns_200_and_is_logged(
+    route: RouteHarness, caplog: pytest.LogCaptureFixture
+):
+    route.redis.enqueue.side_effect = ConnectionError("redis://secret@cache:6379 refused")
+
+    with caplog.at_level(logging.ERROR, logger=text_router_module.__name__):
+        response = route.delete()
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"deleted": 7}
+    route.redis.enqueue.assert_awaited_once()
+    assert _router_errors(caplog), "a failed reset request must log an ERROR from the text router"
+    route.lock.release.assert_awaited_once()
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Failure paths before the reset: the reducer file is kept and no reset is requested
+# --------------------------------------------------------------------------------------------------------------------
+def _assert_no_reset(harness: RouteHarness, reducer: Path) -> None:
+    assert reducer.exists(), "the reducer file must be kept when the delete does not succeed"
+    harness.redis.enqueue.assert_not_awaited()
+    harness.redis.enqueue_many.assert_not_awaited()
+
+
+def test_102_forbidden_request_keeps_the_reducer_and_requests_no_reset(route: RouteHarness):
+    reducer = _write_reducer_file()
+    analyst = AuthedUser(user_id="u2", role="analyst", permissions=ROLE_CLAIMS["analyst"])
+
+    response = route.delete(user=analyst)
+
+    _assert_error_detail(response, 403)
+    _assert_no_reset(route, reducer)
+
+
+def test_102_lock_held_keeps_the_reducer_and_requests_no_reset(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    harness = RouteHarness(monkeypatch, tmp_path, lock_free=False)
+    reducer = _write_reducer_file()
+
+    response = harness.delete()
+
+    _assert_error_detail(response, 409)
+    _assert_no_reset(harness, reducer)
+
+
+def test_102_active_job_keeps_the_reducer_and_requests_no_reset(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    harness = RouteHarness(monkeypatch, tmp_path, active=1)
+    reducer = _write_reducer_file()
+
+    response = harness.delete()
+
+    _assert_error_detail(response, 409)
+    _assert_no_reset(harness, reducer)
+
+
+def test_102_row_delete_failure_keeps_the_reducer_and_requests_no_reset(route: RouteHarness):
+    reducer = _write_reducer_file()
+    route.texts.delete_all_documents.side_effect = OperationalError("DELETE FROM documents", {}, Exception("lost"))
+
+    response = route.delete()
+
+    assert response.status_code == 500
+    assert response.json() == INTERNAL_ERROR.model_dump()
+    _assert_no_reset(route, reducer)
+
+
+def test_102_analytics_cleanup_failure_keeps_the_reducer_and_requests_no_reset(route: RouteHarness):
+    reducer = _write_reducer_file()
+    route.clear_analytics_data.side_effect = PermissionError("[Errno 13] Permission denied: '/srv/analytics'")
+
+    response = route.delete()
+
+    assert response.status_code == 500
+    assert response.json() == INTERNAL_ERROR.model_dump()
+    _assert_no_reset(route, reducer)
+
+
+def test_102_reducer_delete_failure_returns_a_generic_500_requests_no_reset_and_releases_the_lock(
+    reset_route: ResetHarness, caplog: pytest.LogCaptureFixture
+):
+    reset_route.delete_reducer_file.side_effect = PermissionError(
+        "[Errno 13] Permission denied: '/srv/models/topic_reducer.npz'"
+    )
+
+    with caplog.at_level(logging.ERROR, logger=text_router_module.__name__):
+        response = reset_route.delete()
+
+    assert response.status_code == 500
+    assert response.json() == INTERNAL_ERROR.model_dump()
+    assert "/srv" not in response.text and "Permission denied" not in response.text
+    reset_route.delete_reducer_file.assert_called_once()
+    reset_route.request_topic_reset.assert_not_awaited()
+    reset_route.redis.enqueue.assert_not_awaited()
+    reset_route.lock.release.assert_awaited_once()
+    assert not reset_route.lock.held
+    assert _router_errors(caplog), "a failed reducer delete must log an ERROR from the text router"
