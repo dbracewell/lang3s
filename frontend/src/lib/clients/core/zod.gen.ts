@@ -76,6 +76,15 @@ export const zDocumentListResponse = z.object({
 });
 
 /**
+ * DocumentsDeleteAllResponse
+ *
+ * The number of documents ``DELETE /documents`` deleted.
+ */
+export const zDocumentsDeleteAllResponse = z.object({
+    deleted: z.int()
+});
+
+/**
  * EntityCountItem
  *
  * One simplified entity count result row.
@@ -645,6 +654,11 @@ export const zDocumentsReannotateBody = zReannotateRequest;
  * Successful Response
  */
 export const zDocumentsReannotateResponse = zJob;
+
+/**
+ * Successful Response
+ */
+export const zDocumentsDeleteAllResponse2 = zDocumentsDeleteAllResponse;
 
 export const zJobsDeleteJobPath = z.object({
     job_id: z.int()

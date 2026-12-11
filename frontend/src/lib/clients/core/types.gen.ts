@@ -129,6 +129,18 @@ export type DocumentListResponse = {
 };
 
 /**
+ * DocumentsDeleteAllResponse
+ *
+ * The number of documents ``DELETE /documents`` deleted.
+ */
+export type DocumentsDeleteAllResponse = {
+    /**
+     * Deleted
+     */
+    deleted: number;
+};
+
+/**
  * EntityCountItem
  *
  * One simplified entity count result row.
@@ -1518,6 +1530,43 @@ export type DocumentsReannotateResponses = {
 };
 
 export type DocumentsReannotateResponse = DocumentsReannotateResponses[keyof DocumentsReannotateResponses];
+
+export type DocumentsDeleteAllData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/documents';
+};
+
+export type DocumentsDeleteAllErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * A job is queued or running, or the analytics lock is held
+     */
+    409: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type DocumentsDeleteAllError = DocumentsDeleteAllErrors[keyof DocumentsDeleteAllErrors];
+
+export type DocumentsDeleteAllResponses = {
+    /**
+     * Successful Response
+     */
+    200: DocumentsDeleteAllResponse;
+};
+
+export type DocumentsDeleteAllResponse2 = DocumentsDeleteAllResponses[keyof DocumentsDeleteAllResponses];
 
 export type JobsDeleteJobData = {
     body?: never;
