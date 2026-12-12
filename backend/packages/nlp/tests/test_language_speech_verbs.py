@@ -48,3 +48,30 @@ def test_default_language_speech_verbs_is_empty():
 
 def test_unregistered_language_lookup_has_no_speech_verbs():
     assert len(get_language("xx").speech_verbs) == 0
+
+
+# --------------------------------------------------------------------------------------------------
+# Story 105 AC1: attribution phrases ("according to") come from an ``attribution_phrases`` property.
+# --------------------------------------------------------------------------------------------------
+
+
+def test_language_base_declares_attribution_phrases():
+    assert isinstance(getattr(Language, "attribution_phrases", None), property)
+
+
+def test_english_attribution_phrases_include_according_to():
+    assert "according to" in get_language("en").attribution_phrases
+
+
+def test_english_attribution_phrases_exclude_plain_prepositions():
+    phrases = English().attribution_phrases
+    assert "next to" not in phrases
+    assert "unlike" not in phrases
+
+
+def test_default_language_attribution_phrases_is_empty():
+    assert len(DefaultLanugage("fr").attribution_phrases) == 0
+
+
+def test_unregistered_language_lookup_has_no_attribution_phrases():
+    assert len(get_language("xx").attribution_phrases) == 0
