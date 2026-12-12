@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from lang3s.nlp.pipeline.coref._quotes import find_quote_spans, find_quote_speaker
+from lang3s.nlp.pipeline.coref._quotes import find_quote_spans, find_quote_speaker, quote_span_by_token
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
 
@@ -29,6 +29,25 @@ def _tokens(text: str) -> list[TextAnnotation]:
 )
 def test_find_quote_spans(text: str, spans: list[tuple[int, int]]):
     assert find_quote_spans(_tokens(text)) == spans
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # empty input
+        ("", []),
+        # one quote: marks map to None, interior tokens map to the span
+        ('" a b "', [None, (1, 3), (1, 3), None]),
+        # tokens outside the quote map to None
+        ('x " a " y', [None, None, (2, 3), None, None]),
+        # two quotes each map their own interior tokens to their own span
+        ('" a " " b c "', [None, (1, 2), None, None, (4, 6), (4, 6), None]),
+        # an unclosed quote yields no span
+        ('" a b', [None, None, None]),
+    ],
+)
+def test_quote_span_by_token(text: str, expected: list[tuple[int, int] | None]):
+    assert quote_span_by_token(_tokens(text)) == expected
 
 
 class _Tok:
