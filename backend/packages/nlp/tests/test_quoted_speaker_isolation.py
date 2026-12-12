@@ -100,12 +100,28 @@ def test_ac2_unattributed_second_quote_i_does_not_link_to_first_quote_i():
     assert not _linked(links, 1, 11)
 
 
-def test_ac2_unattributed_second_quote_i_is_not_credited_to_first_speaker():
+# Story 105 AC4 supersedes this story's original expectation: an unattributed quote straight after an
+# attributed quote in the same paragraph takes that quote's speaker. It must link to the speaker
+# directly, never through the first quote's "I".
+def test_ac2_unattributed_second_quote_i_inherits_speaker_not_first_quote_i():
+    links = _links(UNATTRIBUTED_SECOND_QUOTE, {1: "I", 7: "Boris", 11: "I"})
+    assert _linked(links, 11, 7)
+    assert not _linked(links, 11, 1)
     doc = _coref_doc(UNATTRIBUTED_SECOND_QUOTE)
     values = _coref_texts(doc, "I")
     assert len(values) == 2
     assert values[0] == BORIS  # the first quote keeps its speaker
-    assert values[1] is None  # no speaker, and never the first quote's speaker or "I"
+    assert values[1] == BORIS  # story 105 AC4: same paragraph, so the follow-on quote inherits the speaker
+
+
+# Guard (story 105 AC4): a paragraph break between the quotes keeps the second "I" unresolved.
+def test_ac2_guard_paragraph_break_second_quote_i_stays_unresolved():
+    text = '"I will win," said Boris Johnson.\n\n"I am not so sure."'
+    links = _links(text, {1: "I", 7: "Boris", 10: "\n\n", 12: "I"})
+    assert not _linked(links, 12, 1)
+    assert not _linked(links, 12, 7)
+    doc = _coref_doc(text)
+    assert _coref_texts(doc, "I") == [BORIS, None]
 
 
 # Human-approved scope: first-person plurals are first-person pronouns too.
@@ -160,27 +176,29 @@ def test_ac2_adjacent_quotes_i_never_link_to_each_other(text: str):
     assert not _linked(links, 1, 7)
 
 
-# Regression (AC2): a speaker found for the first quote must not be inherited by an adjacent,
-# unattributed second quote through the first quote's "I".
-def test_ac2_adjacent_unattributed_quote_does_not_inherit_first_quote_speaker():
+# Regression (AC2): an adjacent, unattributed second quote never takes a speaker through the first
+# quote's "I". Story 105 AC4: it inherits the first quote's speaker directly (same paragraph).
+def test_ac2_adjacent_unattributed_quote_inherits_speaker_not_first_quote_i():
     text = 'Boris Johnson told reporters: "I said so," "I disagree."'
     links = _links(text, {0: "Boris", 6: "I", 12: "I"})
     assert _linked(links, 6, 0)
-    assert not _linked(links, 12, 0)
+    assert _linked(links, 12, 0)
     assert not _linked(links, 12, 6)
     assert not _linked(links, 6, 12)
     doc = _coref_doc(text)
-    assert _coref_texts(doc, "I") == [BORIS, None]
+    assert _coref_texts(doc, "I") == [BORIS, BORIS]
 
 
-# Guard (AC2): curly quotes behave like straight quotes.
+# Guard (AC2): curly quotes behave like straight quotes. Story 105 AC4: the follow-on quote in the
+# same paragraph inherits the speaker, never through the first quote's "I".
 def test_ac2_guard_curly_unattributed_second_quote():
     text = "“I will win,” said Boris Johnson. “I am not so sure.”"
-    links = _links(text, {1: "I", 11: "I"})
+    links = _links(text, {1: "I", 7: "Boris", 11: "I"})
+    assert _linked(links, 11, 7)
     assert not _linked(links, 11, 1)
     assert not _linked(links, 1, 11)
     doc = _coref_doc(text)
-    assert _coref_texts(doc, "I") == [BORIS, None]
+    assert _coref_texts(doc, "I") == [BORIS, BORIS]
 
 
 # Guard (AC2): each adjacent quote's possessive links to its own quote's "I", never across quotes.

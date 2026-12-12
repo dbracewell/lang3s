@@ -319,6 +319,8 @@ SPEECH_VERBS = frozenset({
     "concede",  "complain",  "boast",
 })
 
+ATTRIBUTION_PHRASES = frozenset({"according to"})
+
 class English(Language):
     """English language conventions and lexical resources."""
     @property
@@ -355,3 +357,8 @@ class English(Language):
     def speech_verbs(self) -> Set[str]:
         """Return English verb lemmas that introduce quoted speech."""
         return SPEECH_VERBS
+
+    @property
+    def attribution_phrases(self) -> Set[str]:
+        """Return English phrases whose prepositional object names a quote's speaker."""
+        return ATTRIBUTION_PHRASES

@@ -1701,8 +1701,10 @@ class HobbsCoref:
 
                 resolutions.append((np_node, canonical_node, candidates))
 
-        speech_verbs = get_language(language_code).speech_verbs
-        quotes = find_attributed_quotes(document.text.tokens, speech_verbs)
+        language = get_language(language_code)
+        quotes = find_attributed_quotes(
+            document.text.tokens, language.speech_verbs, language.attribution_phrases, language.common_person_titles
+        )
         if quotes:
             self._link_quoted_first_person(document.text.tokens, sentence_trees, quotes, antecedent_chain, resolutions)
 
