@@ -308,6 +308,17 @@ TITLES = frozenset({
     "trainer", "handler", "brewer", "distiller"
 })
 
+SPEECH_VERBS = frozenset({
+    "say",  "tell",  "add",  "reply",  "ask",  "claim",
+    "insist",  "warn",  "explain",  "write",  "tweet",
+    "state",  "announce",  "declare",  "respond",  "answer",
+    "argue",  "suggest",  "admit",  "acknowledge",  "note",
+    "remark",  "comment",  "shout",  "whisper",
+    "yell",  "scream",  "mutter",  "murmur",  "exclaim",
+    "promise",  "recall",  "confirm",  "deny",  "report",
+    "concede",  "complain",  "boast",
+})
+
 class English(Language):
     """English language conventions and lexical resources."""
     @property
@@ -339,3 +350,8 @@ class English(Language):
     def personal_pronouns(self) -> Set[str]:
         """Return known English personal pronouns."""
         return PERSON_PRONOUNS
+
+    @property
+    def speech_verbs(self) -> Set[str]:
+        """Return English verb lemmas that introduce quoted speech."""
+        return SPEECH_VERBS

@@ -26,6 +26,7 @@ from lang3s.nlp.utils.constituent_tree import (
 
 from ..versioning import package_version
 from ._helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
+from ._quotes import AttributedQuote, find_attributed_quotes
 
 # Grammatical role salience ranking (lower index = higher priority/salience)
 GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {
@@ -40,6 +41,11 @@ GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {
 }
 
 NON_COREF_ENT_TYPES = frozenset({"CARDINAL", "DATE", "TIME", "MONEY", "PERCENT", "QUANTITY", "ORDINAL"})
+
+# First-person singular pronouns that refer to the speaker of an attributed quote
+FIRST_PERSON_SINGULAR = frozenset({"i", "me", "my", "mine", "myself"})
+# Dependents that mark a token as a modified noun (e.g. "the coal mine") rather than a pronoun
+NOMINAL_MODIFIER_RELATIONS = frozenset({"det", "compound", "amod", "nummod", "poss"})
 
 WEATHER_VERBS = frozenset({"rain", "snow", "hail", "thunder", "pour", "drizzle", "sleet", "freeze", "storm"})
 RAISING_VERBS = frozenset({"seem", "appear", "happen", "turn"})
@@ -1405,6 +1411,47 @@ def check_binding_constraints(
     return True
 
 
+def _follow_antecedent_chain(node: ConstituentNode, antecedent_chain: dict[int, ConstituentNode]) -> ConstituentNode:
+    """Follow `antecedent_chain` from `node` to its canonical antecedent, stopping on cycles."""
+    canonical_node = node
+    visited_chain: set[int] = {id(canonical_node)}
+    while id(canonical_node) in antecedent_chain:
+        nxt_node = antecedent_chain[id(canonical_node)]
+        if id(nxt_node) in visited_chain:
+            break
+        visited_chain.add(id(nxt_node))
+        canonical_node = nxt_node
+    return canonical_node
+
+
+def _is_first_person_singular(tokens: list[TextAnnotation], idx: int) -> bool:
+    """Return True if `tokens[idx]` is a real first-person singular pronoun.
+
+    Excludes look-alikes: the verb "mine", the noun "mine" with nominal modifiers, and tokens
+    inside a multi-token named entity (e.g. the numeral in "World War I").
+    """
+    token = tokens[idx]
+    if token.content.lower() not in FIRST_PERSON_SINGULAR or token.value == "VERB":
+        return False
+    if token.value == "NOUN" and any(child.dep in NOMINAL_MODIFIER_RELATIONS for child in token.children):
+        return False
+    ent_type = token.get(Metadata.ENT_TYPE, None)
+    if ent_type:
+        neighbours = tokens[max(idx - 1, 0) : idx] + tokens[idx + 1 : idx + 2]
+        if any(n.get(Metadata.ENT_TYPE, None) == ent_type for n in neighbours):
+            return False
+    return True
+
+
+def _speaker_np(all_nps: list[ConstituentNode], speaker: TextAnnotation) -> ConstituentNode | None:
+    """Return the largest NP headed by the `speaker` token, or the smallest NP containing it."""
+    containing = [n for n in all_nps if n.start <= speaker.start < n.end]
+    headed = [n for n in containing if n.head_token is not None and n.head_token.start == speaker.start]
+    if headed:
+        return max(headed, key=lambda n: n.end - n.start)
+    return min(containing, key=lambda n: n.end - n.start, default=None)
+
+
 class HobbsCoref:
     """
     Hobbs' (1978) syntax-based pronoun coreference resolution algorithm.
@@ -1633,16 +1680,7 @@ class HobbsCoref:
                 if not candidates:
                     continue
 
-                best_candidate = candidates[0].node
-                canonical_node = best_candidate
-                visited_chain: set[int] = {id(canonical_node)}
-                while id(canonical_node) in antecedent_chain:
-                    nxt_node = antecedent_chain[id(canonical_node)]
-                    if id(nxt_node) in visited_chain:
-                        break
-                    visited_chain.add(id(nxt_node))
-                    canonical_node = nxt_node
-
+                canonical_node = _follow_antecedent_chain(candidates[0].node, antecedent_chain)
                 antecedent_chain[id(np_node)] = canonical_node
 
                 canon_feats = extract_mention_features(canonical_node, language_code)
@@ -1653,7 +1691,60 @@ class HobbsCoref:
 
                 resolutions.append((np_node, canonical_node, candidates))
 
+        speech_verbs = get_language(language_code).speech_verbs
+        quotes = find_attributed_quotes(document.text.tokens, speech_verbs)
+        if quotes:
+            self._link_quoted_first_person(document.text.tokens, sentence_trees, quotes, antecedent_chain, resolutions)
+
         return resolutions
+
+    def _link_quoted_first_person(
+        self,
+        tokens: list[TextAnnotation],
+        sentence_trees: list[ConstituentNode],
+        quotes: list[AttributedQuote],
+        antecedent_chain: dict[int, ConstituentNode],
+        resolutions: list[tuple[ConstituentNode, ConstituentNode, list[HobbsCandidate]]],
+    ) -> None:
+        """
+        Resolve first-person singular pronouns inside attributed quotes to the quote's speaker.
+
+        Runs after normal resolution so a pronoun speaker passes on its own antecedent, and
+        replaces any earlier resolution of the quoted pronoun. Plural first person is untouched.
+        """
+        all_nps = [n for tree in sentence_trees for n in tree.iter_bfs() if n.label == "NP"]
+        np_by_span = {(n.start, n.end): n for n in all_nps}
+        resolution_idx = {id(pron): idx for idx, (pron, _, _) in enumerate(resolutions)}
+
+        for quote in quotes:
+            speaker_node = _speaker_np(all_nps, quote.speaker)
+            if speaker_node is None:
+                continue
+            canonical_node = _follow_antecedent_chain(speaker_node, antecedent_chain)
+            candidate = HobbsCandidate(
+                node=speaker_node,
+                sentence_distance=0,
+                hobbs_distance=0,
+                tree_depth=0,
+                grammatical_role=speaker_node.grammatical_role,
+            )
+
+            for idx in range(quote.start, quote.end):
+                if not _is_first_person_singular(tokens, idx):
+                    continue
+                token = tokens[idx]
+                # spaCy may not parse a pronoun as an NP (e.g. predicative "mine" tagged JJ)
+                np_node = np_by_span.get((idx, idx + 1)) or ConstituentNode(
+                    label="NP", start=idx, end=idx + 1, sentence_index=token.sentence_index, head_token=token
+                )
+
+                antecedent_chain[id(np_node)] = canonical_node
+                resolution = (np_node, canonical_node, [candidate])
+                if id(np_node) in resolution_idx:
+                    resolutions[resolution_idx[id(np_node)]] = resolution
+                else:
+                    resolution_idx[id(np_node)] = len(resolutions)
+                    resolutions.append(resolution)
 
     def perform_coref(self, document: Document) -> None:
         """
