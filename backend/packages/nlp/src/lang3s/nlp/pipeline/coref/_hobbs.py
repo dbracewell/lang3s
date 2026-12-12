@@ -26,7 +26,7 @@ from lang3s.nlp.utils.constituent_tree import (
 
 from ..versioning import package_version
 from ._helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
-from ._quotes import AttributedQuote, find_attributed_quotes
+from ._quotes import AttributedQuote, find_attributed_quotes, quote_span_by_token
 
 # Grammatical role salience ranking (lower index = higher priority/salience)
 GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {
@@ -1659,6 +1659,7 @@ class HobbsCoref:
         if not sentence_trees:
             return []
 
+        quote_of_token = quote_span_by_token(document.text.tokens)
         antecedent_chain: dict[int, ConstituentNode] = {}
         resolutions: list[tuple[ConstituentNode, ConstituentNode, list[HobbsCandidate]]] = []
 
@@ -1677,6 +1678,15 @@ class HobbsCoref:
                     tree_idx=tree_idx,
                     language_code=language_code,
                 )
+                if feats.person == "1":
+                    # A speaker's "I" never links to another speaker's: keep first-person candidates
+                    # from the pronoun's own quote context (outside any quote is a context too).
+                    candidates = [
+                        c
+                        for c in candidates
+                        if quote_of_token[c.node.start] == quote_of_token[np_node.start]
+                        or extract_mention_features(c.node, language_code).person != "1"
+                    ]
                 if not candidates:
                     continue
 
