@@ -1,7 +1,7 @@
 """Base language abstractions, token protocol, and default fallback implementations.
 
 Defines the abstract `Language` interface defining linguistic behaviors (whitespace rules,
-honorific titles, acronym expansions, personal pronouns) and the fallback `DefaultLanugage`.
+honorific titles, acronym expansions, personal pronouns, speech verbs) and the fallback `DefaultLanugage`.
 """
 
 import abc
@@ -62,6 +62,12 @@ class Language(abc.ABC):
     @abc.abstractmethod
     def personal_pronouns(self) -> Set[str]:
         """Set of personal and possessive pronouns (e.g. 'he', 'she', 'they', 'hers')."""
+        ...
+
+    @property
+    @abc.abstractmethod
+    def speech_verbs(self) -> Set[str]:
+        """Set of verb lemmas that attribute quoted speech to their subject (e.g. 'say', 'tell')."""
         ...
 
     def is_person_pronoun(
@@ -129,5 +135,10 @@ class DefaultLanugage(Language):
 
     @property
     def personal_pronouns(self) -> Set[str]:
+        """Return empty set for unspecialized fallback language."""
+        return set()
+
+    @property
+    def speech_verbs(self) -> Set[str]:
         """Return empty set for unspecialized fallback language."""
         return set()
