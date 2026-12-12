@@ -25,6 +25,11 @@ SENTENCE_FINAL_PUNCTUATION = frozenset({".", "?", "!"})
 # Part-of-speech tags allowed in a speaker label before a colon (e.g. "The prime minister:")
 SPEAKER_LABEL_TAGS = frozenset({"PROPN", "NOUN", "DET", "ADJ"})
 SPEAKER_LABEL_HEAD_TAGS = frozenset({"PROPN", "NOUN"})
+# spaCy entity types that never corefer with a pronoun
+NON_COREF_ENT_TYPES = frozenset({"CARDINAL", "DATE", "TIME", "MONEY", "PERCENT", "QUANTITY", "ORDINAL"})
+# Entity types that never name a person, so a label such as `London:` or `Monday:` names no speaker.
+# ORG is allowed: spaCy tags some all-caps surnames ORG.
+NON_PERSON_ENT_TYPES = NON_COREF_ENT_TYPES | {"GPE", "LOC", "FAC"}
 
 
 @dataclass(frozen=True)
@@ -36,7 +41,7 @@ class AttributedQuote:
     speaker: TextAnnotation
 
 
-def _is_paragraph_break(token: TextAnnotation) -> bool:
+def is_paragraph_break(token: TextAnnotation) -> bool:
     """Whether `token` is a whitespace token containing a newline."""
     return "\n" in token.content and token.content.isspace()
 
@@ -45,7 +50,7 @@ def _follows_paragraph_break(tokens: Sequence[TextAnnotation], idx: int) -> bool
     """Whether the whitespace tokens directly before `tokens[idx]` include a paragraph break."""
     prev = idx - 1
     while prev >= 0 and tokens[prev].content.isspace():
-        if _is_paragraph_break(tokens[prev]):
+        if is_paragraph_break(tokens[prev]):
             return True
         prev -= 1
     return False
@@ -57,7 +62,7 @@ def paragraph_ids(tokens: Sequence[TextAnnotation]) -> list[int]:
     paragraph = 0
     for tok in tokens:
         ids.append(paragraph)
-        if _is_paragraph_break(tok):
+        if is_paragraph_break(tok):
             paragraph += 1
     return ids
 
@@ -283,8 +288,13 @@ def find_attribution_phrase_speakers(
     return speakers
 
 
-def _is_person_label_head(head: TextAnnotation, person_titles: Set[str]) -> bool:
-    """Whether a colon label's head names a person: a proper noun, a PERSON entity, or a person title."""
+def is_person_label_head(head: TextAnnotation, person_titles: Set[str]) -> bool:
+    """Whether a colon label's head names a person: a proper noun, a PERSON entity, or a person title.
+
+    A head whose entity type is a place, date, time or quantity (`London:`, `Monday:`) never does.
+    """
+    if head.get(Metadata.ENT_TYPE, None) in NON_PERSON_ENT_TYPES:
+        return False
     return (
         head.value == "PROPN"
         or head.get(Metadata.ENT_TYPE, None) == "PERSON"
@@ -323,7 +333,7 @@ def find_colon_label_speaker(
     ]
     if len(heads) != 1 or heads[0].value not in SPEAKER_LABEL_HEAD_TAGS:
         return None
-    if not _is_person_label_head(heads[0], person_titles):
+    if not is_person_label_head(heads[0], person_titles):
         return None
     return heads[0]
 

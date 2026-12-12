@@ -25,8 +25,9 @@ from lang3s.nlp.utils.constituent_tree import (
 )
 
 from ..versioning import package_version
+from ._direct_speech import find_speech_contexts
 from ._helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
-from ._quotes import AttributedQuote, find_attributed_quotes, quote_span_by_token
+from ._quotes import NON_COREF_ENT_TYPES, AttributedQuote, QuoteMap
 
 # Grammatical role salience ranking (lower index = higher priority/salience)
 GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {
@@ -40,7 +41,6 @@ GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {
     "other": 5,
 }
 
-NON_COREF_ENT_TYPES = frozenset({"CARDINAL", "DATE", "TIME", "MONEY", "PERCENT", "QUANTITY", "ORDINAL"})
 
 # First-person singular pronouns that refer to the speaker of an attributed quote
 FIRST_PERSON_SINGULAR = frozenset({"i", "me", "my", "mine", "myself"})
@@ -1444,12 +1444,26 @@ def _is_first_person_singular(tokens: list[TextAnnotation], idx: int) -> bool:
 
 
 def _speaker_np(all_nps: list[ConstituentNode], speaker: TextAnnotation) -> ConstituentNode | None:
-    """Return the largest NP headed by the `speaker` token, or the smallest NP containing it."""
+    """Return the largest NP headed by the `speaker` token, or the smallest NP containing it.
+
+    A name outside every NP (e.g. a transcript label `JOHNSON:` parsed as an adverb) gets a
+    single-token NP of its own; any other speaker outside every NP gets None.
+    """
     containing = [n for n in all_nps if n.start <= speaker.start < n.end]
     headed = [n for n in containing if n.head_token is not None and n.head_token.start == speaker.start]
     if headed:
         return max(headed, key=lambda n: n.end - n.start)
-    return min(containing, key=lambda n: n.end - n.start, default=None)
+    if containing:
+        return min(containing, key=lambda n: n.end - n.start)
+    if speaker.value != "PROPN" and speaker.get(Metadata.ENT_TYPE, None) != "PERSON":
+        return None
+    return ConstituentNode(
+        label="NP",
+        start=speaker.start,
+        end=speaker.start + 1,
+        sentence_index=speaker.sentence_index,
+        head_token=speaker,
+    )
 
 
 class HobbsCoref:
@@ -1659,7 +1673,10 @@ class HobbsCoref:
         if not sentence_trees:
             return []
 
-        quote_of_token = quote_span_by_token(document.text.tokens)
+        language = get_language(language_code)
+        quotes, speech_of_token = find_speech_contexts(
+            document.text.tokens, language.speech_verbs, language.attribution_phrases, language.common_person_titles
+        )
         antecedent_chain: dict[int, ConstituentNode] = {}
         resolutions: list[tuple[ConstituentNode, ConstituentNode, list[HobbsCandidate]]] = []
 
@@ -1680,11 +1697,11 @@ class HobbsCoref:
                 )
                 if feats.person == "1":
                     # A speaker's "I" never links to another speaker's: keep first-person candidates
-                    # from the pronoun's own quote context (outside any quote is a context too).
+                    # from the pronoun's own speech context, quoted or unquoted (narration is a context too).
                     candidates = [
                         c
                         for c in candidates
-                        if quote_of_token[c.node.start] == quote_of_token[np_node.start]
+                        if speech_of_token[c.node.start] == speech_of_token[np_node.start]
                         or extract_mention_features(c.node, language_code).person != "1"
                     ]
                 if not candidates:
@@ -1701,12 +1718,10 @@ class HobbsCoref:
 
                 resolutions.append((np_node, canonical_node, candidates))
 
-        language = get_language(language_code)
-        quotes = find_attributed_quotes(
-            document.text.tokens, language.speech_verbs, language.attribution_phrases, language.common_person_titles
-        )
         if quotes:
-            self._link_quoted_first_person(document.text.tokens, sentence_trees, quotes, antecedent_chain, resolutions)
+            self._link_quoted_first_person(
+                document.text.tokens, sentence_trees, quotes, speech_of_token, antecedent_chain, resolutions
+            )
 
         return resolutions
 
@@ -1715,6 +1730,7 @@ class HobbsCoref:
         tokens: list[TextAnnotation],
         sentence_trees: list[ConstituentNode],
         quotes: list[AttributedQuote],
+        speech_of_token: QuoteMap,
         antecedent_chain: dict[int, ConstituentNode],
         resolutions: list[tuple[ConstituentNode, ConstituentNode, list[HobbsCandidate]]],
     ) -> None:
@@ -1742,7 +1758,8 @@ class HobbsCoref:
             )
 
             for idx in range(quote.start, quote.end):
-                if not _is_first_person_singular(tokens, idx):
+                # A quote inside labelled speech keeps its own speaker
+                if speech_of_token[idx] != (quote.start, quote.end) or not _is_first_person_singular(tokens, idx):
                     continue
                 token = tokens[idx]
                 # spaCy may not parse a pronoun as an NP (e.g. predicative "mine" tagged JJ)

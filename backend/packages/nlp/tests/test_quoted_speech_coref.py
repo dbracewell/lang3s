@@ -236,3 +236,12 @@ def test_override_only_affects_quoted_first_person():
     assert len(values) == 2
     assert values[0] != BORIS
     assert values[1] == BORIS
+
+
+# Story 106 review regression (restores a story-103 guard): an interjection subject such as "yes" is not
+# a speaker, so the quoted "I" stays unresolved.
+def test_interjection_subject_is_not_the_speaker():
+    doc = _coref_doc('"I will win," yes said.')
+    tokens = doc.text.tokens
+    assert [tokens[idx].content for idx in (1, 6, 7)] == ["I", "yes", "said"]
+    assert _single_coref_text(doc, "I") is None
