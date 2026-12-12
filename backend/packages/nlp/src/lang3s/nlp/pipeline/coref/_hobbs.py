@@ -27,7 +27,7 @@ from lang3s.nlp.utils.constituent_tree import (
 from ..versioning import package_version
 from ._direct_speech import find_speech_contexts
 from ._helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
-from ._quotes import NON_COREF_ENT_TYPES, AttributedQuote, QuoteMap
+from ._quotes import NON_COREF_ENT_TYPES, AttributedQuote, QuoteMap, find_quote_spans
 
 # Grammatical role salience ranking (lower index = higher priority/salience)
 GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {
@@ -44,6 +44,8 @@ GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {
 
 # First-person singular pronouns that refer to the speaker of an attributed quote
 FIRST_PERSON_SINGULAR = frozenset({"i", "me", "my", "mine", "myself"})
+# Second-person singular pronouns that refer to the addressee of an attributed quote
+SECOND_PERSON_SINGULAR = frozenset({"you", "your", "yours", "yourself"})
 # Dependents that mark a token as a modified noun (e.g. "the coal mine") rather than a pronoun
 NOMINAL_MODIFIER_RELATIONS = frozenset({"det", "compound", "amod", "nummod", "poss"})
 
@@ -1424,14 +1426,14 @@ def _follow_antecedent_chain(node: ConstituentNode, antecedent_chain: dict[int, 
     return canonical_node
 
 
-def _is_first_person_singular(tokens: list[TextAnnotation], idx: int) -> bool:
-    """Return True if `tokens[idx]` is a real first-person singular pronoun.
+def _is_singular_pronoun(tokens: list[TextAnnotation], idx: int, forms: frozenset[str]) -> bool:
+    """Return True if `tokens[idx]` is a real pronoun among `forms` (lowercase).
 
     Excludes look-alikes: the verb "mine", the noun "mine" with nominal modifiers, and tokens
     inside a multi-token named entity (e.g. the numeral in "World War I").
     """
     token = tokens[idx]
-    if token.content.lower() not in FIRST_PERSON_SINGULAR or token.value == "VERB":
+    if token.content.lower() not in forms or token.value == "VERB":
         return False
     if token.value == "NOUN" and any(child.dep in NOMINAL_MODIFIER_RELATIONS for child in token.children):
         return False
@@ -1443,27 +1445,60 @@ def _is_first_person_singular(tokens: list[TextAnnotation], idx: int) -> bool:
     return True
 
 
-def _speaker_np(all_nps: list[ConstituentNode], speaker: TextAnnotation) -> ConstituentNode | None:
-    """Return the largest NP headed by the `speaker` token, or the smallest NP containing it.
+def _mention_np(
+    nps_by_sentence: dict[int, list[ConstituentNode]], mention: TextAnnotation
+) -> ConstituentNode | None:
+    """Return the largest NP headed by the `mention` token, or the smallest NP containing it.
 
-    A name outside every NP (e.g. a transcript label `JOHNSON:` parsed as an adverb) gets a
-    single-token NP of its own; any other speaker outside every NP gets None.
+    `nps_by_sentence` maps a sentence index to that sentence's NPs, so only the mention's own
+    sentence is searched. A name outside every NP (e.g. a transcript label `JOHNSON:` parsed as an
+    adverb) gets a single-token NP of its own; any other mention outside every NP gets None.
     """
-    containing = [n for n in all_nps if n.start <= speaker.start < n.end]
-    headed = [n for n in containing if n.head_token is not None and n.head_token.start == speaker.start]
+    containing = [n for n in nps_by_sentence.get(mention.sentence_index, []) if n.start <= mention.start < n.end]
+    headed = [n for n in containing if n.head_token is not None and n.head_token.start == mention.start]
     if headed:
         return max(headed, key=lambda n: n.end - n.start)
     if containing:
         return min(containing, key=lambda n: n.end - n.start)
-    if speaker.value != "PROPN" and speaker.get(Metadata.ENT_TYPE, None) != "PERSON":
+    if mention.value != "PROPN" and mention.get(Metadata.ENT_TYPE, None) != "PERSON":
         return None
     return ConstituentNode(
         label="NP",
-        start=speaker.start,
-        end=speaker.start + 1,
-        sentence_index=speaker.sentence_index,
-        head_token=speaker,
+        start=mention.start,
+        end=mention.start + 1,
+        sentence_index=mention.sentence_index,
+        head_token=mention,
     )
+
+
+def _quote_link(
+    nps_by_sentence: dict[int, list[ConstituentNode]],
+    person: TextAnnotation,
+    antecedent_chain: dict[int, ConstituentNode],
+) -> tuple[ConstituentNode, HobbsCandidate] | None:
+    """Return the canonical antecedent and candidate a quoted pronoun links to for `person`, or None.
+
+    `person` is a quote's speaker or addressee token; a pronoun one passes on its own antecedent.
+    """
+    node = _mention_np(nps_by_sentence, person)
+    if node is None:
+        return None
+    candidate = HobbsCandidate(
+        node=node,
+        sentence_distance=0,
+        hobbs_distance=0,
+        tree_depth=0,
+        grammatical_role=node.grammatical_role,
+    )
+    return _follow_antecedent_chain(node, antecedent_chain), candidate
+
+
+def _same_person(first: ConstituentNode, second: ConstituentNode) -> bool:
+    """Whether two canonical mentions name the same person: the same node or span, or the same text."""
+    if first is second or (first.start, first.end) == (second.start, second.end):
+        return True
+    first_text = " ".join(first.text.split()).casefold()
+    return bool(first_text) and first_text == " ".join(second.text.split()).casefold()
 
 
 class HobbsCoref:
@@ -1677,6 +1712,10 @@ class HobbsCoref:
         quotes, speech_of_token = find_speech_contexts(
             document.text.tokens, language.speech_verbs, language.attribution_phrases, language.common_person_titles
         )
+        quote_spans = find_quote_spans(document.text.tokens)
+        quote_of_token: list[tuple[int, int] | None] = [None] * len(document.text.tokens)
+        for start, end in quote_spans:
+            quote_of_token[start:end] = [(start, end)] * (end - start)
         antecedent_chain: dict[int, ConstituentNode] = {}
         resolutions: list[tuple[ConstituentNode, ConstituentNode, list[HobbsCandidate]]] = []
 
@@ -1704,6 +1743,15 @@ class HobbsCoref:
                         if speech_of_token[c.node.start] == speech_of_token[np_node.start]
                         or extract_mention_features(c.node, language_code).person != "1"
                     ]
+                elif feats.person == "2":
+                    # A "you" never links to a "you" across a quote boundary: keep second-person
+                    # candidates from the pronoun's own closed quote, or from narration for narration.
+                    candidates = [
+                        c
+                        for c in candidates
+                        if quote_of_token[c.node.start] == quote_of_token[np_node.start]
+                        or extract_mention_features(c.node, language_code).person != "2"
+                    ]
                 if not candidates:
                     continue
 
@@ -1718,62 +1766,107 @@ class HobbsCoref:
 
                 resolutions.append((np_node, canonical_node, candidates))
 
-        if quotes:
-            self._link_quoted_first_person(
-                document.text.tokens, sentence_trees, quotes, speech_of_token, antecedent_chain, resolutions
+        if quotes or quote_spans:
+            self._link_quoted_pronouns(
+                document.text.tokens,
+                sentence_trees,
+                quotes,
+                quote_spans,
+                speech_of_token,
+                antecedent_chain,
+                resolutions,
             )
 
         return resolutions
 
-    def _link_quoted_first_person(
+    def _link_quoted_pronouns(
         self,
         tokens: list[TextAnnotation],
         sentence_trees: list[ConstituentNode],
         quotes: list[AttributedQuote],
+        quote_spans: list[tuple[int, int]],
         speech_of_token: QuoteMap,
         antecedent_chain: dict[int, ConstituentNode],
         resolutions: list[tuple[ConstituentNode, ConstituentNode, list[HobbsCandidate]]],
     ) -> None:
         """
-        Resolve first-person singular pronouns inside attributed quotes to the quote's speaker.
+        Resolve singular first- and second-person pronouns inside speech contexts.
 
-        Runs after normal resolution so a pronoun speaker passes on its own antecedent, and
-        replaces any earlier resolution of the quoted pronoun. Plural first person is untouched.
+        First person resolves to the speaker of an attributed quote or unquoted direct speech.
+        Second person inside a closed quote (`quote_spans`) resolves to the quote's addressee;
+        with no addressee, or an addressee that is the speaker, it loses any earlier resolution,
+        so it never resolves to the speaker or to another quoted "you". Second person in unquoted
+        direct speech keeps its normal resolution. Runs after normal resolution so a pronoun
+        speaker or addressee passes on its own antecedent, and replaces any earlier resolution of
+        the pronoun. Enclosing speech is linked before the quotes nested in it, so a nested
+        quote's pronoun speaker or addressee passes on the antecedent it got from the enclosing
+        speaker. Plural first person is untouched.
         """
-        all_nps = [n for tree in sentence_trees for n in tree.iter_bfs() if n.label == "NP"]
-        np_by_span = {(n.start, n.end): n for n in all_nps}
+        nps_by_sentence: dict[int, list[ConstituentNode]] = {}
+        np_by_span: dict[tuple[int, int], ConstituentNode] = {}
+        for tree in sentence_trees:
+            for n in tree.iter_bfs():
+                if n.label == "NP":
+                    nps_by_sentence.setdefault(n.sentence_index, []).append(n)
+                    np_by_span[(n.start, n.end)] = n
         resolution_idx = {id(pron): idx for idx, (pron, _, _) in enumerate(resolutions)}
+        unresolved: set[int] = set()
 
-        for quote in quotes:
-            speaker_node = _speaker_np(all_nps, quote.speaker)
-            if speaker_node is None:
-                continue
-            canonical_node = _follow_antecedent_chain(speaker_node, antecedent_chain)
-            candidate = HobbsCandidate(
-                node=speaker_node,
-                sentence_distance=0,
-                hobbs_distance=0,
-                tree_depth=0,
-                grammatical_role=speaker_node.grammatical_role,
-            )
+        attributed = {(quote.start, quote.end): quote for quote in quotes}
+        is_quote = set(quote_spans)
+        contexts: list[tuple[int, int]] = sorted(attributed.keys() | is_quote, key=lambda span: (span[0], -span[1]))
 
-            for idx in range(quote.start, quote.end):
+        for span in contexts:
+            start, end = span
+            quote = attributed.get(span)
+            quoted = span in is_quote
+            speaker_link = None if quote is None else _quote_link(nps_by_sentence, quote.speaker, antecedent_chain)
+            addressee = None if quote is None else quote.addressee
+            addressee_link = None if addressee is None else _quote_link(nps_by_sentence, addressee, antecedent_chain)
+            if (
+                speaker_link is not None
+                and addressee_link is not None
+                and _same_person(speaker_link[0], addressee_link[0])
+            ):
+                addressee_link = None
+
+            for idx in range(start, end):
                 # A quote inside labelled speech keeps its own speaker
-                if speech_of_token[idx] != (quote.start, quote.end) or not _is_first_person_singular(tokens, idx):
+                if speech_of_token[idx] != span:
+                    continue
+                second_person = False
+                if _is_singular_pronoun(tokens, idx, FIRST_PERSON_SINGULAR):
+                    if quote is None:
+                        continue
+                    link = speaker_link
+                elif quoted and _is_singular_pronoun(tokens, idx, SECOND_PERSON_SINGULAR):
+                    link, second_person = addressee_link, True
+                else:
                     continue
                 token = tokens[idx]
                 # spaCy may not parse a pronoun as an NP (e.g. predicative "mine" tagged JJ)
                 np_node = np_by_span.get((idx, idx + 1)) or ConstituentNode(
                     label="NP", start=idx, end=idx + 1, sentence_index=token.sentence_index, head_token=token
                 )
+                if link is None:
+                    if second_person:
+                        # No addressee to link to: never fall back to the speaker or another quoted "you"
+                        antecedent_chain.pop(id(np_node), None)
+                        unresolved.add(id(np_node))
+                    continue
 
+                canonical_node, candidate = link
                 antecedent_chain[id(np_node)] = canonical_node
+                unresolved.discard(id(np_node))
                 resolution = (np_node, canonical_node, [candidate])
                 if id(np_node) in resolution_idx:
                     resolutions[resolution_idx[id(np_node)]] = resolution
                 else:
                     resolution_idx[id(np_node)] = len(resolutions)
                     resolutions.append(resolution)
+
+        if unresolved:
+            resolutions[:] = [r for r in resolutions if id(r[0]) not in unresolved]
 
     def perform_coref(self, document: Document) -> None:
         """
