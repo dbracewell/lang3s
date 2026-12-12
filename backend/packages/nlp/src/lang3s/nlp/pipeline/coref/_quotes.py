@@ -2,9 +2,11 @@
 
 Finds double-quoted spans over a document's tokens and attributes each span to a speaker: the
 subject of the speech verb (e.g. 'say', 'tell') that the quoted material depends on, the object of
-an attribution phrase ('according to'), or a name or person-title label before a colon. A quote split by its
-attribution shares one speaker, and an unattributed quote straight after an attributed one in the
-same paragraph takes that quote's speaker. Speaker search never crosses a paragraph break.
+an attribution phrase ('according to'), or a name or person-title label before a colon. A quote
+attributed by a speech verb also records its addressee: the verb's direct object when it names a
+person. A quote split by its attribution shares one speaker and addressee, and an unattributed quote
+straight after an attributed one in the same paragraph takes that quote's speaker and addressee.
+Speaker search never crosses a paragraph break.
 """
 
 from __future__ import annotations
@@ -18,6 +20,9 @@ STRAIGHT_QUOTE = '"'
 OPEN_CURLY_QUOTE = "“"
 CLOSE_CURLY_QUOTE = "”"
 SPEAKER_RELATION = "nsubj"
+ADDRESSEE_RELATION = "dobj"
+# Object pronouns that name a person, so `told him` addresses someone but `told it` does not
+PERSONAL_OBJECT_PRONOUNS = frozenset({"him", "her", "me", "them", "us"})
 COORDINATION_RELATION = "conj"
 PREPOSITIONAL_OBJECT_RELATION = "pobj"
 CLAUSAL_COMPLEMENT_RELATIONS = frozenset({"ccomp", "xcomp"})
@@ -34,11 +39,13 @@ NON_PERSON_ENT_TYPES = NON_COREF_ENT_TYPES | {"GPE", "LOC", "FAC"}
 
 @dataclass(frozen=True)
 class AttributedQuote:
-    """A quoted token span `[start, end)` (quote marks excluded) and the token heading its speaker."""
+    """A quoted token span `[start, end)` (quote marks excluded), the token heading its speaker, and
+    the token heading the person it is addressed to when the narration names one."""
 
     start: int
     end: int
     speaker: TextAnnotation
+    addressee: TextAnnotation | None = None
 
 
 def is_paragraph_break(token: TextAnnotation) -> bool:
@@ -183,6 +190,19 @@ def find_quote_speaker(
         quote_of_token = quote_span_by_token(tokens)
     if paragraphs is None:
         paragraphs = paragraph_ids(tokens)
+    found = _quote_speech_verb(tokens, start, end, speech_verbs, quote_of_token, paragraphs)
+    return None if found is None else found[0]
+
+
+def _quote_speech_verb(
+    tokens: Sequence[TextAnnotation],
+    start: int,
+    end: int,
+    speech_verbs: Set[str],
+    quote_of_token: QuoteMap,
+    paragraphs: Sequence[int],
+) -> tuple[TextAnnotation, TextAnnotation] | None:
+    """Return the `(speaker, speech verb)` that the quote `[start, end)` depends on, as for `find_quote_speaker`."""
     for tok in tokens[start:end]:
         head = tok.get(Metadata.HEAD, None)
         if not isinstance(head, int) or not 0 <= head < len(tokens) or start <= head < end:
@@ -196,7 +216,7 @@ def find_quote_speaker(
             continue
         speaker = _verb_speaker(tokens, verb, start, end, quote_of_token, paragraphs)
         if speaker is not None:
-            return speaker
+            return speaker, verb
     return None
 
 
@@ -220,6 +240,19 @@ def find_following_speaker(
         quote_of_token = quote_span_by_token(tokens)
     if paragraphs is None:
         paragraphs = paragraph_ids(tokens)
+    found = _following_speech_verb(tokens, start, end, speech_verbs, quote_of_token, paragraphs)
+    return None if found is None else found[0]
+
+
+def _following_speech_verb(
+    tokens: Sequence[TextAnnotation],
+    start: int,
+    end: int,
+    speech_verbs: Set[str],
+    quote_of_token: QuoteMap,
+    paragraphs: Sequence[int],
+) -> tuple[TextAnnotation, TextAnnotation] | None:
+    """Return the `(speaker, speech verb)` of a trailing attribution sentence, as for `find_following_speaker`."""
     first = end + 1
     if first >= len(tokens) or tokens[first].sentence_index == tokens[end].sentence_index:
         return None
@@ -236,7 +269,37 @@ def find_following_speaker(
         return None
     if any(child.dep in CLAUSAL_COMPLEMENT_RELATIONS for child in root.children):
         return None
-    return _verb_speaker(tokens, root, start, end, quote_of_token, paragraphs)
+    speaker = _verb_speaker(tokens, root, start, end, quote_of_token, paragraphs)
+    return None if speaker is None else (speaker, root)
+
+
+def _verb_addressee(
+    verb: TextAnnotation,
+    start: int,
+    end: int,
+    quote_of_token: QuoteMap,
+    paragraphs: Sequence[int],
+    person_titles: Set[str],
+) -> TextAnnotation | None:
+    """Return the direct object of speech `verb` when it names a person, as the addressee of the quote `[start, end)`.
+
+    The object must be in narration, outside every quote, in the quote's paragraph, and be a name,
+    a PERSON entity, one of `person_titles` (lowercase), or a personal object pronoun (`him`, not `it`;
+    a proper noun such as the place `US` is not a pronoun).
+    """
+    for child in verb.children:
+        if (
+            child.dep == ADDRESSEE_RELATION
+            and not start <= child.start < end
+            and not _in_any_quote(child.start, quote_of_token)
+            and not _crosses_paragraph(paragraphs, child.start, start, end)
+            and (
+                (child.value == "PRON" and child.content.lower() in PERSONAL_OBJECT_PRONOUNS)
+                or is_person_label_head(child, person_titles)
+            )
+        ):
+            return child
+    return None
 
 
 def find_attribution_phrase_speakers(
@@ -289,9 +352,11 @@ def find_attribution_phrase_speakers(
 
 
 def is_person_label_head(head: TextAnnotation, person_titles: Set[str]) -> bool:
-    """Whether a colon label's head names a person: a proper noun, a PERSON entity, or a person title.
+    """Whether `head` names a person: a proper noun, a PERSON entity, or a person title.
 
-    A head whose entity type is a place, date, time or quantity (`London:`, `Monday:`) never does.
+    Used for the head of a colon label (`Johnson:`), a speech verb's direct object (the addressee
+    in `told the minister`) and a transcript speaker label. A head whose entity type is a place,
+    date, time or quantity (`London:`, `Monday:`) never names a person.
     """
     if head.get(Metadata.ENT_TYPE, None) in NON_PERSON_ENT_TYPES:
         return False
@@ -345,13 +410,15 @@ def _split_quote_speaker(
     speech_verbs: Set[str],
     quote_of_token: QuoteMap,
     paragraphs: Sequence[int],
-) -> TextAnnotation | None:
-    """Return the speaker named by the attribution splitting one quote in two.
+    person_titles: Set[str],
+) -> tuple[TextAnnotation, TextAnnotation | None] | None:
+    """Return the `(speaker, addressee)` named by the attribution splitting one quote in two.
 
     Handles `"I," he said, "think we should go."`: the narration between the two quotes is one
     clause in a single paragraph with a speech verb and its subject, and the first quote does
     not end a sentence. The narration must not hold a ";", another subject, or a clause the
-    speech verb reports (`he said that ...`). Returns that verb's active subject.
+    speech verb reports (`he said that ...`). Returns that verb's active subject and its person
+    direct object, if any.
     """
     (first_start, first_end), (second_start, _) = first, second
     if first_end == first_start or tokens[first_end - 1].content in SENTENCE_FINAL_PUNCTUATION:
@@ -372,7 +439,7 @@ def _split_quote_speaker(
             return None
         if any(child.dep in CLAUSAL_COMPLEMENT_RELATIONS and child.start in narration_range for child in verb.children):
             return None
-        return speaker
+        return speaker, _verb_addressee(verb, first_start, first_end, quote_of_token, paragraphs, person_titles)
     return None
 
 
@@ -402,7 +469,7 @@ def _inherits_speaker(
     )
 
 
-def _direct_speaker(
+def _direct_attribution(
     tokens: Sequence[TextAnnotation],
     start: int,
     end: int,
@@ -411,16 +478,21 @@ def _direct_speaker(
     phrase_speakers: dict[tuple[int, int], TextAnnotation],
     quote_of_token: QuoteMap,
     paragraphs: Sequence[int],
-) -> TextAnnotation | None:
-    """Return the speaker that the narration around the quote `[start, end)` names, or None."""
-    speaker = find_quote_speaker(tokens, start, end, speech_verbs, quote_of_token, paragraphs)
-    if speaker is None:
-        speaker = find_following_speaker(tokens, start, end, speech_verbs, quote_of_token, paragraphs)
-    if speaker is None:
-        speaker = phrase_speakers.get((start, end))
+) -> tuple[TextAnnotation | None, TextAnnotation | None]:
+    """Return the `(speaker, addressee)` that the narration around the quote `[start, end)` names.
+
+    Only a speech verb names an addressee; an attribution phrase or a colon label never does.
+    """
+    found = _quote_speech_verb(tokens, start, end, speech_verbs, quote_of_token, paragraphs)
+    if found is None:
+        found = _following_speech_verb(tokens, start, end, speech_verbs, quote_of_token, paragraphs)
+    if found is not None:
+        speaker, verb = found
+        return speaker, _verb_addressee(verb, start, end, quote_of_token, paragraphs, person_titles)
+    speaker = phrase_speakers.get((start, end))
     if speaker is None:
         speaker = find_colon_label_speaker(tokens, start, person_titles, paragraphs)
-    return speaker
+    return speaker, None
 
 
 def find_attributed_quotes(
@@ -429,40 +501,42 @@ def find_attributed_quotes(
     attribution_phrases: Set[str] = frozenset(),
     person_titles: Set[str] = frozenset(),
 ) -> list[AttributedQuote]:
-    """Return every quoted span in `tokens` attributed to a speaker.
+    """Return every quoted span in `tokens` attributed to a speaker, with its addressee if named.
 
     A quote is attributed by its own narration first; then both halves of a split quote take
-    the speaker of the attribution between them; then an unattributed quote straight after an
-    attributed one, in the same or next sentence and the same paragraph with no other subject in
-    between, takes that quote's speaker. `person_titles` (lowercase) are the titles a colon label
-    may name a speaker by.
+    the speaker and addressee of the attribution between them; then an unattributed quote straight
+    after an attributed one, in the same or next sentence and the same paragraph with no other
+    subject in between, takes that quote's speaker and addressee. `person_titles` (lowercase) are
+    the titles a colon label may name a speaker by and a speech verb's object may name an addressee by.
     """
     spans = find_quote_spans(tokens)
     quote_of_token = _map_quote_spans(len(tokens), spans)
     paragraphs = paragraph_ids(tokens)
     phrase_speakers = find_attribution_phrase_speakers(tokens, attribution_phrases, quote_of_token, paragraphs)
-    speakers = [
-        _direct_speaker(tokens, start, end, speech_verbs, person_titles, phrase_speakers, quote_of_token, paragraphs)
+    attributions = [
+        _direct_attribution(
+            tokens, start, end, speech_verbs, person_titles, phrase_speakers, quote_of_token, paragraphs
+        )
         for start, end in spans
     ]
     for idx in range(1, len(spans)):
-        split_speaker = _split_quote_speaker(
-            tokens, spans[idx - 1], spans[idx], speech_verbs, quote_of_token, paragraphs
+        split = _split_quote_speaker(
+            tokens, spans[idx - 1], spans[idx], speech_verbs, quote_of_token, paragraphs, person_titles
         )
-        if split_speaker is not None:
+        if split is not None:
             for quote_idx in (idx - 1, idx):
-                if speakers[quote_idx] is None:
-                    speakers[quote_idx] = split_speaker
+                if attributions[quote_idx][0] is None:
+                    attributions[quote_idx] = split
     for idx in range(1, len(spans)):
-        previous_speaker = speakers[idx - 1]
+        previous_speaker = attributions[idx - 1][0]
         if (
-            speakers[idx] is None
+            attributions[idx][0] is None
             and previous_speaker is not None
             and _inherits_speaker(tokens, spans[idx - 1], spans[idx], previous_speaker, paragraphs)
         ):
-            speakers[idx] = previous_speaker
+            attributions[idx] = attributions[idx - 1]
     return [
-        AttributedQuote(start=start, end=end, speaker=speaker)
-        for (start, end), speaker in zip(spans, speakers, strict=True)
+        AttributedQuote(start=start, end=end, speaker=speaker, addressee=addressee)
+        for (start, end), (speaker, addressee) in zip(spans, attributions, strict=True)
         if speaker is not None
     ]
