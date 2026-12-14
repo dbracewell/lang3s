@@ -6,8 +6,10 @@ AC2 (biography lead detection), AC3 (``PATH.meta.json`` metadata and attribution
 with a fake dataset loader).
 """
 
+import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 import tomllib
@@ -637,3 +639,360 @@ def test_datasets_is_declared_in_training_dependencies():
         for dep in project["dependencies"]
     ]
     assert "datasets" in names
+
+
+# =================================================================================================================
+# Story 120: seeded, order-independent sampling across the whole dump.
+#
+# AC1 (``--sample-rate``/``--seed`` and SHA-256 title selection), AC2 (default rate 1.0 is byte-identical), AC3
+# (same seed and rate -> same output; different seeds -> different subsets), AC4 (sampling before biography
+# detection; ``articles``, ``sampled``, ``sample_rate``, ``seed`` metadata), AC5 (argparse validation before any
+# download), AC6 (offline tests with a fake dataset loader).
+#
+# ``is_sampled`` is looked up on the module inside each test so that a missing function fails only these tests.
+# =================================================================================================================
+
+
+def reference_value(title: str, seed: int) -> float:
+    """The approved selection formula: the first 8 bytes of SHA-256("{seed}:{title}") as a fraction of 2**64."""
+    digest = hashlib.sha256(f"{seed}:{title}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def reference_sampled(title: str, seed: int, rate: float) -> bool:
+    return rate >= 1.0 or reference_value(title, seed) < rate
+
+
+def synthetic_titles(n: int) -> list[str]:
+    return [f"Synthetic Person {i}" for i in range(n)]
+
+
+def selected(titles: list[str], seed: int, rate: float) -> set[str]:
+    return {t for t in titles if build_wiki_bio_corpus.is_sampled(t, seed, rate)}
+
+
+def bio_rows(n: int, paragraph_words: int = 25, count: int = 2) -> list[dict[str, str]]:
+    return [{"title": f"Person {i}", "text": bio_article(f"Person {i}", paragraph_words, count)} for i in range(n)]
+
+
+# --- AC1: is_sampled formula (golden values) ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("title", "seed", "rate", "expected"),
+    [
+        ("Albert Einstein", 0, 0.5, True),  # value ~0.0904
+        ("Aga Khan I", 7, 0.25, False),  # value ~0.6491
+        ("Aga Khan I", 1, 0.05, True),  # value ~0.0110
+        ("Albert Einstein", 4, 0.8, False),  # value ~0.8268
+        ("Aga Khan I", 0, 0.5, False),  # value ~0.7155
+        ("Albert Einstein", 2, 0.5, False),  # value ~0.5533
+    ],
+)
+def test_is_sampled_golden_values(title: str, seed: int, rate: float, expected: bool):
+    assert build_wiki_bio_corpus.is_sampled(title, seed, rate) is expected
+
+
+def test_is_sampled_matches_the_sha256_formula_just_below_and_above_the_rate():
+    titles = synthetic_titles(300)
+    for seed in (0, 3, 42):
+        for title in titles:
+            value = reference_value(title, seed)
+            # Rates straddling the value as tightly as floats allow pin both the "< rate" comparison and the formula.
+            assert build_wiki_bio_corpus.is_sampled(title, seed, value) is False
+            above = value + 1e-12
+            if above < 1.0:
+                assert build_wiki_bio_corpus.is_sampled(title, seed, above) is True
+            assert build_wiki_bio_corpus.is_sampled(title, seed, 0.5) is reference_sampled(title, seed, 0.5)
+
+
+def test_is_sampled_hashes_seed_colon_title_in_utf8():
+    title = "Gödel, Kurt — 日本"
+    for seed in range(20):
+        assert build_wiki_bio_corpus.is_sampled(title, seed, 0.5) is reference_sampled(title, seed, 0.5)
+
+
+def test_is_sampled_returns_a_bool():
+    assert type(build_wiki_bio_corpus.is_sampled("Albert Einstein", 0, 0.5)) is bool
+    assert type(build_wiki_bio_corpus.is_sampled("Albert Einstein", 0, 1.0)) is bool
+
+
+# --- AC1/AC3: determinism and order independence ----------------------------------------------------------------
+
+
+def test_is_sampled_is_deterministic():
+    for title in synthetic_titles(50):
+        first = build_wiki_bio_corpus.is_sampled(title, 11, 0.3)
+        assert all(build_wiki_bio_corpus.is_sampled(title, 11, 0.3) is first for _ in range(3))
+
+
+def test_selection_is_independent_of_stream_order():
+    titles = synthetic_titles(500)
+    shuffled = titles[:]
+    random.Random(1234).shuffle(shuffled)
+    assert selected(titles, 5, 0.3) == selected(shuffled, 5, 0.3)
+
+
+def test_different_seeds_select_different_subsets():
+    titles = synthetic_titles(200)
+    by_seed = [selected(titles, seed, 0.5) for seed in range(4)]
+    for i in range(len(by_seed)):
+        for j in range(i + 1, len(by_seed)):
+            assert by_seed[i] != by_seed[j]
+
+
+# --- AC1: rate behavior --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("rate", [0.1, 0.5, 0.9])
+def test_fraction_selected_tracks_the_rate(rate: float):
+    titles = synthetic_titles(2000)
+    fraction = len(selected(titles, 0, rate)) / len(titles)
+    assert abs(fraction - rate) <= 0.05
+
+
+def test_rate_one_selects_every_title():
+    titles = synthetic_titles(500)
+    for seed in (0, 1, 99):
+        assert selected(titles, seed, 1.0) == set(titles)
+
+
+def test_tiny_rate_selects_nothing():
+    assert selected(synthetic_titles(200), 0, 1e-9) == set()
+
+
+def test_lower_rate_selects_a_subset_of_a_higher_rate_with_the_same_seed():
+    titles = synthetic_titles(500)
+    assert selected(titles, 8, 0.2) <= selected(titles, 8, 0.6)
+
+
+# --- AC2: default rate 1.0 keeps the current output --------------------------------------------------------------
+
+
+def test_build_corpus_defaults_keep_every_row_and_count_sampled():
+    rows = [
+        {"title": "Albert Einstein", "text": EINSTEIN},
+        {"title": "American Civil War", "text": CIVIL_WAR},
+        {"title": "Albert II", "text": ALBERT_II},
+        {"title": "Aga Khan I", "text": AGA_KHAN},
+    ]
+    out = StringIO()
+    stats = build_corpus(rows, out, max_words=1_000_000)
+    assert out.getvalue() == "".join(line + "\n" for line in [*EINSTEIN_LINES, AGA_KHAN])
+    assert stats.sampled == stats.articles == 4
+
+
+def test_build_corpus_explicit_rate_one_matches_defaults_for_any_seed():
+    rows = bio_rows(30)
+    baseline = StringIO()
+    build_corpus(rows, baseline, max_words=1_000_000)
+    for seed in (0, 17):
+        out = StringIO()
+        stats = build_corpus(rows, out, max_words=1_000_000, sample_rate=1.0, seed=seed)
+        assert out.getvalue() == baseline.getvalue()
+        assert stats.sampled == stats.articles == 30
+
+
+def test_main_default_output_is_byte_identical_to_explicit_rate_one(tmp_path: Path, fake_loader: list[str]):
+    default_out = tmp_path / "default.txt"
+    explicit_out = tmp_path / "explicit.txt"
+    assert main(["--output", str(default_out), "--max-words", "1000"]) == 0
+    assert main(["--output", str(explicit_out), "--max-words", "1000", "--sample-rate", "1.0", "--seed", "0"]) == 0
+
+    expected = "".join(line + "\n" for line in [*EINSTEIN_LINES, AGA_KHAN])
+    assert default_out.read_bytes() == expected.encode("utf-8")
+    assert explicit_out.read_bytes() == default_out.read_bytes()
+
+    meta = json.loads(meta_path(default_out).read_text(encoding="utf-8"))
+    assert meta["sample_rate"] == 1.0
+    assert meta["seed"] == 0
+    assert meta["sampled"] == meta["articles"] == 3
+
+
+def test_parse_args_sampling_defaults(tmp_path: Path):
+    args = build_wiki_bio_corpus.parse_args(["--output", str(tmp_path / "bios.txt")])
+    assert args.sample_rate == 1.0
+    assert args.seed == 0
+    assert isinstance(args.seed, int)
+
+
+def test_parse_args_accepts_sampling_flags(tmp_path: Path):
+    args = build_wiki_bio_corpus.parse_args(
+        ["--output", str(tmp_path / "bios.txt"), "--sample-rate", "0.25", "--seed", "-3"]
+    )
+    assert args.sample_rate == 0.25
+    assert args.seed == -3
+
+
+# --- AC3: repeated runs and different seeds ----------------------------------------------------------------------
+
+
+def test_build_corpus_same_seed_and_rate_write_identical_output():
+    rows = bio_rows(60)
+    first, second = StringIO(), StringIO()
+    stats1 = build_corpus(rows, first, max_words=1_000_000, sample_rate=0.4, seed=9)
+    stats2 = build_corpus(rows, second, max_words=1_000_000, sample_rate=0.4, seed=9)
+    assert first.getvalue() == second.getvalue()
+    assert stats1 == stats2
+
+
+def test_build_corpus_selects_the_same_biographies_regardless_of_row_order():
+    rows = bio_rows(60)
+    shuffled = rows[:]
+    random.Random(7).shuffle(shuffled)
+    first, second = StringIO(), StringIO()
+    stats_first = build_corpus(rows, first, max_words=1_000_000, sample_rate=0.4, seed=9)
+    stats_second = build_corpus(shuffled, second, max_words=1_000_000, sample_rate=0.4, seed=9)
+    assert first.getvalue() != ""
+    assert sorted(first.getvalue().splitlines()) == sorted(second.getvalue().splitlines())
+    assert stats_first == stats_second
+
+
+def test_build_corpus_keeps_exactly_the_reference_selected_biographies():
+    rows = bio_rows(60)
+    out = StringIO()
+    stats = build_corpus(rows, out, max_words=1_000_000, sample_rate=0.4, seed=9)
+    expected_titles = {r["title"] for r in rows if reference_sampled(r["title"], 9, 0.4)}
+    assert 0 < len(expected_titles) < len(rows)
+    written_titles = {line.split(" (")[0] for line in out.getvalue().splitlines() if " (1 January 1900" in line}
+    assert written_titles == expected_titles
+    assert stats.articles == 60
+    assert stats.sampled == stats.biographies == len(expected_titles)
+
+
+def test_main_same_seed_twice_is_identical_and_different_seeds_differ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    rows = bio_rows(80)
+    monkeypatch.setattr(build_wiki_bio_corpus, "load_dataset_rows", lambda _config: iter(rows))
+
+    outputs: dict[str, bytes] = {}
+    for name, seed in [("a", "4"), ("b", "4"), ("c", "5")]:
+        path = tmp_path / f"{name}.txt"
+        assert main(["--output", str(path), "--max-words", "1000000", "--sample-rate", "0.5", "--seed", seed]) == 0
+        outputs[name] = path.read_bytes()
+
+    assert outputs["a"] == outputs["b"]
+    assert outputs["a"] != outputs["c"]
+    meta_a = meta_path(tmp_path / "a.txt").read_bytes()
+    meta_b = meta_path(tmp_path / "b.txt").read_bytes()
+    assert meta_a == meta_b
+
+
+# --- AC4: sampling before biography detection, metadata ------------------------------------------------------------
+
+
+def test_is_biography_is_never_called_for_unsampled_titles(monkeypatch: pytest.MonkeyPatch):
+    rows = bio_rows(60)
+    real = build_wiki_bio_corpus.is_biography
+    checked: list[str] = []
+
+    def spy(title: str, text: str) -> bool:
+        checked.append(title)
+        return real(title, text)
+
+    monkeypatch.setattr(build_wiki_bio_corpus, "is_biography", spy)
+    stats = build_corpus(rows, StringIO(), max_words=1_000_000, sample_rate=0.3, seed=2)
+
+    expected = [r["title"] for r in rows if reference_sampled(r["title"], 2, 0.3)]
+    assert 0 < len(expected) < len(rows)
+    assert checked == expected
+    assert stats.articles == 60
+    assert stats.sampled == len(expected)
+
+
+def test_sampled_counts_rows_that_passed_sampling_including_non_biographies():
+    titles = synthetic_titles(100)
+    rows = [{"title": t, "text": CIVIL_WAR} for t in titles]
+    stats = build_corpus(rows, StringIO(), max_words=1_000_000, sample_rate=0.5, seed=1)
+    assert stats.articles == 100
+    assert stats.sampled == sum(reference_sampled(t, 1, 0.5) for t in titles)
+    assert stats.biographies == 0
+
+
+def test_unsampled_biographies_never_appear_in_output():
+    # At seed 0 and rate 0.5, "Albert Einstein" is selected and "Aga Khan I" is not (see the golden values).
+    rows = [
+        {"title": "Albert Einstein", "text": EINSTEIN},
+        {"title": "Aga Khan I", "text": AGA_KHAN},
+    ]
+    out = StringIO()
+    stats = build_corpus(rows, out, max_words=1_000_000, sample_rate=0.5, seed=0)
+    assert out.getvalue() == "".join(line + "\n" for line in EINSTEIN_LINES)
+    assert (stats.articles, stats.sampled, stats.biographies) == (2, 1, 1)
+
+
+def test_main_meta_records_sampling(tmp_path: Path, fake_loader: list[str]):
+    output = tmp_path / "bios.txt"
+    assert main(["--output", str(output), "--max-words", "1000", "--sample-rate", "0.5", "--seed", "0"]) == 0
+
+    fake_titles = ["Albert Einstein", "American Civil War", "Aga Khan I"]
+    meta = json.loads(meta_path(output).read_text(encoding="utf-8"))
+    assert meta["articles"] == 3
+    assert meta["sampled"] == sum(reference_sampled(t, 0, 0.5) for t in fake_titles)
+    assert meta["sample_rate"] == 0.5
+    assert meta["seed"] == 0
+    assert meta["biographies"] == 1
+    assert meta["words"] == sum(len(line.split()) for line in EINSTEIN_LINES)
+    assert output.read_text(encoding="utf-8").splitlines() == EINSTEIN_LINES
+    # Existing keys stay in place.
+    for key in ("dataset", "config", "max_words", "license", "attribution"):
+        assert key in meta
+
+
+def test_main_meta_records_a_non_default_seed(tmp_path: Path, fake_loader: list[str]):
+    output = tmp_path / "bios.txt"
+    main(["--output", str(output), "--max-words", "1000", "--sample-rate", "0.25", "--seed", "7"])
+    meta = json.loads(meta_path(output).read_text(encoding="utf-8"))
+    assert meta["seed"] == 7
+    assert meta["sample_rate"] == 0.25
+    assert meta["articles"] == 3
+
+
+# --- Word limit still holds with sampling on ---------------------------------------------------------------------
+
+
+def test_word_limit_is_respected_with_sampling():
+    all_rows = bio_rows(200)
+    kept = [r for r in all_rows if reference_sampled(r["title"], 3, 0.5)]
+    assert len(kept) >= 3
+    # Each kept article writes 50 words; a limit of 120 stops after the third kept biography.
+    rows = RecordingRows(all_rows)  # type: ignore[arg-type]
+    out = StringIO()
+    stats = build_corpus(rows, out, max_words=120, sample_rate=0.5, seed=3)
+
+    third_kept_index = all_rows.index(kept[2])
+    assert rows.consumed == third_kept_index + 1
+    assert stats.articles == third_kept_index + 1
+    assert (stats.sampled, stats.biographies, stats.words) == (3, 3, 150)
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 6
+
+
+# --- AC5: argument validation before any download ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["0", "0.0", "-0.5", "1.5", "2", "nan", "abc", "", "inf", "-inf", "-0.0", "1e-400"])
+def test_invalid_sample_rate_is_an_argparse_error_before_download(tmp_path: Path, fake_loader: list[str], value: str):
+    output = tmp_path / "bios.txt"
+    with pytest.raises(SystemExit) as exc:
+        # The "--sample-rate=VALUE" form hands values starting with "-" to the type function instead of argparse
+        # treating them as options.
+        main(["--output", str(output), "--max-words", "1000", f"--sample-rate={value}"])
+    assert exc.value.code not in (0, None)
+    assert fake_loader == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("value", ["1.5", "abc", "0.0", ""])
+def test_non_integer_seed_is_an_argparse_error_before_download(tmp_path: Path, fake_loader: list[str], value: str):
+    output = tmp_path / "bios.txt"
+    with pytest.raises(SystemExit) as exc:
+        main(["--output", str(output), "--max-words", "1000", "--seed", value])
+    assert exc.value.code not in (0, None)
+    assert fake_loader == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("value", ["1", "1.0", "0.5", "1e-6"])
+def test_valid_sample_rates_are_accepted(tmp_path: Path, value: str):
+    args = build_wiki_bio_corpus.parse_args(["--output", str(tmp_path / "bios.txt"), "--sample-rate", value])
+    assert args.sample_rate == float(value)
