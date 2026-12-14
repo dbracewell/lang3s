@@ -732,7 +732,8 @@ def test_title_and_surname_yields_no_given_name(honorific: str, pronoun: str, co
 
 
 def test_noble_honorific_is_stripped_from_phrase_without_person_entity():
-    # "Lord Byron lost his keys ." with no entities: the phrase comes from the compound modifiers
+    # "Lord Byron lost his keys ." with no entities: the phrase comes from the compound modifiers, and (story 119)
+    # the honorific gives no credit to a name outside a PERSON span, so only the possessive credit remains
     doc = make_doc(
         [
             ("Lord", 1, "compound", "PROPN", "Lord", "O"),
@@ -744,8 +745,8 @@ def test_noble_honorific_is_stripped_from_phrase_without_person_entity():
         ]
     )
     data = extract_counts([doc])
-    assert data.phrases == {"byron": [2, 0, 0, 0]}
-    assert data.heads == {"byron": [2, 0, 0, 0]}
+    assert data.phrases == {"byron": [1, 0, 0, 0]}
+    assert data.heads == {"byron": [1, 0, 0, 0]}
     assert data.given_names == {}
 
 
@@ -846,4 +847,157 @@ def test_possessive_lord_before_a_noun_is_not_an_honorific():
             (".", 5, "punct", "PUNCT", ".", "O"),
         ]
     )
+    assert_empty(extract_counts([doc]))
+
+
+# --- Story 119: honorifics credit only names inside PERSON entities ---------------------------------------------
+
+
+def name_did(name: list[tuple[str, int, str, str]], verb: str, lemma: str) -> Doc:
+    """``<name tokens> <verb> .``; ``name`` is ``(word, head, dep, ent)`` tuples, all tagged PROPN."""
+    tokens: list[Token] = [(word, head, dep, "PROPN", word, ent) for word, head, dep, ent in name]
+    root = len(name)
+    tokens += [(verb, root, "ROOT", "VERB", lemma, "O"), (".", root, "punct", "PUNCT", ".", "O")]
+    return make_doc(tokens)
+
+
+# AC1: the credited name token must be inside a PERSON span; the honorific itself may be inside or outside it
+
+
+def test_lady_outside_a_single_token_person_span_credits_the_name():
+    # "Lady Byron arrived ." with only "Byron" tagged PERSON
+    doc = name_did([("Lady", 1, "compound", "O"), ("Byron", 2, "nsubj", "B-PERSON")], "arrived", "arrive")
+    data = extract_counts([doc])
+    assert data.phrases == {"byron": [0, 1, 0, 0]}
+    assert data.heads == {"byron": [0, 1, 0, 0]}
+    assert data.given_names == {}
+
+
+def test_person_span_covering_only_the_name_head_still_gets_honorific_credit():
+    # "Lord Alfred Tennyson sang ." with only "Tennyson" (the credited head) tagged PERSON
+    doc = name_did(
+        [("Lord", 2, "compound", "O"), ("Alfred", 2, "compound", "O"), ("Tennyson", 3, "nsubj", "B-PERSON")],
+        "sang",
+        "sing",
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"tennyson": [1, 0, 0, 0]}
+    assert data.heads == {"tennyson": [1, 0, 0, 0]}
+    assert data.given_names == {}
+
+
+def test_person_span_covering_only_a_non_head_name_token_gets_no_honorific_credit():
+    # "Lord Alfred Tennyson sang ." with only "Alfred" tagged PERSON: the credited head "Tennyson" is outside it
+    doc = name_did(
+        [("Lord", 2, "compound", "O"), ("Alfred", 2, "compound", "B-PERSON"), ("Tennyson", 3, "nsubj", "O")],
+        "sang",
+        "sing",
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_honorific_inside_person_span_but_name_outside_gets_no_credit():
+    # "Lord Mayor arrived ." with only "Lord" tagged PERSON: the credited "Mayor" is not a person
+    doc = name_did([("Lord", 1, "compound", "B-PERSON"), ("Mayor", 2, "nsubj", "O")], "arrived", "arrive")
+    assert_empty(extract_counts([doc]))
+
+
+# AC2: titles inside office, place, and building names receive no honorific credit
+
+
+def test_lord_mayor_without_entities_gets_no_honorific_credit():
+    # "Lord Mayor arrived ."
+    doc = name_did([("Lord", 1, "compound", "O"), ("Mayor", 2, "nsubj", "O")], "arrived", "arrive")
+    assert_empty(extract_counts([doc]))
+
+
+@pytest.mark.parametrize("label", ["GPE", "LOC"])
+def test_lord_howe_island_place_gets_no_honorific_credit(label: str):
+    # "Lord Howe Island lies east ." with the whole name tagged as a place
+    doc = make_doc(
+        [
+            ("Lord", 2, "compound", "PROPN", "Lord", f"B-{label}"),
+            ("Howe", 2, "compound", "PROPN", "Howe", f"I-{label}"),
+            ("Island", 3, "nsubj", "PROPN", "Island", f"I-{label}"),
+            ("lies", 3, "ROOT", "VERB", "lie", "O"),
+            ("east", 3, "advmod", "ADV", "east", "O"),
+            (".", 3, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_notre_dame_cathedral_facility_gets_no_honorific_credit():
+    # "Notre Dame Cathedral burned ." with the whole name tagged FAC; "Dame" modifies "Cathedral"
+    doc = name_did(
+        [("Notre", 2, "compound", "B-FAC"), ("Dame", 2, "compound", "I-FAC"), ("Cathedral", 3, "nsubj", "I-FAC")],
+        "burned",
+        "burn",
+    )
+    assert_empty(extract_counts([doc]))
+
+
+@pytest.mark.parametrize("label", ["FAC", "ORG"])
+def test_lady_chapel_building_or_organization_gets_no_honorific_credit(label: str):
+    # "Lady Chapel opened ." with the whole name tagged FAC or ORG
+    doc = name_did([("Lady", 1, "compound", f"B-{label}"), ("Chapel", 2, "nsubj", f"I-{label}")], "opened", "open")
+    assert_empty(extract_counts([doc]))
+
+
+@pytest.mark.parametrize("label", ["ORG", "FAC", "GPE", "LOC"])
+def test_honorific_before_a_non_person_entity_name_gets_no_credit(label: str):
+    # "Lord Mayor arrived ." with only "Mayor" tagged as a non-person entity
+    doc = name_did([("Lord", 1, "compound", "O"), ("Mayor", 2, "nsubj", f"B-{label}")], "arrived", "arrive")
+    assert_empty(extract_counts([doc]))
+
+
+# AC3: dependency-path credits are unchanged, and leading honorifics are still stripped from phrase keys
+
+
+def test_lord_mayor_said_he_would_resign_credits_mayor_once_from_the_subject_clause():
+    # "The Lord Mayor said he would resign ." with no entities: only the subject-clause path counts
+    doc = make_doc(
+        [
+            ("The", 2, "det", "DET", "the", "O"),
+            ("Lord", 2, "compound", "PROPN", "Lord", "O"),
+            ("Mayor", 3, "nsubj", "PROPN", "mayor", "O"),
+            ("said", 3, "ROOT", "VERB", "say", "O"),
+            ("he", 6, "nsubj", "PRON", "he", "O"),
+            ("would", 6, "aux", "AUX", "would", "O"),
+            ("resign", 3, "ccomp", "VERB", "resign", "O"),
+            (".", 3, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"mayor": [1, 0, 0, 0]}
+    assert data.heads == {"mayor": [1, 0, 0, 0]}
+    assert data.given_names == {}
+
+
+@pytest.mark.parametrize("label", ["ORG", "GPE"])
+def test_lady_chapel_possessive_path_still_credits_with_honorific_stripped(label: str):
+    # "Lady Chapel lost its roof ." tagged as a non-person entity: one neutral path credit, "lady" stripped
+    doc = make_doc(
+        [
+            ("Lady", 1, "compound", "PROPN", "Lady", f"B-{label}"),
+            ("Chapel", 2, "nsubj", "PROPN", "Chapel", f"I-{label}"),
+            ("lost", 2, "ROOT", "VERB", "lose", "O"),
+            ("its", 4, "poss", "PRON", "its", "O"),
+            ("roof", 2, "dobj", "NOUN", "roof", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"chapel": [0, 0, 1, 0]}
+    assert data.heads == {"chapel": [0, 0, 1, 0]}
+    assert data.given_names == {}
+
+
+# AC4: a name with no entity annotation at all receives no honorific credit
+
+
+@pytest.mark.parametrize("honorific", ["Mr.", "Mrs", "Lady", "Sir"])
+def test_honorific_before_an_untagged_name_gets_no_credit(honorific: str):
+    # "Mr. Patel arrived ." with no entities
+    doc = name_did([(honorific, 1, "compound", "O"), ("Patel", 2, "nsubj", "O")], "arrived", "arrive")
     assert_empty(extract_counts([doc]))

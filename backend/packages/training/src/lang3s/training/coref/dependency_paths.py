@@ -11,11 +11,12 @@ A noun is credited with a pronoun's slot when the parse links them through a pat
 
 Coordinated subjects (``Agassi and Graf lost their match``) are never credited, since the pronoun refers to the group.
 
-Honorific prefixes (``Mr. Patel``) credit the name they precede with the honorific's gender.
+Honorific prefixes (``Mr. Patel``) credit the name they precede with the honorific's gender, but only when that name
+lies inside a ``PERSON`` entity, so titles in ``Lord Mayor`` or ``Lady Chapel`` are not credited.
 """
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from typing import TYPE_CHECKING
 
 from lang3s.training.coref.gender_counts import (
@@ -52,19 +53,20 @@ def extract_counts(docs: Iterable["Doc"]) -> GenderData:
     data = GenderData()
     for doc in docs:
         persons = {token.i: span for span in doc.ents if span.label_ == "PERSON" for token in span}
-        for noun, slot in _credits(doc):
+        for noun, slot in _credits(doc, persons.keys()):
             _record(data, noun, slot, persons.get(noun.i))
     return data
 
 
-def _credits(doc: "Doc") -> Iterable[tuple["Token", int]]:
+def _credits(doc: "Doc", person_tokens: Collection[int]) -> Iterable[tuple["Token", int]]:
+    """Every (noun, slot) credit in ``doc``; honorific credits need the name's head in ``person_tokens``."""
     for token in doc:
         for slot in _path_slots(token):
             for subject in token.children:
                 if subject.dep_ in _SUBJECT_DEPS and _is_noun(subject) and not _is_coordinated(subject):
                     yield subject, slot
         name = _honorific_target(doc, token)
-        if name is not None:
+        if name is not None and name.i in person_tokens:
             yield name, HONORIFICS[token.text.lower()]
 
 
@@ -88,7 +90,8 @@ def _honorific_target(doc: "Doc", token: "Token") -> "Token | None":
     """The head noun of the name an honorific modifies, or ``None`` when ``token`` is not an honorific.
 
     The token must be a modifier of the following proper noun or of that name's head, so the verb in
-    ``I miss John`` and the noun in ``a near miss Monday`` are not honorifics.
+    ``I miss John`` and the noun in ``a near miss Monday`` are not honorifics. Callers credit the returned head only
+    when it lies inside a ``PERSON`` entity span.
     """
     if token.text.lower() not in HONORIFICS or token.pos_ == "VERB" or token.i + 1 >= len(doc):
         return None
