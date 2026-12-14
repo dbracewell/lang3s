@@ -33,8 +33,8 @@ if TYPE_CHECKING:
     from spacy.tokens import Doc, Span, Token
 
 HONORIFICS: dict[str, int] = {
-    **dict.fromkeys(["mr", "mr.", "sir"], MALE),
-    **dict.fromkeys(["mrs", "mrs.", "ms", "ms.", "miss", "madam"], FEMALE),
+    **dict.fromkeys(["mr", "mr.", "sir", "lord"], MALE),
+    **dict.fromkeys(["mrs", "mrs.", "ms", "ms.", "miss", "madam", "lady", "dame"], FEMALE),
 }
 REFLEXIVES = frozenset({"himself", "herself", "itself", "themselves"})
 
@@ -110,15 +110,13 @@ def _is_noun(token: "Token") -> bool:
 
 def _record(data: GenderData, noun: "Token", slot: int, person: "Span | None") -> None:
     if person is not None:
-        tokens = list(person)
-        if tokens and tokens[0].text.lower() in HONORIFICS:
-            tokens = tokens[1:]
-        words = [token.text.lower() for token in tokens]
-        if len(tokens) >= 2 and _is_given_name(tokens[0].text):
-            data.add(GIVEN_NAMES, words[0], slot)
+        tokens = _strip_honorific(list(person))
+        if len(tokens) >= 2 and tokens[0].pos_ == "PROPN" and _is_given_name(tokens[0].text):
+            data.add(GIVEN_NAMES, tokens[0].text.lower(), slot)
     else:
-        tokens = sorted([noun, *(child for child in noun.children if child.dep_ in _MODIFIER_DEPS)], key=lambda t: t.i)
-        words = _strip_honorific([token.text.lower() for token in tokens])
+        modifiers = (child for child in noun.children if child.dep_ in _MODIFIER_DEPS)
+        tokens = _strip_honorific(sorted([noun, *modifiers], key=lambda t: t.i))
+    words = [token.text.lower() for token in tokens]
     if words:
         data.add(PHRASES, " ".join(words), slot)
     data.add(HEADS, (noun.lemma_ or noun.text).lower(), slot)
@@ -132,5 +130,6 @@ def _is_given_name(text: str) -> bool:
     return text[:1].isupper() and letters.isalpha()
 
 
-def _strip_honorific(words: list[str]) -> list[str]:
-    return words[1:] if words and words[0] in HONORIFICS else words
+def _strip_honorific(tokens: list["Token"]) -> list["Token"]:
+    """Drop a leading honorific only when a name follows it, so a standalone ``lady`` keeps its phrase entry."""
+    return tokens[1:] if len(tokens) >= 2 and tokens[0].text.lower() in HONORIFICS else tokens

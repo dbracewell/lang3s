@@ -595,3 +595,255 @@ def test_mis_tagged_first_tokens_are_not_given_names(name: list[tuple[str, str]]
 def test_hyphenated_and_apostrophe_given_names_are_kept(name: list[tuple[str, str]], given: str):
     data = extract_counts([person_lost_his_keys(name)])
     assert data.given_names == {given: [1, 0, 0, 0]}
+
+
+# --- Story 118: noble honorifics and proper-noun given names ----------------------------------------------------
+
+
+def person_lost_pronoun_keys(name: list[tuple[str, str]], pronoun: str, *, tagged: int = 0) -> Doc:
+    """``<name tokens> lost <pronoun> keys .``; ``name`` is ``(word, pos)`` pairs, each a compound of the last token.
+
+    The first ``tagged`` name tokens are left outside the PERSON span, so an honorific can sit before the entity.
+    """
+    last = len(name) - 1
+    verb = len(name)
+    tokens: list[Token] = []
+    for i, (word, pos) in enumerate(name):
+        ent = "O" if i < tagged else ("B-PERSON" if i == tagged else "I-PERSON")
+        head, dep = (verb, "nsubj") if i == last else (last, "compound")
+        tokens.append((word, head, dep, pos, word, ent))
+    tokens += [
+        ("lost", verb, "ROOT", "VERB", "lose", "O"),
+        (pronoun, verb + 2, "poss", "PRON", pronoun, "O"),
+        ("keys", verb, "dobj", "NOUN", "key", "O"),
+        (".", verb, "punct", "PUNCT", ".", "O"),
+    ]
+    return make_doc(tokens)
+
+
+# AC1: Lady, Dame, and Lord credit the name they precede, case-insensitively
+
+
+def test_lady_byron_had_her_daughter_watched_credits_byron_female_twice():
+    # "Lady Byron had her daughter watched ." -> one honorific credit plus one possessive credit
+    doc = make_doc(
+        [
+            ("Lady", 1, "compound", "PROPN", "Lady", "B-PERSON"),
+            ("Byron", 2, "nsubj", "PROPN", "Byron", "I-PERSON"),
+            ("had", 2, "ROOT", "VERB", "have", "O"),
+            ("her", 4, "poss", "PRON", "her", "O"),
+            ("daughter", 2, "dobj", "NOUN", "daughter", "O"),
+            ("watched", 2, "ccomp", "VERB", "watch", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"byron": [0, 2, 0, 0]}
+    assert data.heads == {"byron": [0, 2, 0, 0]}
+    assert data.given_names == {}
+
+
+@pytest.mark.parametrize(
+    ("honorific", "pronoun", "counts"),
+    [
+        ("Lady", "her", [0, 2, 0, 0]),
+        ("Dame", "her", [0, 2, 0, 0]),
+        ("Lord", "his", [2, 0, 0, 0]),
+        ("LADY", "her", [0, 2, 0, 0]),
+        ("dame", "her", [0, 2, 0, 0]),
+        ("lord", "his", [2, 0, 0, 0]),
+        ("LoRd", "his", [2, 0, 0, 0]),
+    ],
+)
+def test_noble_honorific_and_possessive_both_count(honorific: str, pronoun: str, counts: list[int]):
+    # "<Honorific> Byron lost <pronoun> keys ."
+    data = extract_counts([person_lost_pronoun_keys([(honorific, "PROPN"), ("Byron", "PROPN")], pronoun)])
+    assert data.phrases == {"byron": counts}
+    assert data.heads == {"byron": counts}
+    assert data.given_names == {}
+
+
+@pytest.mark.parametrize(
+    ("honorific", "counts"),
+    [("Lady", [0, 1, 0, 0]), ("Dame", [0, 1, 0, 0]), ("Lord", [1, 0, 0, 0])],
+)
+def test_noble_honorific_alone_credits_the_name(honorific: str, counts: list[int]):
+    # "Dame Edna sang ." has no pronoun path, so the honorific is the only credit
+    doc = make_doc(
+        [
+            (honorific, 1, "compound", "PROPN", honorific, "B-PERSON"),
+            ("Edna", 2, "nsubj", "PROPN", "Edna", "I-PERSON"),
+            ("sang", 2, "ROOT", "VERB", "sing", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"edna": counts}
+    assert data.heads == {"edna": counts}
+    assert data.given_names == {}
+
+
+def test_noun_lady_not_modifying_the_following_proper_noun_is_ignored():
+    # "She met a lady Tuesday ." : "Tuesday" attaches to the verb, not to "lady"
+    doc = make_doc(
+        [
+            ("She", 1, "nsubj", "PRON", "she", "O"),
+            ("met", 1, "ROOT", "VERB", "meet", "O"),
+            ("a", 3, "det", "DET", "a", "O"),
+            ("lady", 1, "dobj", "NOUN", "lady", "O"),
+            ("Tuesday", 1, "npadvmod", "PROPN", "Tuesday", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+# AC2: a leading Lady, Dame, or Lord is stripped from phrase keys and given-name splitting
+
+
+def test_lady_ada_lovelace_yields_phrase_and_given_name_without_the_title():
+    # "Lady Ada Lovelace lost her keys ." with the title inside the PERSON span
+    doc = person_lost_pronoun_keys([("Lady", "PROPN"), ("Ada", "PROPN"), ("Lovelace", "PROPN")], "her")
+    data = extract_counts([doc])
+    assert data.phrases == {"ada lovelace": [0, 2, 0, 0]}
+    assert data.heads == {"lovelace": [0, 2, 0, 0]}
+    assert data.given_names == {"ada": [0, 2, 0, 0]}
+
+
+def test_lady_outside_the_person_span_still_credits_the_full_name():
+    # "Lady Ada Lovelace lost her keys ." with only "Ada Lovelace" tagged PERSON
+    doc = person_lost_pronoun_keys([("Lady", "PROPN"), ("Ada", "PROPN"), ("Lovelace", "PROPN")], "her", tagged=1)
+    data = extract_counts([doc])
+    assert data.phrases == {"ada lovelace": [0, 2, 0, 0]}
+    assert data.heads == {"lovelace": [0, 2, 0, 0]}
+    assert data.given_names == {"ada": [0, 2, 0, 0]}
+
+
+@pytest.mark.parametrize(
+    ("honorific", "pronoun", "counts"),
+    [("Lady", "her", [0, 2, 0, 0]), ("Dame", "her", [0, 2, 0, 0]), ("Lord", "his", [2, 0, 0, 0])],
+)
+def test_title_and_surname_yields_no_given_name(honorific: str, pronoun: str, counts: list[int]):
+    data = extract_counts([person_lost_pronoun_keys([(honorific, "PROPN"), ("Byron", "PROPN")], pronoun)])
+    assert data.given_names == {}
+    keys = [*data.phrases, *data.given_names]
+    assert not any(honorific.lower() in key.split() for key in keys)
+    assert data.phrases == {"byron": counts}
+
+
+def test_noble_honorific_is_stripped_from_phrase_without_person_entity():
+    # "Lord Byron lost his keys ." with no entities: the phrase comes from the compound modifiers
+    doc = make_doc(
+        [
+            ("Lord", 1, "compound", "PROPN", "Lord", "O"),
+            ("Byron", 2, "nsubj", "PROPN", "Byron", "O"),
+            ("lost", 2, "ROOT", "VERB", "lose", "O"),
+            ("his", 4, "poss", "PRON", "his", "O"),
+            ("keys", 2, "dobj", "NOUN", "key", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"byron": [2, 0, 0, 0]}
+    assert data.heads == {"byron": [2, 0, 0, 0]}
+    assert data.given_names == {}
+
+
+# AC3: a given name is recorded only when the first name token (after any honorific) is tagged PROPN
+
+
+@pytest.mark.parametrize(
+    ("first", "pos"),
+    [("Acknowledging", "VERB"), ("Captain", "NOUN"), ("Young", "ADJ")],
+    ids=["capitalized-verb", "capitalized-noun", "capitalized-adjective"],
+)
+def test_capitalized_non_proper_noun_first_token_is_not_a_given_name(first: str, pos: str):
+    # "Acknowledging Aristotle lost his keys ." with the whole span mis-tagged PERSON
+    data = extract_counts([person_lost_pronoun_keys([(first, pos), ("Aristotle", "PROPN")], "his")])
+    assert data.given_names == {}
+    assert data.phrases == {f"{first.lower()} aristotle": [1, 0, 0, 0]}
+    assert data.heads == {"aristotle": [1, 0, 0, 0]}
+
+
+def test_non_proper_noun_after_an_honorific_is_not_a_given_name():
+    # "Mr. Captain Smith lost his keys ." : after stripping "Mr." the first token is a NOUN
+    doc = person_lost_pronoun_keys([("Mr.", "PROPN"), ("Captain", "NOUN"), ("Smith", "PROPN")], "his")
+    data = extract_counts([doc])
+    # "Mr." gives no honorific credit because the following token is not a proper noun
+    assert data.given_names == {}
+    assert data.phrases == {"captain smith": [1, 0, 0, 0]}
+    assert data.heads == {"smith": [1, 0, 0, 0]}
+
+
+# Review follow-ups: titles used as common nouns, non-PROPN titles, and non-title "Lord"
+
+
+@pytest.mark.parametrize(
+    ("title", "pronoun", "counts"),
+    [("lady", "her", [0, 1, 0, 0]), ("dame", "her", [0, 1, 0, 0]), ("lord", "his", [1, 0, 0, 0])],
+)
+def test_standalone_title_common_noun_keeps_its_possessive_phrase(title: str, pronoun: str, counts: list[int]):
+    # "The lady lost her keys ." : the title is the whole noun phrase, so there is nothing to strip
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            (title, 2, "nsubj", "NOUN", title, "O"),
+            ("lost", 2, "ROOT", "VERB", "lose", "O"),
+            (pronoun, 4, "poss", "PRON", pronoun, "O"),
+            ("keys", 2, "dobj", "NOUN", "key", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {title: counts}
+    assert data.heads == {title: counts}
+    assert data.given_names == {}
+
+
+def test_standalone_title_common_noun_keeps_its_subject_clause_phrase():
+    # "The lord said he left ."
+    data = extract_counts([the_noun_said_pronoun_left("lord", "lord", "he")])
+    assert data.phrases == {"lord": [1, 0, 0, 0]}
+    assert data.heads == {"lord": [1, 0, 0, 0]}
+    assert data.given_names == {}
+
+
+def test_title_tagged_noun_before_a_full_name_is_still_an_honorific():
+    # "Lady Ada Lovelace lost her keys ." with "Lady" tagged NOUN and all three tokens in the PERSON span
+    doc = person_lost_pronoun_keys([("Lady", "NOUN"), ("Ada", "PROPN"), ("Lovelace", "PROPN")], "her")
+    data = extract_counts([doc])
+    assert data.phrases == {"ada lovelace": [0, 2, 0, 0]}
+    assert data.heads == {"lovelace": [0, 2, 0, 0]}
+    assert data.given_names == {"ada": [0, 2, 0, 0]}
+
+
+def test_lord_heading_a_prepositional_title_is_not_an_honorific():
+    # "Lord of the Rings sold well ." : "Lord" is the subject, not a modifier of a following name
+    doc = make_doc(
+        [
+            ("Lord", 4, "nsubj", "PROPN", "Lord", "O"),
+            ("of", 0, "prep", "ADP", "of", "O"),
+            ("the", 3, "det", "DET", "the", "O"),
+            ("Rings", 1, "pobj", "PROPN", "Rings", "O"),
+            ("sold", 4, "ROOT", "VERB", "sell", "O"),
+            ("well", 4, "advmod", "ADV", "well", "O"),
+            (".", 4, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_possessive_lord_before_a_noun_is_not_an_honorific():
+    # "The Lord 's Prayer was read ." : "Lord" is a possessor, so "Prayer" gets no honorific credit
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            ("Lord", 3, "poss", "PROPN", "Lord", "O"),
+            ("'s", 1, "case", "PART", "'s", "O"),
+            ("Prayer", 5, "nsubjpass", "PROPN", "Prayer", "O"),
+            ("was", 5, "auxpass", "AUX", "be", "O"),
+            ("read", 5, "ROOT", "VERB", "read", "O"),
+            (".", 5, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
