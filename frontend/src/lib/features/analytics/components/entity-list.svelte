@@ -21,11 +21,11 @@
 	} from "#lib/features/common/constants.ts";
 	import { isNotFoundError } from "#lib/features/common/errors.ts";
 	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
+	import { goto } from "$app/navigation";
+	import { page } from "$app/state";
 	import ArrowDown from "@lucide/svelte/icons/arrow-down";
 	import { createQuery } from "@tanstack/svelte-query";
 	import { queryParameters, ssp } from "sveltekit-search-params";
-	import { goto } from "$app/navigation";
-	import { page } from "$app/state";
 
 	const params = queryParameters(
 		{
@@ -120,7 +120,9 @@
 		</Button>
 	{/if}
 {/snippet}
-<div class="flex min-h-0 flex-1 flex-col overflow-clip rounded-lg border">
+<div
+	class="flex min-h-0 flex-1 flex-col overflow-clip rounded-lg border bg-card"
+>
 	{#if entityCountsQuery.isPending}
 		<div class="flex flex-1 flex-col gap-1">
 			<Skeleton class="h-10 w-full" />

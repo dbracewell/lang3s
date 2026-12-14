@@ -24,10 +24,10 @@
 
 <ScrollableBox.Container>
 	<ScrollableBox.Header>
-		<h1>Counts</h1>
+		<h1>Entities</h1>
 		<p class="pageSubheading">
-			Query counts and aggregated values across annotations, topics and
-			metadata
+			The entities (real-world objects, e.g. people, places,
+			organizations, dates, etc.) mentioned in the corpus
 		</p>
 	</ScrollableBox.Header>
 	<Tabs.Root

@@ -20,6 +20,8 @@
 	import { useSubscribeEvent } from "#lib/features/common/events/index.ts";
 	import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
 	import { cn } from "#lib/utils.ts";
+	import { goto } from "$app/navigation";
+	import { page } from "$app/state";
 	import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
 	import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
 	import BanIcon from "@lucide/svelte/icons/ban";
@@ -32,11 +34,9 @@
 		keepPreviousData,
 		useQueryClient,
 	} from "@tanstack/svelte-query";
-	import { SvelteMap } from "svelte/reactivity";
 	import { toast } from "svelte-sonner";
+	import { SvelteMap } from "svelte/reactivity";
 	import { queryParameters } from "sveltekit-search-params";
-	import { goto } from "$app/navigation";
-	import { page } from "$app/state";
 	import {
 		formatDuration,
 		formatTimestamp,
@@ -416,7 +416,9 @@
 	/>
 </div>
 
-<div class="flex min-h-0 flex-1 flex-col overflow-clip rounded-lg border">
+<div
+	class="flex min-h-0 flex-1 flex-col overflow-clip rounded-lg border bg-card"
+>
 	{#if jobsQuery.isPending}
 		<div class="flex flex-1 flex-col gap-1">
 			<Skeleton class="h-10 w-full" />
@@ -437,7 +439,7 @@
 			tabindex="0"
 			role="region"
 			aria-label="Jobs"
-			class="scrollable min-h-0 flex-1 [scrollbar-gutter:stable] overflow-auto"
+			class="scrollable min-h-0 flex-1 scrollbar-gutter-stable overflow-auto"
 		>
 			<Table.Root
 				containerClass="overflow-visible"
