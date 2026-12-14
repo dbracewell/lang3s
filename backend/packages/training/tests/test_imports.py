@@ -18,6 +18,10 @@ EXPECTED_MODULES = [
     "lang3s.training",
     "lang3s.training.event.build_frames",
     "lang3s.training.event.build_verb_ontology",
+    "lang3s.training.coref.gender_counts",
+    "lang3s.training.coref.dependency_paths",
+    "lang3s.training.coref.seeds",
+    "lang3s.training.coref.build_gender_data",
 ]
 
 # Imports each module named on stdin and prints a JSON map of module name -> error for every one that raised.

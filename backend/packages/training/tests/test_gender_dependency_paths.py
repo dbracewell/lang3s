@@ -1,0 +1,433 @@
+"""Story 108: Bergsma and Lin dependency-path bootstrapping over parsed text.
+
+AC1 (possessive, reflexive, subject-clause, and honorific patterns), AC2 (phrase, head-lemma, and given-name keys),
+AC6 (synthetic sentences built by hand, no spaCy model loaded).
+"""
+
+from spacy.tokens import Doc
+from spacy.vocab import Vocab
+
+from lang3s.training.coref.dependency_paths import extract_counts
+from lang3s.training.coref.gender_counts import GenderData
+
+# Each token: (word, head index, dep, pos, lemma, ent IOB tag)
+Token = tuple[str, int, str, str, str, str]
+
+
+def make_doc(tokens: list[Token]) -> Doc:
+    words, heads, deps, pos, lemmas, ents = (list(column) for column in zip(*tokens, strict=True))
+    return Doc(Vocab(), words=words, heads=heads, deps=deps, pos=pos, lemmas=lemmas, ents=ents)
+
+
+def john_smith_lost_his_keys() -> Doc:
+    return make_doc(
+        [
+            ("John", 1, "compound", "PROPN", "John", "B-PERSON"),
+            ("Smith", 2, "nsubj", "PROPN", "Smith", "I-PERSON"),
+            ("lost", 2, "ROOT", "VERB", "lose", "O"),
+            ("his", 4, "poss", "PRON", "his", "O"),
+            ("keys", 2, "dobj", "NOUN", "key", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+
+
+def mary_saw_herself() -> Doc:
+    return make_doc(
+        [
+            ("Mary", 1, "nsubj", "PROPN", "Mary", "B-PERSON"),
+            ("saw", 1, "ROOT", "VERB", "see", "O"),
+            ("herself", 1, "dobj", "PRON", "herself", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+
+
+def the_noun_said_pronoun_left(noun: str, lemma: str, pronoun: str) -> Doc:
+    return make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            (noun, 2, "nsubj", "NOUN", lemma, "O"),
+            ("said", 2, "ROOT", "VERB", "say", "O"),
+            (pronoun, 4, "nsubj", "PRON", pronoun.lower(), "O"),
+            ("left", 2, "ccomp", "VERB", "leave", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+
+
+def assert_empty(data: GenderData) -> None:
+    assert data.phrases == {}
+    assert data.heads == {}
+    assert data.given_names == {}
+
+
+# --- AC1: possessive co-argument --------------------------------------------------------------------------------
+
+
+def test_possessive_co_argument_credits_subject_with_pronoun_slot():
+    data = extract_counts([john_smith_lost_his_keys()])
+    assert data.phrases == {"john smith": [1, 0, 0, 0]}
+    assert data.heads == {"smith": [1, 0, 0, 0]}
+    assert data.given_names == {"john": [1, 0, 0, 0]}
+
+
+def test_possessive_neutral_pronoun_with_compound_common_noun():
+    # "The software company lost its lead ." -> phrase keeps the compound, drops the determiner
+    doc = make_doc(
+        [
+            ("The", 2, "det", "DET", "the", "O"),
+            ("software", 2, "compound", "NOUN", "software", "O"),
+            ("company", 3, "nsubj", "NOUN", "company", "O"),
+            ("lost", 3, "ROOT", "VERB", "lose", "O"),
+            ("its", 5, "poss", "PRON", "its", "O"),
+            ("lead", 3, "dobj", "NOUN", "lead", "O"),
+            (".", 3, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"software company": [0, 0, 1, 0]}
+    assert data.heads == {"company": [0, 0, 1, 0]}
+    assert data.given_names == {}
+
+
+def test_possessive_noun_that_is_not_a_pronoun_is_ignored():
+    # "John lost Mary 's keys ." has no possessive pronoun, so nothing is learned
+    doc = make_doc(
+        [
+            ("John", 1, "nsubj", "PROPN", "John", "B-PERSON"),
+            ("lost", 1, "ROOT", "VERB", "lose", "O"),
+            ("Mary", 4, "poss", "PROPN", "Mary", "B-PERSON"),
+            ("'s", 2, "case", "PART", "'s", "O"),
+            ("keys", 1, "dobj", "NOUN", "key", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_pronoun_subjects_are_never_credited():
+    # "He lost his keys ." must not produce an entry for "he"
+    doc = make_doc(
+        [
+            ("He", 1, "nsubj", "PRON", "he", "O"),
+            ("lost", 1, "ROOT", "VERB", "lose", "O"),
+            ("his", 3, "poss", "PRON", "his", "O"),
+            ("keys", 1, "dobj", "NOUN", "key", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+# --- AC1: reflexive ---------------------------------------------------------------------------------------------
+
+
+def test_reflexive_object_credits_subject():
+    data = extract_counts([mary_saw_herself()])
+    assert data.phrases == {"mary": [0, 1, 0, 0]}
+    assert data.heads == {"mary": [0, 1, 0, 0]}
+
+
+def test_single_token_person_produces_no_given_name():
+    data = extract_counts([mary_saw_herself()])
+    assert data.given_names == {}
+
+
+def test_plural_reflexive_uses_lemmatized_head():
+    # "The kids hurt themselves ."
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            ("kids", 2, "nsubj", "NOUN", "kid", "O"),
+            ("hurt", 2, "ROOT", "VERB", "hurt", "O"),
+            ("themselves", 2, "dobj", "PRON", "themselves", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"kids": [0, 0, 0, 1]}
+    assert data.heads == {"kid": [0, 0, 0, 1]}
+
+
+def test_non_reflexive_pronoun_object_is_ignored():
+    # "Mary saw her ." : "her" is not reflexive, so the object says nothing about Mary
+    doc = make_doc(
+        [
+            ("Mary", 1, "nsubj", "PROPN", "Mary", "B-PERSON"),
+            ("saw", 1, "ROOT", "VERB", "see", "O"),
+            ("her", 1, "dobj", "PRON", "she", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+# --- AC1: subject-clause pronoun --------------------------------------------------------------------------------
+
+
+def test_subject_clause_pronoun_credits_main_subject_without_determiner():
+    data = extract_counts([the_noun_said_pronoun_left("doctor", "doctor", "she")])
+    assert data.phrases == {"doctor": [0, 1, 0, 0]}
+    assert data.heads == {"doctor": [0, 1, 0, 0]}
+    assert data.given_names == {}
+
+
+def test_subject_clause_pronoun_is_case_insensitive_and_head_is_lemmatized():
+    data = extract_counts([the_noun_said_pronoun_left("Doctors", "doctor", "They")])
+    assert data.phrases == {"doctors": [0, 0, 0, 1]}
+    assert data.heads == {"doctor": [0, 0, 0, 1]}
+
+
+def test_subject_clause_with_non_pronoun_subject_is_ignored():
+    # "The doctor said Mary left ."
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            ("doctor", 2, "nsubj", "NOUN", "doctor", "O"),
+            ("said", 2, "ROOT", "VERB", "say", "O"),
+            ("Mary", 4, "nsubj", "PROPN", "Mary", "B-PERSON"),
+            ("left", 2, "ccomp", "VERB", "leave", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+# --- AC1: honorific prefixes ------------------------------------------------------------------------------------
+
+
+def test_honorific_credits_name_and_is_excluded_from_keys():
+    # "Mr. Patel arrived ." with the honorific inside the PERSON span
+    doc = make_doc(
+        [
+            ("Mr.", 1, "compound", "PROPN", "Mr.", "B-PERSON"),
+            ("Patel", 2, "nsubj", "PROPN", "Patel", "I-PERSON"),
+            ("arrived", 2, "ROOT", "VERB", "arrive", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"patel": [1, 0, 0, 0]}
+    assert data.heads == {"patel": [1, 0, 0, 0]}
+    # Once the honorific is removed only one token is left, so there is no given name (and never "mr.")
+    assert data.given_names == {}
+
+
+def test_female_honorific_outside_entity_span():
+    # "Mrs Smith arrived ." with only "Smith" tagged as PERSON
+    doc = make_doc(
+        [
+            ("Mrs", 1, "compound", "PROPN", "Mrs", "O"),
+            ("Smith", 2, "nsubj", "PROPN", "Smith", "B-PERSON"),
+            ("arrived", 2, "ROOT", "VERB", "arrive", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"smith": [0, 1, 0, 0]}
+    assert data.heads == {"smith": [0, 1, 0, 0]}
+
+
+def test_honorific_before_full_name_yields_given_name_after_the_honorific():
+    # "Ms. Jane Doe arrived ."
+    doc = make_doc(
+        [
+            ("Ms.", 2, "compound", "PROPN", "Ms.", "B-PERSON"),
+            ("Jane", 2, "compound", "PROPN", "Jane", "I-PERSON"),
+            ("Doe", 3, "nsubj", "PROPN", "Doe", "I-PERSON"),
+            ("arrived", 3, "ROOT", "VERB", "arrive", "O"),
+            (".", 3, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"jane doe": [0, 1, 0, 0]}
+    assert data.heads == {"doe": [0, 1, 0, 0]}
+    assert data.given_names == {"jane": [0, 1, 0, 0]}
+
+
+def test_honorific_and_possessive_both_count():
+    # "Sir Patel lost his keys ." -> one honorific credit plus one possessive credit
+    doc = make_doc(
+        [
+            ("Sir", 1, "compound", "PROPN", "Sir", "B-PERSON"),
+            ("Patel", 2, "nsubj", "PROPN", "Patel", "I-PERSON"),
+            ("lost", 2, "ROOT", "VERB", "lose", "O"),
+            ("his", 4, "poss", "PRON", "his", "O"),
+            ("keys", 2, "dobj", "NOUN", "key", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"patel": [2, 0, 0, 0]}
+    assert data.heads == {"patel": [2, 0, 0, 0]}
+
+
+def test_honorific_not_followed_by_a_name_is_ignored():
+    # "Miss you ."
+    doc = make_doc(
+        [
+            ("Miss", 0, "ROOT", "VERB", "miss", "O"),
+            ("you", 0, "dobj", "PRON", "you", "O"),
+            (".", 0, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+# --- AC2: aggregation across documents --------------------------------------------------------------------------
+
+
+def test_counts_accumulate_across_documents():
+    docs = [mary_saw_herself(), mary_saw_herself(), john_smith_lost_his_keys()]
+    data = extract_counts(docs)
+    assert data.phrases == {"mary": [0, 2, 0, 0], "john smith": [1, 0, 0, 0]}
+    assert data.heads == {"mary": [0, 2, 0, 0], "smith": [1, 0, 0, 0]}
+    assert data.given_names == {"john": [1, 0, 0, 0]}
+
+
+def test_extract_counts_accepts_any_iterable_and_handles_no_docs():
+    assert_empty(extract_counts(iter([])))
+    data = extract_counts(doc for doc in [mary_saw_herself()])
+    assert data.heads == {"mary": [0, 1, 0, 0]}
+
+
+def test_extraction_is_deterministic_across_document_order():
+    docs = [mary_saw_herself(), john_smith_lost_his_keys(), the_noun_said_pronoun_left("doctor", "doctor", "he")]
+    forward = extract_counts(docs).to_json_dict(1)
+    backward = extract_counts(list(reversed(docs))).to_json_dict(1)
+    assert forward == backward
+
+
+# --- Review follow-ups: honorific false positives ----------------------------------------------------------------
+
+
+def test_verb_miss_before_a_name_is_not_an_honorific():
+    # "I miss John ." : "miss" is the main verb, not a title for John
+    doc = make_doc(
+        [
+            ("I", 1, "nsubj", "PRON", "I", "O"),
+            ("miss", 1, "ROOT", "VERB", "miss", "O"),
+            ("John", 1, "dobj", "PROPN", "John", "B-PERSON"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_verb_miss_before_a_full_name_records_no_given_name():
+    # "I miss John Smith ."
+    doc = make_doc(
+        [
+            ("I", 1, "nsubj", "PRON", "I", "O"),
+            ("miss", 1, "ROOT", "VERB", "miss", "O"),
+            ("John", 3, "compound", "PROPN", "John", "B-PERSON"),
+            ("Smith", 1, "dobj", "PROPN", "Smith", "I-PERSON"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_noun_miss_followed_by_an_unrelated_proper_noun_is_ignored():
+    # "It was a near miss Monday ." : "Monday" attaches to the verb, not to "miss"
+    doc = make_doc(
+        [
+            ("It", 1, "nsubj", "PRON", "it", "O"),
+            ("was", 1, "ROOT", "AUX", "be", "O"),
+            ("a", 4, "det", "DET", "a", "O"),
+            ("near", 4, "amod", "ADJ", "near", "O"),
+            ("miss", 1, "attr", "NOUN", "miss", "O"),
+            ("Monday", 1, "npadvmod", "PROPN", "Monday", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+# --- Review follow-ups: dependency labels -----------------------------------------------------------------------
+
+
+def test_reflexive_with_ud_obj_label():
+    doc = make_doc(
+        [
+            ("Mary", 1, "nsubj", "PROPN", "Mary", "B-PERSON"),
+            ("saw", 1, "ROOT", "VERB", "see", "O"),
+            ("herself", 1, "obj", "PRON", "herself", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert extract_counts([doc]).phrases == {"mary": [0, 1, 0, 0]}
+
+
+def test_possessive_with_ud_obj_label():
+    # "The doctor lost her keys ."
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            ("doctor", 2, "nsubj", "NOUN", "doctor", "O"),
+            ("lost", 2, "ROOT", "VERB", "lose", "O"),
+            ("her", 4, "poss", "PRON", "her", "O"),
+            ("keys", 2, "obj", "NOUN", "key", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"doctor": [0, 1, 0, 0]}
+    assert data.heads == {"doctor": [0, 1, 0, 0]}
+
+
+def test_passive_subject_is_credited():
+    # "The senator was told she won ." : nsubjpass subject, ccomp with a pronoun subject
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            ("senator", 3, "nsubjpass", "NOUN", "senator", "O"),
+            ("was", 3, "auxpass", "AUX", "be", "O"),
+            ("told", 3, "ROOT", "VERB", "tell", "O"),
+            ("she", 5, "nsubj", "PRON", "she", "O"),
+            ("won", 3, "ccomp", "VERB", "win", "O"),
+            (".", 3, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"senator": [0, 1, 0, 0]}
+    assert data.heads == {"senator": [0, 1, 0, 0]}
+
+
+# --- Review follow-ups: several paths on one verb and right-attached flat modifiers -------------------------------
+
+
+def test_every_path_on_one_verb_is_counted():
+    # "Mary told herself she would win ." : reflexive object plus a ccomp pronoun subject
+    doc = make_doc(
+        [
+            ("Mary", 1, "nsubj", "PROPN", "Mary", "B-PERSON"),
+            ("told", 1, "ROOT", "VERB", "tell", "O"),
+            ("herself", 1, "dobj", "PRON", "herself", "O"),
+            ("she", 5, "nsubj", "PRON", "she", "O"),
+            ("would", 5, "aux", "AUX", "would", "O"),
+            ("win", 1, "ccomp", "VERB", "win", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"mary": [0, 2, 0, 0]}
+    assert data.heads == {"mary": [0, 2, 0, 0]}
+
+
+def test_right_attached_flat_modifier_is_part_of_the_phrase():
+    # UD style "Juan Carlos lost his keys ." : "Carlos" is a flat child to the right of "Juan"; no entities
+    doc = make_doc(
+        [
+            ("Juan", 2, "nsubj", "PROPN", "Juan", "O"),
+            ("Carlos", 0, "flat", "PROPN", "Carlos", "O"),
+            ("lost", 2, "ROOT", "VERB", "lose", "O"),
+            ("his", 4, "poss", "PRON", "his", "O"),
+            ("keys", 2, "dobj", "NOUN", "key", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"juan carlos": [1, 0, 0, 0]}
+    assert data.heads == {"juan": [1, 0, 0, 0]}
