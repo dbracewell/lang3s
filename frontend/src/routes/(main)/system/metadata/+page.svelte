@@ -8,7 +8,7 @@
 	import PlusIcon from "@lucide/svelte/icons/plus";
 </script>
 
-<ScrollableBox.Container class="m-1">
+<ScrollableBox.Container>
 	<ScrollableBox.Header>
 		<h1>Metadata Editor</h1>
 		<p class="pageSubheading">

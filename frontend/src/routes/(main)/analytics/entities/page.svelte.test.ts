@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
+import { page } from "vitest/browser";
 import EntitiesPage from "./+page.svelte";
 
 const navState = vi.hoisted(() => {
@@ -118,7 +118,7 @@ describe("/analytics/entities page", () => {
 		await renderPage();
 
 		await expect
-			.element(page.getByRole("heading", { name: "Counts" }))
+			.element(page.getByRole("heading", { name: "Entities" }))
 			.toBeVisible();
 		await expect
 			.element(page.getByRole("tab", { name: "Entity List" }))
