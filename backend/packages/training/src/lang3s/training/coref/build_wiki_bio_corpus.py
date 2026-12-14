@@ -1,13 +1,17 @@
 """Stream English Wikipedia and write biography paragraphs, one whitespace-normalized paragraph per line.
 
-Run ``python -m lang3s.training.coref.build_wiki_bio_corpus --output PATH [--max-words N] [--config 20231101.en]``.
-The corpus feeds ``build_gender_data --corpus``. A biography is detected heuristically from the lead sentence: the
-subject, then a parenthetical with a year and a life marker ("born 1970", "1879 – 1955"), then "is"/"was".
-Wikipedia text is licensed under CC BY-SA 4.0; ``PATH.meta.json`` records the source and attribution.
+Run ``python -m lang3s.training.coref.build_wiki_bio_corpus --output PATH [--max-words N] [--config 20231101.en]
+[--sample-rate R] [--seed S]``. The corpus feeds ``build_gender_data --corpus``. A biography is detected heuristically
+from the lead sentence: the subject, then a parenthetical with a year and a life marker ("born 1970", "1879 – 1955"),
+then "is"/"was". ``--sample-rate`` keeps an article only when SHA-256 of the seed and title maps below R, so a
+word-limited corpus samples the whole dump reproducibly, independent of stream order. Wikipedia text is licensed under
+CC BY-SA 4.0; ``PATH.meta.json`` records the source and attribution.
 """
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -48,11 +52,20 @@ _DISAMBIGUATION_CHARS = 200
 
 @dataclass
 class CorpusStats:
-    """Counts of articles read, biographies kept, and words written."""
+    """Counts of articles read, articles that passed sampling, biographies kept, and words written."""
 
     articles: int = 0
+    sampled: int = 0
     biographies: int = 0
     words: int = 0
+
+
+def is_sampled(title: str, seed: int, rate: float) -> bool:
+    """True when SHA-256("{seed}:{title}") maps below ``rate``; every title is kept when ``rate`` is at least 1."""
+    if rate >= 1.0:
+        return True
+    digest = hashlib.sha256(f"{seed}:{title}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64 < rate
 
 
 def is_biography(title: str, text: str) -> bool:
@@ -80,17 +93,28 @@ def paragraphs(text: str) -> Iterator[str]:
             yield " ".join(tokens)
 
 
-def build_corpus(rows: Iterable[Mapping[str, str]], out: TextIO, max_words: int) -> CorpusStats:
-    """Write biography paragraphs from ``rows`` to ``out``, stopping after the article that reaches ``max_words``."""
+def build_corpus(
+    rows: Iterable[Mapping[str, str]],
+    out: TextIO,
+    max_words: int,
+    *,
+    sample_rate: float = 1.0,
+    seed: int = 0,
+) -> CorpusStats:
+    """Write paragraphs of sampled biographies from ``rows`` to ``out``, stopping after the article that reaches
+    ``max_words``."""
     stats = CorpusStats()
     for row in rows:
         stats.articles += 1
-        text = row["text"]
-        if is_biography(row["title"], text):
-            stats.biographies += 1
-            for paragraph in paragraphs(text):
-                out.write(paragraph + "\n")
-                stats.words += len(paragraph.split())
+        title = row["title"]
+        if is_sampled(title, seed, sample_rate):
+            stats.sampled += 1
+            text = row["text"]
+            if is_biography(title, text):
+                stats.biographies += 1
+                for paragraph in paragraphs(text):
+                    out.write(paragraph + "\n")
+                    stats.words += len(paragraph.split())
         if stats.words >= max_words:
             break
     return stats
@@ -116,6 +140,16 @@ def _int_at_least(minimum: int) -> Callable[[str], int]:
     return parse
 
 
+def _sample_rate(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number, got {text!r}") from None
+    if math.isnan(value) or not 0.0 < value <= 1.0:
+        raise argparse.ArgumentTypeError(f"must be in (0, 1], got {text!r}")
+    return value
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--output", type=Path, required=True, help="Path of the corpus text file to write.")
@@ -126,6 +160,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Stop after the article that brings the corpus to N words.",
     )
     parser.add_argument("--config", default=DEFAULT_CONFIG, help="wikimedia/wikipedia dataset config (dump.language).")
+    parser.add_argument(
+        "--sample-rate",
+        type=_sample_rate,
+        default=1.0,
+        help="Keep each article with this probability, in (0, 1], chosen by a hash of the seed and title.",
+    )
+    parser.add_argument("--seed", type=int, default=0, help="Seed for the title hash used by --sample-rate.")
     args = parser.parse_args(argv)
     if args.output.is_dir():
         parser.error(f"--output must be a file path, not a directory: {args.output}")
@@ -144,7 +185,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "w", encoding="utf-8", dir=output.parent, prefix=f".{output.name}.", suffix=".tmp", delete=False
         ) as tmp:
             tmp_path = Path(tmp.name)
-            stats = build_corpus(load_dataset_rows(args.config), tmp, args.max_words)
+            stats = build_corpus(
+                load_dataset_rows(args.config), tmp, args.max_words, sample_rate=args.sample_rate, seed=args.seed
+            )
         os.replace(tmp_path, output)
     except BaseException:
         if tmp_path is not None:
@@ -155,7 +198,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "dataset": DATASET_NAME,
         "config": args.config,
         "max_words": args.max_words,
+        "sample_rate": args.sample_rate,
+        "seed": args.seed,
         "articles": stats.articles,
+        "sampled": stats.sampled,
         "biographies": stats.biographies,
         "words": stats.words,
         "license": LICENSE,
@@ -163,7 +209,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     Path(str(output) + ".meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     print(
-        f"articles={stats.articles} biographies={stats.biographies} words={stats.words:,} -> {output}",
+        f"articles={stats.articles} sampled={stats.sampled} biographies={stats.biographies} "
+        f"words={stats.words:,} -> {output}",
         file=sys.stderr,
     )
     return 0
