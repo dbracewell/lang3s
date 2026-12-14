@@ -1328,12 +1328,14 @@ name = "lang3s-training"
 version = "0.1.0"
 source = { editable = "packages/training" }
 dependencies = [
+    { name = "datasets" },
     { name = "nltk" },
     { name = "spacy" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "datasets", specifier = ">=5.2.0" },
     { name = "nltk", specifier = ">=3.10.4" },
     { name = "spacy", specifier = ">=3.8.18" },
 ]

@@ -22,6 +22,7 @@ EXPECTED_MODULES = [
     "lang3s.training.coref.dependency_paths",
     "lang3s.training.coref.seeds",
     "lang3s.training.coref.build_gender_data",
+    "lang3s.training.coref.build_wiki_bio_corpus",
 ]
 
 # Imports each module named on stdin and prints a JSON map of module name -> error for every one that raised.
