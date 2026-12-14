@@ -4,6 +4,7 @@ AC1 (possessive, reflexive, subject-clause, and honorific patterns), AC2 (phrase
 AC6 (synthetic sentences built by hand, no spaCy model loaded).
 """
 
+import pytest
 from spacy.tokens import Doc
 from spacy.vocab import Vocab
 
@@ -431,3 +432,166 @@ def test_right_attached_flat_modifier_is_part_of_the_phrase():
     data = extract_counts([doc])
     assert data.phrases == {"juan carlos": [1, 0, 0, 0]}
     assert data.heads == {"juan": [1, 0, 0, 0]}
+
+
+# --- Real-corpus follow-ups: coordinated subjects ---------------------------------------------------------------
+
+
+def test_coordinated_subjects_with_possessive_are_not_credited():
+    # "Agassi and Graf lost their match ." : "their" refers to the pair, not to either player
+    doc = make_doc(
+        [
+            ("Agassi", 3, "nsubj", "PROPN", "Agassi", "B-PERSON"),
+            ("and", 0, "cc", "CCONJ", "and", "O"),
+            ("Graf", 0, "conj", "PROPN", "Graf", "B-PERSON"),
+            ("lost", 3, "ROOT", "VERB", "lose", "O"),
+            ("their", 5, "poss", "PRON", "their", "O"),
+            ("match", 3, "dobj", "NOUN", "match", "O"),
+            (".", 3, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_coordinated_subjects_with_reflexive_are_not_credited():
+    # "Mary and John saw themselves ."
+    doc = make_doc(
+        [
+            ("Mary", 3, "nsubj", "PROPN", "Mary", "B-PERSON"),
+            ("and", 0, "cc", "CCONJ", "and", "O"),
+            ("John", 0, "conj", "PROPN", "John", "B-PERSON"),
+            ("saw", 3, "ROOT", "VERB", "see", "O"),
+            ("themselves", 3, "dobj", "PRON", "themselves", "O"),
+            (".", 3, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_coordinated_common_noun_subjects_with_subject_clause_are_not_credited():
+    # "The doctor and the nurse said they left ."
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            ("doctor", 5, "nsubj", "NOUN", "doctor", "O"),
+            ("and", 1, "cc", "CCONJ", "and", "O"),
+            ("the", 4, "det", "DET", "the", "O"),
+            ("nurse", 1, "conj", "NOUN", "nurse", "O"),
+            ("said", 5, "ROOT", "VERB", "say", "O"),
+            ("they", 7, "nsubj", "PRON", "they", "O"),
+            ("left", 5, "ccomp", "VERB", "leave", "O"),
+            (".", 5, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+# --- Real-corpus follow-ups: pleonastic "it" in subject clauses -------------------------------------------------
+
+
+def test_pleonastic_it_in_subject_clause_is_not_credited():
+    # "Walter said it was late ." : "it" is pleonastic, so Walter must not be counted as neutral
+    doc = make_doc(
+        [
+            ("Walter", 1, "nsubj", "PROPN", "Walter", "B-PERSON"),
+            ("said", 1, "ROOT", "VERB", "say", "O"),
+            ("it", 3, "nsubj", "PRON", "it", "O"),
+            ("was", 1, "ccomp", "AUX", "be", "O"),
+            ("late", 3, "acomp", "ADJ", "late", "O"),
+            (".", 1, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    assert_empty(extract_counts([doc]))
+
+
+def test_plural_pronoun_in_subject_clause_is_still_credited():
+    # "The company said they would grow ."
+    doc = make_doc(
+        [
+            ("The", 1, "det", "DET", "the", "O"),
+            ("company", 2, "nsubj", "NOUN", "company", "O"),
+            ("said", 2, "ROOT", "VERB", "say", "O"),
+            ("they", 5, "nsubj", "PRON", "they", "O"),
+            ("would", 5, "aux", "AUX", "would", "O"),
+            ("grow", 2, "ccomp", "VERB", "grow", "O"),
+            (".", 2, "punct", "PUNCT", ".", "O"),
+        ]
+    )
+    data = extract_counts([doc])
+    assert data.phrases == {"company": [0, 0, 0, 1]}
+    assert data.heads == {"company": [0, 0, 0, 1]}
+
+
+# --- Real-corpus follow-ups: given-name hygiene -----------------------------------------------------------------
+
+
+def person_lost_his_keys(name: list[tuple[str, str]]) -> Doc:
+    """``<name tokens> lost his keys .`` with the whole name tagged PERSON; ``name`` is ``(word, pos)`` pairs."""
+    last = len(name) - 1
+    verb = len(name)
+    tokens: list[Token] = [
+        (word, last, "compound", pos, word, "B-PERSON" if i == 0 else "I-PERSON") for i, (word, pos) in enumerate(name)
+    ]
+    tokens[last] = (name[last][0], verb, "nsubj", name[last][1], name[last][0], "B-PERSON" if last == 0 else "I-PERSON")
+    tokens += [
+        ("lost", verb, "ROOT", "VERB", "lose", "O"),
+        ("his", verb + 2, "poss", "PRON", "his", "O"),
+        ("keys", verb, "dobj", "NOUN", "key", "O"),
+        (".", verb, "punct", "PUNCT", ".", "O"),
+    ]
+    return make_doc(tokens)
+
+
+@pytest.mark.parametrize(
+    ("name", "phrase", "male"),
+    [
+        ([("J.", "PROPN"), ("Smith", "PROPN")], "j. smith", 1),
+        ([("J", "PROPN"), ("Smith", "PROPN")], "j smith", 1),
+        ([("A.J.", "PROPN"), ("Ayer", "PROPN")], "a.j. ayer", 1),
+        # the honorific adds its own male credit on top of the possessive one
+        ([("Mr.", "PROPN"), ("J.", "PROPN"), ("Smith", "PROPN")], "j. smith", 2),
+    ],
+    ids=["initial-with-period", "initial-without-period", "double-initial", "honorific-then-initial"],
+)
+def test_initials_are_not_given_names(name: list[tuple[str, str]], phrase: str, male: int):
+    data = extract_counts([person_lost_his_keys(name)])
+    assert data.given_names == {}
+    assert data.phrases == {phrase: [male, 0, 0, 0]}
+    assert data.heads == {name[-1][0].lower(): [male, 0, 0, 0]}
+
+
+@pytest.mark.parametrize("particle", ["van", "de", "von", "al", "da", "del", "di", "du", "la", "le"])
+def test_lowercase_name_particles_are_not_given_names(particle: str):
+    data = extract_counts([person_lost_his_keys([(particle, "PROPN"), ("Gogh", "PROPN")])])
+    assert data.given_names == {}
+    assert data.phrases == {f"{particle} gogh": [1, 0, 0, 0]}
+    assert data.heads == {"gogh": [1, 0, 0, 0]}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        [("acknowledging", "VERB"), ("Smith", "PROPN")],
+        [("3", "NUM"), ("Smith", "PROPN")],
+    ],
+    ids=["lowercase-word", "number"],
+)
+def test_mis_tagged_first_tokens_are_not_given_names(name: list[tuple[str, str]]):
+    data = extract_counts([person_lost_his_keys(name)])
+    assert data.given_names == {}
+    assert data.phrases == {f"{name[0][0].lower()} smith": [1, 0, 0, 0]}
+    assert data.heads == {"smith": [1, 0, 0, 0]}
+
+
+@pytest.mark.parametrize(
+    ("name", "given"),
+    [
+        ([("Jean-Paul", "PROPN"), ("Sartre", "PROPN")], "jean-paul"),
+        ([("D'Arcy", "PROPN"), ("Smith", "PROPN")], "d'arcy"),
+        ([("Jane", "PROPN"), ("van", "PROPN"), ("Doe", "PROPN")], "jane"),
+    ],
+    ids=["hyphenated", "apostrophe", "particle-after-given-name"],
+)
+def test_hyphenated_and_apostrophe_given_names_are_kept(name: list[tuple[str, str]], given: str):
+    data = extract_counts([person_lost_his_keys(name)])
+    assert data.given_names == {given: [1, 0, 0, 0]}

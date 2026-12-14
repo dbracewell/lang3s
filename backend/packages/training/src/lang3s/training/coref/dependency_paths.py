@@ -6,15 +6,28 @@ A noun is credited with a pronoun's slot when the parse links them through a pat
   (``John lost his keys``);
 - reflexive: the noun is the subject of a verb whose direct object is a reflexive pronoun (``Mary saw herself``);
 - subject clause: the noun is the subject of a verb whose clausal complement has a pronoun subject
-  (``the doctor said she left``).
+  (``the doctor said she left``); a neutral ``it`` there is usually pleonastic (``Walter said it was late``), so only
+  gendered and plural pronouns count on this path.
+
+Coordinated subjects (``Agassi and Graf lost their match``) are never credited, since the pronoun refers to the group.
 
 Honorific prefixes (``Mr. Patel``) credit the name they precede with the honorific's gender.
 """
 
+import re
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
-from lang3s.training.coref.gender_counts import FEMALE, GIVEN_NAMES, HEADS, MALE, PHRASES, PRONOUN_SLOTS, GenderData
+from lang3s.training.coref.gender_counts import (
+    FEMALE,
+    GIVEN_NAMES,
+    HEADS,
+    MALE,
+    NEUTRAL,
+    PHRASES,
+    PRONOUN_SLOTS,
+    GenderData,
+)
 
 if TYPE_CHECKING:
     from spacy.tokens import Doc, Span, Token
@@ -30,6 +43,8 @@ _OBJECT_DEPS = frozenset({"dobj", "obj"})
 _MODIFIER_DEPS = frozenset({"compound", "flat"})
 _HONORIFIC_DEPS = frozenset({"compound", "flat", "appos"})
 _NOUN_POS = frozenset({"NOUN", "PROPN"})
+_NAME_PARTICLES = frozenset({"van", "de", "von", "al", "da", "del", "di", "du", "la", "le"})
+_INITIALS = re.compile(r"[A-Za-z]\.?|(?:[A-Za-z]\.)+")
 
 
 def extract_counts(docs: Iterable["Doc"]) -> GenderData:
@@ -46,7 +61,7 @@ def _credits(doc: "Doc") -> Iterable[tuple["Token", int]]:
     for token in doc:
         for slot in _path_slots(token):
             for subject in token.children:
-                if subject.dep_ in _SUBJECT_DEPS and _is_noun(subject):
+                if subject.dep_ in _SUBJECT_DEPS and _is_noun(subject) and not _is_coordinated(subject):
                     yield subject, slot
         name = _honorific_target(doc, token)
         if name is not None:
@@ -64,8 +79,9 @@ def _path_slots(verb: "Token") -> Iterator[int]:
                     yield PRONOUN_SLOTS[possessor.text.lower()]
         elif child.dep_ == "ccomp":
             for subject in child.children:
-                if subject.dep_ in _SUBJECT_DEPS and subject.text.lower() in PRONOUN_SLOTS:
-                    yield PRONOUN_SLOTS[subject.text.lower()]
+                slot = PRONOUN_SLOTS.get(subject.text.lower()) if subject.dep_ in _SUBJECT_DEPS else None
+                if slot is not None and slot != NEUTRAL:
+                    yield slot
 
 
 def _honorific_target(doc: "Doc", token: "Token") -> "Token | None":
@@ -84,14 +100,21 @@ def _honorific_target(doc: "Doc", token: "Token") -> "Token | None":
     return name
 
 
+def _is_coordinated(token: "Token") -> bool:
+    return token.dep_ == "conj" or any(child.dep_ == "conj" for child in token.children)
+
+
 def _is_noun(token: "Token") -> bool:
     return token.pos_ in _NOUN_POS and token.text.lower() not in PRONOUN_SLOTS
 
 
 def _record(data: GenderData, noun: "Token", slot: int, person: "Span | None") -> None:
     if person is not None:
-        words = _strip_honorific([token.text.lower() for token in person])
-        if len(words) >= 2:
+        tokens = list(person)
+        if tokens and tokens[0].text.lower() in HONORIFICS:
+            tokens = tokens[1:]
+        words = [token.text.lower() for token in tokens]
+        if len(tokens) >= 2 and _is_given_name(tokens[0].text):
             data.add(GIVEN_NAMES, words[0], slot)
     else:
         tokens = sorted([noun, *(child for child in noun.children if child.dep_ in _MODIFIER_DEPS)], key=lambda t: t.i)
@@ -99,6 +122,14 @@ def _record(data: GenderData, noun: "Token", slot: int, person: "Span | None") -
     if words:
         data.add(PHRASES, " ".join(words), slot)
     data.add(HEADS, (noun.lemma_ or noun.text).lower(), slot)
+
+
+def _is_given_name(text: str) -> bool:
+    """Reject initials (``J.``, ``A.J.``), lowercase particles (``van``), and tokens that do not look like names."""
+    if _INITIALS.fullmatch(text) or text in _NAME_PARTICLES:
+        return False
+    letters = text.replace("-", "").replace("'", "")
+    return text[:1].isupper() and letters.isalpha()
 
 
 def _strip_honorific(words: list[str]) -> list[str]:
