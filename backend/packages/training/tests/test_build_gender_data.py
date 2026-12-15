@@ -4,8 +4,10 @@ AC2 (deterministic merge across sources), AC4 (missing inputs raise before any m
 ``--min-count`` write sorted, versioned JSON), AC6 (temporary files only; the spaCy loader is monkeypatched).
 """
 
+import gzip
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -322,3 +324,319 @@ def test_missing_output_parent_directories_are_created(tmp_path: Path, names_csv
     output = tmp_path / "nested" / "deeper" / "out.json"
     assert main(["--output", str(output), "--names-csv", str(names_csv), "--no-builtin"]) == 0
     assert read_json(output)["given_names"]["mary"] == [0, 10, 0, 0]
+
+
+# --- Story 121: gzip output and atomic write --------------------------------------------------------------------
+
+
+def build(output: Path, csv: Path, *extra: str) -> int:
+    return main(["--output", str(output), "--names-csv", str(csv), *extra])
+
+
+def test_gz_output_round_trips_to_the_plain_json_payload(tmp_path: Path, names_csv: Path, no_model: None):
+    """AC1: a .gz build decompresses to the same payload as a plain .json build from the same inputs."""
+    plain = tmp_path / "gender.json"
+    packed = tmp_path / "gender.json.gz"
+    assert build(plain, names_csv) == 0
+    assert build(packed, names_csv) == 0
+    raw = packed.read_bytes()
+    assert raw[:2] == b"\x1f\x8b", "output must be gzip-compressed"
+    assert json.loads(gzip.decompress(raw)) == read_json(plain)
+
+
+def test_gz_output_is_compact_sorted_utf8_json(tmp_path: Path, no_model: None):
+    """AC1: the decompressed text is compact (no indentation), key-sorted, UTF-8 JSON."""
+    csv = write(tmp_path / "names.csv", "Zoë,F,2\nAdam,M,1\nMia,F,1\n")
+    output = tmp_path / "gender.json.gz"
+    assert build(output, csv) == 0
+    text = gzip.decompress(output.read_bytes()).decode("utf-8")
+    payload = json.loads(text)
+    assert text.rstrip("\n") == json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    assert "\n" not in text.rstrip("\n")
+    assert list(payload) == sorted(payload)
+
+
+def test_gz_header_has_zero_mtime_and_no_file_name(tmp_path: Path, names_csv: Path, no_model: None):
+    """AC2: gzip header MTIME (bytes 4..8) is zero and the FNAME flag (0x08) is unset."""
+    output = tmp_path / "gender_data.json.gz"
+    assert build(output, names_csv) == 0
+    raw = output.read_bytes()
+    assert raw[:2] == b"\x1f\x8b"
+    assert raw[3] & 0x08 == 0, "gzip header must not embed a file name"
+    assert raw[4:8] == b"\x00\x00\x00\x00", "gzip header mtime must be 0"
+    assert b"gender_data" not in raw[:64]
+
+
+def test_gz_builds_are_byte_identical_across_time_and_file_names(
+    tmp_path: Path, names_csv: Path, no_model: None, monkeypatch: pytest.MonkeyPatch
+):
+    """AC2: two builds from the same inputs are byte-identical, at different times and under different names."""
+    import time
+
+    first = tmp_path / "a.json.gz"
+    second = tmp_path / "b.json.gz"
+    monkeypatch.setattr(time, "time", lambda: 1_000_000_000.0)
+    assert build(first, names_csv) == 0
+    monkeypatch.setattr(time, "time", lambda: 1_700_000_000.0)
+    assert build(second, names_csv) == 0
+    assert first.read_bytes()[:2] == b"\x1f\x8b"
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_plain_json_output_is_not_compressed(tmp_path: Path, names_csv: Path, no_model: None):
+    """AC3: a non-.gz output stays indented, sorted, plain JSON."""
+    output = tmp_path / "gender.json"
+    assert build(output, names_csv) == 0
+    raw = output.read_bytes()
+    assert raw[:2] != b"\x1f\x8b"
+    payload = json.loads(raw.decode("utf-8"))
+    assert raw.decode("utf-8") == json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_output_is_moved_into_place_with_os_replace(
+    tmp_path: Path, names_csv: Path, no_model: None, monkeypatch: pytest.MonkeyPatch, name: str
+):
+    """AC4: the output is written to a temp file in the same directory and moved into place with os.replace."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    output = out_dir / name
+    calls: list[tuple[Path, Path]] = []
+    real_replace = os.replace
+
+    def spy(src, dst, *args, **kwargs):
+        calls.append((Path(src), Path(dst)))
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", spy)
+    assert build(output, names_csv) == 0
+    assert len(calls) == 1
+    src, dst = calls[0]
+    assert dst.resolve() == output.resolve()
+    assert src.resolve().parent == output.resolve().parent
+    assert src.resolve() != output.resolve()
+    assert sorted(p.name for p in out_dir.iterdir()) == [name]
+
+
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_failed_replace_leaves_no_output_and_no_temp_files(
+    tmp_path: Path, names_csv: Path, no_model: None, monkeypatch: pytest.MonkeyPatch, name: str
+):
+    """AC4/AC5: when moving into place fails, nothing is left at --output and no temp files remain."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    output = out_dir / name
+
+    def boom(*_args, **_kwargs):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        build(output, names_csv)
+    assert not output.exists()
+    assert list(out_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_failed_replace_keeps_existing_output_intact(
+    tmp_path: Path, names_csv: Path, no_model: None, monkeypatch: pytest.MonkeyPatch, name: str
+):
+    """AC4: a failed build never clobbers a pre-existing --output file."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    output = out_dir / name
+    output.write_bytes(b"previous build")
+
+    def boom(*_args, **_kwargs):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        build(output, names_csv)
+    assert output.read_bytes() == b"previous build"
+    assert sorted(p.name for p in out_dir.iterdir()) == [name]
+
+
+class _FailingJson:
+    """Stands in for the module's ``json``: serialization writes a partial chunk (if streaming) and then fails."""
+
+    @staticmethod
+    def dumps(*_args, **_kwargs):
+        raise TypeError("simulated serialization failure")
+
+    @staticmethod
+    def dump(_obj, fp, *_args, **_kwargs):
+        try:
+            fp.write('{"partial":')
+        except TypeError:
+            fp.write(b'{"partial":')
+        raise TypeError("simulated serialization failure")
+
+
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_failed_serialization_leaves_no_partial_file(
+    tmp_path: Path, names_csv: Path, no_model: None, monkeypatch: pytest.MonkeyPatch, name: str
+):
+    """AC4/AC5: a serialization failure leaves no partial file at --output, keeps an existing one, and no temps."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    output = out_dir / name
+    monkeypatch.setattr(build_gender_data, "json", _FailingJson)
+    with pytest.raises(TypeError, match="simulated serialization failure"):
+        build(output, names_csv)
+    assert not output.exists()
+    assert list(out_dir.iterdir()) == []
+
+    output.write_bytes(b"previous build")
+    with pytest.raises(TypeError, match="simulated serialization failure"):
+        build(output, names_csv)
+    assert output.read_bytes() == b"previous build"
+    assert sorted(p.name for p in out_dir.iterdir()) == [name]
+
+
+# --- Story 121 review follow-ups --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def umask_022():
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_output_file_mode_is_0644(tmp_path: Path, names_csv: Path, no_model: None, umask_022: None, name: str):
+    """AC4 review: the moved-into-place file is world-readable (0o644), not the private temp-file mode (0o600)."""
+    output = tmp_path / name
+    assert build(output, names_csv) == 0
+    assert stat.S_IMODE(output.stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_output_file_mode_is_0644_over_an_existing_file(
+    tmp_path: Path, names_csv: Path, no_model: None, umask_022: None, name: str
+):
+    """AC4 review: replacing an existing output still leaves a 0o644 file."""
+    output = tmp_path / name
+    output.write_bytes(b"previous build")
+    output.chmod(0o644)
+    assert build(output, names_csv) == 0
+    assert stat.S_IMODE(output.stat().st_mode) == 0o644
+
+
+def test_gz_header_os_byte_is_unknown(tmp_path: Path, names_csv: Path, no_model: None):
+    """AC2 review: the gzip header OS byte (offset 9) is 0xff so bytes are identical across platforms."""
+    output = tmp_path / "gender.json.gz"
+    assert build(output, names_csv) == 0
+    raw = output.read_bytes()
+    assert raw[:2] == b"\x1f\x8b"
+    assert raw[3] & 0x08 == 0, "gzip header must not embed a file name"
+    assert raw[4:8] == b"\x00\x00\x00\x00", "gzip header mtime must be 0"
+    assert raw[9] == 0xFF, f"gzip header OS byte must be 0xff (unknown), got {raw[9]:#04x}"
+
+
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_interrupted_replace_propagates_and_leaves_no_temp_files(
+    tmp_path: Path, names_csv: Path, no_model: None, monkeypatch: pytest.MonkeyPatch, name: str
+):
+    """AC4 review: a KeyboardInterrupt during the move propagates, keeps the old output, and removes the temp file."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    output = out_dir / name
+    output.write_bytes(b"previous build")
+
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        build(output, names_csv)
+    assert output.read_bytes() == b"previous build"
+    assert sorted(p.name for p in out_dir.iterdir()) == [name]
+
+
+class _PartialWriteFile:
+    """Wraps a real temp file: ``write`` writes a partial chunk and then raises ``error``."""
+
+    def __init__(self, real, error: BaseException) -> None:
+        self._real = real
+        self._error = error
+
+    def __getattr__(self, attr: str):
+        return getattr(self._real, attr)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return self._real.__exit__(*exc_info)
+
+    def write(self, data):
+        self._real.write(data[:8])
+        self._real.flush()
+        raise self._error
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), OSError("disk full")], ids=["interrupt", "oserror"])
+@pytest.mark.parametrize("name", ["gender.json", "gender.json.gz"])
+def test_failure_while_writing_temp_file_leaves_no_partial_file(
+    tmp_path: Path,
+    names_csv: Path,
+    no_model: None,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    error: BaseException,
+):
+    """AC4/AC5 review: a failure mid-write to the open temp file leaves no partial output and no temp files.
+
+    Patches ``tempfile.NamedTemporaryFile``, the temp-file factory the builder uses.
+    """
+    import tempfile
+
+    real_factory = tempfile.NamedTemporaryFile
+    opened: list[object] = []
+
+    def factory(*args, **kwargs):
+        wrapped = _PartialWriteFile(real_factory(*args, **kwargs), error)
+        opened.append(wrapped)
+        return wrapped
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", factory)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    output = out_dir / name
+
+    with pytest.raises(type(error)):
+        build(output, names_csv)
+    assert opened, "expected the builder to open a temp file"
+    assert not output.exists()
+    assert list(out_dir.iterdir()) == []
+
+    output.write_bytes(b"previous build")
+    with pytest.raises(type(error)):
+        build(output, names_csv)
+    assert output.read_bytes() == b"previous build"
+    assert sorted(p.name for p in out_dir.iterdir()) == [name]
+
+
+def _assert_plain_indented_json(path: Path) -> None:
+    raw = path.read_bytes()
+    assert raw[:2] != b"\x1f\x8b", "output must not be gzip-compressed"
+    text = raw.decode("utf-8")
+    assert text == json.dumps(json.loads(text), indent=2, sort_keys=True) + "\n"
+
+
+def test_gz_in_the_middle_of_the_name_writes_plain_json(tmp_path: Path, names_csv: Path, no_model: None):
+    """AC3 review: only a trailing .gz suffix triggers gzip; gender.gz.json is plain indented JSON."""
+    output = tmp_path / "gender.gz.json"
+    assert build(output, names_csv) == 0
+    _assert_plain_indented_json(output)
+
+
+def test_gz_directory_name_does_not_trigger_gzip(tmp_path: Path, names_csv: Path, no_model: None):
+    """AC3 review: a parent directory named out.gz/ does not make gender.json gzip-compressed."""
+    output = tmp_path / "out.gz" / "gender.json"
+    assert build(output, names_csv) == 0
+    _assert_plain_indented_json(output)
