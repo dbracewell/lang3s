@@ -23,6 +23,8 @@ from typing import Any
 
 from lang3s.core import config, get_logger
 
+from ._gender_words import FEMININE_WORDS, MASCULINE_WORDS
+
 logger = get_logger(__name__)
 
 _HERE = Path(__file__).resolve().parent
@@ -102,8 +104,6 @@ def _load_default_data() -> Sections:
 
 
 def _load_default_person_nouns() -> frozenset[str]:
-    from ._hobbs import FEMININE_WORDS, MASCULINE_WORDS
-
     words = {
         stripped.lower()
         for line in _BUNDLED_PERSON_NOUNS.read_text(encoding="utf-8").splitlines()

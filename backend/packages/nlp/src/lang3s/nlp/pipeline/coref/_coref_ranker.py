@@ -15,6 +15,8 @@ from lang3s.core import config
 from lang3s.nlp.ontology import Ontology, get_ontology
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
+from ._mention_gender import lexicon_gender, title_gender
+
 # Mapping of coarse Universal POS tags to dense feature indices.
 POS_MAP = {
     "ADJ": 1,
@@ -55,6 +57,31 @@ GENDER_ANIMACY_MAP = {
     "Neut": 3,  # Inanimate (It, Orgs, Locations)
     "Plur": 4,  # Plural (They, Them)
 }
+
+
+def _lexical_gender(annotation: TextAnnotation, head: TextAnnotation, ner_idx: int) -> str | None:
+    """Return ``"Masc"`` or ``"Fem"`` from an honorific title or an unambiguous ``GenderLexicon`` entry."""
+    tokens = annotation.tokens
+    # Skip a pre-nominal possessor ("Mr. Smith's dog") so its title or name does not gender the head.
+    poss_idx = next((t.start for t in tokens if t.get(Metadata.RELATION) == "poss"), -1)
+    core_tokens = [t for t in tokens if t.get(Metadata.RELATION) != "poss" and t.start > poss_idx] or [head]
+
+    if ner_idx not in (0, 1):
+        return None
+    title = title_gender(core_tokens)
+    if title is not None:
+        return title
+
+    if ner_idx == 1 or (ner_idx == 0 and head.value == "PROPN"):
+        proper = True
+    elif head.value == "NOUN":
+        proper = False
+    else:
+        return None
+    info = lexicon_gender(core_tokens, head, proper=proper, doc_text=annotation.owner)
+    if info is not None and info.animate and info.gender in (frozenset({"Masc"}), frozenset({"Fem"})):
+        return next(iter(info.gender))
+    return None
 
 
 def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
@@ -109,6 +136,8 @@ def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
         mention["gender_idx"] = GENDER_ANIMACY_MAP.get(gender, 0)  # type:ignore
     elif number and number == "Plur":
         mention["gender_idx"] = GENDER_ANIMACY_MAP["Plur"]
+    elif (lexical_gender := _lexical_gender(annotation, head, mention["ner_idx"])) is not None:
+        mention["gender_idx"] = GENDER_ANIMACY_MAP[lexical_gender]
     else:
         if mention["ner_idx"] == 1:
             mention["gender_idx"] = 0
