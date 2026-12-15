@@ -1,0 +1,14 @@
+Third-party data bundled in this directory
+
+gender_data.json.gz
+  [male, female, neutral, plural] counts built by lang3s.training.coref.build_gender_data from:
+  - Wikipedia text (wikimedia/wikipedia dataset, config 20231101.en, on the Hugging Face Hub), articles sampled
+    with seed 42 at rate 0.07. Contains text from Wikipedia (https://www.wikipedia.org/), contributed by
+    Wikipedia editors and licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+  - US Social Security Administration baby names (public domain).
+  - NLTK names corpus.
+  - Princeton WordNet 3.0 (WordNet 3.0 license, https://wordnet.princeton.edu/license-and-commercial-use).
+
+person_nouns.txt
+  Derived from Princeton WordNet 3.0 via NLTK (WordNet 3.0 license, see above). Its header records the
+  selection rule and the command used to regenerate it.

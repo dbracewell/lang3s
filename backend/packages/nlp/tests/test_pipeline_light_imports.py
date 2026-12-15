@@ -161,3 +161,27 @@ def test_main_builds_default_pipeline_with_same_steps(monkeypatch: pytest.Monkey
     assert all(got is want for got, want in zip(steps, expected, strict=True)), steps
     assert call["task_runner"] is None
     assert call["warmup"] is False
+
+
+# --- Story 109 AC6: the gender lexicon loads no heavy dependency ----------------------------------------------------
+
+GENDER_LEXICON_PY = NLP_SRC / "pipeline" / "coref" / "_gender_lexicon.py"
+_HEAVY_ROOTS = {"torch", "gliner", "transformers", "sklearn", "nltk", "spacy", "numpy", "pydantic_ai"}
+
+
+def test_gender_lexicon_import_does_not_load_gliner_sklearn_or_nltk(tmp_path: Path):
+    # The coref package itself already loads torch/spaCy/numpy; the lexicon must not add anything on top of that.
+    leaked = _leaked_modules("lang3s.nlp.pipeline.coref._gender_lexicon", ["gliner", "sklearn", "nltk"], tmp_path)
+    assert leaked == [], f"importing lang3s.nlp.pipeline.coref._gender_lexicon loaded: {leaked}"
+
+
+def test_gender_lexicon_module_imports_no_heavy_library():
+    tree = ast.parse(GENDER_LEXICON_PY.read_text(encoding="utf-8"), filename=str(GENDER_LEXICON_PY))
+    roots: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots.extend(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.append(node.module.split(".")[0])
+    heavy = sorted(set(roots) & _HEAVY_ROOTS)
+    assert heavy == [], f"_gender_lexicon.py imports heavy libraries: {heavy}"
