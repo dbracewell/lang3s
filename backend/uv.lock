@@ -1329,15 +1329,23 @@ version = "0.1.0"
 source = { editable = "packages/training" }
 dependencies = [
     { name = "datasets" },
+    { name = "lang3s-core" },
+    { name = "lang3s-nlp" },
     { name = "nltk" },
+    { name = "numpy" },
     { name = "spacy" },
+    { name = "torch" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "datasets", specifier = ">=5.2.0" },
+    { name = "lang3s-core", editable = "packages/core" },
+    { name = "lang3s-nlp", editable = "packages/nlp" },
     { name = "nltk", specifier = ">=3.10.4" },
+    { name = "numpy", specifier = ">=2.4.6" },
     { name = "spacy", specifier = ">=3.8.18" },
+    { name = "torch", specifier = ">=2.8.0" },
 ]
 
 [[package]]

@@ -10,7 +10,8 @@ algorithm for pronoun resolution.
 import re
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import torch
@@ -29,6 +30,113 @@ from ._helper import should_perform_coref
 from ._hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
 
 _PERSON_HONORIFICS = frozenset({"mr", "mrs", "ms", "miss", "dr", "prof", "rev", "fr", "sr", "jr", "sir", "madam"})
+
+
+def is_ranker_mention(entity: TextAnnotation, language_code: str) -> bool:
+    """Return whether an annotation is a mention the neural ranker scores.
+
+    Only entities with a coref-eligible ontology type qualify, and single-token pronoun entities (a ``PRON`` head, a
+    person pronoun of the language, or a ``PRONOUN_FEATURES`` word) are left to Hobbs' algorithm.
+
+    Args:
+        entity: The candidate annotation.
+        language_code: ISO language code of the document.
+    """
+    if entity.type_ != AnnotationTypes.ENTITY:
+        return False
+    language = get_language(language_code)
+    is_pronoun_entity = (entity.end - entity.start == 1) and (
+        entity.head.value == "PRON"
+        or language.is_person_pronoun(entity.content)
+        or entity.content.lower() in PRONOUN_FEATURES
+    )
+    return not is_pronoun_entity and should_perform_coref(entity)
+
+
+def candidate_start(mention: TextAnnotation, index: int, max_antecedents: int) -> int:
+    """Return the index of the first candidate antecedent for the mention at ``index``.
+
+    Token (pronoun) mentions look back half as far as other mentions.
+    """
+    if mention.type_ == AnnotationTypes.TOKEN:
+        return max(0, index - (max_antecedents // 2))
+    return max(0, index - max_antecedents)
+
+
+_RANKER_FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx")
+
+
+@dataclass(frozen=True)
+class CandidatePairs:
+    """Flattened mention-candidate pairs for ``FastCorefRanker.batch_predict``.
+
+    Attributes:
+        mention_batch: Anaphor features per pair (``emb``, ``pos_idx``, ``ner_idx``, ``gender_idx``).
+        candidate_batch: Candidate antecedent features per pair, with the same keys.
+        distances: Distance bucket per pair, capped at the last bin.
+        routing: Mention index to the pair indices of its candidates, in candidate order.
+    """
+
+    mention_batch: dict[str, torch.Tensor]
+    candidate_batch: dict[str, torch.Tensor]
+    distances: torch.Tensor
+    routing: dict[int, list[int]]
+
+
+def build_candidate_pairs(
+    mentions: Sequence[TextAnnotation],
+    features: Sequence[dict[str, Any]],
+    *,
+    max_antecedents: int,
+    max_distance_bins: int,
+    device: str = "cpu",
+) -> CandidatePairs | None:
+    """Pair every mention with the candidates in its antecedent window (see ``candidate_start``).
+
+    Args:
+        mentions: Mentions sorted by ``(start, -end)``.
+        features: ``create_coref_mention`` features aligned with ``mentions``.
+        max_antecedents: Size of the antecedent window.
+        max_distance_bins: Number of distance buckets of the ranker.
+        device: Device for the returned tensors.
+
+    Returns:
+        The batched pairs, or ``None`` when there are no pairs.
+    """
+    m_embs: list[torch.Tensor] = []
+    c_embs: list[torch.Tensor] = []
+    m_meta: dict[str, list[int]] = {key: [] for key in _RANKER_FEATURE_KEYS}
+    c_meta: dict[str, list[int]] = {key: [] for key in _RANKER_FEATURE_KEYS}
+    dists: list[int] = []
+    routing: dict[int, list[int]] = {}
+
+    for i in range(1, len(mentions)):
+        m_feat = features[i]
+        for j in range(candidate_start(mentions[i], i, max_antecedents), i):
+            c_feat = features[j]
+            m_embs.append(m_feat["emb"])
+            c_embs.append(c_feat["emb"])
+            for key in _RANKER_FEATURE_KEYS:
+                m_meta[key].append(m_feat[key])
+                c_meta[key].append(c_feat[key])
+            dists.append(min(i - j, max_distance_bins - 1))
+            routing.setdefault(i, []).append(len(dists) - 1)
+
+    if not dists:
+        return None
+
+    return CandidatePairs(
+        mention_batch={
+            "emb": torch.stack(m_embs).to(device=device, dtype=torch.float32),
+            **{key: torch.tensor(values, device=device) for key, values in m_meta.items()},
+        },
+        candidate_batch={
+            "emb": torch.stack(c_embs).to(device=device, dtype=torch.float32),
+            **{key: torch.tensor(values, device=device) for key, values in c_meta.items()},
+        },
+        distances=torch.tensor(dists, device=device),
+        routing=routing,
+    )
 
 
 def _person_name_words(text: str, common_person_titles: Collection[str]) -> set[str]:
@@ -349,73 +457,23 @@ class InDocumentCoref:
 
     def process_document_batched(self, language, mentions, features):
         """Score and resolve candidate antecedents for document mentions."""
-        # with self._lock:
-        m_embs, m_pos, m_ner, m_gen = [], [], [], []
-        c_embs, c_pos, c_ner, c_gen = [], [], [], []
-        dists = []
-
-        # Keeps track of which pair indices belong to which mention
-        pair_routing = defaultdict(list)
-
-        for i in range(1, len(mentions)):
-            current_mention = mentions[i]
-            m_feat = features[i]
-
-            start_idx = max(0, i - self._max_antecedents)
-            if current_mention.type_ == AnnotationTypes.TOKEN:  # Pronoun logic
-                start_idx = max(0, i - (self._max_antecedents // 2))
-
-            for j in range(start_idx, i):
-                c_feat = features[j]
-
-                m_embs.append(m_feat["emb"])
-                m_pos.append(m_feat["pos_idx"])
-                m_ner.append(m_feat["ner_idx"])
-                m_gen.append(m_feat["gender_idx"])
-
-                c_embs.append(c_feat["emb"])
-                c_pos.append(c_feat["pos_idx"])
-                c_ner.append(c_feat["ner_idx"])
-                c_gen.append(c_feat["gender_idx"])
-
-                dists.append(min(i - j, self._model.max_distance_bins - 1))
-
-                pair_routing[i].append(len(dists) - 1)
-
-        if not dists:
+        pairs = build_candidate_pairs(
+            mentions,
+            features,
+            max_antecedents=self._max_antecedents,
+            max_distance_bins=self._model.max_distance_bins,
+            device=self._device,
+        )
+        if pairs is None:
             return  # No valid pairs in this document
 
-        device = self._device
-
-        batched_m = {
-            "emb": torch.stack(m_embs).to(device=device, dtype=torch.float32),
-            "pos_idx": torch.tensor(m_pos, device=device),
-            "ner_idx": torch.tensor(m_ner, device=device),
-            "gender_idx": torch.tensor(m_gen, device=device),
-        }
-
-        batched_c = {
-            "emb": torch.stack(c_embs).to(device=device, dtype=torch.float32),
-            "pos_idx": torch.tensor(c_pos, device=device),
-            "ner_idx": torch.tensor(c_ner, device=device),
-            "gender_idx": torch.tensor(c_gen, device=device),
-        }
-
-        batched_dists = torch.tensor(dists, device=device)
-
         with torch.inference_mode():
-            global_scores = self._model.batch_predict(batched_m, batched_c, batched_dists)
+            global_scores = self._model.batch_predict(pairs.mention_batch, pairs.candidate_batch, pairs.distances)
             dummy = self._model.dummy_score.view(1)
 
-        for i in range(1, len(mentions)):
-            indices = pair_routing.get(i)
-            if not indices:
-                continue
-
+        for i, indices in pairs.routing.items():
             current_feature = features[i]
-            start_idx = max(0, i - self._max_antecedents)
-            if mentions[i].type_ == AnnotationTypes.TOKEN:
-                start_idx = max(0, i - (self._max_antecedents // 2))
+            start_idx = candidate_start(mentions[i], i, self._max_antecedents)
 
             candidates = mentions[start_idx:i]
             candidate_features = features[start_idx:i]
@@ -446,15 +504,7 @@ class InDocumentCoref:
             return
         language = get_language(document.language)
 
-        mentions = []
-        for entity in document.text.entities:
-            is_pronoun_entity = (entity.end - entity.start == 1) and (
-                entity.head.value == "PRON"
-                or language.is_person_pronoun(entity.content)
-                or entity.content.lower() in PRONOUN_FEATURES
-            )
-            if not is_pronoun_entity and should_perform_coref(entity):
-                mentions.append(entity)
+        mentions = [entity for entity in document.text.entities if is_ranker_mention(entity, document.language)]
         mentions.sort(key=lambda x: (x.start, -x.end))
         if mentions:
             mention_id_map: dict[str, TextAnnotation] = {entity.id: entity for entity in mentions}

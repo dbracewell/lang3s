@@ -59,12 +59,25 @@ GENDER_ANIMACY_MAP = {
 }
 
 
+def _core_tokens(annotation: TextAnnotation, head: TextAnnotation) -> list[TextAnnotation]:
+    """Return the mention tokens after a pre-nominal possessor ("Mr. Smith's dog"), or ``[head]`` if none remain."""
+    tokens = annotation.tokens
+    poss_idx = next((t.start for t in tokens if t.get(Metadata.RELATION) == "poss"), -1)
+    return [t for t in tokens if t.get(Metadata.RELATION) != "poss" and t.start > poss_idx] or [head]
+
+
+def _is_group_noun(annotation: TextAnnotation, head: TextAnnotation) -> bool:
+    """Return whether a common-noun head names a group of people (``band``, ``team``) in the ``GenderLexicon``."""
+    if head.value != "NOUN":
+        return False
+    info = lexicon_gender(_core_tokens(annotation, head), head, proper=False, doc_text=annotation.owner)
+    return info is not None and info.collective
+
+
 def _lexical_gender(annotation: TextAnnotation, head: TextAnnotation, ner_idx: int) -> str | None:
     """Return ``"Masc"`` or ``"Fem"`` from an honorific title or an unambiguous ``GenderLexicon`` entry."""
-    tokens = annotation.tokens
     # Skip a pre-nominal possessor ("Mr. Smith's dog") so its title or name does not gender the head.
-    poss_idx = next((t.start for t in tokens if t.get(Metadata.RELATION) == "poss"), -1)
-    core_tokens = [t for t in tokens if t.get(Metadata.RELATION) != "poss" and t.start > poss_idx] or [head]
+    core_tokens = _core_tokens(annotation, head)
 
     if ner_idx not in (0, 1):
         return None
@@ -135,6 +148,9 @@ def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
     if gender:
         mention["gender_idx"] = GENDER_ANIMACY_MAP.get(gender, 0)  # type:ignore
     elif number and number == "Plur":
+        mention["gender_idx"] = GENDER_ANIMACY_MAP["Plur"]
+    elif _is_group_noun(annotation, head):
+        # Group nouns ("the band", "the team") can be referred to as "they", so the ranker treats them as plural.
         mention["gender_idx"] = GENDER_ANIMACY_MAP["Plur"]
     elif (lexical_gender := _lexical_gender(annotation, head, mention["ner_idx"])) is not None:
         mention["gender_idx"] = GENDER_ANIMACY_MAP[lexical_gender]
