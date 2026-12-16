@@ -103,13 +103,20 @@ def _load_default_data() -> Sections:
     return sections
 
 
+# Genuine person nouns missing from first-sense person_nouns.txt that were previously
+# covered only by the hardcoded given-name lists (story 123).
+_EXTRA_PERSON_NOUNS = frozenset({"mason"})
+
+
 def _load_default_person_nouns() -> frozenset[str]:
     words = {
         stripped.lower()
         for line in _BUNDLED_PERSON_NOUNS.read_text(encoding="utf-8").splitlines()
         if (stripped := line.strip()) and not stripped.startswith("#")
     }
-    return frozenset(words | {w.lower() for w in MASCULINE_WORDS} | {w.lower() for w in FEMININE_WORDS})
+    return frozenset(
+        words | {w.lower() for w in MASCULINE_WORDS} | {w.lower() for w in FEMININE_WORDS} | _EXTRA_PERSON_NOUNS
+    )
 
 
 def _valid_count(c: Any) -> bool:

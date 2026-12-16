@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from lang3s.core import config
 from lang3s.nlp.pipeline.coref import GenderInfo, GenderLexicon, _mention_gender
 from lang3s.nlp.pipeline.coref._coref_ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MentionFeatures, extract_mention_features
@@ -968,3 +970,104 @@ def test_ranker_plural_number_beats_title(standard_lexicon):
     doc = _titled_name_doc_with_head_meta("Mrs.", "Okafor", **{Metadata.NUMBER: "Plur"})
 
     assert _ranker_gender(_entity(doc, 0, 2)) == PLUR
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 123 AC3: given names take their gender from the bundled lexicon, so titles are no longer overridden
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def bundled_lexicon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GenderLexicon:
+    """The real bundled lexicon, with ``config.root_dir`` on an empty directory so no override is read."""
+    monkeypatch.setattr(config, "root_dir", tmp_path)
+    lex = GenderLexicon()
+    monkeypatch.setattr(_mention_gender, "get_gender_lexicon", lambda: lex)
+    return lex
+
+
+def test_story123_mrs_jordan_is_feminine_from_title(bundled_lexicon):
+    doc = _titled_name_doc("Mrs.", "Jordan")
+
+    feats = _hobbs(doc, 0, 2, 1, entity=True)
+
+    assert feats.gender == {"Fem"}
+    assert feats.animacy == "animate"
+
+
+def test_story123_bare_jordan_is_ambiguous_from_lexicon(bundled_lexicon):
+    doc = _person_name_doc("Jordan")
+
+    feats = _hobbs(doc, 0, 1, 0, entity=True)
+
+    assert feats.gender == {"Masc", "Fem"}
+    assert feats.animacy == "animate"
+
+
+class _SpyLexicon:
+    """Delegates to a real lexicon and records every ``lookup_name`` call and its result."""
+
+    def __init__(self, inner: GenderLexicon) -> None:
+        self.inner = inner
+        self.name_calls: list[tuple[str, GenderInfo | None]] = []
+
+    def lookup_name(self, text: str) -> GenderInfo | None:
+        info = self.inner.lookup_name(text)
+        self.name_calls.append((text, info))
+        return info
+
+    def lookup_noun(self, head: str, phrase: str | None = None) -> GenderInfo | None:
+        return self.inner.lookup_noun(head, phrase=phrase)
+
+
+def test_story123_bare_jordan_gender_comes_from_bundled_lexicon_lookup(
+    bundled_lexicon: GenderLexicon, monkeypatch: pytest.MonkeyPatch
+):
+    """The ambiguous Jordan gender is the lexicon's answer, not the animate-name fallback that bypasses it."""
+    spy = _SpyLexicon(bundled_lexicon)
+    monkeypatch.setattr(_mention_gender, "get_gender_lexicon", lambda: spy)
+    doc = _person_name_doc("Jordan")
+
+    feats = _hobbs(doc, 0, 1, 0, entity=True)
+
+    assert [text for text, _ in spy.name_calls] == ["Jordan"]
+    info = spy.name_calls[0][1]
+    assert info is not None
+    assert info.gender == frozenset({"Masc", "Fem"})
+    assert info.animate is True
+    assert feats.gender == set(info.gender)
+    assert feats.animacy == "animate"
+
+
+@pytest.mark.parametrize("noun", ["mason", "Mason"])
+def test_story123_the_mason_is_animate_from_bundled_lexicon(bundled_lexicon: GenderLexicon, noun: str):
+    """``mason`` left the Hobbs word lists but is still a person noun, so ``the mason`` stays animate."""
+    doc = _common_noun_doc(noun)
+
+    feats = _hobbs(doc, 0, 2, 1)
+
+    assert feats.animacy == "animate"
+    assert feats.gender != {"Neut"}
+    assert feats.gender
+    assert feats.gender <= {"Masc", "Fem"}
+
+
+@pytest.mark.parametrize(("name", "expected"), [("Mary", {"Fem"}), ("John", {"Masc"})])
+def test_story123_common_given_names_keep_gender_from_bundled_lexicon(bundled_lexicon, name: str, expected: set[str]):
+    doc = _person_name_doc(name)
+
+    feats = _hobbs(doc, 0, 1, 0, entity=True)
+
+    assert feats.gender == expected
+    assert feats.animacy == "animate"
+
+
+@pytest.mark.parametrize("name", ["Mary", "John", "Jordan"])
+def test_story123_given_names_are_not_hardcoded(name: str):
+    """With the default empty lexicon, a given name has no gender of its own: it comes only from the lexicon."""
+    doc = _person_name_doc(name)
+
+    feats = _hobbs(doc, 0, 1, 0, entity=True)
+
+    assert feats.gender == {"Masc", "Fem"}
+    assert feats.animacy == "animate"

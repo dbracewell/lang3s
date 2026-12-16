@@ -454,6 +454,35 @@ def test_bundled_person_nouns_resolve(models_dir: Path, head: str, expected: fro
     assert info.animate is True
 
 
+# --- Story 123 review: removing given names from the Hobbs word lists keeps real person nouns animate -------------
+
+
+def test_story123_bundled_mason_is_an_animate_person_noun(models_dir: Path):
+    """``mason`` left the Hobbs lists as a given name, but it is still a person noun (WordNet mason.n.04)."""
+    info = GenderLexicon().lookup_noun("mason")
+
+    assert info is not None
+    assert info.animate is True
+    assert info.gender != NEUT
+    assert "Neut" not in info.gender
+
+
+@pytest.mark.parametrize(("head", "expected"), [("king", MASC), ("queen", FEM), ("widow", FEM)])
+def test_story123_retained_gendered_words_stay_animate_person_nouns(
+    models_dir: Path, head: str, expected: frozenset[str]
+):
+    """Gendered nouns and titles kept in the Hobbs lists are still person nouns in the default lexicon."""
+    from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MASCULINE_WORDS
+
+    assert head in (MASCULINE_WORDS if expected == MASC else FEMININE_WORDS)
+
+    info = GenderLexicon().lookup_noun(head)
+
+    assert info is not None
+    assert info.animate is True
+    assert info.gender == expected
+
+
 # --- AC6: missing, unreadable, or corrupt overrides fall back to bundled defaults ------------------------------------
 
 
