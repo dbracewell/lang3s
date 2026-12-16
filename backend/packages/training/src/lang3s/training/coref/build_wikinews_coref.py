@@ -1,13 +1,16 @@
 """Build an LLM-annotated English Wikinews coreference corpus as JSONL with inline ``<m c="ID">`` mention tags.
 
 Run ``python -m lang3s.training.coref.build_wikinews_coref --output PATH [--sample-rate R] [--seed S] [--limit N]
-[--max-chars C]``. Articles come from a pinned revision of a Wikinews dump on the Hugging Face Hub and are selected
-with the seeded title hash of ``build_wiki_bio_corpus``. Each article is annotated through
-``lang3s.ml.agent.get_agent``; an annotation is kept only when stripping the markup reproduces the article exactly, the
-tags are balanced and do not overlap, and no cluster joins a ``PERSON`` with an ``ORG`` or ``GPE``. Rejected
-annotations go to ``PATH.rejected.jsonl``. Each article is appended and fsynced as one line, so a rerun resumes where
-the last run stopped. ``PATH.meta.json`` records the source, dump date, license (Wikinews text is CC BY 2.5), seed and
-counts. The output feeds ``train_coref_ranker --input``.
+[--max-chars C]``. Articles come from a pinned revision of a Wikinews dump on the Hugging Face Hub and are selected with
+the seeded title hash of ``build_wiki_bio_corpus``. Each article is annotated through ``lang3s.ml.agent.get_agent``.
+Each article's text is first normalized with ``lang3s.core.normalizers.normalize_text`` (the same normalization the
+lang3s.nlp plain-text parser, and so the ranker pipeline, applies), and that normalized text is the article text
+everywhere: the ``--max-chars`` check, the prompt and the validation. Stored records therefore have no paragraph breaks.
+An annotation is kept only when stripping the markup reproduces the normalized article exactly, the tags are balanced
+and do not overlap, and no cluster joins a ``PERSON`` with an ``ORG`` or ``GPE``. Rejected annotations go to
+``PATH.rejected.jsonl``. Each article is appended and fsynced as one line, so a rerun resumes where the last run
+stopped. ``PATH.meta.json`` records the source, dump date, license (Wikinews text is CC BY 2.5), seed and counts. The
+output feeds ``train_coref_ranker --input``.
 """
 
 import argparse
@@ -25,6 +28,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from lang3s.core.config import config
+from lang3s.core.normalizers import normalize_text
 from lang3s.training.coref.build_wiki_bio_corpus import is_sampled
 
 logger = logging.getLogger(__name__)
@@ -63,7 +67,7 @@ ORG, GPE (countries, cities, states) or OTHER. Mentions may nest, but they must 
 empty. Never put a person in the same cluster as an organization or a place.
 
 Reproduce the article text exactly: removing the tags must give back the original text, character for character,
-including whitespace, punctuation and line breaks. Do not add, drop or change anything else.
+including every space and punctuation mark. Do not add, drop or change anything else.
 
 <article>
 {text}
@@ -153,6 +157,9 @@ def validate_annotation(article_text: str, marked_text: str) -> tuple[str | None
     the reserved placeholder cluster id ``COREF_ID``), ``overlap`` (two tags on an identical span, or an empty
     mention), ``text_mismatch`` (the text without tags is not the article) and ``type_conflict`` (a cluster joins a
     PERSON mention with an ORG or GPE mention). The normalized annotation keeps only the cluster id: ``<m c="ID">``.
+    The comparison is exact; ``main`` passes the article text already normalized with ``normalize_text``, the same text
+    it sends in the prompt, so tag-like text in that normalized article (for example ``<b>`` decoded from ``&lt;b&gt;``)
+    is treated as content.
     """
     plain: list[str] = []
     normalized: list[str] = []
@@ -358,7 +365,8 @@ def main(
         if article_id in done:
             already_done += 1
             continue
-        text = row["text"]
+        # The normalized text is the article text: it is length-checked, sent in the prompt and validated against.
+        text = normalize_text(row["text"])
         if len(text) > args.max_chars:
             too_long += 1
             continue

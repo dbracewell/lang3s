@@ -42,11 +42,12 @@ CITIES = ["Springfield", "Lyon", "Osaka", "Cordoba", "Bergen", "Kumasi", "Zagreb
 
 def _row(i: int, *, title: str | None = None, text: str | None = None) -> dict[str, str]:
     name, city = NAMES[i % len(NAMES)], CITIES[i % len(CITIES)]
+    # The default text is already normalized (single spaces, no line breaks), so it is the article text main() sends.
     title = title if title is not None else f"{name} opens bridge in {city} ({i})"
     url = f"https://en.wikinews.org/wiki/Story_{i}"
     if text is None:
         text = (
-            f"Mayor {name} visited {city} on day {i}. She said {city} would get a new bridge.\n"
+            f"Mayor {name} visited {city} on day {i}. She said {city} would get a new bridge. "
             f"Residents of {city} welcomed the plan."
         )
     return {"title": title, "url": url, "text": text}
@@ -880,6 +881,115 @@ def test_max_chars_defaults_to_12000(tmp_path: Path):
 
     assert agent.answered == [at_limit["text"]]
     assert _meta(output)["too_long"] == 1
+
+
+# --- article text normalization (review follow-up) --------------------------------------------------------------
+#
+# A real run rejected every article as text_mismatch because the LLM rewrote whitespace (``\xa0`` -> space, moved
+# ``\n``). The approved fix: main() normalizes each article once with ``lang3s.core.normalizers.normalize_text`` (the
+# same normalization the lang3s.nlp plain-text parser applies) and uses that text for --max-chars, the prompt and the
+# strict exact-text validation. ``validate_annotation`` itself stays strict.
+
+RAW_ARTICLE = "Bob\xa0Smith said\xa0\nhe left.\n\n\nThe \u201cteam\u201d won."
+
+
+class FixedAgent:
+    """Answers every ``run_sync(prompt)`` with the same marked text and records the prompts."""
+
+    def __init__(self, marked: str) -> None:
+        self.marked = marked
+        self.prompts: list[str] = []
+
+    def run_sync(self, prompt: str, *args: Any, **kwargs: Any) -> SimpleNamespace:
+        self.prompts.append(prompt)
+        return SimpleNamespace(output=_mod().CorefAnnotation(marked_text=self.marked))
+
+
+def _normalized_marked(normalized: str) -> str:
+    assert normalized.startswith("Bob Smith ")
+    return '<m c="1" t="PERSON">Bob Smith</m>' + normalized[len("Bob Smith") :]
+
+
+def test_prompt_contains_the_normalized_article_text_not_the_raw_whitespace(tmp_path: Path):
+    from lang3s.core.normalizers import normalize_text
+
+    normalized = normalize_text(RAW_ARTICLE)
+    assert normalized == 'Bob Smith said he left. The "team" won.'
+    agent = FixedAgent(_normalized_marked(normalized))
+
+    _run(tmp_path / "out.jsonl", [_row(0, text=RAW_ARTICLE)], agent)
+
+    assert len(agent.prompts) == 1
+    prompt = agent.prompts[0]
+    assert normalized in prompt
+    assert "\xa0" not in prompt
+    assert "\u201c" not in prompt and "\u201d" not in prompt
+    assert "said\xa0\nhe" not in prompt
+    assert "\n\n\n" not in prompt
+
+
+def test_annotation_of_the_normalized_text_is_accepted_and_reads_back(tmp_path: Path):
+    from lang3s.core.normalizers import normalize_text
+    from lang3s.training.coref.coref_corpora import read_jsonl
+
+    normalized = normalize_text(RAW_ARTICLE)
+    row = _row(0, text=RAW_ARTICLE)
+    output = tmp_path / "wikinews.jsonl"
+
+    assert _run(output, [row], FixedAgent(_normalized_marked(normalized))) == 0
+
+    assert not _rejected_path(output).exists() or _rejected_path(output).read_text(encoding="utf-8") == ""
+    (record,) = _records(output)
+    assert record["article_id"] == row["url"]
+    assert record["generated_text"] == '<m c="1">Bob Smith</m>' + normalized[len("Bob Smith") :]
+    assert re.sub(r"</?m[^>]*>", "", record["generated_text"]) == normalized
+    meta = _meta(output)
+    assert meta["written"] == 1
+    assert meta["rejected"] == {r: 0 for r in REASONS}
+
+    (doc,) = read_jsonl(output)
+    assert doc.text == normalized
+    assert {frozenset(c) for c in doc.clusters} == {frozenset({(0, 9)})}
+
+
+def test_changed_word_is_still_a_text_mismatch_after_normalization(tmp_path: Path):
+    from lang3s.core.normalizers import normalize_text
+
+    normalized = normalize_text(RAW_ARTICLE)
+    changed = _normalized_marked(normalized).replace("won.", "lost.")
+    assert changed != _normalized_marked(normalized)
+    row = _row(0, text=RAW_ARTICLE)
+    output = tmp_path / "wikinews.jsonl"
+    agent = FixedAgent(changed)
+
+    _run(output, [row], agent)
+
+    assert len(agent.prompts) == 1
+    assert not output.exists() or _records(output) == []
+    rejected = [json.loads(line) for line in _rejected_path(output).read_text(encoding="utf-8").splitlines()]
+    assert [(r["article_id"], r["reason"]) for r in rejected] == [(row["url"], "text_mismatch")]
+    assert _meta(output)["rejected"]["text_mismatch"] == 1
+
+
+def test_max_chars_applies_to_the_normalized_length(tmp_path: Path):
+    from lang3s.core.normalizers import normalize_text
+
+    padded = "Bob" + " \n\xa0\t" * 10 + "ran home." + "\n" * 20
+    still_long = "Bob ran home and then he " + "slept " * 10
+    assert len(padded) > 30 >= len(normalize_text(padded))
+    assert len(normalize_text(still_long)) > 30
+    rows = [_row(0, text=padded), _row(1, text=still_long)]
+    agent = FixedAgent(normalize_text(padded))
+    output = tmp_path / "wikinews.jsonl"
+
+    _run(output, rows, agent, "--max-chars", "30")
+
+    assert len(agent.prompts) == 1
+    assert normalize_text(padded) in agent.prompts[0]
+    assert [r["article_id"] for r in _records(output)] == [rows[0]["url"]]
+    meta = _meta(output)
+    assert meta["too_long"] == 1
+    assert meta["written"] == 1
 
 
 # --- AC1: metadata -----------------------------------------------------------------------------------------------

@@ -20,6 +20,9 @@ python -m lang3s.nlp download --no-ner
   `682cb1079b7b726cdb337275b2343043d10f9fd6` (Wikinews dump of 2023-07-28).
 - License: Wikinews text is CC BY 2.5. Attribute it to the Wikinews contributors (https://en.wikinews.org/).
 - Articles are selected with the same seeded title hash as `build_wiki_bio_corpus`, and repeated titles are dropped.
+- Article text is normalized with `lang3s.core.normalizers.normalize_text` (the same normalization the ranker pipeline
+  applies) before anything else. The normalized text is what `--max-chars` measures, what the LLM sees, and what the
+  annotation must reproduce, so stored records have no paragraph breaks.
 
 Run this from the repo root:
 
@@ -33,7 +36,7 @@ Options:
 - `--limit` caps the number of LLM calls in one run
 - `--max-chars` (default 12000) skips longer articles without calling the LLM
 
-An annotation is rejected when removing the tags does not reproduce the article exactly, tags are malformed or
+An annotation is rejected when removing the tags does not reproduce the normalized article exactly, tags are malformed or
 unbalanced, two tags cover the same span or a tag is empty, or a cluster joins a `PERSON` with an `ORG` or `GPE`.
 Rejections are logged and appended to `wikinews_coref.jsonl.rejected.jsonl` with the reason. Each article is appended
 and fsynced as one line, so rerunning the same command resumes: articles already in the output or the rejected file are
