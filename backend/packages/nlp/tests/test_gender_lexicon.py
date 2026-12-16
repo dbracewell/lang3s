@@ -79,7 +79,8 @@ def test_gender_info_is_frozen_dataclass_with_expected_fields():
     """AC2: lookups report gender, number, and animacy."""
     info = GenderInfo(gender=FEM, number="Sing", animate=True)
     assert dataclasses.is_dataclass(info)
-    assert {f.name for f in dataclasses.fields(info)} == {"gender", "number", "animate"}
+    # Story 124 AC2 adds ``collective``.
+    assert {f.name for f in dataclasses.fields(info)} == {"gender", "number", "animate", "collective"}
     with pytest.raises(dataclasses.FrozenInstanceError):
         info.gender = MASC  # pyright: ignore[reportAttributeAccessIssue]
 
@@ -694,3 +695,205 @@ def test_mixed_case_override_key_replaces_bundled_lowercase_key(models_dir: Path
     assert lexicon.lookup_name("Priya") == _info(MASC)
     assert lexicon.lookup_name("priya") == _info(MASC)
     assert lexicon.lookup_name("Boris") == _info(MASC)
+
+
+# --- Story 124: WordNet group-of-people nouns are collective and animate --------------------------------------------
+
+_GROUP_WORDS = ("band", "team", "crew", "family", "audience", "public")
+
+
+def _collective() -> GenderInfo:
+    """The answer for a group noun; built lazily so the module still collects before ``collective`` exists."""
+    return GenderInfo(gender=NEUT, number="Sing", animate=True, collective=True)
+
+
+def _bundled_group_nouns() -> tuple[list[str], list[str]]:
+    """Return the ``#`` header lines and the word lines of the bundled ``group_nouns.txt``."""
+    path = Path(lexicon_module.__file__).parent / "group_nouns.txt"
+    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [line for line in lines if line.startswith("#")], [line for line in lines if not line.startswith("#")]
+
+
+def test_story124_gender_info_collective_defaults_to_false():
+    """AC2: ``GenderInfo`` gains ``collective`` and existing three-field construction still works."""
+    info = GenderInfo(gender=FEM, number="Sing", animate=True)
+    assert info.collective is False
+    assert GenderInfo(gender=NEUT, number="Sing", animate=True, collective=True).collective is True
+
+
+def test_story124_bundled_group_nouns_file_ships_next_to_module():
+    """AC1: ``group_nouns.txt`` is bundled next to ``_gender_lexicon.py``."""
+    assert (Path(lexicon_module.__file__).parent / "group_nouns.txt").is_file()
+
+
+def test_story124_bundled_group_nouns_header_records_provenance():
+    """AC1: the header records the source, license, selection rule, and regeneration command."""
+    header, _ = _bundled_group_nouns()
+    text = "\n".join(header)
+    assert "WordNet 3.0" in text
+    assert "license" in text.lower()
+    assert "social_group.n.01" in text
+    assert "people.n.01" in text
+    commands = [line for line in header if "pnpm uv run" in line]
+    assert commands, "header has no regeneration command"
+    assert any("wordnet" in line.lower() for line in commands)
+
+
+def test_story124_bundled_group_nouns_words_are_clean():
+    """AC1: single words, lowercased, sorted, and unique."""
+    _, words = _bundled_group_nouns()
+    assert words
+    assert all(w == w.lower() for w in words)
+    assert all("_" not in w and " " not in w for w in words)
+    assert words == sorted(words)
+    assert len(words) == len(set(words))
+
+
+def test_story124_bundled_group_nouns_size_is_about_870():
+    """AC1: the first-sense closure of social_group.n.01 and people.n.01 is about 870 words."""
+    _, words = _bundled_group_nouns()
+    assert 800 <= len(words) <= 950
+
+
+@pytest.mark.parametrize("word", _GROUP_WORDS)
+def test_story124_bundled_group_nouns_include_expected_words(word: str):
+    """AC1: band, team, crew, family, audience, and public are listed."""
+    _, words = _bundled_group_nouns()
+    assert word in words
+
+
+@pytest.mark.parametrize("word", ["injury", "genus", "collection", "doctor"])
+def test_story124_bundled_group_nouns_exclude_non_group_words(word: str):
+    """AC1: taxa, abstract collections, inanimate nouns, and person nouns are not group nouns."""
+    _, words = _bundled_group_nouns()
+    assert word not in words
+
+
+def test_story124_no_wordnet_at_runtime():
+    """AC1: the runtime lexicon never imports WordNet or NLTK."""
+    source = Path(lexicon_module.__file__).read_text(encoding="utf-8")
+    assert "import nltk" not in source
+    assert "from nltk" not in source
+
+
+def test_story124_notice_mentions_group_nouns():
+    """AC4: NOTICE lists the bundled ``group_nouns.txt``."""
+    notice = (Path(lexicon_module.__file__).parent / "NOTICE").read_text(encoding="utf-8")
+    assert "group_nouns.txt" in notice
+
+
+def _group_lexicon() -> GenderLexicon:
+    """Built inside each test so a missing ``group_nouns`` keyword fails the test rather than a fixture."""
+    return GenderLexicon(
+        _payload(
+            given_names={"priya": [0, 100, 0, 0]},
+            heads={
+                "band": [120, 10, 0, 2],
+                "team": [0, 0, 40, 0],
+                "folk": [0, 0, 0, 60],
+                "doctor": [50, 50, 0, 0],
+                "injury": [118, 9, 0, 1],
+                "items": [1, 1, 1, 20],
+            },
+            phrases={"girl band": [0, 80, 0, 0]},
+        ),
+        person_nouns={"doctor"},
+        group_nouns={"band", "team", "Crew", "folk", "doctor"},
+    )
+
+
+def test_story124_group_noun_is_collective_even_when_heads_male_skewed():
+    """AC2: a group noun is collective Neut animate whatever its heads counts."""
+    group_lexicon = _group_lexicon()
+    assert group_lexicon.lookup_noun("band") == _collective()
+
+
+def test_story124_group_noun_with_neutral_counts_is_collective():
+    """AC2: neutral-only counts do not make a group noun inanimate."""
+    group_lexicon = _group_lexicon()
+    assert group_lexicon.lookup_noun("team") == _collective()
+
+
+def test_story124_group_noun_without_heads_entry_is_collective():
+    """AC2: a group noun with no heads entry still answers (and mixed-case input is lowercased)."""
+    group_lexicon = _group_lexicon()
+    assert group_lexicon.lookup_noun("crew") == _collective()
+
+
+def test_story124_group_noun_with_plural_counts_is_collective():
+    """AC2: plural-heavy counts do not change the collective answer."""
+    group_lexicon = _group_lexicon()
+    assert group_lexicon.lookup_noun("folk") == _collective()
+
+
+@pytest.mark.parametrize("head", ["Band", "  band ", "BAND"])
+def test_story124_group_noun_lookup_is_case_insensitive_and_stripped(head: str):
+    """AC2: group-noun lookup normalizes the head like other noun lookups."""
+    group_lexicon = _group_lexicon()
+    assert group_lexicon.lookup_noun(head) == _collective()
+
+
+def test_story124_group_noun_ignores_gendered_phrase():
+    """AC2: a gendered phrase never overrides the collective answer."""
+    group_lexicon = _group_lexicon()
+    assert group_lexicon.lookup_noun("band", "girl band") == _collective()
+
+
+def test_story124_person_noun_takes_precedence_over_group_noun():
+    """AC2: person-noun results are unchanged, even when the word is also listed as a group noun."""
+    group_lexicon = _group_lexicon()
+    info = group_lexicon.lookup_noun("doctor")
+    assert info == _info(AMBIGUOUS)
+    assert info is not None and info.collective is False
+
+
+def test_story124_non_person_results_unchanged_and_not_collective():
+    """AC2: other non-person results keep Neut, inanimate, their number, and ``collective=False``."""
+    group_lexicon = _group_lexicon()
+    injury = group_lexicon.lookup_noun("injury")
+    items = group_lexicon.lookup_noun("items")
+    assert injury == _info(NEUT, animate=False)
+    assert items == _info(NEUT, number="Plur", animate=False)
+    assert injury is not None and injury.collective is False
+    assert items is not None and items.collective is False
+    assert group_lexicon.lookup_noun("zzqxthing") is None
+
+
+def test_story124_name_lookup_is_not_collective():
+    """AC2: proper-name lookups are unaffected."""
+    group_lexicon = _group_lexicon()
+    info = group_lexicon.lookup_name("Priya")
+    assert info == _info(FEM)
+    assert info is not None and info.collective is False
+
+
+def test_story124_empty_group_nouns_restores_non_person_behavior():
+    """AC2: with no group nouns, ``band`` is an ordinary non-person head."""
+    lexicon = GenderLexicon(_payload(heads={"band": [120, 10, 0, 2]}), person_nouns=set(), group_nouns=set())
+    info = lexicon.lookup_noun("band")
+    assert info == _info(NEUT, animate=False)
+    assert info is not None and info.collective is False
+
+
+def test_story124_explicit_group_nouns_replace_bundled_list(models_dir: Path):
+    """AC2/AC4: an in-memory group-noun list is used as-is; the bundled list is not consulted."""
+    lexicon = GenderLexicon(_payload(heads={"team": [0, 0, 40, 0]}), person_nouns=set(), group_nouns={"band"})
+    assert lexicon.lookup_noun("band") == _collective()
+    assert lexicon.lookup_noun("team") == _info(NEUT, animate=False)
+
+
+@pytest.mark.parametrize("head", _GROUP_WORDS)
+def test_story124_default_lexicon_marks_bundled_group_nouns_collective(models_dir: Path, head: str):
+    """AC1/AC2: the default lexicon loads the bundled ``group_nouns.txt``."""
+    assert GenderLexicon().lookup_noun(head) == _collective()
+
+
+def test_story124_default_lexicon_keeps_inanimate_and_person_nouns(models_dir: Path):
+    """AC2: with bundled data, inanimate and person nouns are not collective."""
+    lexicon = GenderLexicon()
+    injury = lexicon.lookup_noun("injury")
+    assert injury is None or (injury.gender == NEUT and injury.animate is False and injury.collective is False)
+    priest = lexicon.lookup_noun("priest")
+    assert priest is not None
+    assert priest.gender == MASC
+    assert priest.collective is False

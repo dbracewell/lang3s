@@ -16,7 +16,7 @@ import pytest
 from lang3s.core import config
 from lang3s.nlp.pipeline.coref import GenderInfo, GenderLexicon, _mention_gender
 from lang3s.nlp.pipeline.coref._coref_ranker import GENDER_ANIMACY_MAP, create_coref_mention
-from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MentionFeatures, extract_mention_features
+from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MentionFeatures, check_agreement, extract_mention_features
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, Text, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode
 
@@ -1071,3 +1071,139 @@ def test_story123_given_names_are_not_hardcoded(name: str):
 
     assert feats.gender == {"Masc", "Fem"}
     assert feats.animacy == "animate"
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 124 AC3: group-of-people nouns are collective in Hobbs, so both ``it`` and ``they`` agree with them
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _use_group_lexicon(monkeypatch: pytest.MonkeyPatch) -> GenderLexicon:
+    """An in-memory lexicon where ``band`` is male-skewed in ``heads`` but listed as a group noun."""
+    lex = GenderLexicon(
+        data={
+            "given_names": {},
+            "heads": {"band": [120, 10, 0, 2], "injury": [0, 0, 40, 0], "surgeon": [0, 40, 0, 0]},
+            "phrases": {"girl band": [0, 80, 0, 0]},
+        },
+        person_nouns=("surgeon",),
+        group_nouns=("band", "crew"),
+    )
+    monkeypatch.setattr(_mention_gender, "get_gender_lexicon", lambda: lex)
+    return lex
+
+
+def _pronoun(word: str) -> MentionFeatures:
+    doc = _build([[Tok(word, "PRON", "PRP", "nsubj", 1), Tok("left", "VERB", "VBD", "ROOT")]])
+    return _hobbs(doc, 0, 1, 0)
+
+
+def test_story124_hobbs_group_noun_is_collective_any_number(monkeypatch: pytest.MonkeyPatch):
+    _use_group_lexicon(monkeypatch)
+    doc = _common_noun_doc("band")
+
+    feats = _hobbs(doc, 0, 2, 1)
+
+    assert feats.animacy == "collective"
+    assert feats.number == "any"
+    assert feats.gender == {"Neut"}
+
+
+def test_story124_hobbs_group_noun_without_heads_entry_is_collective(monkeypatch: pytest.MonkeyPatch):
+    _use_group_lexicon(monkeypatch)
+    doc = _common_noun_doc("crew")
+
+    feats = _hobbs(doc, 0, 2, 1)
+
+    assert feats.animacy == "collective"
+    assert feats.number == "any"
+    assert feats.gender == {"Neut"}
+
+
+def test_story124_hobbs_group_noun_with_gendered_compound_stays_collective(monkeypatch: pytest.MonkeyPatch):
+    _use_group_lexicon(monkeypatch)
+    doc = _build(
+        [
+            [
+                Tok("the", "DET", "DT", "det", 2),
+                Tok("girl", "NOUN", "NN", "compound", 2),
+                Tok("band", "NOUN", "NN", "nsubj", 3),
+                Tok("arrived", "VERB", "VBD", "ROOT"),
+            ]
+        ]
+    )
+
+    feats = _hobbs(doc, 0, 3, 2)
+
+    assert feats.animacy == "collective"
+    assert feats.number == "any"
+    assert feats.gender == {"Neut"}
+
+
+@pytest.mark.parametrize("pronoun", ["it", "they", "them", "its", "their"])
+def test_story124_it_and_they_both_agree_with_the_band(monkeypatch: pytest.MonkeyPatch, pronoun: str):
+    _use_group_lexicon(monkeypatch)
+    band = _hobbs(_common_noun_doc("band"), 0, 2, 1)
+
+    assert check_agreement(_pronoun(pronoun), band)
+
+
+@pytest.mark.parametrize("pronoun", ["he", "she"])
+def test_story124_gendered_animate_pronouns_do_not_agree_with_the_band(monkeypatch: pytest.MonkeyPatch, pronoun: str):
+    _use_group_lexicon(monkeypatch)
+    band = _hobbs(_common_noun_doc("band"), 0, 2, 1)
+
+    assert not check_agreement(_pronoun(pronoun), band)
+
+
+def test_story124_the_injury_stays_inanimate_singular(monkeypatch: pytest.MonkeyPatch):
+    _use_group_lexicon(monkeypatch)
+    injury = _hobbs(_common_noun_doc("injury"), 0, 2, 1)
+
+    assert injury.animacy == "inanimate"
+    assert injury.number == "Sing"
+    assert injury.gender == {"Neut"}
+    assert check_agreement(_pronoun("it"), injury)
+    assert not check_agreement(_pronoun("they"), injury)
+
+
+def test_story124_person_noun_is_not_collective(monkeypatch: pytest.MonkeyPatch):
+    _use_group_lexicon(monkeypatch)
+    feats = _hobbs(_common_noun_doc("surgeon"), 0, 2, 1)
+
+    assert feats.animacy == "animate"
+    assert feats.gender == {"Fem"}
+    assert feats.number == "Sing"
+
+
+def test_story124_band_is_inanimate_when_not_a_group_noun(monkeypatch: pytest.MonkeyPatch):
+    lex = GenderLexicon(
+        data={"given_names": {}, "heads": {"band": [120, 10, 0, 2]}, "phrases": {}},
+        person_nouns=(),
+        group_nouns=(),
+    )
+    monkeypatch.setattr(_mention_gender, "get_gender_lexicon", lambda: lex)
+
+    feats = _hobbs(_common_noun_doc("band"), 0, 2, 1)
+
+    assert feats.animacy == "inanimate"
+    assert feats.number == "Sing"
+    assert not check_agreement(_pronoun("they"), feats)
+
+
+@pytest.mark.parametrize("noun", ["band", "team", "crew", "family", "audience"])
+def test_story124_bundled_group_nouns_are_collective_in_hobbs(bundled_lexicon: GenderLexicon, noun: str):
+    feats = _hobbs(_common_noun_doc(noun), 0, 2, 1)
+
+    assert feats.animacy == "collective"
+    assert feats.number == "any"
+    assert check_agreement(_pronoun("they"), feats)
+    assert check_agreement(_pronoun("it"), feats)
+
+
+def test_story124_bundled_the_injury_stays_inanimate(bundled_lexicon: GenderLexicon):
+    feats = _hobbs(_common_noun_doc("injury"), 0, 2, 1)
+
+    assert feats.animacy == "inanimate"
+    assert feats.number == "Sing"
+    assert not check_agreement(_pronoun("they"), feats)
