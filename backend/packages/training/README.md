@@ -10,6 +10,40 @@ python -m lang3s.nlp download -l en,es,ja
 
 python -m lang3s.nlp download --no-ner
 
+# Build the Wikinews coreference corpus
+
+`lang3s.training.coref.build_wikinews_coref` has an LLM (through `lang3s.ml.agent.get_agent`, using the configured
+`AGENT_MODEL`) mark the coreference chains of English Wikinews articles. The output is JSONL in the inline
+`<m c="CLUSTER">...</m>` format, so it can be passed to `train_coref_ranker --input`.
+
+- Source: the Hugging Face dataset `izumi-lab/wikinews-en-20230728`, pinned to revision
+  `682cb1079b7b726cdb337275b2343043d10f9fd6` (Wikinews dump of 2023-07-28).
+- License: Wikinews text is CC BY 2.5. Attribute it to the Wikinews contributors (https://en.wikinews.org/).
+- Articles are selected with the same seeded title hash as `build_wiki_bio_corpus`, and repeated titles are dropped.
+- Article text is normalized with `lang3s.core.normalizers.normalize_text` (the same normalization the ranker pipeline
+  applies) before anything else. The normalized text is what `--max-chars` measures, what the LLM sees, and what the
+  annotation must reproduce, so stored records have no paragraph breaks.
+
+Run this from the repo root:
+
+```
+pnpm uv run --package lang3s-training python -m lang3s.training.coref.build_wikinews_coref \
+    --output <data_dir>/wikinews_coref.jsonl --sample-rate 0.05 --seed 0 --limit 500
+```
+
+Options:
+- `--sample-rate` (default 1.0, in (0, 1]) and `--seed` (default 0) choose the articles
+- `--limit` caps the number of LLM calls in one run
+- `--max-chars` (default 12000) skips longer articles without calling the LLM
+
+An annotation is rejected when removing the tags does not reproduce the normalized article exactly, tags are malformed or
+unbalanced, two tags cover the same span or a tag is empty, or a cluster joins a `PERSON` with an `ORG` or `GPE`.
+Rejections are logged and appended to `wikinews_coref.jsonl.rejected.jsonl` with the reason. Each article is appended
+and fsynced as one line, so rerunning the same command resumes: articles already in the output or the rejected file are
+skipped, and an interrupted run loses at most one article. `wikinews_coref.jsonl.meta.json` records the dataset,
+revision, dump date, license, seed, sample rate, model, and counts (articles, sampled, duplicates, already done, too
+long, written, rejected per reason, and total records).
+
 # Train the coreference ranker
 
 `lang3s.training.coref.train_coref_ranker` trains the in-document coreference ranker (`FastCorefRanker`). It runs every
@@ -24,6 +58,7 @@ mentions to the ranker-eligible NER entities by head token, and builds features 
 | OntoGUM (OntoNotes-style coreference conversion of the GUM corpus, plus the GENTLE test set, from the Georgetown GUM project) | 3-column `.conll` | GUM annotations are CC BY 4.0. The texts keep the license of their source, per subcorpus: most are CC BY (for example Wikinews CC BY 2.5, Wikivoyage CC BY-SA), and wikiHow is CC BY-NC-SA 3.0. Reddit texts are not distributed, so those files contain only underscores; the reader skips these masked documents and logs the count. Check the GUM and GENTLE license files before redistributing anything. |
 | WikiCoref (Ghaddar and Langlais, 2016) | CoNLL-2012 `.v4_gold_conll` | The text comes from English Wikipedia and is CC BY-SA. Follow the terms of the WikiCoref distribution for the annotations. |
 | LLM-annotated JSONL (`coref_data.jsonl`) | One JSON object per line. Its `generated_text` marks each mention inline as `<m c="CLUSTER">...</m>` | Generated in-house with an LLM (the `model` field names it). Internal use only, and subject to the terms of the model provider. Records that still use the `c="COREF_ID"` placeholder are skipped and counted in the log. |
+| LLM-annotated Wikinews JSONL (`wikinews_coref.jsonl`, built by `build_wikinews_coref`, below) | Same JSONL format, plus `article_id`, `title`, `url`, `model`, `source` (`wikinews`) and `genre` (`news`) | The article text is from English Wikinews, CC BY 2.5: attribute Wikinews contributors. The annotations are generated with an LLM (the `model` field names it) and are subject to the terms of the model provider. |
 
 No corpus, checkpoint, or metrics file is committed. `.gitignore` excludes `*.conll`, `*.v4_gold_conll`,
 `coref_data.jsonl`, `*.pt`, and `*.pt.metrics.json`.
