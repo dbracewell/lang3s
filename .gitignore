@@ -53,6 +53,12 @@ dist/
 
 # Local data / artifacts
 filestore/
+# Coreference corpora and ranker checkpoints (story 125): never committed
+*.conll
+*.v4_gold_conll
+coref_data.jsonl
+*.pt
+*.pt.metrics.json
 
 # Environment & secrets
 .env*

@@ -1,0 +1,435 @@
+"""Train the in-document coreference ranker (``FastCorefRanker``) from coreference corpora.
+
+Reads OntoGUM ``.conll``, WikiCoref ``.v4_gold_conll`` and inline-tagged JSONL corpora (see ``coref_corpora``), splits
+them by document with ``--seed``, and runs every document through the same ``lang3s.nlp`` pipeline as inference (spaCy
+tokenization, embedding, NER). Gold mentions are aligned to the ranker-eligible NER entities by head token, and
+features and candidate pairs come from the inference ``create_coref_mention`` and ``build_candidate_pairs``, so
+training and inference features cannot drift. The checkpoint is written atomically with the keys
+``InDocumentCoref.load_coref_model`` reads, next to ``<output>.metrics.json`` with the dev antecedent accuracy::
+
+    python -m lang3s.training.coref.train_coref_ranker --input ontogum/conll --input wikicoref \\
+        --input coref_data.jsonl --output models/coref.pt
+"""
+
+import argparse
+import bisect
+import difflib
+import json
+import logging
+import os
+import random
+import tempfile
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import torch
+
+from lang3s.core.schema import File
+from lang3s.nlp.pipeline.coref import (
+    CandidatePairs,
+    FastCorefRanker,
+    build_candidate_pairs,
+    candidate_start,
+    create_coref_mention,
+    is_ranker_mention,
+)
+from lang3s.nlp.schema import Document, Metadata, TextAnnotation
+from lang3s.training.coref.coref_corpora import CorefDocument, read_corpus
+
+if TYPE_CHECKING:
+    from lang3s.nlp.pipeline.typedefs import Pipeline
+
+__all__ = ["align_gold_mentions", "discover_inputs", "main", "split_documents"]
+
+logger = logging.getLogger(__name__)
+
+CORPUS_SUFFIXES = (".v4_gold_conll", ".conll", ".jsonl")
+MAX_ANTECEDENTS = 50
+MAX_DISTANCE_BINS = 10
+HIDDEN_DIM = 1024
+LEARNING_RATE = 1e-4
+MAX_GRAD_NORM = 5.0
+PIPELINE_BATCH_SIZE = 8
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Inputs and splits
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _is_corpus_file(path: Path) -> bool:
+    return path.is_file() and path.name.lower().endswith(CORPUS_SUFFIXES)
+
+
+def discover_inputs(paths: Sequence[Path]) -> list[Path]:
+    """Expand ``paths`` in order: files are kept, directories give their corpus files sorted by name."""
+    found: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            found.extend(sorted((p for p in path.iterdir() if _is_corpus_file(p)), key=lambda p: p.name))
+        else:
+            found.append(path)
+    return found
+
+
+def split_documents(
+    documents: Sequence[CorefDocument], dev_fraction: float, seed: int
+) -> tuple[list[CorefDocument], list[CorefDocument]]:
+    """Split whole documents into ``(train, dev)`` with the seed, keeping one document on each side when possible."""
+    n = len(documents)
+    if n < 2:
+        return list(documents), []
+    n_dev = min(max(round(n * dev_fraction), 1), n - 1)
+    order = list(range(n))
+    random.Random(seed).shuffle(order)
+    dev_ids = set(order[:n_dev])
+    train = [doc for i, doc in enumerate(documents) if i not in dev_ids]
+    dev = [doc for i, doc in enumerate(documents) if i in dev_ids]
+    return train, dev
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Gold mention alignment
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _offset_map(source: str, target: str) -> Callable[[int], int]:
+    """Map character offsets in ``source`` onto ``target`` (the pipeline may normalize the text)."""
+    if len(source) == len(target):
+        return lambda i: i
+    mapping = [0] * (len(source) + 1)
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, source, target, autojunk=False).get_opcodes():
+        for k in range(i1, i2):
+            mapping[k] = j1 + (k - i1) if tag == "equal" else min(j1 + (k - i1), j2)
+    mapping[len(source)] = len(target)
+    return lambda i: mapping[i]
+
+
+def _span_head(tokens: Sequence[TextAnnotation]) -> TextAnnotation:
+    """Syntactic head of a token run, with the same rule as ``TextAnnotation.head``."""
+    positions = {token.start for token in tokens}
+    for token in tokens:
+        head = token.get(Metadata.HEAD, None)
+        if head is not None and (head not in positions or head == token.start):
+            return token
+    return tokens[-1]
+
+
+def align_gold_mentions(coref_doc: CorefDocument, document: Document) -> tuple[list[tuple[TextAnnotation, int]], int]:
+    """Align gold mentions to the ranker-eligible entities of ``document`` by head token.
+
+    Each entity is used at most once; a gold mention whose head matches no unused eligible entity is dropped.
+
+    Returns:
+        ``(entity, cluster index)`` pairs sorted by ``(start, -end)``, and the number of dropped gold mentions.
+    """
+    gold = sorted(
+        ((start, end, cluster) for cluster, spans in enumerate(coref_doc.clusters) for start, end in spans),
+        key=lambda m: (m[0], -m[1], m[2]),
+    )
+    tokens = [t for t in document.text.tokens if t.get(Metadata.START_CHAR, None) is not None]
+    tok_starts = [int(t.get(Metadata.START_CHAR)) for t in tokens]  # type: ignore[arg-type]
+    tok_ends = [int(t.get(Metadata.END_CHAR, s)) for t, s in zip(tokens, tok_starts)]  # type: ignore[arg-type]
+
+    entities = sorted(
+        (e for e in document.text.entities if is_ranker_mention(e, document.language)),
+        key=lambda e: (e.start, -e.end),
+    )
+    by_head: dict[int, list[TextAnnotation]] = defaultdict(list)
+    for entity in entities:
+        by_head[entity.head.start].append(entity)
+
+    to_target = _offset_map(coref_doc.text, document.text.content)
+    used: set[str] = set()
+    aligned: list[tuple[TextAnnotation, int]] = []
+    for start, end, cluster in gold:
+        char_start, char_end = to_target(start), to_target(end)
+        first = bisect.bisect_right(tok_ends, char_start)
+        run = [t for t, s in zip(tokens[first:], tok_starts[first:]) if s < char_end]
+        if not run:
+            continue
+        candidates = [e for e in by_head.get(_span_head(run).start, []) if e.id not in used]
+        if not candidates:
+            continue
+        exact = [e for e in candidates if e.start == run[0].start and e.end == run[-1].end]
+        entity = (exact or candidates)[0]
+        used.add(entity.id)
+        aligned.append((entity, cluster))
+
+    aligned.sort(key=lambda pair: (pair[0].start, -pair[0].end))
+    return aligned, len(gold) - len(aligned)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Training examples
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Example:
+    """One document's candidate pairs and, per mention with candidates, its pair indices and gold score positions."""
+
+    source: str
+    pairs: CandidatePairs
+    targets: list[tuple[torch.Tensor, torch.Tensor, set[int]]]
+    gender_idx: list[int]
+    embedding_dim: int
+
+
+def _annotate(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> list[Document]:
+    files = [File(content=doc.text, doc_id=doc.doc_id, metadata={"language": "en"}) for doc in documents]
+    annotated = [doc for batch in pipeline(files, batch_size=PIPELINE_BATCH_SIZE) for doc in batch]
+    if len(annotated) != len(documents):
+        raise RuntimeError(f"the pipeline returned {len(annotated)} documents for {len(documents)} inputs")
+    return annotated
+
+
+def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> tuple[list[_Example], int, int]:
+    """Return the examples of every document with candidate pairs, and the gold and dropped mention counts."""
+    examples: list[_Example] = []
+    total = dropped = 0
+    for coref_doc, document in zip(documents, _annotate(pipeline, documents)):
+        aligned, doc_dropped = align_gold_mentions(coref_doc, document)
+        total += sum(len(c) for c in coref_doc.clusters)
+        dropped += doc_dropped
+        mentions = [entity for entity, _ in aligned]
+        clusters = [cluster for _, cluster in aligned]
+        features = [create_coref_mention(mention) for mention in mentions]
+        pairs = build_candidate_pairs(
+            mentions, features, max_antecedents=MAX_ANTECEDENTS, max_distance_bins=MAX_DISTANCE_BINS
+        )
+        if pairs is None:
+            continue
+        targets: list[tuple[torch.Tensor, torch.Tensor, set[int]]] = []
+        genders: list[int] = []
+        for i, indices in pairs.routing.items():
+            start = candidate_start(mentions[i], i, MAX_ANTECEDENTS)
+            gold = [1 + (j - start) for j in range(start, i) if clusters[j] == clusters[i]] or [0]
+            targets.append((torch.tensor(indices), torch.tensor(gold), set(gold)))
+            genders.append(int(features[i]["gender_idx"]))
+        examples.append(
+            _Example(
+                source=coref_doc.source,
+                pairs=pairs,
+                targets=targets,
+                gender_idx=genders,
+                embedding_dim=int(features[0]["emb"].shape[-1]),
+            )
+        )
+    return examples, total, dropped
+
+
+def _mention_scores(model: FastCorefRanker, example: _Example) -> Iterator[tuple[torch.Tensor, torch.Tensor, set[int]]]:
+    """Yield, per mention, its scores with the dummy score first, the gold positions, and the gold set."""
+    pairs = example.pairs
+    scores = model.batch_predict(pairs.mention_batch, pairs.candidate_batch, pairs.distances)
+    dummy = model.dummy_score.view(1)
+    for indices, gold, gold_set in example.targets:
+        yield torch.cat([dummy, scores[indices]]), gold, gold_set
+
+
+def _document_loss(model: FastCorefRanker, example: _Example) -> torch.Tensor:
+    """Mean over mentions of -log of the summed probability of the gold antecedents (or the dummy)."""
+    losses = [
+        -torch.logsumexp(torch.log_softmax(all_scores, dim=0)[gold], dim=0)
+        for all_scores, gold, _ in _mention_scores(model, example)
+    ]
+    return torch.stack(losses).mean()
+
+
+def _train(model: FastCorefRanker, examples: Sequence[_Example], epochs: int, rng: random.Random) -> None:
+    optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=LEARNING_RATE)
+    order = list(range(len(examples)))
+    for epoch in range(1, epochs + 1):
+        model.train()
+        rng.shuffle(order)
+        total = 0.0
+        for idx in order:
+            optimizer.zero_grad()
+            loss = _document_loss(model, examples[idx])
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
+            optimizer.step()
+            total += float(loss.item())
+        logger.info("Epoch %d/%d: mean train loss %.4f", epoch, epochs, total / max(len(order), 1))
+
+
+def _accuracy(counts: dict[str, list[int]]) -> dict[str, float]:
+    return {key: correct / seen for key, (correct, seen) in sorted(counts.items()) if seen}
+
+
+def _evaluate(model: FastCorefRanker, examples: Sequence[_Example]) -> dict[str, Any]:
+    """Dev antecedent accuracy over mentions with at least one candidate: overall, per source and per gender_idx."""
+    correct = seen = 0
+    by_source: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    by_gender: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    model.eval()
+    with torch.inference_mode():
+        for example in examples:
+            for (all_scores, _, gold_set), gender in zip(_mention_scores(model, example), example.gender_idx):
+                hit = int(int(torch.argmax(all_scores).item()) in gold_set)
+                correct += hit
+                seen += 1
+                for counts in (by_source[example.source], by_gender[str(gender)]):
+                    counts[0] += hit
+                    counts[1] += 1
+    return {
+        "dev_accuracy": correct / seen if seen else 0.0,
+        "dev_accuracy_by_source": _accuracy(by_source),
+        "dev_accuracy_by_gender_idx": _accuracy(by_gender),
+    }
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Outputs
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _temp_path(target: Path) -> Path:
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    os.close(fd)
+    return Path(name)
+
+
+def _write_outputs(output: Path, checkpoint: dict[str, Any], metrics: dict[str, Any]) -> Path:
+    """Write the checkpoint and metrics to temp files in the output directory, then move them into place."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    metrics_path = Path(f"{output}.metrics.json")
+    temps: list[Path] = []
+    try:
+        temps.append(tmp_checkpoint := _temp_path(output))
+        temps.append(tmp_metrics := _temp_path(metrics_path))
+        torch.save(checkpoint, tmp_checkpoint)
+        tmp_metrics.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_checkpoint, output)
+        os.replace(tmp_metrics, metrics_path)
+    finally:
+        for temp in temps:
+            temp.unlink(missing_ok=True)
+    return metrics_path
+
+
+@contextmanager
+def _seeded(seed: int) -> Iterator[None]:
+    """Seed ``random``, numpy and torch, and use deterministic torch algorithms for the duration."""
+    previous = torch.are_deterministic_algorithms_enabled()
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.use_deterministic_algorithms(True)
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(previous)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _fraction(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number, got {text!r}") from None
+    if not 0.0 < value < 1.0:
+        raise argparse.ArgumentTypeError(f"must be between 0 and 1 (exclusive), got {value}")
+    return value
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected an integer, got {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser.add_argument(
+        "--input",
+        type=Path,
+        action="append",
+        required=True,
+        help="Corpus file (.conll, .v4_gold_conll, .jsonl) or directory of them (repeatable).",
+    )
+    parser.add_argument(
+        "--output", type=Path, required=True, help="Checkpoint path, e.g. models/coref.pt; metrics go next to it."
+    )
+    parser.add_argument("--epochs", type=_positive_int, default=10, help="Training epochs (default: 10).")
+    parser.add_argument("--seed", type=int, default=13, help="Seed for the split, shuffling and torch (default: 13).")
+    parser.add_argument(
+        "--dev-fraction", type=_fraction, default=0.1, help="Fraction of documents held out for dev (default: 0.1)."
+    )
+    return parser
+
+
+def _default_pipeline() -> "Pipeline":
+    """Tokenization, embedding and NER, as at inference; imported here so models load only after validation."""
+    from lang3s.nlp.pipeline.core import build_pipeline
+    from lang3s.nlp.pipeline.ner import ner_pipeline_step
+
+    return build_pipeline(steps=[ner_pipeline_step])
+
+
+def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = None) -> int:
+    """Train the ranker; ``pipeline`` replaces the default tokenization, embedding and NER pipeline (for tests)."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    for path in args.input:
+        if not path.exists():
+            parser.error(f"input not found: {path}")
+    inputs = discover_inputs(args.input)
+    if not inputs:
+        parser.error("no corpus files (.conll, .v4_gold_conll, .jsonl) found in the inputs")
+
+    if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    documents = [doc for path in inputs for doc in read_corpus(path)]
+    train_docs, dev_docs = split_documents(documents, args.dev_fraction, args.seed)
+    logger.info("Read %d documents: %d train, %d dev", len(documents), len(train_docs), len(dev_docs))
+
+    pipeline = pipeline if pipeline is not None else _default_pipeline()
+    with _seeded(args.seed):
+        train_examples, train_total, train_dropped = _build_examples(pipeline, train_docs)
+        dev_examples, dev_total, dev_dropped = _build_examples(pipeline, dev_docs)
+        logger.info(
+            "Dropped %d of %d gold mentions that align with no ranker mention",
+            train_dropped + dev_dropped,
+            train_total + dev_total,
+        )
+        if not train_examples:
+            logger.error("No training document has two aligned mentions; nothing to train on")
+            return 1
+
+        embedding_dim = train_examples[0].embedding_dim
+        model = FastCorefRanker(
+            embedding_dim=embedding_dim, hidden_dim=HIDDEN_DIM, max_distance_bins=MAX_DISTANCE_BINS, device="cpu"
+        )
+        _train(model, train_examples, args.epochs, random.Random(args.seed))
+        metrics = _evaluate(model, dev_examples)
+
+    checkpoint = {
+        "embedding_dim": embedding_dim,
+        "hidden_dim": HIDDEN_DIM,
+        "max_distance_bins": MAX_DISTANCE_BINS,
+        "model_state_dict": {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
+    }
+    report = {"seed": args.seed, "inputs": [str(p) for p in inputs], **metrics}
+    metrics_path = _write_outputs(args.output, checkpoint, report)
+    logger.info("Dev antecedent accuracy %.4f; wrote %s and %s", metrics["dev_accuracy"], args.output, metrics_path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
