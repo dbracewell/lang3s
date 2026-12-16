@@ -6,7 +6,8 @@ this module; ``config.models_dir / "gender_data.json.gz"`` (or ``gender_data.jso
 read lazily on the first lookup, so importing or constructing a lexicon reads nothing from disk.
 
 Proper names use only ``given_names``. Common nouns use ``heads`` and ``phrases`` gender only when the head is a
-person noun, because the possessive pattern skews inanimate heads (``injury``, ``career``) toward male.
+person noun, because the possessive pattern skews inanimate heads (``injury``, ``career``) toward male. Heads in
+the bundled ``group_nouns.txt`` (groups of people such as ``band`` or ``team``) are collective, animate, and Neut.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ logger = get_logger(__name__)
 _HERE = Path(__file__).resolve().parent
 _BUNDLED_DATA = _HERE / "gender_data.json.gz"
 _BUNDLED_PERSON_NOUNS = _HERE / "person_nouns.txt"
+_BUNDLED_GROUP_NOUNS = _HERE / "group_nouns.txt"
 _OVERRIDE_GZ = "gender_data.json.gz"
 _OVERRIDE_JSON = "gender_data.json"
 _SECTIONS = ("given_names", "heads", "phrases")
@@ -47,11 +49,16 @@ HONORIFICS = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class GenderInfo:
-    """Gender (subset of ``{"Masc", "Fem", "Neut"}``), number (``"Sing"`` or ``"Plur"``), and animacy."""
+    """Gender (subset of ``{"Masc", "Fem", "Neut"}``), number (``"Sing"`` or ``"Plur"``), and animacy.
+
+    ``collective`` is ``True`` for nouns naming a group of people (``band``, ``team``), which can be referred to
+    as either ``it`` or ``they``.
+    """
 
     gender: frozenset[str]
     number: str
     animate: bool
+    collective: bool = False
 
 
 Sections = dict[str, dict[str, Any]]
@@ -108,15 +115,24 @@ def _load_default_data() -> Sections:
 _EXTRA_PERSON_NOUNS = frozenset({"mason"})
 
 
-def _load_default_person_nouns() -> frozenset[str]:
-    words = {
+def _read_word_list(path: Path) -> set[str]:
+    """Read a bundled word list, skipping blank lines and ``#`` comments."""
+    return {
         stripped.lower()
-        for line in _BUNDLED_PERSON_NOUNS.read_text(encoding="utf-8").splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if (stripped := line.strip()) and not stripped.startswith("#")
     }
+
+
+def _load_default_person_nouns() -> frozenset[str]:
+    words = _read_word_list(_BUNDLED_PERSON_NOUNS)
     return frozenset(
         words | {w.lower() for w in MASCULINE_WORDS} | {w.lower() for w in FEMININE_WORDS} | _EXTRA_PERSON_NOUNS
     )
+
+
+def _load_default_group_nouns() -> frozenset[str]:
+    return frozenset(_read_word_list(_BUNDLED_GROUP_NOUNS))
 
 
 def _valid_count(c: Any) -> bool:
@@ -142,6 +158,8 @@ class GenderLexicon:
             first lookup.
         person_nouns: Heads whose ``heads``/``phrases`` gender is trusted. Defaults to the bundled WordNet-derived
             list plus the Hobbs masculine and feminine words.
+        group_nouns: Heads naming groups of people, answered as collective, animate, and Neut whatever their
+            ``heads`` counts. Person nouns take precedence. Defaults to the bundled WordNet-derived list.
         min_count: Entries whose total count is below this are unknown.
         ratio: A gender is kept when its count times ``ratio`` reaches the largest gender count.
     """
@@ -151,21 +169,25 @@ class GenderLexicon:
         data: Mapping[str, Any] | None = None,
         *,
         person_nouns: Iterable[str] | None = None,
+        group_nouns: Iterable[str] | None = None,
         min_count: int = 5,
         ratio: float = 4.0,
     ) -> None:
         self._explicit_data = data
         self._explicit_person_nouns = None if person_nouns is None else frozenset(w.lower() for w in person_nouns)
+        self._explicit_group_nouns = None if group_nouns is None else frozenset(w.lower() for w in group_nouns)
         self.min_count = min_count
         self.ratio = ratio
         self._data: Sections | None = None
         self._person_nouns: frozenset[str] | None = None
+        self._group_nouns: frozenset[str] | None = None
         self._lock = threading.Lock()
 
-    def _ensure_loaded(self) -> tuple[Sections, frozenset[str]]:
-        data, person_nouns = self._data, self._person_nouns
-        if data is not None and person_nouns is not None:
-            return data, person_nouns
+    def _ensure_loaded(self) -> tuple[Sections, frozenset[str], frozenset[str]]:
+        """Return the count sections, person nouns, and group nouns, loading any that are missing."""
+        data, person_nouns, group_nouns = self._data, self._person_nouns, self._group_nouns
+        if data is not None and person_nouns is not None and group_nouns is not None:
+            return data, person_nouns, group_nouns
         with self._lock:
             if self._data is None:
                 self._data = _load_default_data() if self._explicit_data is None else _sections(self._explicit_data)
@@ -175,7 +197,11 @@ class GenderLexicon:
                     if self._explicit_person_nouns is None
                     else self._explicit_person_nouns
                 )
-            return self._data, self._person_nouns
+            if self._group_nouns is None:
+                self._group_nouns = (
+                    _load_default_group_nouns() if self._explicit_group_nouns is None else self._explicit_group_nouns
+                )
+            return self._data, self._person_nouns, self._group_nouns
 
     def _usable(self, value: Any) -> tuple[int, int, int, int] | None:
         counts = _counts(value)
@@ -203,16 +229,19 @@ class GenderLexicon:
         first = next((token for token in tokens if token and token not in HONORIFICS), None)
         if first is None:
             return None
-        data, _ = self._ensure_loaded()
+        data, _, _ = self._ensure_loaded()
         counts = self._usable(data["given_names"].get(first))
         if counts is None:
             return None
         return GenderInfo(gender=self._gender(counts), number="Sing", animate=True)
 
     def lookup_noun(self, head: str, phrase: str | None = None) -> GenderInfo | None:
-        """Look up a common noun; only person-noun heads take gender from ``phrases``/``heads``, others are Neut."""
+        """Look up a common noun; only person-noun heads take gender from ``phrases``/``heads``, others are Neut.
+
+        Group nouns that are not person nouns are collective, animate, and Neut whatever their counts.
+        """
         head = head.strip().lower()
-        data, person_nouns = self._ensure_loaded()
+        data, person_nouns, group_nouns = self._ensure_loaded()
         if head in person_nouns:
             counts = None
             if phrase is not None:
@@ -223,6 +252,8 @@ class GenderLexicon:
                 return None
             gender = self._gender(counts)
             return GenderInfo(gender=gender, number=self._number(counts), animate=gender != _NEUTER)
+        if head in group_nouns:
+            return GenderInfo(gender=_NEUTER, number="Sing", animate=True, collective=True)
         counts = self._usable(data["heads"].get(head))
         if counts is None:
             return None

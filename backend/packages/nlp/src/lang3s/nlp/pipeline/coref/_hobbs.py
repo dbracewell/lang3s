@@ -696,7 +696,12 @@ def extract_mention_features(
         else:
             info = None
         lexical_gender = set(info.gender & {"Masc", "Fem"}) if info is not None and info.animate else set()
-        if lexical_gender:
+        if info is not None and info.collective:
+            # A group of people (``the band``) is referred to as either ``it`` or ``they``.
+            gender = {"Neut"}
+            animacy = "collective"
+            number = "any"
+        elif lexical_gender:
             gender = lexical_gender
             animacy = "animate"
             entity_type = entity_type or "Person"

@@ -12,3 +12,7 @@ gender_data.json.gz
 person_nouns.txt
   Derived from Princeton WordNet 3.0 via NLTK (WordNet 3.0 license, see above). Its header records the
   selection rule and the command used to regenerate it.
+
+group_nouns.txt
+  Derived from Princeton WordNet 3.0 via NLTK (WordNet 3.0 license, see above). Its header records the
+  selection rule and the command used to regenerate it.
