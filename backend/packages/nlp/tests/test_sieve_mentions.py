@@ -528,3 +528,54 @@ def test_referential_it_is_kept():
 
     assert _texts(mentions) == ["The box", "It"]
     assert mentions[1].is_pronoun is True
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 113 review triage: a speech-context speaker that heads no tree NP still yields a mention
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _unlabelled_transcript_sentence() -> list[Tok]:
+    """``JOHNSON : Keir Starmer told me , " You are wrong . "`` (tokens 0-12).
+
+    ``JOHNSON`` is a bare ``PROPN`` transcript label (no entity) attached to ``Starmer`` as a ``compound``, so the
+    constituent tree builds no NP for it.
+    """
+    return [
+        Tok("JOHNSON", "PROPN", "NNP", "compound", 3),
+        Tok(":", "PUNCT", ":", "punct", 4),
+        Tok("Keir", "PROPN", "NNP", "compound", 3, PERSON),
+        Tok("Starmer", "PROPN", "NNP", "nsubj", 4, PERSON),
+        Tok("told", "VERB", "VBD", "ROOT", None, {Metadata.LEMMA: "tell"}),
+        Tok("me", "PRON", "PRP", "dobj", 4),
+        Tok(",", "PUNCT", ",", "punct", 4),
+        Tok('"', "PUNCT", "``", "punct", 4),
+        Tok("You", "PRON", "PRP", "nsubj", 9),
+        Tok("are", "AUX", "VBP", "ccomp", 4, {Metadata.LEMMA: "be"}),
+        Tok("wrong", "ADJ", "JJ", "acomp", 9),
+        Tok(".", "PUNCT", ".", "punct", 4),
+        Tok('"', "PUNCT", "''", "punct", 4),
+    ]
+
+
+def test_transcript_speaker_label_without_a_tree_np_is_a_proper_mention():
+    doc = _build([_unlabelled_transcript_sentence()], entities=[(2, 4, "PERSON")])
+
+    mentions = extract_sieve_mentions(doc)
+
+    label = _by_span(mentions, 0, 1)
+    assert len(label) == 1, f"no single mention for the speaker label: {[(m.text, m.start, m.end) for m in mentions]}"
+    assert label[0].text == "JOHNSON"
+    assert label[0].is_proper is True
+    assert label[0].is_pronoun is False
+    assert label[0].head is not None and label[0].head.start == 0
+
+
+def test_speaker_label_mention_keeps_every_other_mention_once_and_indices_dense():
+    doc = _build([_unlabelled_transcript_sentence()], entities=[(2, 4, "PERSON")])
+
+    mentions = extract_sieve_mentions(doc)
+
+    spans = sorted((m.start, m.end) for m in mentions)
+    assert spans == [(0, 1), (2, 4), (5, 6), (8, 9)]
+    assert [m.index for m in mentions] == list(range(len(mentions)))

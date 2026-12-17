@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -414,6 +415,10 @@ class MentionFeatures:
     is_pleonastic: bool = False
     entity_type: str = ""
     grammatical_role: str = "other"
+
+
+# Decides whether a candidate NP agrees with a pronoun: `agreement(pronoun_node, candidate_node)`
+AgreementCheck = Callable[[ConstituentNode, ConstituentNode], bool]
 
 
 @dataclass
@@ -978,7 +983,7 @@ def _follow_antecedent_chain(node: ConstituentNode, antecedent_chain: dict[int, 
     return canonical_node
 
 
-def _is_singular_pronoun(tokens: list[TextAnnotation], idx: int, forms: frozenset[str]) -> bool:
+def is_singular_pronoun(tokens: list[TextAnnotation], idx: int, forms: frozenset[str]) -> bool:
     """Return True if `tokens[idx]` is a real pronoun among `forms` (lowercase).
 
     Excludes look-alikes: the verb "mine", the noun "mine" with nominal modifiers, and tokens
@@ -1071,10 +1076,15 @@ class HobbsCoref:
         sentence_trees: list[ConstituentNode],
         tree_idx: int,
         language_code: str = "en",
+        agreement: AgreementCheck | None = None,
     ) -> list[HobbsCandidate]:
         """
         Execute Steps 1-9 of Hobbs' algorithm starting from `pronoun_node`,
         returning all valid candidate NPs in Hobbs proposal order.
+
+        `agreement(pronoun_node, candidate_node)` decides whether a candidate that passes the
+        binding constraints agrees with the pronoun; by default `check_agreement` compares their
+        mention features.
         """
         pronoun_feats = extract_mention_features(pronoun_node, language_code)
         if pronoun_feats.is_pleonastic:
@@ -1106,8 +1116,10 @@ class HobbsCoref:
             ):
                 return
 
-            cand_feats = extract_mention_features(cand_node, language_code)
-            if not check_agreement(pronoun_feats, cand_feats):
+            if agreement is not None:
+                if not agreement(pronoun_node, cand_node):
+                    return
+            elif not check_agreement(pronoun_feats, extract_mention_features(cand_node, language_code)):
                 return
 
             candidates.append(
@@ -1387,11 +1399,11 @@ class HobbsCoref:
                 if speech_of_token[idx] != span:
                     continue
                 second_person = False
-                if _is_singular_pronoun(tokens, idx, FIRST_PERSON_SINGULAR):
+                if is_singular_pronoun(tokens, idx, FIRST_PERSON_SINGULAR):
                     if quote is None:
                         continue
                     link = speaker_link
-                elif quoted and _is_singular_pronoun(tokens, idx, SECOND_PERSON_SINGULAR):
+                elif quoted and is_singular_pronoun(tokens, idx, SECOND_PERSON_SINGULAR):
                     link, second_person = addressee_link, True
                 else:
                     continue
