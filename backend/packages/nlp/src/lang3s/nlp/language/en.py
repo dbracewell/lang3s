@@ -1,10 +1,11 @@
-"""English linguistic definitions, honorific titles, acronym expansions, and pronouns.
+"""English linguistic definitions, honorific titles, acronym expansions, demonyms, and pronouns.
 
 Provides specialized lexical tables and the `English` language handler for
 token normalization, coreference resolution, and entity typing in English text.
 """
 
-from collections.abc import Set
+from collections.abc import Mapping, Set
+from types import MappingProxyType
 
 from .core import Language
 
@@ -321,6 +322,74 @@ SPEECH_VERBS = frozenset({
 
 ATTRIBUTION_PHRASES = frozenset({"according to"})
 
+# Lowercase demonym -> lowercase names of the country or region it refers to
+DEMONYMS: Mapping[str, frozenset[str]] = MappingProxyType({
+    "american": frozenset({"united states", "united states of america", "america", "usa", "us", "u.s."}),
+    "british": frozenset({"united kingdom", "great britain", "britain", "uk", "u.k."}),
+    "english": frozenset({"england"}),
+    "scottish": frozenset({"scotland"}),
+    "welsh": frozenset({"wales"}),
+    "irish": frozenset({"ireland", "republic of ireland"}),
+    "canadian": frozenset({"canada"}),
+    "mexican": frozenset({"mexico"}),
+    "brazilian": frozenset({"brazil"}),
+    "argentine": frozenset({"argentina"}),
+    "argentinian": frozenset({"argentina"}),
+    "chilean": frozenset({"chile"}),
+    "colombian": frozenset({"colombia"}),
+    "peruvian": frozenset({"peru"}),
+    "venezuelan": frozenset({"venezuela"}),
+    "cuban": frozenset({"cuba"}),
+    "french": frozenset({"france"}),
+    "german": frozenset({"germany"}),
+    "italian": frozenset({"italy"}),
+    "spanish": frozenset({"spain"}),
+    "portuguese": frozenset({"portugal"}),
+    "dutch": frozenset({"netherlands", "the netherlands", "holland"}),
+    "belgian": frozenset({"belgium"}),
+    "swiss": frozenset({"switzerland"}),
+    "austrian": frozenset({"austria"}),
+    "swedish": frozenset({"sweden"}),
+    "norwegian": frozenset({"norway"}),
+    "danish": frozenset({"denmark"}),
+    "finnish": frozenset({"finland"}),
+    "polish": frozenset({"poland"}),
+    "czech": frozenset({"czech republic", "czechia"}),
+    "hungarian": frozenset({"hungary"}),
+    "greek": frozenset({"greece"}),
+    "turkish": frozenset({"turkey", "turkiye"}),
+    "russian": frozenset({"russia", "russian federation"}),
+    "ukrainian": frozenset({"ukraine"}),
+    "european": frozenset({"europe"}),
+    "israeli": frozenset({"israel"}),
+    "palestinian": frozenset({"palestine"}),
+    "egyptian": frozenset({"egypt"}),
+    "iranian": frozenset({"iran"}),
+    "iraqi": frozenset({"iraq"}),
+    "saudi": frozenset({"saudi arabia"}),
+    "syrian": frozenset({"syria"}),
+    "afghan": frozenset({"afghanistan"}),
+    "pakistani": frozenset({"pakistan"}),
+    "indian": frozenset({"india"}),
+    "chinese": frozenset({"china", "people's republic of china"}),
+    "japanese": frozenset({"japan"}),
+    "korean": frozenset({"korea"}),
+    "south korean": frozenset({"south korea"}),
+    "north korean": frozenset({"north korea"}),
+    "taiwanese": frozenset({"taiwan"}),
+    "vietnamese": frozenset({"vietnam"}),
+    "thai": frozenset({"thailand"}),
+    "indonesian": frozenset({"indonesia"}),
+    "filipino": frozenset({"philippines", "the philippines"}),
+    "australian": frozenset({"australia"}),
+    "nigerian": frozenset({"nigeria"}),
+    "kenyan": frozenset({"kenya"}),
+    "ethiopian": frozenset({"ethiopia"}),
+    "south african": frozenset({"south africa"}),
+    "african": frozenset({"africa"}),
+    "asian": frozenset({"asia"}),
+})
+
 class English(Language):
     """English language conventions and lexical resources."""
     @property
@@ -347,6 +416,11 @@ class English(Language):
     def acronym_expansions(self) -> dict[str, str]:
         """Return a copy of the English acronym expansions."""
         return ACRONYM_EXPANSIONS.copy()
+
+    @property
+    def demonyms(self) -> Mapping[str, frozenset[str]]:
+        """Return the read-only English demonym table (lowercase demonym to lowercase place names)."""
+        return DEMONYMS
 
     @property
     def personal_pronouns(self) -> Set[str]:

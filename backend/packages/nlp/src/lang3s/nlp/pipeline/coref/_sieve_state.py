@@ -6,7 +6,8 @@ narrows the attribute to the intersection. A collective organization merged with
 own number (the plural pronouns are licensed by the collective exception), so the cluster still blocks any other
 plural regardless of merge order. ``can_merge`` blocks hard clashes so every sieve pass enforces cluster-level
 agreement: ``Masc``/``Fem`` (any disjoint genders), ``Sing``/``Plur`` (unless a collective organization meets
-``they``), ``animate``/``inanimate``, distinct ``PERSON`` names, and i-within-i (nested spans in one sentence).
+``they``), ``animate``/``inanimate``, distinct ``PERSON`` names, and i-within-i (nested spans in one sentence whose
+heads differ or are unknown; ``Prime Minister Boris Johnson`` may merge with ``Boris Johnson``, which shares its head).
 """
 
 from __future__ import annotations
@@ -45,9 +46,12 @@ def _is_person(mention: SieveMention) -> bool:
 
 
 def _nested(a: SieveMention, b: SieveMention) -> bool:
+    """True if one span contains the other in the same sentence and they do not share a known head token."""
     if a.sentence_index != b.sentence_index:
         return False
-    return (a.start <= b.start and b.end <= a.end) or (b.start <= a.start and a.end <= b.end)
+    if not ((a.start <= b.start and b.end <= a.end) or (b.start <= a.start and a.end <= b.end)):
+        return False
+    return a.head is None or b.head is None or a.head.start != b.head.start
 
 
 @dataclass
@@ -122,6 +126,7 @@ class CorefState:
         self.mentions: list[SieveMention] = list(mentions)
         self._parent: list[int] = list(range(len(self.mentions)))
         self._clusters: dict[int, MentionCluster] = {i: MentionCluster.of(m) for i, m in enumerate(self.mentions)}
+        self.language_code = language_code
         self._person_titles = get_language(language_code).common_person_titles
 
     def find(self, i: int) -> int:

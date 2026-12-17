@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from lang3s.nlp.pipeline.coref import CorefState, MentionCluster, SieveMention
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 
 def _m(index: int, text: str, *, start: int | None = None, sentence_index: int = 0, **attrs: Any) -> SieveMention:
@@ -510,3 +511,95 @@ def test_merge_unions_ner_types_persons_and_speakers():
     assert state.cluster_of(2).ner_types == {"PERSON", "ORG"}
     assert state.cluster_of(2).persons == {"1", "3"}
     assert state.cluster_of(2).speakers == {"spk", "narrator"}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 111 (AC3, AC6): i-within-i only blocks nested mentions whose heads differ
+# --------------------------------------------------------------------------------------------------------------------
+
+# Tokens only hold a weak reference to their Document, so keep every built document alive for the whole test.
+_LIVE_DOCUMENTS: list[Document] = []
+
+
+@pytest.fixture(autouse=True)
+def _release_documents():
+    yield
+    _LIVE_DOCUMENTS.clear()
+
+
+def _tokens(*words: str) -> list[TextAnnotation]:
+    """Token annotations for ``words`` (one sentence) from a tiny hand-built document."""
+    doc = Document.create_text_document(
+        document_id="doc-sieve-state-heads",
+        document_title="Sieve state heads",
+        text_content=" ".join(words),
+        document_metadata={"language": "en"},
+    )
+    doc.text.add_annotation(
+        start=0,
+        end=len(words),
+        type_=AnnotationTypes.SENTENCE,
+        value="sentence",
+        content=" ".join(words),
+        source="core",
+        sentence_index=0,
+    )
+    char = 0
+    for idx, word in enumerate(words):
+        doc.text.add_annotation(
+            start=idx,
+            end=idx + 1,
+            type_=AnnotationTypes.TOKEN,
+            value="PROPN",
+            content=word,
+            source="core",
+            sentence_index=0,
+            metadata_json={Metadata.START_CHAR: char, Metadata.END_CHAR: char + len(word)},
+        )
+        char += len(word) + 1
+    _LIVE_DOCUMENTS.append(doc)
+    return list(doc.text.tokens)
+
+
+def test_nested_mentions_sharing_a_head_may_merge():
+    tokens = _tokens("Prime", "Minister", "Boris", "Johnson", "resigned")
+    outer = _m(0, "Prime Minister Boris Johnson", start=0, head=tokens[3], is_proper=True)
+    inner = _person(1, "Boris Johnson", start=2, head=tokens[3])
+    state = CorefState([outer, inner])
+
+    assert state.can_merge(0, 1) is True
+    assert state.can_merge(1, 0) is True
+    assert state.merge(0, 1) is True
+    assert state.find(0) == state.find(1)
+
+
+def test_nested_mentions_with_different_heads_still_clash():
+    tokens = _tokens("his", "sister", "left")
+    his_sister = _m(0, "his sister", start=0, head=tokens[1])
+    his = _pronoun(1, "his", start=0, head=tokens[0], **HE)
+    state = CorefState([his_sister, his])
+
+    _assert_blocked(state, 0, 1)
+
+
+@pytest.mark.parametrize("unknown", ["outer", "inner"])
+def test_nested_mentions_with_an_unknown_head_still_clash(unknown: str):
+    tokens = _tokens("Prime", "Minister", "Boris", "Johnson", "resigned")
+    outer = _m(0, "Prime Minister Boris Johnson", start=0, head=None if unknown == "outer" else tokens[3])
+    inner = _person(1, "Boris Johnson", start=2, head=None if unknown == "inner" else tokens[3])
+    state = CorefState([outer, inner])
+
+    _assert_blocked(state, 0, 1)
+
+
+def test_same_head_nesting_does_not_excuse_a_different_head_nested_cluster_member():
+    tokens = _tokens("his", "sister", "Anna", "left")
+    his_sister = _m(0, "his sister", start=0, head=tokens[1])
+    his = _pronoun(1, "his", start=0, head=tokens[0], **HE)
+    sister = _m(2, "sister", start=1, head=tokens[1])
+    state = CorefState([his_sister, his, sister])
+
+    assert state.merge(0, 2) is True
+
+    # ``sister`` shares ``his sister``'s head, but ``his`` (a different head) still sits inside ``his sister``.
+    _assert_blocked(state, 2, 1)

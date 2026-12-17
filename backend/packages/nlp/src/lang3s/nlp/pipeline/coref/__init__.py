@@ -10,6 +10,13 @@ from ._indoc_coref import (
 from ._pipeline_step import coref_pipeline_step
 from ._sieve_mentions import SieveMention, extract_sieve_mentions
 from ._sieve_passes import exact_string_match, relaxed_exact_string_match
+from ._sieve_precise import (
+    acronym_match,
+    appositive_match,
+    demonym_match,
+    predicate_nominative_match,
+    role_appositive_match,
+)
 from ._sieve_state import CorefState, MentionCluster
 
 __all__ = [
@@ -23,13 +30,18 @@ __all__ = [
     "InDocumentCoref",
     "MentionCluster",
     "SieveMention",
+    "acronym_match",
+    "appositive_match",
     "build_candidate_pairs",
     "candidate_start",
     "coref_pipeline_step",
     "create_coref_mention",
+    "demonym_match",
     "exact_string_match",
     "extract_sieve_mentions",
     "get_gender_lexicon",
     "is_ranker_mention",
+    "predicate_nominative_match",
     "relaxed_exact_string_match",
+    "role_appositive_match",
 ]
