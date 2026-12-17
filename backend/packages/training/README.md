@@ -98,3 +98,26 @@ or is not a non-empty string.
 
 Two CPU runs with the same seed and data produce identical metrics. To use the new checkpoint, copy it to
 `<root_dir>/models/coref.pt`.
+
+## Feature cache
+
+Running every document through tokenization, embedding, and NER is the slow part of training, so the command caches
+each document's training example and its gold and dropped mention counts. A later run with different `--epochs` or
+`--seed` loads them instead of calling the pipeline, and the log reports the cache hits and misses.
+
+- `--cache-dir PATH` sets the cache directory. The default is `<root_dir>/cache/coref_features` (`config.root_dir`).
+- `--no-cache` neither reads nor writes the cache, and runs every document through the pipeline.
+
+A document is rebuilt when its entry key changes. The key covers the document id, source, text, and gold clusters,
+plus a feature fingerprint of:
+- the source and data files of `lang3s.nlp.pipeline.coref`, including the bundled gender data and the person and group
+  noun lists
+- the gender data override, `<models_dir>/gender_data.json.gz` or `<models_dir>/gender_data.json`
+- the spaCy model name and installed version
+- `config.ner_model` (`NER_MODEL`)
+- the names, sizes, and modification times of the files under `<models_dir>/embedding`
+
+Anything else that changes features, such as a different `lang3s.nlp` embedding or NER code path, is not detected:
+delete the cache directory or pass `--no-cache`. Entries are written atomically and read with
+`torch.load(weights_only=True)`. An unreadable or malformed entry is logged, deleted, and rebuilt. A run that loads every
+document from the cache writes the same metrics and checkpoint as an uncached run with the same seed and inputs.

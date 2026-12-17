@@ -5,7 +5,8 @@ them by document with ``--seed``, and runs every document through the same ``lan
 tokenization, embedding, NER). Gold mentions are aligned to the ranker-eligible NER entities by head token, and
 features and candidate pairs come from the inference ``create_coref_mention`` and ``build_candidate_pairs``, so
 training and inference features cannot drift. The checkpoint is written atomically with the keys
-``InDocumentCoref.load_coref_model`` reads, next to ``<output>.metrics.json`` with the dev antecedent accuracy::
+``InDocumentCoref.load_coref_model`` reads, next to ``<output>.metrics.json`` with the dev antecedent accuracy.
+Each document's features are cached under ``--cache-dir`` (see ``feature_cache``) unless ``--no-cache`` is given::
 
     python -m lang3s.training.coref.train_coref_ranker --input ontogum/conll --input wikicoref \\
         --input coref_data.jsonl --output models/coref.pt
@@ -22,17 +23,16 @@ import tempfile
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
 
+from lang3s.core import config
 from lang3s.core.schema import File
 from lang3s.nlp.pipeline.coref import (
     MASK_SCORE,
-    CandidatePairs,
     FastCorefRanker,
     build_candidate_pairs,
     candidate_start,
@@ -41,6 +41,13 @@ from lang3s.nlp.pipeline.coref import (
 )
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 from lang3s.training.coref.coref_corpora import CorefDocument, read_corpus
+from lang3s.training.coref.feature_cache import (
+    CachedDocument,
+    FeatureCache,
+    TrainingExample,
+    cache_key,
+    feature_fingerprint,
+)
 
 if TYPE_CHECKING:
     from lang3s.nlp.pipeline.typedefs import Pipeline
@@ -183,17 +190,6 @@ def align_gold_mentions(coref_doc: CorefDocument, document: Document) -> tuple[l
 # --------------------------------------------------------------------------------------------------------------------
 
 
-@dataclass
-class TrainingExample:
-    """One document's candidate pairs and, per mention with candidates, its pair indices and gold score positions."""
-
-    source: str
-    pairs: CandidatePairs
-    targets: list[tuple[torch.Tensor, torch.Tensor, set[int]]]
-    gender_idx: list[int]
-    embedding_dim: int
-
-
 def _annotate(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> list[Document]:
     files = [File(content=doc.text, doc_id=doc.doc_id, metadata={"language": "en"}) for doc in documents]
     annotated = [doc for batch in pipeline(files, batch_size=PIPELINE_BATCH_SIZE) for doc in batch]
@@ -202,39 +198,69 @@ def _annotate(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> list[
     return annotated
 
 
-def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> tuple[list[TrainingExample], int, int]:
-    """Return the examples of every document with candidate pairs, and the gold and dropped mention counts."""
-    examples: list[TrainingExample] = []
-    total = dropped = 0
-    for coref_doc, document in zip(documents, _annotate(pipeline, documents)):
-        aligned, doc_dropped = align_gold_mentions(coref_doc, document)
-        total += sum(len(c) for c in coref_doc.clusters)
-        dropped += doc_dropped
-        mentions = [entity for entity, _ in aligned]
-        clusters = [cluster for _, cluster in aligned]
-        features = [create_coref_mention(mention) for mention in mentions]
-        pairs = build_candidate_pairs(
-            mentions, features, max_antecedents=MAX_ANTECEDENTS, max_distance_bins=MAX_DISTANCE_BINS
-        )
-        if pairs is None:
-            continue
-        targets: list[tuple[torch.Tensor, torch.Tensor, set[int]]] = []
-        genders: list[int] = []
-        for i, indices in pairs.routing.items():
-            start = candidate_start(mentions[i], i, MAX_ANTECEDENTS)
-            gold = [1 + (j - start) for j in range(start, i) if clusters[j] == clusters[i]] or [0]
-            targets.append((torch.tensor(indices), torch.tensor(gold), set(gold)))
-            genders.append(int(features[i]["gender_idx"]))
-        examples.append(
-            TrainingExample(
-                source=coref_doc.source,
-                pairs=pairs,
-                targets=targets,
-                gender_idx=genders,
-                embedding_dim=int(features[0]["emb"].shape[-1]),
-            )
-        )
-    return examples, total, dropped
+def _build_document(coref_doc: CorefDocument, document: Document) -> CachedDocument:
+    """One document's example (``None`` without candidate pairs) and its gold and dropped mention counts."""
+    aligned, dropped = align_gold_mentions(coref_doc, document)
+    total = sum(len(c) for c in coref_doc.clusters)
+    mentions = [entity for entity, _ in aligned]
+    clusters = [cluster for _, cluster in aligned]
+    features = [create_coref_mention(mention) for mention in mentions]
+    pairs = build_candidate_pairs(
+        mentions, features, max_antecedents=MAX_ANTECEDENTS, max_distance_bins=MAX_DISTANCE_BINS
+    )
+    if pairs is None:
+        return CachedDocument(example=None, gold_total=total, dropped=dropped)
+    targets: list[tuple[torch.Tensor, torch.Tensor, set[int]]] = []
+    genders: list[int] = []
+    for i, indices in pairs.routing.items():
+        start = candidate_start(mentions[i], i, MAX_ANTECEDENTS)
+        gold = [1 + (j - start) for j in range(start, i) if clusters[j] == clusters[i]] or [0]
+        targets.append((torch.tensor(indices), torch.tensor(gold), set(gold)))
+        genders.append(int(features[i]["gender_idx"]))
+    example = TrainingExample(
+        source=coref_doc.source,
+        pairs=pairs,
+        targets=targets,
+        gender_idx=genders,
+        embedding_dim=int(features[0]["emb"].shape[-1]),
+    )
+    return CachedDocument(example=example, gold_total=total, dropped=dropped)
+
+
+def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> list[CachedDocument]:
+    """Run the documents through the pipeline and build each one's example and mention counts, in order."""
+    if not documents:
+        return []
+    return [_build_document(coref_doc, doc) for coref_doc, doc in zip(documents, _annotate(pipeline, documents))]
+
+
+def _document_features(
+    documents: Sequence[CorefDocument], get_pipeline: Callable[[], "Pipeline"], cache: FeatureCache | None
+) -> list[CachedDocument]:
+    """Each document's features in order: from the cache when possible, else from the pipeline (then cached).
+
+    The pipeline is requested only when some document misses the cache.
+    """
+    if cache is None:
+        return _build_examples(get_pipeline(), documents)
+    fingerprint = feature_fingerprint()
+    keys = [cache_key(doc, fingerprint) for doc in documents]
+    results: list[CachedDocument | None] = [cache.load(key) for key in keys]
+    misses = [i for i, result in enumerate(results) if result is None]
+    logger.info("Feature cache %s: %d hits, %d misses", cache.directory, len(documents) - len(misses), len(misses))
+    if misses:
+        built = _build_examples(get_pipeline(), [documents[i] for i in misses])
+        for i, entry in zip(misses, built):
+            results[i] = entry
+            try:
+                cache.store(keys[i], entry)
+            except (OSError, RuntimeError) as exc:
+                logger.warning("Could not write the feature cache entry for %s: %s", documents[i].doc_id, exc)
+    return [result for result in results if result is not None]
+
+
+def _examples(entries: Sequence[CachedDocument]) -> list[TrainingExample]:
+    return [entry.example for entry in entries if entry.example is not None]
 
 
 def _mention_scores(
@@ -431,6 +457,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dev-fraction", type=_fraction, default=0.1, help="Fraction of documents held out for dev (default: 0.1)."
     )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Directory of cached per-document features (default: <root_dir>/cache/coref_features).",
+    )
+    parser.add_argument(
+        "--no-cache", action="store_true", help="Neither read nor write the feature cache; run every document."
+    )
     return parser
 
 
@@ -460,19 +495,27 @@ def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = Non
     train_docs, dev_docs = split_documents(documents, args.dev_fraction, args.seed)
     logger.info("Read %d documents: %d train, %d dev", len(documents), len(train_docs), len(dev_docs))
 
-    pipeline = pipeline if pipeline is not None else _default_pipeline()
+    def get_pipeline() -> "Pipeline":
+        return pipeline if pipeline is not None else _default_pipeline()
+
+    cache = None if args.no_cache else FeatureCache(args.cache_dir or config.root_dir / "cache" / "coref_features")
     with _seeded(args.seed):
-        train_examples, train_total, train_dropped = _build_examples(pipeline, train_docs)
-        dev_examples, dev_total, dev_dropped = _build_examples(pipeline, dev_docs)
+        entries = _document_features([*train_docs, *dev_docs], get_pipeline, cache)
+        train_examples = _examples(entries[: len(train_docs)])
+        dev_examples = _examples(entries[len(train_docs) :])
         logger.info(
             "Dropped %d of %d gold mentions that align with no ranker mention",
-            train_dropped + dev_dropped,
-            train_total + dev_total,
+            sum(entry.dropped for entry in entries),
+            sum(entry.gold_total for entry in entries),
         )
         if not train_examples:
             logger.error("No training document has two aligned mentions; nothing to train on")
             return 1
 
+        # Reseed so the model starts the same whether the features came from the cache or the pipeline.
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
         embedding_dim = train_examples[0].embedding_dim
         model = FastCorefRanker(
             embedding_dim=embedding_dim, hidden_dim=HIDDEN_DIM, max_distance_bins=MAX_DISTANCE_BINS, device="cpu"
