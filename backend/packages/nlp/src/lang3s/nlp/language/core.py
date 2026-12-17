@@ -1,12 +1,12 @@
 """Base language abstractions, token protocol, and default fallback implementations.
 
 Defines the abstract `Language` interface defining linguistic behaviors (whitespace rules,
-honorific titles, acronym expansions, personal pronouns, speech verbs, quote attribution phrases)
+honorific titles, acronym expansions, demonyms, personal pronouns, speech verbs, quote attribution phrases)
 and the fallback `DefaultLanugage`.
 """
 
 import abc
-from collections.abc import Sequence, Set
+from collections.abc import Mapping, Sequence, Set
 from typing import Any, Protocol
 
 from spacy.tokens import Span, Token
@@ -57,6 +57,12 @@ class Language(abc.ABC):
     @abc.abstractmethod
     def acronym_expansions(self) -> dict[str, str]:
         """Dictionary mapping common abbreviations and acronyms to their expanded forms."""
+        ...
+
+    @property
+    @abc.abstractmethod
+    def demonyms(self) -> Mapping[str, frozenset[str]]:
+        """Mapping from a lowercase demonym (e.g. 'french') to the lowercase places it names (e.g. 'france')."""
         ...
 
     @property
@@ -138,6 +144,11 @@ class DefaultLanugage(Language):
     @property
     def acronym_expansions(self) -> dict[str, str]:
         """Return empty dictionary for unspecialized fallback language."""
+        return {}
+
+    @property
+    def demonyms(self) -> Mapping[str, frozenset[str]]:
+        """Return empty mapping for unspecialized fallback language."""
         return {}
 
     @property
