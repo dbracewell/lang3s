@@ -50,6 +50,10 @@ NER_MAP = {
     "product": 6,
 }
 
+# Score given to hard-masked (agreement-violating) candidate pairs. Low enough that softmax gives them ~0 probability,
+# yet finite so a row of masked scores never produces NaN.
+MASK_SCORE = -1e4
+
 # Gender and animacy category indices used for agreement masking.
 GENDER_ANIMACY_MAP = {
     "Masc": 1,  # Male (Animate)
@@ -304,7 +308,7 @@ class FastCorefRanker(nn.Module):
         animacy_clash_rev = (m_gen == 3) & ((c_gens == 1) | (c_gens == 2))
 
         invalid_pairs = gender_clash | animacy_clash | animacy_clash_rev
-        candidate_scores = candidate_scores.masked_fill(invalid_pairs, -1e4)
+        candidate_scores = candidate_scores.masked_fill(invalid_pairs, MASK_SCORE)
         all_scores = torch.cat([self.dummy_score, candidate_scores])
 
         return all_scores
@@ -380,6 +384,6 @@ class FastCorefRanker(nn.Module):
         animacy_clash_rev = (m_gen == 3) & ((c_gen == 1) | (c_gen == 2))
 
         invalid_pairs = gender_clash | animacy_clash | animacy_clash_rev
-        candidate_scores = candidate_scores.masked_fill(invalid_pairs, -1e4)
+        candidate_scores = candidate_scores.masked_fill(invalid_pairs, MASK_SCORE)
 
         return candidate_scores

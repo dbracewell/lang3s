@@ -39,7 +39,8 @@ class CorefDocument:
 
     Attributes:
         doc_id: Identifier of the document within its corpus.
-        source: Corpus kind: ``"ontogum"``, ``"wikicoref"`` or ``"jsonl"``.
+        source: Corpus name: ``"ontogum"``, ``"wikicoref"``, or for JSONL the record's non-empty ``source`` string
+            (for example ``"wikinews"``), else ``"jsonl"``.
         text: Document text.
         clusters: Coreference clusters of end-exclusive character spans into ``text``.
     """
@@ -187,7 +188,7 @@ def read_wikicoref(path: Path) -> list[CorefDocument]:
     return documents
 
 
-def _jsonl_document(doc_id: str, generated: str) -> CorefDocument | None:
+def _jsonl_document(doc_id: str, source: str, generated: str) -> CorefDocument | None:
     """Strip the ``<m c="...">`` tags, or return ``None`` for a record with a placeholder cluster id."""
     parts: list[str] = []
     offset = 0
@@ -208,11 +209,14 @@ def _jsonl_document(doc_id: str, generated: str) -> CorefDocument | None:
             cluster_id, start = stack.pop()
             spans.setdefault(cluster_id, []).append((start, offset))
     parts.append(generated[last:])
-    return CorefDocument(doc_id=doc_id, source="jsonl", text="".join(parts), clusters=_ordered_clusters(spans))
+    return CorefDocument(doc_id=doc_id, source=source, text="".join(parts), clusters=_ordered_clusters(spans))
 
 
 def read_jsonl(path: Path) -> list[CorefDocument]:
-    """Read JSONL records with inline mention tags; document ids are ``<file stem>:<1-based line number>``."""
+    """Read JSONL records with inline mention tags; document ids are ``<file stem>:<1-based line number>``.
+
+    A document's source is the record's ``source`` field when it is a non-empty string, else ``"jsonl"``.
+    """
     path = Path(path)
     documents: list[CorefDocument] = []
     skipped = 0
@@ -225,7 +229,9 @@ def read_jsonl(path: Path) -> list[CorefDocument]:
             if not isinstance(generated, str):
                 skipped += 1
                 continue
-            document = _jsonl_document(f"{path.stem}:{line_number}", generated)
+            source = record.get("source")
+            source = source if isinstance(source, str) and source else "jsonl"
+            document = _jsonl_document(f"{path.stem}:{line_number}", source, generated)
             if document is None:
                 skipped += 1
             else:
