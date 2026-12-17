@@ -7,7 +7,6 @@ canonical entity types throughout the Document before handing off to Hobbs'
 algorithm for pronoun resolution.
 """
 
-import re
 import threading
 from collections import Counter, defaultdict
 from collections.abc import Collection, Sequence
@@ -28,8 +27,7 @@ from ._coref_ranker import (
 )
 from ._helper import should_perform_coref
 from ._hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
-
-_PERSON_HONORIFICS = frozenset({"mr", "mrs", "ms", "miss", "dr", "prof", "rev", "fr", "sr", "jr", "sir", "madam"})
+from ._person_names import is_incompatible_person_pair
 
 
 def is_ranker_mention(entity: TextAnnotation, language_code: str) -> bool:
@@ -139,39 +137,6 @@ def build_candidate_pairs(
     )
 
 
-def _person_name_words(text: str, common_person_titles: Collection[str]) -> set[str]:
-    """Extract normalized non-title words from a person mention string."""
-    words: set[str] = set()
-    for token in text.split():
-        cleaned = re.sub(r"\W+", "", token).lower()
-        if cleaned and cleaned not in common_person_titles and cleaned not in _PERSON_HONORIFICS:
-            words.add(cleaned)
-    return words
-
-
-def _is_incompatible_person_pair(
-    m_ner: Any,
-    m_pos: str,
-    m_text: str,
-    c_ner: Any,
-    c_pos: str,
-    c_text: str,
-    common_person_titles: Collection[str],
-) -> bool:
-    """Return True if two non-pronoun Person mentions have zero overlapping name words."""
-    if m_ner != 1 or c_ner != 1:
-        return False
-    if m_pos == "PRON" or c_pos == "PRON":
-        return False
-    if m_text.strip().lower() in common_person_titles or c_text.strip().lower() in common_person_titles:
-        return False
-    m_words = _person_name_words(m_text, common_person_titles)
-    c_words = _person_name_words(c_text, common_person_titles)
-    if not m_words or not c_words:
-        return False
-    return len(m_words.intersection(c_words)) == 0
-
-
 def _clusters_have_incompatible_persons(
     members_a: list[dict[str, Any]],
     members_b: list[dict[str, Any]],
@@ -186,7 +151,7 @@ def _clusters_have_incompatible_persons(
             mb_ner = mb.get("ner_idx")
             mb_pos = REVERSE_POS_MAP.get(int(mb.get("pos_idx", 0)), "DEFAULT")
             mb_text = str(mb.get("cleaned") or mb.get("text") or "")
-            if _is_incompatible_person_pair(
+            if is_incompatible_person_pair(
                 ma_ner,
                 ma_pos,
                 ma_text,
@@ -243,7 +208,7 @@ def _apply_nominal_sieve(
         # Don't allow "it" to be corefed to Person
         is_it_person = m_text_lower == "it" and predicted_type == 1
 
-        if _is_incompatible_person_pair(
+        if is_incompatible_person_pair(
             m_ner,
             m_pos,
             m_text_clean,
@@ -274,7 +239,7 @@ def _apply_nominal_sieve(
         if m_text_lower == "it" and c_ner == 1:  # No it => Person
             continue
 
-        if _is_incompatible_person_pair(
+        if is_incompatible_person_pair(
             m_ner,
             m_pos,
             m_text_clean,
