@@ -8,6 +8,7 @@ from ._indoc_coref import (
     is_ranker_mention,
 )
 from ._pipeline_step import coref_pipeline_step
+from ._sieve_head_match import modifiers_compatible, proper_head_noun_match, relaxed_head_match, strict_head_match
 from ._sieve_mentions import SieveMention, extract_sieve_mentions
 from ._sieve_passes import exact_string_match, relaxed_exact_string_match
 from ._sieve_precise import (
@@ -41,7 +42,11 @@ __all__ = [
     "extract_sieve_mentions",
     "get_gender_lexicon",
     "is_ranker_mention",
+    "modifiers_compatible",
     "predicate_nominative_match",
+    "proper_head_noun_match",
     "relaxed_exact_string_match",
+    "relaxed_head_match",
     "role_appositive_match",
+    "strict_head_match",
 ]
