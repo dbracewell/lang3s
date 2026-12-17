@@ -293,3 +293,52 @@ def test_read_corpus_dispatches_by_extension(tmp_path: Path):
     assert ontogum == corpora.read_ontogum(tmp_path / "GUM_news_band.conll")
     assert wikicoref == corpora.read_wikicoref(tmp_path / "FedEx.v4_gold_conll")
     assert jsonl == corpora.read_jsonl(tmp_path / "wikinews.jsonl")
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 127 (AC4): JSONL documents take their source name from the record's "source" field
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def test_read_jsonl_takes_the_source_from_the_record(tmp_path: Path):
+    records = [
+        {"generated_text": '<m c="1">Ann</m> ran. <m c="1">Ann</m> won.', "source": "wikinews"},
+        {"generated_text": '<m c="1">Ben</m> ran.', "source": "other_corpus"},
+    ]
+
+    docs = _corpora().read_jsonl(_write_jsonl(tmp_path / "mixed.jsonl", records))
+
+    assert [d.source for d in docs] == ["wikinews", "other_corpus"]
+
+
+def test_read_corpus_reports_wikinews_for_wikinews_records(tmp_path: Path):
+    records = [{"generated_text": '<m c="1">Ann</m> ran.', "source": "wikinews", "model": "fixture"}]
+
+    docs = _corpora().read_corpus(_write_jsonl(tmp_path / "news.jsonl", records))
+
+    assert [d.source for d in docs] == ["wikinews"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"source": ""}, {"source": None}, {"source": 7}, {"source": ["wikinews"]}, {"source": {"name": "wikinews"}}],
+    ids=["missing", "empty", "null", "int", "list", "dict"],
+)
+def test_read_jsonl_falls_back_to_jsonl_without_a_usable_source(tmp_path: Path, extra: dict[str, Any]):
+    records = [{"generated_text": '<m c="1">Ann</m> ran.', **extra}]
+
+    docs = _corpora().read_jsonl(_write_jsonl(tmp_path / "fallback.jsonl", records))
+
+    assert [d.source for d in docs] == ["jsonl"]
+
+
+def test_read_jsonl_source_is_per_record(tmp_path: Path):
+    records = [
+        {"generated_text": '<m c="1">Ann</m> ran.', "source": "wikinews"},
+        {"generated_text": '<m c="1">Ben</m> ran.'},
+        {"generated_text": '<m c="1">Cal</m> ran.', "source": ""},
+    ]
+
+    docs = _corpora().read_jsonl(_write_jsonl(tmp_path / "per_record.jsonl", records))
+
+    assert [d.source for d in docs] == ["wikinews", "jsonl", "jsonl"]

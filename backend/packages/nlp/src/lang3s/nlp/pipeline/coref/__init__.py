@@ -1,4 +1,4 @@
-from ._coref_ranker import GENDER_ANIMACY_MAP, FastCorefRanker, create_coref_mention
+from ._coref_ranker import GENDER_ANIMACY_MAP, MASK_SCORE, FastCorefRanker, create_coref_mention
 from ._gender_lexicon import GenderInfo, GenderLexicon, get_gender_lexicon
 from ._indoc_coref import (
     CandidatePairs,
@@ -11,6 +11,7 @@ from ._pipeline_step import coref_pipeline_step
 
 __all__ = [
     "GENDER_ANIMACY_MAP",
+    "MASK_SCORE",
     "CandidatePairs",
     "FastCorefRanker",
     "GenderInfo",

@@ -85,6 +85,16 @@ The command checks every input path before it loads any model. It writes `coref.
 to it, it writes `coref.pt.metrics.json`, which records:
 - the seed and the input files
 - the dev antecedent accuracy, overall, per source, and per `gender_idx`
+- `masked_train_mentions` and `masked_dev_mentions`, the number of mentions whose gold antecedents are all hard-masked
+  by `FastCorefRanker` (for example a `Masc` anaphor whose only gold antecedent is `Neut`)
+
+No model can get a masked mention right, so masked training mentions add nothing to the loss or its gradient, and the
+per-epoch mean train loss is averaged over unmasked mentions only. A mention whose gold is the dummy (no antecedent) is
+never masked. Masked dev mentions still count as wrong in every dev accuracy figure. Both counts are also logged.
+
+The per-source accuracy names OntoGUM documents `ontogum` and WikiCoref documents `wikicoref`. A JSONL document takes
+its name from the record's `source` field (for example `wikinews`), and falls back to `jsonl` when the field is missing
+or is not a non-empty string.
 
 Two CPU runs with the same seed and data produce identical metrics. To use the new checkpoint, copy it to
 `<root_dir>/models/coref.pt`.

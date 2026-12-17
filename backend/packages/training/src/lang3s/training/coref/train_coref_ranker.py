@@ -31,6 +31,7 @@ import torch
 
 from lang3s.core.schema import File
 from lang3s.nlp.pipeline.coref import (
+    MASK_SCORE,
     CandidatePairs,
     FastCorefRanker,
     build_candidate_pairs,
@@ -44,7 +45,19 @@ from lang3s.training.coref.coref_corpora import CorefDocument, read_corpus
 if TYPE_CHECKING:
     from lang3s.nlp.pipeline.typedefs import Pipeline
 
-__all__ = ["align_gold_mentions", "discover_inputs", "main", "split_documents"]
+__all__ = [
+    "TrainingExample",
+    "align_gold_mentions",
+    "count_masked",
+    "discover_inputs",
+    "document_loss",
+    "evaluate",
+    "is_masked",
+    "main",
+    "mention_losses",
+    "split_documents",
+    "train_ranker",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +184,7 @@ def align_gold_mentions(coref_doc: CorefDocument, document: Document) -> tuple[l
 
 
 @dataclass
-class _Example:
+class TrainingExample:
     """One document's candidate pairs and, per mention with candidates, its pair indices and gold score positions."""
 
     source: str
@@ -189,9 +202,9 @@ def _annotate(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> list[
     return annotated
 
 
-def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> tuple[list[_Example], int, int]:
+def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> tuple[list[TrainingExample], int, int]:
     """Return the examples of every document with candidate pairs, and the gold and dropped mention counts."""
-    examples: list[_Example] = []
+    examples: list[TrainingExample] = []
     total = dropped = 0
     for coref_doc, document in zip(documents, _annotate(pipeline, documents)):
         aligned, doc_dropped = align_gold_mentions(coref_doc, document)
@@ -213,7 +226,7 @@ def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) ->
             targets.append((torch.tensor(indices), torch.tensor(gold), set(gold)))
             genders.append(int(features[i]["gender_idx"]))
         examples.append(
-            _Example(
+            TrainingExample(
                 source=coref_doc.source,
                 pairs=pairs,
                 targets=targets,
@@ -224,7 +237,9 @@ def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) ->
     return examples, total, dropped
 
 
-def _mention_scores(model: FastCorefRanker, example: _Example) -> Iterator[tuple[torch.Tensor, torch.Tensor, set[int]]]:
+def _mention_scores(
+    model: FastCorefRanker, example: TrainingExample
+) -> Iterator[tuple[torch.Tensor, torch.Tensor, set[int]]]:
     """Yield, per mention, its scores with the dummy score first, the gold positions, and the gold set."""
     pairs = example.pairs
     scores = model.batch_predict(pairs.mention_batch, pairs.candidate_batch, pairs.distances)
@@ -233,37 +248,83 @@ def _mention_scores(model: FastCorefRanker, example: _Example) -> Iterator[tuple
         yield torch.cat([dummy, scores[indices]]), gold, gold_set
 
 
-def _document_loss(model: FastCorefRanker, example: _Example) -> torch.Tensor:
-    """Mean over mentions of -log of the summed probability of the gold antecedents (or the dummy)."""
-    losses = [
-        -torch.logsumexp(torch.log_softmax(all_scores, dim=0)[gold], dim=0)
-        for all_scores, gold, _ in _mention_scores(model, example)
-    ]
-    return torch.stack(losses).mean()
+def is_masked(all_scores: torch.Tensor, gold_set: set[int]) -> bool:
+    """Whether no model can rank a gold antecedent: the dummy is not gold and every gold score is hard-masked.
+
+    ``all_scores`` has the dummy score at position 0, and ``gold_set`` holds the gold score positions.
+    """
+    if 0 in gold_set:
+        return False
+    return all(float(all_scores[position]) <= MASK_SCORE for position in gold_set)
 
 
-def _train(model: FastCorefRanker, examples: Sequence[_Example], epochs: int, rng: random.Random) -> None:
+def mention_losses(model: FastCorefRanker, example: TrainingExample) -> tuple[list[torch.Tensor], int]:
+    """Per-mention losses (-log of the summed gold probability) of the unmasked mentions, and the masked count."""
+    losses: list[torch.Tensor] = []
+    masked = 0
+    for all_scores, gold, gold_set in _mention_scores(model, example):
+        if is_masked(all_scores, gold_set):
+            masked += 1
+            continue
+        losses.append(-torch.logsumexp(torch.log_softmax(all_scores, dim=0)[gold], dim=0))
+    return losses, masked
+
+
+def document_loss(model: FastCorefRanker, example: TrainingExample) -> torch.Tensor | None:
+    """Mean loss over the document's unmasked mentions, or ``None`` when every mention is masked."""
+    losses, _ = mention_losses(model, example)
+    return torch.stack(losses).mean() if losses else None
+
+
+def train_ranker(
+    model: FastCorefRanker, examples: Sequence[TrainingExample], epochs: int, rng: random.Random
+) -> list[float]:
+    """Train with one Adam step per document that has an unmasked mention; return each epoch's mean mention loss.
+
+    The epoch loss is averaged over unmasked mentions (0.0 when there are none); masked mentions add no loss.
+    """
     optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=LEARNING_RATE)
     order = list(range(len(examples)))
+    epoch_losses: list[float] = []
     for epoch in range(1, epochs + 1):
         model.train()
         rng.shuffle(order)
         total = 0.0
+        count = 0
         for idx in order:
             optimizer.zero_grad()
-            loss = _document_loss(model, examples[idx])
+            losses, _ = mention_losses(model, examples[idx])
+            if not losses:
+                continue
+            stacked = torch.stack(losses)
+            loss = stacked.mean()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
             optimizer.step()
-            total += float(loss.item())
-        logger.info("Epoch %d/%d: mean train loss %.4f", epoch, epochs, total / max(len(order), 1))
+            total += float(stacked.detach().sum().item())
+            count += len(losses)
+        mean = total / count if count else 0.0
+        epoch_losses.append(mean)
+        logger.info("Epoch %d/%d: mean train loss %.4f over %d unmasked mentions", epoch, epochs, mean, count)
+    return epoch_losses
+
+
+def count_masked(model: FastCorefRanker, examples: Sequence[TrainingExample]) -> int:
+    """Number of mentions whose gold antecedents are all hard-masked."""
+    model.eval()
+    masked = 0
+    with torch.inference_mode():
+        for example in examples:
+            for all_scores, _, gold_set in _mention_scores(model, example):
+                masked += is_masked(all_scores, gold_set)
+    return masked
 
 
 def _accuracy(counts: dict[str, list[int]]) -> dict[str, float]:
     return {key: correct / seen for key, (correct, seen) in sorted(counts.items()) if seen}
 
 
-def _evaluate(model: FastCorefRanker, examples: Sequence[_Example]) -> dict[str, Any]:
+def evaluate(model: FastCorefRanker, examples: Sequence[TrainingExample]) -> dict[str, Any]:
     """Dev antecedent accuracy over mentions with at least one candidate: overall, per source and per gender_idx."""
     correct = seen = 0
     by_source: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -416,8 +477,12 @@ def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = Non
         model = FastCorefRanker(
             embedding_dim=embedding_dim, hidden_dim=HIDDEN_DIM, max_distance_bins=MAX_DISTANCE_BINS, device="cpu"
         )
-        _train(model, train_examples, args.epochs, random.Random(args.seed))
-        metrics = _evaluate(model, dev_examples)
+        train_ranker(model, train_examples, args.epochs, random.Random(args.seed))
+        metrics = evaluate(model, dev_examples)
+        masked_train = count_masked(model, train_examples)
+        masked_dev = count_masked(model, dev_examples)
+        logger.info("Masked mentions (every gold antecedent hard-masked): %d train, %d dev", masked_train, masked_dev)
+        metrics |= {"masked_train_mentions": masked_train, "masked_dev_mentions": masked_dev}
 
     checkpoint = {
         "embedding_dim": embedding_dim,
