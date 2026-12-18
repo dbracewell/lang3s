@@ -112,9 +112,15 @@ def build_corpus(
             text = row["text"]
             if is_biography(title, text):
                 stats.biographies += 1
+                paragraph_count = 0
                 for paragraph in paragraphs(text):
+                    paragraph_count += 1
                     out.write(paragraph + "\n")
                     stats.words += len(paragraph.split())
+                    if paragraph_count >= 5:
+                        # Max 5 paragraphs per article to avoid long articles dominating the corpus.
+                        break
+
         if stats.words >= max_words:
             break
     return stats
