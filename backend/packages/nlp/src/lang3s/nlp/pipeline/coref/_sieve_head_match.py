@@ -37,7 +37,13 @@ from ._person_names import PERSON_HONORIFICS, person_name_words
 from ._sieve_mentions import SieveMention
 from ._sieve_state import CorefState, MentionCluster
 
-__all__ = ["modifiers_compatible", "proper_head_noun_match", "relaxed_head_match", "strict_head_match"]
+__all__ = [
+    "language_person_titles",
+    "modifiers_compatible",
+    "proper_head_noun_match",
+    "relaxed_head_match",
+    "strict_head_match",
+]
 
 # Coarse POS tags of function words that never count as content words
 FUNCTION_POS = frozenset({"DET", "ADP", "PRON", "CCONJ", "PART", "PUNCT"})
@@ -115,12 +121,13 @@ def _modifiers(mention: SieveMention, titles: frozenset[str]) -> dict[str, set[s
 
 
 @cache
-def _language_titles(language: str) -> frozenset[str]:
+def language_person_titles(language: str) -> frozenset[str]:
+    """The language's person role titles, lowercased and without a trailing period (cached per language)."""
     return frozenset(t.lower().rstrip(".") for t in get_language(language).common_person_titles)
 
 
 def _person_titles(mention: SieveMention) -> frozenset[str]:
-    return _language_titles(mention.head.document.language if mention.head is not None else "en")
+    return language_person_titles(mention.head.document.language if mention.head is not None else "en")
 
 
 def _modifiers_fit(anaphor: dict[str, set[str]], cluster: dict[str, set[str]]) -> bool:

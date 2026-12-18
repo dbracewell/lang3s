@@ -3,9 +3,10 @@
 ``HybridCorefPipeline.run`` extracts the document's mentions into one ``CorefState`` and runs the passes in precision
 order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``), the neural semantic pass
 (stage ``neural``, only with a ranker) and the cluster-aware Hobbs pronoun pass (stage ``hobbs``). One finalization
-then writes every multi-mention cluster to the document: the canonical mention gets an ``ENTITY`` annotation (created
-when missing), and every other member's entity annotation (created when missing) and every pronoun member's tokens get
-``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of the canonical entity.
+then writes every multi-mention cluster to the document: the cluster's name span (``cluster_name``: a full proper name
+without padding or role titles, else the earliest nominal, else the earliest mention) gets an ``ENTITY`` annotation
+(reused when one has exactly that span, created otherwise), and every other member's entity annotation (created when
+missing) and every pronoun member's tokens get ``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of that name entity.
 """
 
 from __future__ import annotations
@@ -29,9 +30,10 @@ from lang3s.nlp.schema import (
 )
 
 from ..versioning import package_version
+from ._cluster_naming import ClusterName, cluster_name
 from ._coref_ranker import FastCorefRanker
-from ._sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
-from ._sieve_mentions import SieveMention, extract_sieve_mentions
+from ._sieve_head_match import language_person_titles, proper_head_noun_match, relaxed_head_match, strict_head_match
+from ._sieve_mentions import extract_sieve_mentions
 from ._sieve_neural import neural_semantic_pass
 from ._sieve_passes import exact_string_match, relaxed_exact_string_match
 from ._sieve_precise import (
@@ -128,28 +130,31 @@ class HybridCorefPipeline:
         _finalize(state, document.text)
 
 
-def _entity_type(cluster: MentionCluster, entity_by_span: dict[tuple[int, int], TextAnnotation]) -> str:
-    """The canonical entity's type, else the most common type among the members' entities, else ``MISC``."""
-    canonical = entity_by_span.get((cluster.canonical.start, cluster.canonical.end))
-    if canonical is not None and canonical.value:
-        return canonical.value
+def _entity_type(
+    cluster: MentionCluster, name: ClusterName, entity_by_span: dict[tuple[int, int], TextAnnotation]
+) -> str:
+    """The name span's entity type, else the canonical entity's, else the most common member type, else ``MISC``."""
+    for span in (name.span, (cluster.canonical.start, cluster.canonical.end)):
+        entity = entity_by_span.get(span)
+        if entity is not None and entity.value:
+            return entity.value
     values = [e.value for m in cluster.mentions if (e := entity_by_span.get((m.start, m.end))) is not None and e.value]
     return Counter(values).most_common(1)[0][0] if values else DEFAULT_ENTITY_TYPE
 
 
 def _add_entity(
-    text: Text, mention: SieveMention, value: str, metadata: dict[str, str] | None = None
+    text: Text, start: int, end: int, sentence_index: int, value: str, metadata: dict[str, str] | None = None
 ) -> TextAnnotation:
-    """A new coref ``ENTITY`` annotation over ``mention``'s span with its mean token embedding."""
-    tokens = text.tokens[mention.start : mention.end]
+    """A new coref ``ENTITY`` annotation over the token span ``[start, end)`` with its mean token embedding."""
+    tokens = text.tokens[start:end]
     start_char = tokens[0].get(Metadata.START_CHAR, 0)
     end_char = tokens[-1].get(Metadata.END_CHAR, 0)
     content = text.content[start_char:end_char] if end_char > start_char else " ".join(t.content for t in tokens)
     return text.add_annotation(
         content=content,
-        start=mention.start,
-        end=mention.end,
-        sentence_index=mention.sentence_index,
+        start=start,
+        end=end,
+        sentence_index=sentence_index,
         type_=AnnotationTypes.ENTITY.value,
         value=value,
         source=format_source("coref", package_version()),
@@ -159,35 +164,39 @@ def _add_entity(
 
 
 def _finalize(state: CorefState, text: Text) -> None:
-    """Write every multi-mention cluster's canonical entity and coref stamps to ``text``, then clear its caches."""
+    """Write every multi-mention cluster's name entity and coref stamps to ``text``, then clear its caches."""
     entity_by_span: dict[tuple[int, int], TextAnnotation] = {}
     for entity in text.entities:
         entity_by_span.setdefault((entity.start, entity.end), entity)
+    clusters = [cluster for cluster in state.clusters() if len(cluster.mentions) >= 2]
+    clustered_spans = {(m.start, m.end) for cluster in clusters for m in cluster.mentions}
+    titles = language_person_titles(state.language_code)
+    tokens = text.tokens
 
-    for cluster in state.clusters():
-        if len(cluster.mentions) < 2:
-            continue
-        canonical_mention = cluster.canonical
-        entity_type = _entity_type(cluster, entity_by_span)
-        canonical = entity_by_span.get((canonical_mention.start, canonical_mention.end))
+    for cluster in clusters:
+        name = cluster_name(cluster, tokens, titles, entity_by_span.keys(), clustered_spans)
+        entity_type = _entity_type(cluster, name, entity_by_span)
+        canonical = entity_by_span.get(name.span)
         if canonical is None:
-            canonical = _add_entity(text, canonical_mention, entity_type)
-            entity_by_span[(canonical.start, canonical.end)] = canonical
+            canonical = _add_entity(text, name.start, name.end, name.mention.sentence_index, entity_type)
+            entity_by_span[name.span] = canonical
         elif not canonical.value:
             canonical.value = entity_type
         stamps = {Metadata.COREF: canonical.id, Metadata.COREF_TEXT: canonical.normalized}
         for mention in cluster.mentions:
-            if mention is canonical_mention:
+            if (mention.start, mention.end) == name.span:
                 continue
             entity = entity_by_span.get((mention.start, mention.end))
             if entity is None:
-                entity_by_span[(mention.start, mention.end)] = _add_entity(text, mention, entity_type, dict(stamps))
+                entity_by_span[(mention.start, mention.end)] = _add_entity(
+                    text, mention.start, mention.end, mention.sentence_index, entity_type, dict(stamps)
+                )
             else:
                 entity.value = entity_type
                 for key, value in stamps.items():
                     entity[key] = value
             if mention.is_pronoun:
-                for token in text.tokens[mention.start : mention.end]:
+                for token in tokens[mention.start : mention.end]:
                     for key, value in stamps.items():
                         token[key] = value
     text.clear_cache()
