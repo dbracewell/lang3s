@@ -2,8 +2,12 @@ import numpy as np
 import torch
 
 from lang3s.core import config
-from lang3s.nlp.embedding import Embedder
-from lang3s.nlp.pipeline.core import _embed_documents  # pyright: ignore[reportPrivateUsage]
+from lang3s.ml.extra.math import normalize
+from lang3s.nlp.embedding import Embedder, EmbeddingResult
+from lang3s.nlp.pipeline.core import (  # pyright: ignore[reportPrivateUsage]
+    _assign_document_embeddings,
+    _embed_documents,
+)
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 
@@ -204,3 +208,124 @@ def test_batched_embed_documents_matches_single_document(monkeypatch):
             np.testing.assert_allclose(sent_s.embedding, sent_b.embedding, rtol=1e-5, atol=1e-6)
         for tok_s, tok_b in zip(doc_s.text.tokens, doc_b.text.tokens):
             np.testing.assert_allclose(tok_s.embedding, tok_b.embedding, rtol=1e-5, atol=1e-6)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 114 review fix: span annotations created before embeddings exist get their tokens' mean embedding
+# --------------------------------------------------------------------------------------------------------------------
+
+_SPAN_SENTENCES: list[tuple[list[str], int]] = [
+    (["Apple", "sued", "the", "Korean", "rival"], 1),
+    (["The", "tech", "giant", "won", "big"], 1),
+]
+
+
+def _add_span(doc: Document, start: int, end: int, type_: str, value: str, embedding: np.ndarray | None = None):
+    tokens = doc.text.tokens[start:end]
+    return doc.text.add_annotation(
+        content=" ".join(t.content for t in tokens),
+        start=start,
+        end=end,
+        sentence_index=tokens[0].sentence_index,
+        type_=type_,
+        value=value,
+        source="core@en_core_web_sm-3.8.0",
+        embedding=embedding,
+    )
+
+
+def _hand_built_result(sentences: list[tuple[list[str], int]], seed: int = 7) -> EmbeddingResult:
+    rng = np.random.default_rng(seed)
+    dim = config.semantic_embedding_dimension
+    return EmbeddingResult(
+        word_embeddings=[rng.standard_normal((len(words), dim)).astype(np.float32) for words, _ in sentences],
+        sentence_embeddings=[rng.standard_normal(dim).astype(np.float32) for _ in sentences],
+        token_embeddings=[],
+        mapping=[],
+    )
+
+
+def _mean_token_embedding(doc: Document, start: int, end: int) -> np.ndarray:
+    return np.mean([t.embedding for t in doc.text.tokens[start:end]], axis=0)
+
+
+def test_assign_document_embeddings_backfills_zero_span_embeddings_with_their_mean_token_embedding():
+    doc = _make_annotated_doc("spans", _SPAN_SENTENCES)
+    noun_chunk = _add_span(doc, 2, 5, AnnotationTypes.NOUN_CHUNK, "NP")
+    spacy_entity = _add_span(doc, 0, 1, AnnotationTypes.ENTITY, "ORG")
+    phrase_np = _add_span(doc, 5, 8, AnnotationTypes.PHRASE_CHUNK, "NP")
+    second_chunk = _add_span(doc, 6, 8, AnnotationTypes.NOUN_CHUNK, "NP")
+    for span in (noun_chunk, spacy_entity, phrase_np, second_chunk):
+        assert not np.any(span.embedding), "precondition: spans start with the default zero embedding"
+
+    result = _hand_built_result(_SPAN_SENTENCES)
+    _assign_document_embeddings(doc, result)
+
+    for span in (noun_chunk, spacy_entity, phrase_np, second_chunk):
+        expected = _mean_token_embedding(doc, span.start, span.end)
+        assert np.any(span.embedding), f"{span.type_} {span.content!r} still has a zero embedding"
+        np.testing.assert_allclose(span.embedding, expected, rtol=1e-5, atol=1e-6)
+
+
+def test_assign_document_embeddings_backfills_spans_whose_embedding_is_none():
+    doc = _make_annotated_doc("spans-none", _SPAN_SENTENCES)
+    chunk = _add_span(doc, 2, 5, AnnotationTypes.NOUN_CHUNK, "NP")
+    chunk.embedding = None  # type: ignore[assignment]
+
+    _assign_document_embeddings(doc, _hand_built_result(_SPAN_SENTENCES))
+
+    assert chunk.embedding is not None
+    np.testing.assert_allclose(chunk.embedding, _mean_token_embedding(doc, 2, 5), rtol=1e-5, atol=1e-6)
+
+
+def test_assign_document_embeddings_keeps_a_non_zero_span_embedding():
+    doc = _make_annotated_doc("spans-keep", _SPAN_SENTENCES)
+    own = np.full(config.semantic_embedding_dimension, 0.25, dtype=np.float32)
+    gliner_entity = _add_span(doc, 0, 1, AnnotationTypes.ENTITY, "organization", embedding=own.copy())
+
+    _assign_document_embeddings(doc, _hand_built_result(_SPAN_SENTENCES))
+
+    np.testing.assert_array_equal(gliner_entity.embedding, own)
+
+
+def test_assign_document_embeddings_still_sets_token_and_sentence_embeddings():
+    doc = _make_annotated_doc("spans-tokens", _SPAN_SENTENCES)
+    _add_span(doc, 2, 5, AnnotationTypes.NOUN_CHUNK, "NP")
+    result = _hand_built_result(_SPAN_SENTENCES)
+
+    _assign_document_embeddings(doc, result)
+
+    words = [w for sent in result.word_embeddings for w in sent]
+    assert len(doc.text.tokens) == len(words)
+    for token, word in zip(doc.text.tokens, words):
+        np.testing.assert_allclose(token.embedding, word, rtol=1e-6)
+    for sentence, sent_emb in zip(doc.text.sentences, result.sentence_embeddings):
+        np.testing.assert_allclose(sentence.embedding, normalize(sent_emb), rtol=1e-5, atol=1e-6)
+
+
+def test_embed_documents_gives_noun_chunks_non_zero_embeddings(monkeypatch):
+    fake_embedder = object.__new__(Embedder)
+    fake_embedder.tokenizer = _DummyTokenizer()
+    fake_embedder.model = _DummyModel(  # pyright: ignore[reportAttributeAccessIssue]
+        token_dim=config.token_embedding_dimension,
+        semantic_dim=config.semantic_embedding_dimension,
+    )
+    fake_embedder.model.eval()
+    fake_embedder._device = "cpu"  # pyright: ignore[reportPrivateUsage]
+    fake_embedder.max_length = 16
+    fake_embedder.stride = 4
+    monkeypatch.setattr("lang3s.nlp.pipeline.core.Embedder", lambda: fake_embedder)
+
+    doc = _make_annotated_doc("spans-e2e", _SPAN_SENTENCES)
+    chunks = [
+        _add_span(doc, 2, 5, AnnotationTypes.NOUN_CHUNK, "NP"),
+        _add_span(doc, 5, 8, AnnotationTypes.NOUN_CHUNK, "NP"),
+    ]
+
+    _embed_documents([doc])
+
+    for chunk in chunks:
+        assert np.any(chunk.embedding), f"noun chunk {chunk.content!r} still has a zero embedding"
+        np.testing.assert_allclose(
+            chunk.embedding, _mean_token_embedding(doc, chunk.start, chunk.end), rtol=1e-5, atol=1e-6
+        )

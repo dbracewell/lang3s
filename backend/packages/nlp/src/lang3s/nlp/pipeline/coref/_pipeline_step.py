@@ -1,14 +1,13 @@
 """In-document coreference resolution pipeline step.
 
-Coordinates neural candidate ranking for nominal and proper noun mentions
-with Hobbs' syntactic constituent algorithm for pronominal resolution.
+Delegates every document to the shared ``HybridCorefPipeline``: the deterministic Stanford sieves, the neural semantic
+ranker (when ``coref.pt`` is available) and Cluster-Aware Hobbs run over one shared cluster state.
 """
 
 from collections.abc import Iterable
 
 from ..typedefs import PipelineDocument
-from ._hobbs import get_hobbs_coref_model
-from ._indoc_coref import get_in_document_coref_model
+from ._hybrid import get_hybrid_coref_pipeline
 
 
 def coref_pipeline_step(
@@ -17,22 +16,18 @@ def coref_pipeline_step(
 ) -> None:
     """Run in-document coreference resolution on each supplied document.
 
-    Applies the neural pairwise ranker and nominal sieve followed by Hobbs'
-    algorithm to resolve pronoun references.
-
     Args:
         docs: List of pipeline documents or core documents to process.
         tasks: Optional filter for specific downstream tasks.
     """
-    model = get_in_document_coref_model()
+    pipeline = get_hybrid_coref_pipeline()
     for doc in docs:
-        model.perform_coref(doc.document)
+        pipeline.run(doc.document)
 
 
 def warmup_coref() -> None:
-    """Preload the neural coreference ranker and Hobbs model into memory."""
-    get_in_document_coref_model()
-    get_hobbs_coref_model()
+    """Preload the hybrid coreference pipeline (and its neural ranker) into memory."""
+    get_hybrid_coref_pipeline()
 
 
 coref_pipeline_step.warmup = warmup_coref  # type: ignore

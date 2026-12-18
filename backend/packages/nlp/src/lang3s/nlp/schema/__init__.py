@@ -8,8 +8,10 @@ Provides foundational schemas for text representation:
 - `Metadata`: Enumeration of recognized metadata keys (POS, lemma, dependency relations, coref).
 - `Event`: Semantic event structure with trigger, agent, patient, time, and location roles.
 - `format_source` / `source_component`: Build and split annotation sources of the form ``component@version``.
+- `mean_token_embedding`: The plain mean of a span's token embeddings.
 """
 
+from ._embedding import mean_token_embedding
 from ._source import format_source, source_component
 from .annotation_types import AnnotationTypes
 from .metadata import Metadata
@@ -24,4 +26,5 @@ __all__ = [
     "Event",
     "format_source",
     "source_component",
+    "mean_token_embedding",
 ]

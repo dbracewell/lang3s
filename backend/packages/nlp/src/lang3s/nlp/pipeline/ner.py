@@ -19,7 +19,7 @@ from lang3s.core.extra.typing import SingletonMeta
 from lang3s.core.logger import get_logger
 from lang3s.nlp.language import get_language
 from lang3s.nlp.ontology import OntologyEntry, get_ontology
-from lang3s.nlp.schema import Document, TextAnnotation, format_source
+from lang3s.nlp.schema import Document, TextAnnotation, format_source, mean_token_embedding
 
 from .typedefs import PipelineDocument
 
@@ -353,9 +353,9 @@ class NamedEntityRecognition(metaclass=SingletonMeta):
                     metadata_json={"confidence": entity["score"]},
                     sentence_index=start_token.sentence_index,
                 )
-                token_embs = [t.embedding for t in annotation.tokens if t.embedding is not None]
-                if token_embs:
-                    annotation.embedding = np.array(token_embs).mean(axis=0).astype(np.float32)
+                mean_embedding = mean_token_embedding(annotation.tokens)
+                if mean_embedding is not None:
+                    annotation.embedding = mean_embedding.astype(np.float32)
 
                 entity_id_annotation_map[entity["id"]] = annotation
 

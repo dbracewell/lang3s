@@ -1,0 +1,206 @@
+"""Hybrid coreference pipeline: Stanford sieves, the neural semantic ranker and Cluster-Aware Hobbs on one state.
+
+``HybridCorefPipeline.run`` extracts the document's mentions into one ``CorefState`` and runs the passes in precision
+order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``), the neural semantic pass
+(stage ``neural``, only with a ranker) and the cluster-aware Hobbs pronoun pass (stage ``hobbs``). One finalization
+then writes every multi-mention cluster to the document: the canonical mention gets an ``ENTITY`` annotation (created
+when missing), and every other member's entity annotation (created when missing) and every pronoun member's tokens get
+``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of the canonical entity.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import Counter
+from collections.abc import Collection
+
+import torch
+
+from lang3s.core import config
+from lang3s.core.logger import get_logger
+from lang3s.nlp.schema import (
+    AnnotationTypes,
+    Document,
+    Metadata,
+    Text,
+    TextAnnotation,
+    format_source,
+    mean_token_embedding,
+)
+
+from ..versioning import package_version
+from ._coref_ranker import FastCorefRanker
+from ._sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
+from ._sieve_mentions import SieveMention, extract_sieve_mentions
+from ._sieve_neural import neural_semantic_pass
+from ._sieve_passes import exact_string_match, relaxed_exact_string_match
+from ._sieve_precise import (
+    acronym_match,
+    appositive_match,
+    demonym_match,
+    predicate_nominative_match,
+    role_appositive_match,
+)
+from ._sieve_pronouns import hobbs_pronoun_pass, speaker_discourse_pass
+from ._sieve_state import CorefState, MentionCluster
+
+__all__ = ["HybridCorefPipeline", "get_hybrid_coref_pipeline"]
+
+logger = get_logger(__name__)
+
+# Every stage in the order the pipeline runs them
+STAGES = ("sieve", "neural", "hobbs")
+# Type of a created canonical entity when no cluster member is an entity
+DEFAULT_ENTITY_TYPE = "MISC"
+
+
+class HybridCorefPipeline:
+    """Run the configured coreference stages over one shared ``CorefState`` and write the clusters to the document."""
+
+    def __init__(self, ranker: FastCorefRanker | None = None, stages: Collection[str] = STAGES) -> None:
+        """Validate the stages and keep the ranker.
+
+        Args:
+            ranker: The neural pairwise ranker; without one the ``neural`` stage is dropped.
+            stages: A non-empty subset of ``("sieve", "neural", "hobbs")``; they always run in that order.
+
+        Raises:
+            ValueError: If ``stages`` is empty or names an unknown stage.
+        """
+        requested = set(stages)
+        if not requested:
+            raise ValueError("At least one coreference stage is required")
+        unknown = requested.difference(STAGES)
+        if unknown:
+            raise ValueError(f"Unknown coreference stages: {sorted(unknown)}")
+        self.ranker = ranker
+        self.stages: tuple[str, ...] = tuple(
+            s for s in STAGES if s in requested and (s != "neural" or ranker is not None)
+        )
+
+    @classmethod
+    def load(cls, device: str = "cpu", stages: Collection[str] = STAGES) -> HybridCorefPipeline:
+        """Build a pipeline with the ranker from ``config.models_dir / "coref.pt"``.
+
+        Args:
+            device: Device for the ranker.
+            stages: The stages to run (see ``__init__``).
+
+        Returns:
+            The pipeline; without the checkpoint it logs a warning and runs only the deterministic stages.
+        """
+        filepath = config.models_dir / "coref.pt"
+        if not filepath.exists():
+            logger.warning("Coreference ranker %s not found; running the deterministic coref stages only", filepath)
+            return cls(ranker=None, stages=stages)
+        checkpoint = torch.load(filepath, map_location=device, weights_only=True)
+        ranker = FastCorefRanker(
+            embedding_dim=checkpoint["embedding_dim"],
+            hidden_dim=checkpoint["hidden_dim"],
+            max_distance_bins=checkpoint["max_distance_bins"],
+            device=device,
+        )
+        ranker.load_state_dict(checkpoint["model_state_dict"])
+        ranker.eval()
+        return cls(ranker=ranker, stages=stages)
+
+    def run(self, document: Document) -> None:
+        """Resolve coreference in ``document`` and annotate its clusters."""
+        if document.text is None:
+            return
+        state = CorefState(extract_sieve_mentions(document), language_code=document.language)
+        if "sieve" in self.stages:
+            speaker_discourse_pass(state, document)
+            exact_string_match(state)
+            relaxed_exact_string_match(state)
+            appositive_match(state)
+            predicate_nominative_match(state)
+            role_appositive_match(state)
+            acronym_match(state)
+            demonym_match(state)
+            strict_head_match(state)
+            proper_head_noun_match(state)
+            relaxed_head_match(state)
+        if "neural" in self.stages and self.ranker is not None:
+            neural_semantic_pass(state, document, self.ranker)
+        if "hobbs" in self.stages:
+            hobbs_pronoun_pass(state, document)
+        _finalize(state, document.text)
+
+
+def _entity_type(cluster: MentionCluster, entity_by_span: dict[tuple[int, int], TextAnnotation]) -> str:
+    """The canonical entity's type, else the most common type among the members' entities, else ``MISC``."""
+    canonical = entity_by_span.get((cluster.canonical.start, cluster.canonical.end))
+    if canonical is not None and canonical.value:
+        return canonical.value
+    values = [e.value for m in cluster.mentions if (e := entity_by_span.get((m.start, m.end))) is not None and e.value]
+    return Counter(values).most_common(1)[0][0] if values else DEFAULT_ENTITY_TYPE
+
+
+def _add_entity(
+    text: Text, mention: SieveMention, value: str, metadata: dict[str, str] | None = None
+) -> TextAnnotation:
+    """A new coref ``ENTITY`` annotation over ``mention``'s span with its mean token embedding."""
+    tokens = text.tokens[mention.start : mention.end]
+    start_char = tokens[0].get(Metadata.START_CHAR, 0)
+    end_char = tokens[-1].get(Metadata.END_CHAR, 0)
+    content = text.content[start_char:end_char] if end_char > start_char else " ".join(t.content for t in tokens)
+    return text.add_annotation(
+        content=content,
+        start=mention.start,
+        end=mention.end,
+        sentence_index=mention.sentence_index,
+        type_=AnnotationTypes.ENTITY.value,
+        value=value,
+        source=format_source("coref", package_version()),
+        embedding=mean_token_embedding(tokens),
+        metadata_json=metadata or {},
+    )
+
+
+def _finalize(state: CorefState, text: Text) -> None:
+    """Write every multi-mention cluster's canonical entity and coref stamps to ``text``, then clear its caches."""
+    entity_by_span: dict[tuple[int, int], TextAnnotation] = {}
+    for entity in text.entities:
+        entity_by_span.setdefault((entity.start, entity.end), entity)
+
+    for cluster in state.clusters():
+        if len(cluster.mentions) < 2:
+            continue
+        canonical_mention = cluster.canonical
+        entity_type = _entity_type(cluster, entity_by_span)
+        canonical = entity_by_span.get((canonical_mention.start, canonical_mention.end))
+        if canonical is None:
+            canonical = _add_entity(text, canonical_mention, entity_type)
+            entity_by_span[(canonical.start, canonical.end)] = canonical
+        elif not canonical.value:
+            canonical.value = entity_type
+        stamps = {Metadata.COREF: canonical.id, Metadata.COREF_TEXT: canonical.normalized}
+        for mention in cluster.mentions:
+            if mention is canonical_mention:
+                continue
+            entity = entity_by_span.get((mention.start, mention.end))
+            if entity is None:
+                entity_by_span[(mention.start, mention.end)] = _add_entity(text, mention, entity_type, dict(stamps))
+            else:
+                entity.value = entity_type
+                for key, value in stamps.items():
+                    entity[key] = value
+            if mention.is_pronoun:
+                for token in text.tokens[mention.start : mention.end]:
+                    for key, value in stamps.items():
+                        token[key] = value
+    text.clear_cache()
+
+
+_hybrid_pipeline: HybridCorefPipeline | None = None
+_hybrid_lock = threading.Lock()
+
+
+def get_hybrid_coref_pipeline() -> HybridCorefPipeline:
+    """Return the shared hybrid coreference pipeline, loading it on first use."""
+    global _hybrid_pipeline
+    with _hybrid_lock:
+        if _hybrid_pipeline is None:
+            _hybrid_pipeline = HybridCorefPipeline.load()
+        return _hybrid_pipeline

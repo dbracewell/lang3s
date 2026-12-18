@@ -1,12 +1,11 @@
 import pytest
 
 from lang3s.nlp.embedding import EmbeddingResult
-from lang3s.nlp.pipeline.coref import coref_pipeline_step
+from lang3s.nlp.pipeline.coref import HybridCorefPipeline, coref_pipeline_step
 from lang3s.nlp.pipeline.coref._hobbs import (
     HobbsCoref,
     get_hobbs_coref_model,
 )
-from lang3s.nlp.pipeline.coref._indoc_coref import InDocumentCoref
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.pipeline.typedefs import PipelineDocument
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
@@ -140,13 +139,11 @@ def test_pleonastic_it_ignored():
 
 
 def test_perform_coref_annotations_and_pipeline_step(monkeypatch: pytest.MonkeyPatch):
-    # Story 001: passes with no model files under ROOT_DIR, using an in-memory InDocumentCoref.
-    in_memory_model = InDocumentCoref()
+    # Story 001: passes with no model files under ROOT_DIR. Story 114: the step runs a ranker-less HybridCorefPipeline.
     monkeypatch.setattr(
-        "lang3s.nlp.pipeline.coref._pipeline_step.get_in_document_coref_model",
-        lambda: in_memory_model,
+        "lang3s.nlp.pipeline.coref._pipeline_step.get_hybrid_coref_pipeline",
+        lambda: HybridCorefPipeline(),
     )
-    monkeypatch.setattr("lang3s.nlp.pipeline.coref._indoc_coref._coref", None)
 
     doc = _make_doc("John entered the room. He opened his laptop.")
     coref_pipeline_step([_make_pipeline_doc(doc)])

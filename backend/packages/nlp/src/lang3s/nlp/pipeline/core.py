@@ -24,7 +24,7 @@ from lang3s.core.schema import File
 from lang3s.ml.extra.math import normalize
 
 from ..embedding import Embedder, EmbeddingResult, embedding_dtype
-from ..schema import Document, Metadata
+from ..schema import AnnotationTypes, Document, Metadata, mean_token_embedding
 from .langdetect import detect_language
 from .spacy import CoreLanguageProcessor, core_nlp
 from .typedefs import Pipeline, PipelineDocument, PipelineStep, Warmupable
@@ -35,7 +35,7 @@ logger = get_logger(__name__)
 
 
 def _assign_document_embeddings(doc: Document, result: EmbeddingResult) -> None:
-    """Attach sentence, token, and weighted document-level embeddings onto `doc`."""
+    """Attach sentence, token, and weighted document-level embeddings onto `doc`, then back-fill span embeddings."""
     if not result.sentence_embeddings:
         return
 
@@ -57,6 +57,24 @@ def _assign_document_embeddings(doc: Document, result: EmbeddingResult) -> None:
 
     # Document-level embedding is the normalized weighted sum of sentence embeddings
     doc.text.embedding = normalize(doc_emb).astype(embedding_dtype)
+    _backfill_span_embeddings(doc)
+
+
+def _backfill_span_embeddings(doc: Document) -> None:
+    """Give every span annotation without an embedding (None or all zero) the mean embedding of its tokens.
+
+    Spans such as spaCy noun chunks and entities are created before token embeddings exist, so they start with the
+    default zero vector. Tokens and sentences are skipped, and non-zero span embeddings are left untouched.
+    """
+    tokens = doc.text.tokens
+    for annotation in doc.text.annotations:
+        if annotation.type_ in (AnnotationTypes.TOKEN, AnnotationTypes.SENTENCE):
+            continue
+        if annotation.embedding is not None and np.any(annotation.embedding):
+            continue
+        mean = mean_token_embedding(tokens[annotation.start : annotation.end])
+        if mean is not None:
+            annotation.embedding = mean.astype(embedding_dtype)
 
 
 def _embed_documents(docs: list[Document]) -> list[EmbeddingResult]:
