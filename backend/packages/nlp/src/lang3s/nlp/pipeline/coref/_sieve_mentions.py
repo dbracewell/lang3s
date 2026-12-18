@@ -22,7 +22,7 @@ from ._helper import NO_COREF_ONTOLOGY_TYPES
 from ._hobbs import MentionFeatures, extract_mention_features
 from ._quotes import NON_COREF_ENT_TYPES
 
-__all__ = ["SieveMention", "extract_sieve_mentions"]
+__all__ = ["SieveMention", "extract_sieve_mentions", "span_head"]
 
 # Constituent labels whose nodes are mention candidates
 MENTION_LABELS = frozenset({"NP", "PRON"})
@@ -60,7 +60,7 @@ class SieveMention:
     speakers: frozenset[str] = frozenset()
 
 
-def _span_head(tokens: list[TextAnnotation], start: int, end: int) -> TextAnnotation | None:
+def span_head(tokens: list[TextAnnotation], start: int, end: int) -> TextAnnotation | None:
     """Return the token of ``[start, end)`` whose dependency head lies outside the span (skipping punctuation)."""
     span = tokens[start:end]
     if not span:
@@ -82,7 +82,7 @@ def _is_non_coref_entity(entity: TextAnnotation) -> bool:
 
 
 def _entity_node(entity: TextAnnotation, tokens: list[TextAnnotation], sentence_index: int) -> ConstituentNode | None:
-    head = _span_head(tokens, entity.start, entity.end)
+    head = span_head(tokens, entity.start, entity.end)
     if head is None:
         return None
     return ConstituentNode(
