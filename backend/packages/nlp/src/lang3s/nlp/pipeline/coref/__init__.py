@@ -18,6 +18,7 @@ from ._sieve_precise import (
     predicate_nominative_match,
     role_appositive_match,
 )
+from ._sieve_pronouns import hobbs_pronoun_pass, speaker_discourse_pass
 from ._sieve_state import CorefState, MentionCluster
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "exact_string_match",
     "extract_sieve_mentions",
     "get_gender_lexicon",
+    "hobbs_pronoun_pass",
     "is_ranker_mention",
     "modifiers_compatible",
     "predicate_nominative_match",
@@ -48,5 +50,6 @@ __all__ = [
     "relaxed_exact_string_match",
     "relaxed_head_match",
     "role_appositive_match",
+    "speaker_discourse_pass",
     "strict_head_match",
 ]

@@ -12,10 +12,12 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 
+from lang3s.nlp.language import get_language
 from lang3s.nlp.ontology import get_ontology
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode, build_constituent_tree
 
+from ._direct_speech import find_speech_contexts
 from ._helper import NO_COREF_ONTOLOGY_TYPES
 from ._hobbs import MentionFeatures, extract_mention_features
 from ._quotes import NON_COREF_ENT_TYPES
@@ -28,6 +30,9 @@ MENTION_LABELS = frozenset({"NP", "PRON"})
 ANY_GENDER = frozenset({"Masc", "Fem", "Neut"})
 # ``MentionFeatures.number`` values that carry agreement information
 KNOWN_NUMBERS = frozenset({"Sing", "Plur"})
+# Speech-context participants that head no tree NP become mentions when they look like a person
+PERSON_ENT_TYPE = "PERSON"
+PROPER_NOUN_POS = "PROPN"
 # ``MentionFeatures.animacy`` values that carry agreement information (``collective`` is flagged separately)
 KNOWN_ANIMACIES = frozenset({"animate", "inanimate"})
 
@@ -152,12 +157,53 @@ def _mention(index: int, node: ConstituentNode, entity: TextAnnotation | None, f
     )
 
 
+def _speech_participants(document: Document, tokens: list[TextAnnotation]) -> list[TextAnnotation]:
+    """Speaker and addressee tokens of every speech context that look like a person, in token order."""
+    language = get_language(document.language)
+    quotes, _ = find_speech_contexts(
+        tokens, language.speech_verbs, language.attribution_phrases, language.common_person_titles
+    )
+    participants = {
+        token.start: token
+        for quote in quotes
+        for token in (quote.speaker, quote.addressee)
+        if token is not None
+        and (token.value == PROPER_NOUN_POS or str(token.get(Metadata.ENT_TYPE) or "").upper() == PERSON_ENT_TYPE)
+    }
+    return [participants[start] for start in sorted(participants)]
+
+
+def _participant_mention(index: int, token: TextAnnotation, sentence_index: int, language_code: str) -> SieveMention:
+    """A single-token proper, animate, singular mention for a speech participant that heads no tree NP."""
+    node = ConstituentNode(
+        label="NP", start=token.start, end=token.end, sentence_index=sentence_index, head_token=token
+    )
+    genders = frozenset(extract_mention_features(node, language_code).gender)
+    return SieveMention(
+        index=index,
+        start=token.start,
+        end=token.end,
+        sentence_index=sentence_index,
+        text=token.content,
+        head=token,
+        is_proper=True,
+        genders=frozenset() if genders >= ANY_GENDER else genders,
+        numbers=frozenset({"Sing"}),
+        animacies=frozenset({"animate"}),
+    )
+
+
 def extract_sieve_mentions(document: Document) -> list[SieveMention]:
-    """Return the document's mentions in sentence order, then left-to-right breadth-first tree order."""
+    """Return the document's mentions in sentence order, then left-to-right breadth-first tree order.
+
+    A speech-context speaker or addressee that heads no mention (a transcript label the tree builds no NP for) follows
+    its sentence's tree mentions as a single-token proper mention.
+    """
     if document.text is None:
         return []
     language_code = document.language
     tokens = document.text.tokens
+    participants = _speech_participants(document, tokens)
     mentions: list[SieveMention] = []
     seen: set[tuple[int, int]] = set()
     for sentence in document.text.sentences:
@@ -182,4 +228,11 @@ def extract_sieve_mentions(document: Document) -> list[SieveMention]:
                 continue
             seen.add(span)
             mentions.append(_mention(len(mentions), node, entity, feats))
+        heads = {m.head.start for m in mentions if m.head is not None}
+        for token in participants:
+            span = (token.start, token.end)
+            if not (sentence.start <= token.start < sentence.end) or token.start in heads or span in seen:
+                continue
+            seen.add(span)
+            mentions.append(_participant_mention(len(mentions), token, tree.sentence_index, language_code))
     return mentions
