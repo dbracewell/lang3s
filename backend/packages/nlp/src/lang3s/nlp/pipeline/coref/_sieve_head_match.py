@@ -14,6 +14,9 @@ Only the earliest mention of each cluster acts as an anaphor, in mention order. 
 earlier non-pronoun mentions of the same sentence (left to right), then those of the preceding sentences, closest
 sentence first. The first candidate whose cluster passes the sieve and merges through ``CorefState.merge`` wins, so
 cluster clashes and i-within-i still block a merge; the strict pass also refuses nested mentions that share a head.
+An ambiguous surname is left unmerged: a bare surname or a title plus a surname (``Smith``, ``Coach Smith``) whose
+surname is shared by two or more earlier clusters, compatible with it, that name persons with different given names
+(``John Smith`` and ``Mary Smith``). A gendered honorific that rules out all but one of them (``Mrs. Smith``) resolves.
 Every nominal of a cluster is indexed under the head words (or words, for the relaxed pass) of the cluster's eligible
 mentions, by sentence, so each anaphor walks only the earlier nominals of clusters that can match, in traversal order.
 """
@@ -30,7 +33,7 @@ from functools import cache
 from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
-from ._person_names import PERSON_HONORIFICS
+from ._person_names import PERSON_HONORIFICS, person_name_words
 from ._sieve_mentions import SieveMention
 from ._sieve_state import CorefState, MentionCluster
 
@@ -278,6 +281,36 @@ class _CandidateIndex:
         return True
 
 
+def _is_surname(mention: SieveMention, titles: frozenset[str]) -> bool:
+    """True if ``mention`` is a proper noun whose only name word is its head (``Smith``, ``Coach Smith``)."""
+    return mention.is_proper and person_name_words(mention.text, titles) == {_head_word(mention)}
+
+
+def _given_names(cluster: MentionCluster, surname: str, titles: frozenset[str]) -> frozenset[str]:
+    """The name words other than ``surname`` of the cluster's proper mentions headed by ``surname``."""
+    names: set[str] = set()
+    for mention in _nominals(cluster.mentions):
+        if mention.is_proper and _head_word(mention) == surname:
+            names |= person_name_words(mention.text, titles) - {surname}
+    return frozenset(names)
+
+
+def _ambiguous_surname(
+    index: _CandidateIndex, state: CorefState, anaphor: SieveMention, titles: frozenset[str]
+) -> bool:
+    """True if ``anaphor`` is a surname shared by earlier compatible clusters with different given names."""
+    if not _is_surname(anaphor, titles):
+        return False
+    surname = _head_word(anaphor)
+    given = {
+        names
+        for cluster in index.candidates(anaphor, surname)
+        if state.can_merge(anaphor.index, cluster.mentions[0].index)
+        and (names := _given_names(cluster, surname, titles))
+    }
+    return len(given) >= 2
+
+
 def _run(
     state: CorefState,
     keys: Callable[[SieveMention], frozenset[str]],
@@ -291,6 +324,8 @@ def _run(
             continue
         own = state.cluster_of(anaphor.index)
         titles = _person_titles(anaphor)
+        if _ambiguous_surname(index, state, anaphor, titles):
+            continue
         for cluster in index.candidates(anaphor, _head_word(anaphor)):
             if matches(anaphor, own, cluster, index.features(cluster, titles)) and index.merge(
                 anaphor.index, cluster.mentions[0].index

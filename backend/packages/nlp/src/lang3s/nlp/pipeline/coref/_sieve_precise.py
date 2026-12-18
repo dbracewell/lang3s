@@ -45,6 +45,8 @@ COMPLEMENT_DEPS = frozenset({"attr"})
 MODAL_WORDS = frozenset({"might", "would", "could", "may", "should", "must", "can", "will", "shall"})
 # Function words skipped when reading the initials of a multi-word name
 ACRONYM_FUNCTION_WORDS = frozenset({"of", "the", "and", "for", "&", "in", "on", "at", "to", "a", "an"})
+# Articles an acronym mention may start with (``the EU``)
+ACRONYM_ARTICLES = frozenset({"the", "a", "an"})
 # Gender set that says nothing about a role (it fits both men and women)
 EITHER_GENDER = frozenset({"Masc", "Fem"})
 # NER labels that name a person
@@ -245,10 +247,16 @@ def role_appositive_match(state: CorefState) -> None:
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def _is_acronym_text(text: str) -> bool:
-    """A single all-caps token of at least two letters (periods allowed, as in ``U.S.``)."""
-    letters = text.replace(".", "")
-    return len(letters) >= 2 and letters.isalpha() and letters.isupper() and " " not in text
+def _acronym(text: str) -> str | None:
+    """The acronym a mention names: a single all-caps word of at least two letters (periods allowed, as in ``U.S.``),
+    optionally after leading articles (``the EU``). ``None`` for any other mention."""
+    words = text.split()
+    while len(words) > 1 and words[0].lower() in ACRONYM_ARTICLES:
+        words = words[1:]
+    if len(words) != 1:
+        return None
+    letters = words[0].replace(".", "")
+    return words[0] if len(letters) >= 2 and letters.isalpha() and letters.isupper() else None
 
 
 def _initials(text: str) -> str | None:
@@ -272,11 +280,12 @@ def acronym_match(state: CorefState) -> None:
         if mention.text[:1].isupper():
             by_capitalized_text[mention.text.lower()].append(pos)
     pairs: list[tuple[int, int]] = []
-    for pos, acronym in enumerate(mentions):
-        if not _is_acronym_text(acronym.text):
+    for pos, mention in enumerate(mentions):
+        acronym = _acronym(mention.text)
+        if acronym is None:
             continue
-        pairs.extend((pos, other) for other in by_initials.get(acronym.text.replace(".", ""), ()))
-        expansion = expansions.get(acronym.text.lower())
+        pairs.extend((pos, other) for other in by_initials.get(acronym.replace(".", ""), ()))
+        expansion = expansions.get(acronym.lower())
         if expansion is not None:
             pairs.extend((pos, other) for other in by_capitalized_text.get(expansion, ()))
     _merge_candidates(state, mentions, pairs)

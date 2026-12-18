@@ -1,0 +1,1610 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "name": "political-01",
+      "genre": "political_news",
+      "text": "Senator Dana Whitfield introduced a bill on Tuesday that would expand broadband grants for rural counties. Whitfield, the chair of the commerce committee, said the measure had support from both parties.\n\nGovernor Ray Okafor criticized the proposal at a press briefing. He argued that it would duplicate a state program that his office launched last spring.\n\n\"I already pay for these networks,\" Okafor said. Whitfield replied that her bill would reach the counties the state program had skipped.",
+      "clusters": [
+        {
+          "phenomena": [
+            "appositive_prednom",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Senator Dana Whitfield",
+              "start": 0
+            },
+            {
+              "text": "Whitfield",
+              "start": 107
+            },
+            {
+              "text": "the chair of the commerce committee",
+              "start": 118
+            },
+            {
+              "text": "Whitfield",
+              "start": 407
+            },
+            {
+              "text": "her",
+              "start": 430
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "a bill",
+              "start": 34
+            },
+            {
+              "text": "the measure",
+              "start": 160
+            },
+            {
+              "text": "the proposal",
+              "start": 235
+            },
+            {
+              "text": "it",
+              "start": 284
+            },
+            {
+              "text": "her bill",
+              "start": 430
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "Governor Ray Okafor",
+              "start": 204
+            },
+            {
+              "text": "He",
+              "start": 269
+            },
+            {
+              "text": "his",
+              "start": 324
+            },
+            {
+              "text": "I",
+              "start": 359
+            },
+            {
+              "text": "Okafor",
+              "start": 394
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "a state program",
+              "start": 303
+            },
+            {
+              "text": "the state program",
+              "start": 464
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "political-02",
+      "genre": "political_news",
+      "text": "The European Union and Canada signed a trade agreement on Friday that removes tariffs on most farm goods. The EU had negotiated the deal with Canada for six years.\n\nPrime Minister Elise Moreau told reporters that the agreement protects dairy quotas. She said her government would ask Parliament to ratify it before the end of the year. Parliament returns from its summer recess in September.",
+      "clusters": [
+        {
+          "phenomena": [
+            "acronym_demonym"
+          ],
+          "mentions": [
+            {
+              "text": "The European Union",
+              "start": 0
+            },
+            {
+              "text": "The EU",
+              "start": 106
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "Canada",
+              "start": 23
+            },
+            {
+              "text": "Canada",
+              "start": 142
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "a trade agreement",
+              "start": 37
+            },
+            {
+              "text": "the deal",
+              "start": 128
+            },
+            {
+              "text": "the agreement",
+              "start": 213
+            },
+            {
+              "text": "it",
+              "start": 305
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Prime Minister Elise Moreau",
+              "start": 165
+            },
+            {
+              "text": "She",
+              "start": 250
+            },
+            {
+              "text": "her",
+              "start": 259
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Parliament",
+              "start": 284
+            },
+            {
+              "text": "Parliament",
+              "start": 336
+            },
+            {
+              "text": "its",
+              "start": 360
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "political-03",
+      "genre": "political_news",
+      "text": "Mayor Carla Benton and Councilman Jorge Ruiz clashed on Monday over the city budget. Benton wants to hire forty new firefighters, while Ruiz has pushed for road repairs.\n\n\"I have heard from hundreds of drivers,\" Ruiz told the mayor during the meeting. She replied that her plan already sets aside money for the worst streets.\n\nThe council will vote on the budget next week. Ruiz said he expects a close result.",
+      "clusters": [
+        {
+          "phenomena": [
+            "gender_disambiguation",
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Mayor Carla Benton",
+              "start": 0
+            },
+            {
+              "text": "Benton",
+              "start": 85
+            },
+            {
+              "text": "the mayor",
+              "start": 222
+            },
+            {
+              "text": "She",
+              "start": 252
+            },
+            {
+              "text": "her",
+              "start": 269
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "Councilman Jorge Ruiz",
+              "start": 23
+            },
+            {
+              "text": "Ruiz",
+              "start": 136
+            },
+            {
+              "text": "I",
+              "start": 172
+            },
+            {
+              "text": "Ruiz",
+              "start": 212
+            },
+            {
+              "text": "Ruiz",
+              "start": 374
+            },
+            {
+              "text": "he",
+              "start": 384
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "the city budget",
+              "start": 68
+            },
+            {
+              "text": "the budget",
+              "start": 352
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "business-01",
+      "genre": "business_ma",
+      "text": "Apple agreed on Wednesday to buy Lumen Audio, a small maker of hearing-aid software, for about $400 million. The tech giant plans to fold the startup's engineers into its health division.\n\nLumen Audio's chief executive, Priya Nair, will report to Apple's health team. Nair said her company had received several offers but chose Apple because of its privacy record.\n\nAnalysts said the purchase was modest by Apple's standards. The deal is expected to close in the second quarter.",
+      "clusters": [
+        {
+          "phenomena": [
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Apple",
+              "start": 0
+            },
+            {
+              "text": "The tech giant",
+              "start": 109
+            },
+            {
+              "text": "its",
+              "start": 167
+            },
+            {
+              "text": "Apple",
+              "start": 247
+            },
+            {
+              "text": "Apple",
+              "start": 328
+            },
+            {
+              "text": "its",
+              "start": 345
+            },
+            {
+              "text": "Apple",
+              "start": 407
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "appositive_prednom",
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "Lumen Audio",
+              "start": 33
+            },
+            {
+              "text": "a small maker of hearing-aid software",
+              "start": 46
+            },
+            {
+              "text": "the startup",
+              "start": 138
+            },
+            {
+              "text": "Lumen Audio",
+              "start": 189
+            },
+            {
+              "text": "her company",
+              "start": 278
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "appositive_prednom",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Lumen Audio's chief executive",
+              "start": 189
+            },
+            {
+              "text": "Priya Nair",
+              "start": 220
+            },
+            {
+              "text": "Nair",
+              "start": 268
+            },
+            {
+              "text": "her",
+              "start": 278
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "the purchase",
+              "start": 380
+            },
+            {
+              "text": "The deal",
+              "start": 426
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "business-02",
+      "genre": "business_ma",
+      "text": "Northwind Logistics said on Monday that it would merge with Harbor Freight Systems in an all-stock deal. The combined company will be based in Chicago and will operate about 9,000 trucks.\n\nNorthwind's chief executive, Tom Alvarez, will lead the new firm. Alvarez said the merger would let it compete with national carriers. Gail Brennan, the founder of Harbor Freight Systems, will join its board.\n\nShareholders of HFS will receive 0.8 shares of Northwind for each share they hold.",
+      "clusters": [
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Northwind Logistics",
+              "start": 0
+            },
+            {
+              "text": "it",
+              "start": 40
+            },
+            {
+              "text": "Northwind",
+              "start": 189
+            },
+            {
+              "text": "Northwind",
+              "start": 446
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "acronym_demonym"
+          ],
+          "mentions": [
+            {
+              "text": "Harbor Freight Systems",
+              "start": 60
+            },
+            {
+              "text": "Harbor Freight Systems",
+              "start": 353
+            },
+            {
+              "text": "HFS",
+              "start": 415
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "an all-stock deal",
+              "start": 86
+            },
+            {
+              "text": "the merger",
+              "start": 268
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "The combined company",
+              "start": 105
+            },
+            {
+              "text": "the new firm",
+              "start": 241
+            },
+            {
+              "text": "it",
+              "start": 289
+            },
+            {
+              "text": "its",
+              "start": 387
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "appositive_prednom"
+          ],
+          "mentions": [
+            {
+              "text": "Northwind's chief executive",
+              "start": 189
+            },
+            {
+              "text": "Tom Alvarez",
+              "start": 218
+            },
+            {
+              "text": "Alvarez",
+              "start": 255
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "appositive_prednom"
+          ],
+          "mentions": [
+            {
+              "text": "Gail Brennan",
+              "start": 324
+            },
+            {
+              "text": "the founder of Harbor Freight Systems",
+              "start": 338
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Shareholders of HFS",
+              "start": 399
+            },
+            {
+              "text": "they",
+              "start": 471
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "business-03",
+      "genre": "business_ma",
+      "text": "Meridian Pharmaceuticals said on Thursday that Laura Chen will succeed Robert Hayes as chief executive in January. Hayes has led the drugmaker since 2015 and will stay on as chairman.\n\nChen runs Meridian's cancer unit, which won approval for Velatrix last year. Hayes said she had turned the drug into the company's best seller. Shares of Meridian rose 3 percent.",
+      "clusters": [
+        {
+          "phenomena": [
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "Meridian Pharmaceuticals",
+              "start": 0
+            },
+            {
+              "text": "the drugmaker",
+              "start": 129
+            },
+            {
+              "text": "Meridian",
+              "start": 195
+            },
+            {
+              "text": "the company",
+              "start": 302
+            },
+            {
+              "text": "Meridian",
+              "start": 339
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "gender_disambiguation",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Laura Chen",
+              "start": 47
+            },
+            {
+              "text": "Chen",
+              "start": 185
+            },
+            {
+              "text": "she",
+              "start": 273
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "Robert Hayes",
+              "start": 71
+            },
+            {
+              "text": "Hayes",
+              "start": 115
+            },
+            {
+              "text": "Hayes",
+              "start": 262
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "Velatrix",
+              "start": 242
+            },
+            {
+              "text": "the drug",
+              "start": 288
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "narrative-01",
+      "genre": "narrative_dialogue",
+      "text": "Ellen found her brother in the garden. Tom was kneeling beside the old apple tree and did not look up.\n\n\"I thought you left this morning,\" she said.\n\n\"I missed the bus,\" Tom answered. \"Besides, somebody has to save this tree.\"\n\nEllen laughed and handed him a shovel.",
+      "clusters": [
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "Ellen",
+              "start": 0
+            },
+            {
+              "text": "her",
+              "start": 12
+            },
+            {
+              "text": "I",
+              "start": 105
+            },
+            {
+              "text": "she",
+              "start": 139
+            },
+            {
+              "text": "Ellen",
+              "start": 228
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "gender_disambiguation",
+            "nominal_alias",
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "her brother",
+              "start": 12
+            },
+            {
+              "text": "Tom",
+              "start": 39
+            },
+            {
+              "text": "you",
+              "start": 115
+            },
+            {
+              "text": "I",
+              "start": 151
+            },
+            {
+              "text": "Tom",
+              "start": 170
+            },
+            {
+              "text": "him",
+              "start": 253
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "the old apple tree",
+              "start": 63
+            },
+            {
+              "text": "this tree",
+              "start": 215
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "narrative-02",
+      "genre": "narrative_dialogue",
+      "text": "Captain Reyes stepped onto the bridge as the storm reached the ship. The first mate, Daniel Okoro, was already at the wheel.\n\n\"How bad is it?\" Reyes asked.\n\n\"It will get worse before morning,\" Okoro said. \"She has seen worse, though.\"\n\nReyes nodded. He ordered the crew below deck and told Okoro to hold the ship's course. They obeyed without a word.",
+      "clusters": [
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "Captain Reyes",
+              "start": 0
+            },
+            {
+              "text": "Reyes",
+              "start": 143
+            },
+            {
+              "text": "Reyes",
+              "start": 236
+            },
+            {
+              "text": "He",
+              "start": 250
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "the storm",
+              "start": 41
+            },
+            {
+              "text": "it",
+              "start": 138
+            },
+            {
+              "text": "It",
+              "start": 158
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "the ship",
+              "start": 59
+            },
+            {
+              "text": "She",
+              "start": 206
+            },
+            {
+              "text": "the ship",
+              "start": 304
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "appositive_prednom",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "The first mate",
+              "start": 69
+            },
+            {
+              "text": "Daniel Okoro",
+              "start": 85
+            },
+            {
+              "text": "Okoro",
+              "start": 193
+            },
+            {
+              "text": "Okoro",
+              "start": 290
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "the crew",
+              "start": 261
+            },
+            {
+              "text": "They",
+              "start": 323
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "narrative-03",
+      "genre": "narrative_dialogue",
+      "text": "I had not seen Grandma Ruth in three years when my father drove me to her farm. She was waiting on the porch with a gray dog.\n\n\"That's Biscuit,\" she said. \"He showed up in the barn last winter and never left.\"\n\nDad carried my bags inside while Ruth walked me out to the barn. Biscuit followed me the whole way.",
+      "clusters": [
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "I",
+              "start": 0
+            },
+            {
+              "text": "my",
+              "start": 48
+            },
+            {
+              "text": "me",
+              "start": 64
+            },
+            {
+              "text": "my",
+              "start": 223
+            },
+            {
+              "text": "me",
+              "start": 256
+            },
+            {
+              "text": "me",
+              "start": 293
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "Grandma Ruth",
+              "start": 15
+            },
+            {
+              "text": "her",
+              "start": 70
+            },
+            {
+              "text": "She",
+              "start": 80
+            },
+            {
+              "text": "she",
+              "start": 145
+            },
+            {
+              "text": "Ruth",
+              "start": 244
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "my father",
+              "start": 48
+            },
+            {
+              "text": "Dad",
+              "start": 211
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "appositive_prednom",
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "a gray dog",
+              "start": 114
+            },
+            {
+              "text": "That",
+              "start": 128
+            },
+            {
+              "text": "Biscuit",
+              "start": 135
+            },
+            {
+              "text": "He",
+              "start": 156
+            },
+            {
+              "text": "Biscuit",
+              "start": 276
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "the barn",
+              "start": 172
+            },
+            {
+              "text": "the barn",
+              "start": 266
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "technical-01",
+      "genre": "technical",
+      "text": "The ingest service reads files from an S3 bucket and writes parsed records to PostgreSQL. It runs as a scheduled job every fifteen minutes.\n\nWhen the service starts, it checks the bucket for new objects. The database stores a checkpoint, so the service never processes a file twice. If the job fails, the cluster restarts it up to three times.",
+      "clusters": [
+        {
+          "phenomena": [
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "The ingest service",
+              "start": 0
+            },
+            {
+              "text": "It",
+              "start": 90
+            },
+            {
+              "text": "the service",
+              "start": 146
+            },
+            {
+              "text": "it",
+              "start": 166
+            },
+            {
+              "text": "the service",
+              "start": 241
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "an S3 bucket",
+              "start": 36
+            },
+            {
+              "text": "the bucket",
+              "start": 176
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "PostgreSQL",
+              "start": 78
+            },
+            {
+              "text": "The database",
+              "start": 204
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "a scheduled job",
+              "start": 101
+            },
+            {
+              "text": "the job",
+              "start": 286
+            },
+            {
+              "text": "it",
+              "start": 322
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "technical-02",
+      "genre": "technical",
+      "text": "Transport Layer Security (TLS) encrypts traffic between a client and a server. During the handshake, the client sends a list of supported cipher suites, and the server picks one suite from the list.\n\nThe server then presents its certificate. If the certificate has expired, the client aborts the handshake. Version 1.3 of the protocol removed several older ciphers and made connections faster.",
+      "clusters": [
+        {
+          "phenomena": [
+            "acronym_demonym",
+            "nominal_alias"
+          ],
+          "mentions": [
+            {
+              "text": "Transport Layer Security",
+              "start": 0
+            },
+            {
+              "text": "TLS",
+              "start": 26
+            },
+            {
+              "text": "the protocol",
+              "start": 322
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "a client",
+              "start": 56
+            },
+            {
+              "text": "the client",
+              "start": 101
+            },
+            {
+              "text": "the client",
+              "start": 274
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "a server",
+              "start": 69
+            },
+            {
+              "text": "the server",
+              "start": 157
+            },
+            {
+              "text": "The server",
+              "start": 200
+            },
+            {
+              "text": "its",
+              "start": 225
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "the handshake",
+              "start": 86
+            },
+            {
+              "text": "the handshake",
+              "start": 292
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "a list of supported cipher suites",
+              "start": 118
+            },
+            {
+              "text": "the list",
+              "start": 189
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "its certificate",
+              "start": 225
+            },
+            {
+              "text": "the certificate",
+              "start": 245
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": []
+    },
+    {
+      "name": "technical-03",
+      "genre": "technical",
+      "text": "The primary pump moves coolant from the reactor to the heat exchanger. If the pump loses power, a backup generator starts within ten seconds. The generator can run for two days on its own fuel.\n\nOperators test the generator every month. It is important that the heat exchanger stays clean, because the reactor depends on it to shed heat.",
+      "clusters": [
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "The primary pump",
+              "start": 0
+            },
+            {
+              "text": "the pump",
+              "start": 74
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "the reactor",
+              "start": 36
+            },
+            {
+              "text": "the reactor",
+              "start": 298
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "the heat exchanger",
+              "start": 51
+            },
+            {
+              "text": "the heat exchanger",
+              "start": 258
+            },
+            {
+              "text": "it",
+              "start": 321
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "a backup generator",
+              "start": 96
+            },
+            {
+              "text": "The generator",
+              "start": 142
+            },
+            {
+              "text": "its",
+              "start": 180
+            },
+            {
+              "text": "the generator",
+              "start": 210
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [],
+      "non_referential": [
+        {
+          "kind": "pleonastic_it",
+          "mention": {
+            "text": "It",
+            "start": 237
+          }
+        }
+      ]
+    },
+    {
+      "name": "trap-01",
+      "genre": "precision_trap",
+      "text": "John Smith coaches the soccer team at Lincoln High School. Mary Smith teaches chemistry at the school and runs its science fair. The two are not related.\n\nCoach Smith said his players would compete for the state title on Saturday. Mary Smith said her students had built a working weather station for the fair.",
+      "clusters": [
+        {
+          "phenomena": [
+            "precision_trap",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "John Smith",
+              "start": 0
+            },
+            {
+              "text": "Coach Smith",
+              "start": 155
+            },
+            {
+              "text": "his",
+              "start": 172
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "precision_trap",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Mary Smith",
+              "start": 59
+            },
+            {
+              "text": "Mary Smith",
+              "start": 231
+            },
+            {
+              "text": "her",
+              "start": 247
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Lincoln High School",
+              "start": 38
+            },
+            {
+              "text": "the school",
+              "start": 91
+            },
+            {
+              "text": "its",
+              "start": 111
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [
+        {
+          "kind": "same_surname",
+          "a": {
+            "text": "John Smith",
+            "start": 0
+          },
+          "b": {
+            "text": "Mary Smith",
+            "start": 59
+          }
+        },
+        {
+          "kind": "same_surname",
+          "a": {
+            "text": "Coach Smith",
+            "start": 155
+          },
+          "b": {
+            "text": "Mary Smith",
+            "start": 59
+          }
+        }
+      ],
+      "non_referential": []
+    },
+    {
+      "name": "trap-02",
+      "genre": "precision_trap",
+      "text": "North Korea fired a ballistic missile into the sea on Sunday, South Korea's military said. The missile flew about 600 kilometers before it splashed down.\n\nSeoul condemned the launch and said it would expand joint drills with the United States. Pyongyang has tested more than a dozen missiles this year, and its leaders have rejected talks.",
+      "clusters": [
+        {
+          "phenomena": [
+            "nominal_alias",
+            "precision_trap",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "North Korea",
+              "start": 0
+            },
+            {
+              "text": "Pyongyang",
+              "start": 244
+            },
+            {
+              "text": "its",
+              "start": 307
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "nominal_alias",
+            "precision_trap",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "South Korea",
+              "start": 62
+            },
+            {
+              "text": "Seoul",
+              "start": 155
+            },
+            {
+              "text": "it",
+              "start": 191
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "a ballistic missile",
+              "start": 18
+            },
+            {
+              "text": "The missile",
+              "start": 91
+            },
+            {
+              "text": "it",
+              "start": 136
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [
+        {
+          "kind": "korea",
+          "a": {
+            "text": "North Korea",
+            "start": 0
+          },
+          "b": {
+            "text": "South Korea",
+            "start": 62
+          }
+        }
+      ],
+      "non_referential": []
+    },
+    {
+      "name": "trap-03",
+      "genre": "precision_trap",
+      "text": "The US announced new tariffs on imported steel on Monday. At a mill outside Pittsburgh, the workers were skeptical.\n\n\"It is hard to believe anything will change for us,\" said Frank Kowalski, a welder at the mill. \"Washington has promised us help before.\"\n\nIt is unclear whether the US will grant exemptions to allies. Kowalski said he would wait and see.",
+      "clusters": [
+        {
+          "phenomena": [
+            "nominal_alias",
+            "precision_trap"
+          ],
+          "mentions": [
+            {
+              "text": "The US",
+              "start": 0
+            },
+            {
+              "text": "Washington",
+              "start": 214
+            },
+            {
+              "text": "the US",
+              "start": 278
+            }
+          ]
+        },
+        {
+          "phenomena": [],
+          "mentions": [
+            {
+              "text": "a mill outside Pittsburgh",
+              "start": 61
+            },
+            {
+              "text": "the mill",
+              "start": 203
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "precision_trap",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "the workers",
+              "start": 88
+            },
+            {
+              "text": "us",
+              "start": 165
+            },
+            {
+              "text": "us",
+              "start": 238
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "appositive_prednom",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "Frank Kowalski",
+              "start": 175
+            },
+            {
+              "text": "a welder at the mill",
+              "start": 191
+            },
+            {
+              "text": "Kowalski",
+              "start": 318
+            },
+            {
+              "text": "he",
+              "start": 332
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [
+        {
+          "kind": "us_pronoun",
+          "a": {
+            "text": "The US",
+            "start": 0
+          },
+          "b": {
+            "text": "us",
+            "start": 165
+          }
+        }
+      ],
+      "non_referential": [
+        {
+          "kind": "pleonastic_it",
+          "mention": {
+            "text": "It",
+            "start": 118
+          }
+        },
+        {
+          "kind": "pleonastic_it",
+          "mention": {
+            "text": "It",
+            "start": 256
+          }
+        }
+      ]
+    },
+    {
+      "name": "trap-04",
+      "genre": "precision_trap",
+      "text": "The Riverside Library closed on Friday after forty years. A handwritten note on its door read: \"I will miss every one of you.\" Nobody knew who had written it.\n\nHead librarian Rosa Delgado spent the afternoon packing books. She said the city had cut the library's budget for three straight years. \"We did what we could,\" Delgado said.",
+      "clusters": [
+        {
+          "phenomena": [
+            "nominal_alias",
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "The Riverside Library",
+              "start": 0
+            },
+            {
+              "text": "its",
+              "start": 80
+            },
+            {
+              "text": "the library",
+              "start": 249
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal"
+          ],
+          "mentions": [
+            {
+              "text": "A handwritten note on its door",
+              "start": 58
+            },
+            {
+              "text": "it",
+              "start": 155
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "pronominal",
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "Head librarian Rosa Delgado",
+              "start": 160
+            },
+            {
+              "text": "She",
+              "start": 223
+            },
+            {
+              "text": "Delgado",
+              "start": 320
+            }
+          ]
+        },
+        {
+          "phenomena": [
+            "quoted_speech"
+          ],
+          "mentions": [
+            {
+              "text": "We",
+              "start": 297
+            },
+            {
+              "text": "we",
+              "start": 309
+            }
+          ]
+        }
+      ],
+      "negative_pairs": [
+        {
+          "kind": "unattributed_quote",
+          "a": {
+            "text": "I",
+            "start": 96
+          },
+          "b": {
+            "text": "Head librarian Rosa Delgado",
+            "start": 160
+          }
+        }
+      ],
+      "non_referential": []
+    }
+  ]
+}
