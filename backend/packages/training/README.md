@@ -110,9 +110,8 @@ each document's training example and its gold and dropped mention counts. A late
 
 A document is rebuilt when its entry key changes. The key covers the document id, source, text, and gold clusters,
 plus a feature fingerprint of:
-- the source and data files of `lang3s.nlp.pipeline.coref`, including the bundled gender data and the person and group
-  noun lists
-- the gender data override, `<models_dir>/gender_data.json.gz` or `<models_dir>/gender_data.json`
+- the source and data files of `lang3s.nlp.pipeline.coref`, including the person and group noun lists and the bundled
+  `gender_data.json.gz`, which is the only gender data the lexicon reads
 - the spaCy model name and installed version
 - `config.ner_model` (`NER_MODEL`)
 - the names, sizes, and modification times of the files under `<models_dir>/embedding`

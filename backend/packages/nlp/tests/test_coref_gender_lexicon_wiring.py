@@ -979,7 +979,7 @@ def test_ranker_plural_number_beats_title(standard_lexicon):
 
 @pytest.fixture
 def bundled_lexicon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GenderLexicon:
-    """The real bundled lexicon, with ``config.root_dir`` on an empty directory so no override is read."""
+    """The real lexicon backed by the bundled gender data, with ``config.root_dir`` on an empty directory."""
     monkeypatch.setattr(config, "root_dir", tmp_path)
     lex = GenderLexicon()
     monkeypatch.setattr(_mention_gender, "get_gender_lexicon", lambda: lex)

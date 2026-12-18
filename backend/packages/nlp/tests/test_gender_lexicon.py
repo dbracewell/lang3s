@@ -1,8 +1,9 @@
 # pyright: reportPrivateUsage=false
-"""Tests for story 109: a runtime ``GenderLexicon`` that loads trained gender data (bundled ``gender_data.json.gz``
-plus an optional override in ``config.models_dir``) and answers gender, number, and animacy lookups.
+"""Tests for story 109: a runtime ``GenderLexicon`` that loads trained gender data and answers gender, number, and
+animacy lookups.
 
-No models are loaded; ``config.root_dir`` points at a tmp dir so the real models directory is never read.
+Story 131: the lexicon loads only the bundled ``gender_data.json.gz`` that ships next to the module, or an explicit
+``data`` payload when one is given. No models are loaded.
 """
 
 import dataclasses
@@ -10,7 +11,6 @@ import gzip
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -28,18 +28,30 @@ AMBIGUOUS = frozenset({"Masc", "Fem"})
 
 
 @pytest.fixture
-def models_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    monkeypatch.setattr(config, "root_dir", tmp_path)
-    path = config.models_dir
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+def models_dir_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Make every read of ``config.models_dir`` record itself and raise, and return the record."""
+    reads: list[str] = []
+
+    def _forbidden(_self: Any) -> Path:
+        reads.append("models_dir")
+        raise AssertionError("the gender lexicon read config.models_dir")
+
+    monkeypatch.setattr(type(config), "models_dir", property(_forbidden))
+    return reads
 
 
 @pytest.fixture
-def logger(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    mock = MagicMock()
-    monkeypatch.setattr(lexicon_module, "logger", mock)
-    return mock
+def gzip_opens(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record the path of every ``gzip.open`` call (the real file is still opened) and return the record."""
+    opened: list[Path] = []
+    real_open = gzip.open
+
+    def _spy(filename: Any, *args: Any, **kwargs: Any) -> Any:
+        opened.append(Path(filename))
+        return real_open(filename, *args, **kwargs)
+
+    monkeypatch.setattr(gzip, "open", _spy)
+    return opened
 
 
 def _payload(
@@ -57,19 +69,13 @@ def _payload(
     }
 
 
-def _write_gz(path: Path, payload: Any) -> Path:
-    with gzip.open(path, "wt", encoding="utf-8") as fh:
-        json.dump(payload, fh)
-    return path
-
-
-def _write_json(path: Path, payload: Any) -> Path:
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    return path
-
-
 def _info(gender: frozenset[str], number: str = "Sing", animate: bool = True) -> GenderInfo:
     return GenderInfo(gender=gender, number=number, animate=animate)
+
+
+def _assert_bundled_works(lexicon: GenderLexicon) -> None:
+    assert lexicon.lookup_name("Priya") == _info(FEM)
+    assert lexicon.lookup_name("Boris") == _info(MASC)
 
 
 # --- GenderInfo shape -------------------------------------------------------------------------------------------------
@@ -93,7 +99,7 @@ def test_public_names_are_exported_from_coref_package():
         assert name in coref.__all__
 
 
-# --- AC1: bundled data, override overlay, lazy loading ---------------------------------------------------------------
+# --- AC1: bundled data only, lazy loading ----------------------------------------------------------------------------
 
 
 def test_bundled_gzip_data_and_person_nouns_ship_next_to_module():
@@ -117,82 +123,49 @@ def test_bundled_gzip_data_and_person_nouns_ship_next_to_module():
     assert all(w == w.lower() for w in words)
 
 
-def test_gz_override_overlays_bundled_data(models_dir: Path, logger: MagicMock):
-    """AC1: ``models_dir/gender_data.json.gz`` replaces bundled entries and adds new ones; other keys remain."""
-    _write_gz(
-        models_dir / "gender_data.json.gz",
-        _payload(given_names={"priya": [50, 0, 0, 0], "zzqx": [0, 50, 0, 0]}),
-    )
+def test_story131_default_lexicon_never_reads_models_dir(models_dir_reads: list[str]):
+    """Story 131 AC1: the default lexicon answers from the bundled data without ever reading ``config.models_dir``."""
     lexicon = GenderLexicon()
-    assert lexicon.lookup_name("Priya") == _info(MASC)
-    assert lexicon.lookup_name("Zzqx") == _info(FEM)
-    # Bundled key not present in the override is kept.
-    assert lexicon.lookup_name("Boris") == _info(MASC)
-    logger.warning.assert_not_called()
+    _assert_bundled_works(lexicon)
+    priest = lexicon.lookup_noun("priest")
+    assert priest is not None and priest.gender == MASC
+    assert models_dir_reads == []
 
 
-def test_json_override_used_when_no_gz_override(models_dir: Path, logger: MagicMock):
-    """AC1: plain ``gender_data.json`` is the override when no ``.gz`` exists."""
-    _write_json(models_dir / "gender_data.json", _payload(given_names={"zzqx": [0, 50, 0, 0]}))
-    lexicon = GenderLexicon()
+def test_story131_shared_lexicon_never_reads_models_dir(models_dir_reads: list[str]):
+    """Story 131 AC1: ``get_gender_lexicon()`` loads the bundled data without reading ``config.models_dir``."""
+    get_gender_lexicon.cache_clear()
+    try:
+        _assert_bundled_works(get_gender_lexicon())
+    finally:
+        get_gender_lexicon.cache_clear()
+    assert models_dir_reads == []
+
+
+def test_story131_explicit_payload_never_reads_models_dir(models_dir_reads: list[str]):
+    """Story 131 AC1: an explicit ``data`` payload is used without reading ``config.models_dir``."""
+    lexicon = GenderLexicon(_payload(given_names={"zzqx": [0, 50, 0, 0]}))
     assert lexicon.lookup_name("zzqx") == _info(FEM)
-    assert lexicon.lookup_name("Priya") == _info(FEM)
-    logger.warning.assert_not_called()
+    assert lexicon.lookup_noun("priest") is None  # bundled data not loaded
+    assert models_dir_reads == []
 
 
-def test_gz_override_preferred_over_json_override(models_dir: Path, logger: MagicMock):
-    """AC1: when both overrides exist the ``.gz`` one wins and the ``.json`` one is ignored."""
-    _write_gz(models_dir / "gender_data.json.gz", _payload(given_names={"zzqx": [0, 50, 0, 0]}))
-    _write_json(models_dir / "gender_data.json", _payload(given_names={"zzqx": [50, 0, 0, 0], "yyqw": [50, 0, 0, 0]}))
+def test_bundled_data_is_read_lazily_and_only_once(gzip_opens: list[Path]):
+    """AC1: constructing reads nothing; the first lookup reads only the bundled file, and later lookups reuse it."""
     lexicon = GenderLexicon()
-    assert lexicon.lookup_name("zzqx") == _info(FEM)
-    assert lexicon.lookup_name("yyqw") is None
-
-
-def test_override_sections_overlay_per_key(models_dir: Path):
-    """AC1: overlay is per section and per key, for heads and phrases as well as given names."""
-    _write_gz(
-        models_dir / "gender_data.json.gz",
-        _payload(heads={"zzqxer": [0, 40, 0, 0]}, phrases={"zzqxer queen": [0, 40, 0, 0]}),
-    )
-    lexicon = GenderLexicon(person_nouns={"zzqxer"})
-    assert lexicon.lookup_noun("zzqxer") == _info(FEM)
-    assert lexicon.lookup_noun("zzqxer", "zzqxer queen") == _info(FEM)
-    # The given_names section is untouched by an override with an empty given_names section.
-    assert lexicon.lookup_name("Priya") == _info(FEM)
-
-
-def test_loading_is_lazy_override_written_after_construction_is_applied(models_dir: Path):
-    """AC1: nothing is loaded at construction; the override present at first lookup is used."""
-    lexicon = GenderLexicon()
-    _write_gz(models_dir / "gender_data.json.gz", _payload(given_names={"zzqx": [0, 50, 0, 0]}))
-    assert lexicon.lookup_name("zzqx") == _info(FEM)
-
-
-def test_loading_is_lazy_corrupt_override_warns_only_on_first_lookup(models_dir: Path, logger: MagicMock):
-    """AC1: constructing reads no file; the override is read (and its failure reported) on the first lookup."""
-    (models_dir / "gender_data.json.gz").write_bytes(b"not gzip at all")
-    lexicon = GenderLexicon()
-    logger.warning.assert_not_called()
-    lexicon.lookup_name("Priya")
-    assert logger.warning.called
-
-
-def test_data_loaded_only_once(models_dir: Path):
-    """AC1: data is loaded on the first lookup and then reused (a later override is not picked up)."""
-    lexicon = GenderLexicon()
+    assert gzip_opens == []
+    _assert_bundled_works(lexicon)
     assert lexicon.lookup_name("zzqx") is None
-    _write_gz(models_dir / "gender_data.json.gz", _payload(given_names={"zzqx": [0, 50, 0, 0]}))
-    assert lexicon.lookup_name("zzqx") is None
+    bundled = Path(lexicon_module.__file__).resolve().parent / "gender_data.json.gz"
+    assert [path.resolve() for path in gzip_opens] == [bundled]
 
 
-def test_explicit_data_reads_nothing_from_disk(models_dir: Path, logger: MagicMock):
-    """AC1: an explicit payload is used as-is; neither bundled data nor an override is read."""
-    (models_dir / "gender_data.json.gz").write_bytes(b"not gzip at all")
+def test_explicit_data_reads_nothing_from_disk(gzip_opens: list[Path]):
+    """AC1: an explicit payload is used as-is; the bundled data is not read."""
     lexicon = GenderLexicon(_payload(given_names={"zzqx": [0, 50, 0, 0]}))
     assert lexicon.lookup_name("zzqx") == _info(FEM)
     assert lexicon.lookup_name("Priya") is None  # bundled data not loaded
-    logger.warning.assert_not_called()
+    assert gzip_opens == []
 
 
 def test_get_gender_lexicon_returns_cached_instance():
@@ -300,7 +273,7 @@ def test_person_noun_without_gendered_counts_is_ambiguous_plural():
         ("Taylor", AMBIGUOUS),
     ],
 )
-def test_bundled_names_resolve_under_default_thresholds(models_dir: Path, name: str, expected: frozenset[str]):
+def test_bundled_names_resolve_under_default_thresholds(name: str, expected: frozenset[str]):
     """AC3: skewed names get their dominant gender; Jordan and Taylor stay ambiguous, animate, singular."""
     lexicon = GenderLexicon()
     assert lexicon.lookup_name(name) == _info(expected)
@@ -440,14 +413,14 @@ def test_default_person_nouns_include_hobbs_gendered_words():
 
 
 @pytest.mark.parametrize("head", ["injury", "source", "career", "smith"])
-def test_bundled_inanimate_and_surname_heads_never_gendered(models_dir: Path, head: str):
+def test_bundled_inanimate_and_surname_heads_never_gendered(head: str):
     """AC5: with real data and default person nouns, these heads are Neut or unknown, never Masc/Fem."""
     info = GenderLexicon().lookup_noun(head)
     assert info is None or (info.gender == NEUT and info.animate is False)
 
 
 @pytest.mark.parametrize(("head", "expected"), [("actress", FEM), ("priest", MASC)])
-def test_bundled_person_nouns_resolve(models_dir: Path, head: str, expected: frozenset[str]):
+def test_bundled_person_nouns_resolve(head: str, expected: frozenset[str]):
     """AC5: with real data, gendered person nouns resolve to their gender and are animate."""
     info = GenderLexicon().lookup_noun(head)
     assert info is not None
@@ -458,7 +431,7 @@ def test_bundled_person_nouns_resolve(models_dir: Path, head: str, expected: fro
 # --- Story 123 review: removing given names from the Hobbs word lists keeps real person nouns animate -------------
 
 
-def test_story123_bundled_mason_is_an_animate_person_noun(models_dir: Path):
+def test_story123_bundled_mason_is_an_animate_person_noun():
     """``mason`` left the Hobbs lists as a given name, but it is still a person noun (WordNet mason.n.04)."""
     info = GenderLexicon().lookup_noun("mason")
 
@@ -469,9 +442,7 @@ def test_story123_bundled_mason_is_an_animate_person_noun(models_dir: Path):
 
 
 @pytest.mark.parametrize(("head", "expected"), [("king", MASC), ("queen", FEM), ("widow", FEM)])
-def test_story123_retained_gendered_words_stay_animate_person_nouns(
-    models_dir: Path, head: str, expected: frozenset[str]
-):
+def test_story123_retained_gendered_words_stay_animate_person_nouns(head: str, expected: frozenset[str]):
     """Gendered nouns and titles kept in the Hobbs lists are still person nouns in the default lexicon."""
     from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MASCULINE_WORDS
 
@@ -484,76 +455,10 @@ def test_story123_retained_gendered_words_stay_animate_person_nouns(
     assert info.gender == expected
 
 
-# --- AC6: missing, unreadable, or corrupt overrides fall back to bundled defaults ------------------------------------
+# --- Malformed count values are treated as unknown and never raise (story 131 AC2) -----------------------------------
 
-
-def _assert_bundled_works(lexicon: GenderLexicon) -> None:
-    assert lexicon.lookup_name("Priya") == _info(FEM)
-    assert lexicon.lookup_name("Boris") == _info(MASC)
-
-
-def test_missing_override_does_not_warn(models_dir: Path, logger: MagicMock):
-    """AC6: no override file is the normal case and logs nothing."""
-    lexicon = GenderLexicon()
-    _assert_bundled_works(lexicon)
-    logger.warning.assert_not_called()
-
-
-def _make_unreadable(models_dir: Path) -> None:
-    (models_dir / "gender_data.json.gz").mkdir()
-
-
-def _make_bad_gzip(models_dir: Path) -> None:
-    (models_dir / "gender_data.json.gz").write_bytes(b"\x00\x01 definitely not gzip")
-
-
-def _make_gzip_bad_json(models_dir: Path) -> None:
-    with gzip.open(models_dir / "gender_data.json.gz", "wb") as fh:
-        fh.write(b"{not valid json")
-
-
-def _make_bad_json(models_dir: Path) -> None:
-    (models_dir / "gender_data.json").write_text("{not valid json", encoding="utf-8")
-
-
-def _make_json_list(models_dir: Path) -> None:
-    _write_json(models_dir / "gender_data.json", [1, 2, 3])
-
-
-def _make_gz_list(models_dir: Path) -> None:
-    _write_gz(models_dir / "gender_data.json.gz", ["given_names"])
-
-
-def _make_non_dict_section(models_dir: Path) -> None:
-    payload = _payload()
-    payload["given_names"] = [["priya", [50, 0, 0, 0]]]
-    _write_gz(models_dir / "gender_data.json.gz", payload)
-
-
-@pytest.mark.parametrize(
-    "make_override",
-    [
-        pytest.param(_make_unreadable, id="unreadable-directory"),
-        pytest.param(_make_bad_gzip, id="bad-gzip"),
-        pytest.param(_make_gzip_bad_json, id="gzip-of-bad-json"),
-        pytest.param(_make_bad_json, id="bad-json"),
-        pytest.param(_make_json_list, id="json-list-payload"),
-        pytest.param(_make_gz_list, id="gz-list-payload"),
-        pytest.param(_make_non_dict_section, id="non-dict-section"),
-    ],
-)
-def test_bad_override_warns_and_falls_back_to_bundled(models_dir: Path, logger: MagicMock, make_override):
-    """AC6: a broken override logs a warning, never raises, and bundled lookups still work."""
-    make_override(models_dir)
-    lexicon = GenderLexicon()
-    _assert_bundled_works(lexicon)
-    assert lexicon.lookup_noun("injury") is None or lexicon.lookup_noun("injury") == _info(NEUT, animate=False)
-    assert logger.warning.called
-
-
-# --- AC6: malformed count values are treated as unknown and never raise ----------------------------------------------
-
-_MALFORMED_OVERRIDE_JSON = """{
+# Parsed with ``json.loads``, which accepts ``NaN`` and ``Infinity``, so the payload holds real float NaN and inf.
+_MALFORMED_JSON = """{
     "schema_version": 1,
     "given_names": {
         "nanname": [NaN, 0, 0, 0],
@@ -568,9 +473,14 @@ _MALFORMED_OVERRIDE_JSON = """{
         "infhead": [0, Infinity, 0, 0],
         "neghead": [0, 50, -10, 0],
         "nanthing": [NaN, 0, 0, 0],
-        "negthing": [0, 0, 50, -10]
+        "negthing": [0, 0, 50, -10],
+        "okhead": [0, 50, 0, 0],
+        "okthing": [0, 0, 0, 50]
     },
-    "phrases": {}
+    "phrases": {
+        "nan okhead": [NaN, 0, 0, 0],
+        "ok okhead": [50, 0, 0, 0]
+    }
 }"""
 
 _MALFORMED_NAMES = ["nanname", "infname", "neginfname", "negname", "boolname"]
@@ -578,36 +488,34 @@ _MALFORMED_PERSON_HEADS = ["nanhead", "infhead", "neghead"]
 _MALFORMED_OTHER_HEADS = ["nanthing", "negthing"]
 
 
-@pytest.fixture(params=["gz", "json"])
-def malformed_override(request: pytest.FixtureRequest, models_dir: Path) -> None:
-    if request.param == "gz":
-        with gzip.open(models_dir / "gender_data.json.gz", "wt", encoding="utf-8") as fh:
-            fh.write(_MALFORMED_OVERRIDE_JSON)
-    else:
-        (models_dir / "gender_data.json").write_text(_MALFORMED_OVERRIDE_JSON, encoding="utf-8")
+def _malformed_lexicon() -> GenderLexicon:
+    return GenderLexicon(json.loads(_MALFORMED_JSON), person_nouns={*_MALFORMED_PERSON_HEADS, "okhead"})
 
 
 @pytest.mark.parametrize("name", _MALFORMED_NAMES)
-def test_override_malformed_name_counts_are_unknown(malformed_override: None, name: str):
-    """AC6: NaN, infinite, negative, or boolean counts in an override never raise; the entry is unknown."""
-    lexicon = GenderLexicon()
-    assert lexicon.lookup_name(name) is None
-
-
-def test_override_with_malformed_counts_keeps_valid_and_bundled_entries(malformed_override: None):
-    """AC6: malformed entries do not spoil valid override entries or the bundled data."""
-    lexicon = GenderLexicon()
-    for name in _MALFORMED_NAMES:
-        lexicon.lookup_name(name)
-    assert lexicon.lookup_name("okname") == _info(FEM)
-    _assert_bundled_works(lexicon)
+def test_malformed_name_counts_are_unknown(name: str):
+    """Story 131 AC2: NaN, infinite, negative, or boolean name counts in a payload never raise; the entry is unknown."""
+    assert _malformed_lexicon().lookup_name(name) is None
 
 
 @pytest.mark.parametrize("head", _MALFORMED_PERSON_HEADS + _MALFORMED_OTHER_HEADS)
-def test_override_malformed_head_counts_are_unknown(malformed_override: None, head: str):
-    """AC6: malformed head counts never raise and give no answer, for person and non-person heads."""
-    lexicon = GenderLexicon(person_nouns=set(_MALFORMED_PERSON_HEADS))
-    assert lexicon.lookup_noun(head) is None
+def test_malformed_head_counts_are_unknown(head: str):
+    """Story 131 AC2: malformed head counts never raise and give no answer, for person and non-person heads."""
+    assert _malformed_lexicon().lookup_noun(head) is None
+
+
+def test_malformed_counts_keep_valid_entries_in_the_same_payload():
+    """Story 131 AC2: malformed entries do not spoil valid names, heads, or phrases in the same payload."""
+    lexicon = _malformed_lexicon()
+    for name in _MALFORMED_NAMES:
+        assert lexicon.lookup_name(name) is None
+    for head in _MALFORMED_PERSON_HEADS + _MALFORMED_OTHER_HEADS:
+        assert lexicon.lookup_noun(head) is None
+    assert lexicon.lookup_name("okname") == _info(FEM)
+    assert lexicon.lookup_noun("okhead") == _info(FEM)
+    assert lexicon.lookup_noun("okhead", "ok okhead") == _info(MASC)
+    assert lexicon.lookup_noun("okhead", "nan okhead") == _info(FEM)  # malformed phrase falls back to the head
+    assert lexicon.lookup_noun("okthing") == _info(NEUT, number="Plur", animate=False)
 
 
 _BAD_COUNTS = [
@@ -669,32 +577,6 @@ def test_explicit_data_mixed_case_keys_are_found():
     """AC4/AC5: keys in an explicit payload are matched case-insensitively."""
     lexicon = GenderLexicon(_MIXED_CASE_PAYLOAD, person_nouns={"actress2"})
     _assert_mixed_case_keys_found(lexicon)
-
-
-@pytest.mark.parametrize("suffix", ["gz", "json"])
-def test_override_mixed_case_keys_are_found(models_dir: Path, suffix: str):
-    """AC1: keys in a ``.gz`` or ``.json`` override are matched case-insensitively."""
-    if suffix == "gz":
-        _write_gz(models_dir / "gender_data.json.gz", _MIXED_CASE_PAYLOAD)
-    else:
-        _write_json(models_dir / "gender_data.json", _MIXED_CASE_PAYLOAD)
-    lexicon = GenderLexicon(person_nouns={"actress2"})
-    _assert_mixed_case_keys_found(lexicon)
-    _assert_bundled_works(lexicon)
-
-
-@pytest.mark.parametrize("suffix", ["gz", "json"])
-def test_mixed_case_override_key_replaces_bundled_lowercase_key(models_dir: Path, suffix: str):
-    """AC1: an override key differing only in case from a bundled key replaces it (per-key overlay)."""
-    payload = _payload(given_names={"PRIYA": [50, 0, 0, 0]})
-    if suffix == "gz":
-        _write_gz(models_dir / "gender_data.json.gz", payload)
-    else:
-        _write_json(models_dir / "gender_data.json", payload)
-    lexicon = GenderLexicon()
-    assert lexicon.lookup_name("Priya") == _info(MASC)
-    assert lexicon.lookup_name("priya") == _info(MASC)
-    assert lexicon.lookup_name("Boris") == _info(MASC)
 
 
 # --- Story 124: WordNet group-of-people nouns are collective and animate --------------------------------------------
@@ -875,7 +757,7 @@ def test_story124_empty_group_nouns_restores_non_person_behavior():
     assert info is not None and info.collective is False
 
 
-def test_story124_explicit_group_nouns_replace_bundled_list(models_dir: Path):
+def test_story124_explicit_group_nouns_replace_bundled_list():
     """AC2/AC4: an in-memory group-noun list is used as-is; the bundled list is not consulted."""
     lexicon = GenderLexicon(_payload(heads={"team": [0, 0, 40, 0]}), person_nouns=set(), group_nouns={"band"})
     assert lexicon.lookup_noun("band") == _collective()
@@ -883,12 +765,12 @@ def test_story124_explicit_group_nouns_replace_bundled_list(models_dir: Path):
 
 
 @pytest.mark.parametrize("head", _GROUP_WORDS)
-def test_story124_default_lexicon_marks_bundled_group_nouns_collective(models_dir: Path, head: str):
+def test_story124_default_lexicon_marks_bundled_group_nouns_collective(head: str):
     """AC1/AC2: the default lexicon loads the bundled ``group_nouns.txt``."""
     assert GenderLexicon().lookup_noun(head) == _collective()
 
 
-def test_story124_default_lexicon_keeps_inanimate_and_person_nouns(models_dir: Path):
+def test_story124_default_lexicon_keeps_inanimate_and_person_nouns():
     """AC2: with bundled data, inanimate and person nouns are not collective."""
     lexicon = GenderLexicon()
     injury = lexicon.lookup_noun("injury")

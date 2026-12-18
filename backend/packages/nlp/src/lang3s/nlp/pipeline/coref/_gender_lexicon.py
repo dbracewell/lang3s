@@ -1,9 +1,9 @@
 """Runtime gender, number, and animacy lookups backed by trained gender data.
 
 The data holds ``[male, female, neutral, plural]`` counts in three sections: ``given_names`` (first names),
-``heads`` (common-noun heads), and ``phrases`` (modifier + head). A bundled ``gender_data.json.gz`` ships next to
-this module; ``config.models_dir / "gender_data.json.gz"`` (or ``gender_data.json``) overlays it per key. Both are
-read lazily on the first lookup, so importing or constructing a lexicon reads nothing from disk.
+``heads`` (common-noun heads), and ``phrases`` (modifier + head). The lexicon uses the bundled ``gender_data.json.gz``
+that ships next to this module, or an explicit payload when one is given. The bundled data is read lazily on the first
+lookup, so importing or constructing a lexicon reads nothing from disk.
 
 Proper names use only ``given_names``. Common nouns use ``heads`` and ``phrases`` gender only when the head is a
 person noun, because the possessive pattern skews inanimate heads (``injury``, ``career``) toward male. Heads in
@@ -22,18 +22,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lang3s.core import config, get_logger
-
 from ._gender_words import FEMININE_WORDS, MASCULINE_WORDS
-
-logger = get_logger(__name__)
 
 _HERE = Path(__file__).resolve().parent
 _BUNDLED_DATA = _HERE / "gender_data.json.gz"
 _BUNDLED_PERSON_NOUNS = _HERE / "person_nouns.txt"
 _BUNDLED_GROUP_NOUNS = _HERE / "group_nouns.txt"
-_OVERRIDE_GZ = "gender_data.json.gz"
-_OVERRIDE_JSON = "gender_data.json"
 _SECTIONS = ("given_names", "heads", "phrases")
 
 _MASC = "Masc"
@@ -81,33 +75,13 @@ def _sections(payload: Any) -> Sections:
         section = payload.get(name, {})  # pyright: ignore[reportUnknownMemberType]
         if not isinstance(section, Mapping):
             raise ValueError(f"gender data section {name!r} is not an object")
-        # Keys are lowercased so mixed-case data is found and mixed-case override keys replace bundled ones.
+        # Keys are lowercased so mixed-case data is found by the lowercased lookups.
         sections[name] = {str(k).lower(): v for k, v in section.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
     return sections
 
 
-def _load_override() -> Sections | None:
-    models_dir = config.models_dir
-    path = models_dir / _OVERRIDE_GZ
-    if not path.exists():
-        path = models_dir / _OVERRIDE_JSON
-        if not path.exists():
-            return None
-    try:
-        return _sections(_read_payload(path))
-    except (OSError, EOFError, json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
-        # gzip.BadGzipFile is an OSError and json.JSONDecodeError is a ValueError; both listed for clarity.
-        logger.warning("Ignoring unreadable gender data override %s: %s", path, type(exc).__name__)
-        return None
-
-
 def _load_default_data() -> Sections:
-    sections = _sections(_read_payload(_BUNDLED_DATA))
-    override = _load_override()
-    if override is not None:
-        for name, entries in override.items():
-            sections[name].update(entries)
-    return sections
+    return _sections(_read_payload(_BUNDLED_DATA))
 
 
 # Genuine person nouns missing from first-sense person_nouns.txt that were previously
@@ -154,8 +128,7 @@ class GenderLexicon:
 
     Args:
         data: An explicit payload with ``given_names``, ``heads``, and ``phrases`` sections. When given, nothing is
-            read from disk. When ``None``, the bundled data plus any ``config.models_dir`` override is loaded on the
-            first lookup.
+            read from disk. When ``None``, the bundled ``gender_data.json.gz`` is loaded on the first lookup.
         person_nouns: Heads whose ``heads``/``phrases`` gender is trusted. Defaults to the bundled WordNet-derived
             list plus the Hobbs masculine and feminine words.
         group_nouns: Heads naming groups of people, answered as collective, animate, and Neut whatever their
@@ -262,5 +235,5 @@ class GenderLexicon:
 
 @functools.cache
 def get_gender_lexicon() -> GenderLexicon:
-    """Return the shared lexicon backed by the bundled data and any ``config.models_dir`` override."""
+    """Return the shared lexicon backed by the bundled ``gender_data.json.gz``."""
     return GenderLexicon()
