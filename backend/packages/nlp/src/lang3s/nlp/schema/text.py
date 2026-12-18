@@ -19,7 +19,7 @@ import itertools
 import weakref
 from collections import defaultdict
 from collections.abc import Iterable
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Self
 
 import numpy as np
 import shortuuid
@@ -124,15 +124,29 @@ class Document(BaseModel):
         Returns:
             The wired-up Document instance.
         """
+        self._link_children()
+        return self
+
+    def _link_children(self) -> None:
+        """Point the text's and every annotation's ``document_ref`` at this Document."""
         self.text.document_ref = weakref.ref(self)
         for annotation in self.text.annotations:
             annotation.document_ref = weakref.ref(self)
-        return self
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore unpickled state and rewire document references."""
         super().__setstate__(state)
         self.wire_up_children()  # type:ignore
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        """Deep-copy the document and point the copy's text and annotations back at the copy.
+
+        ``copy.deepcopy`` keeps ``weakref.ref`` objects as they are, so the copied children would otherwise still
+        reference this document. ``model_copy(deep=True)`` goes through this method too.
+        """
+        clone = super().__deepcopy__(memo)
+        clone._link_children()
+        return clone
 
     @property
     def language(self) -> str:

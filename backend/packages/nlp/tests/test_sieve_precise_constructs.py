@@ -631,6 +631,89 @@ def test_acronym_rejects_lowercase_mixed_case_single_letter_and_mismatched_forms
     assert state.find(0) != state.find(1)
 
 
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("The European Union", "the EU"),
+        ("European Union", "the EU"),
+        ("the EU", "European Union"),
+        ("European Union", "The EU"),
+        ("United States", "the US"),
+        ("United States", "the U.S."),
+        ("the U.S.", "United States"),
+        ("United Nations", "the UN"),
+        ("Better Business Bureau", "the BBB"),
+        ("Better Business Bureau", "a BBB"),
+        ("International Business Machines", "an IBM"),
+        ("California", "the CA"),
+    ],
+)
+def test_acronym_merges_an_acronym_after_a_leading_article(a: str, b: str):
+    state = _pair(a, b)
+
+    acronym_match(state)
+
+    assert state.find(0) == state.find(1)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("European Union", "EU"),
+        ("United States", "U.S."),
+        ("Better Business Bureau", "BBB"),
+    ],
+)
+def test_acronym_still_merges_a_bare_acronym(a: str, b: str):
+    state = _pair(a, b)
+
+    acronym_match(state)
+
+    assert state.find(0) == state.find(1)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("United States", "the us"),
+        ("European Union", "the eu"),
+        ("European Union", "The Eu"),
+        ("European Union", "the"),
+        ("European Union", "The"),
+        ("Tokyo Heavy Engineering", "the"),
+        ("Tokyo Heavy Engineering", "The"),
+        ("Atlantic Network", "an"),
+        ("Atlantic Network", "a"),
+        ("European Union", "the E"),
+        ("European Union", "the big EU"),
+        ("European Union", "the EU summit"),
+    ],
+)
+def test_acronym_rejects_a_lone_article_a_lowercase_word_or_extra_words_after_an_article(a: str, b: str):
+    state = _pair(a, b)
+
+    acronym_match(state)
+
+    assert state.find(0) != state.find(1)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("United Nations", "the EU"),
+        ("European Commission", "the EU"),
+        ("United Kingdom", "the US"),
+        ("Better Business Bureau", "the IBM"),
+    ],
+)
+def test_acronym_does_not_link_an_article_acronym_to_a_non_matching_name(a: str, b: str):
+    state = _pair(a, b)
+
+    acronym_match(state)
+
+    assert state.find(0) != state.find(1)
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # AC5: Demonym sieve
 # --------------------------------------------------------------------------------------------------------------------
