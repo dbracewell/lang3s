@@ -1,6 +1,6 @@
 status: approved
 approved_by: David Bracewell
-approved_hash: 55bdcef87c73533445dadadcbc273a076a602fb2b35571a1408859048688d0c4
+approved_hash: 78872ff2a02e87c423c00c1000e81fd9d614f94816f90443ccbbe9ed383f0293
 
 # 131-gender-lexicon-bundled-only Load the gender lexicon only from the bundled data file
 Depends on: none
@@ -9,12 +9,11 @@ Depends on: none
 As an NLP developer, I want `GenderLexicon` to load only the bundled `gender_data.json.gz`, so that coreference output, benchmark scores, and training feature caches depend on reviewed, committed data and never on a local file in `config.models_dir`.
 
 ## Acceptance criteria
-- [ ] `get_gender_lexicon()` returns the bundled data unchanged when `config.models_dir` contains `gender_data.json.gz` or `gender_data.json`, and it never reads either file.
-- [ ] A test with a `gender_data.json.gz` in a temporary `config.models_dir` that would change a bundled entry shows the bundled value is returned and no "Ignoring unreadable gender data override" warning is logged.
-- [ ] `feature_fingerprint()` in `lang3s.training.coref.feature_cache` returns the same digest whether or not `config.models_dir` contains `gender_data.json.gz` or `gender_data.json`, and changes when the bundled `gender_data.json.gz` changes.
-- [ ] The override tests in `test_gender_lexicon.py` and `test_coref_feature_cache.py` are replaced by tests of the bundled-only behavior, and no code or test in the `nlp` or `training` packages references a `config.models_dir` gender data path.
-- [ ] The `GenderLexicon` module docstring and `backend/packages/training/README.md` no longer describe a `models_dir` gender data override.
-- [ ] Coref and benchmark tests, including the story 116 `sieve+hobbs` CoNLL F1 gate, give the same results with and without a `gender_data.json.gz` in `config.models_dir`.
+- [ ] `GenderLexicon` loads only the bundled `gender_data.json.gz`, or the explicit `data` payload when one is given, and its loader has no code path that reads `config.models_dir`.
+- [ ] Malformed-count tests (NaN, infinite, negative, and boolean counts) run against an explicit `GenderLexicon(data=...)` payload and show that malformed entries give no answer while valid entries in the same payload still resolve.
+- [ ] `feature_fingerprint()` in `lang3s.training.coref.feature_cache` hashes the bundled `gender_data.json.gz` and nothing from `config.models_dir` for gender data, and its digest changes when the bundled `gender_data.json.gz` changes.
+- [ ] No code, test, or documentation in the `nlp` or `training` packages references a `config.models_dir` gender data path, including the `GenderLexicon` docstrings, the `feature_cache` docstring, and `backend/packages/training/README.md`.
+- [ ] The gender data override tests are removed, and coref, benchmark, and training tests pass, including the story 116 `sieve+hobbs` CoNLL F1 gate.
 
 ## Out of scope
 - Regenerating or replacing the bundled `gender_data.json.gz` (a separate story, which must keep the story 116 benchmark gates passing).
