@@ -3,7 +3,7 @@
 Each document's ``TrainingExample`` (or ``None`` when it has no candidate pairs) and its gold and dropped mention
 counts are stored as ``<key>.pt`` under the cache directory. The key (``cache_key``) hashes the document id, source,
 text and clusters together with the feature fingerprint (``feature_fingerprint``): the ``lang3s.nlp.pipeline.coref``
-source and data files, the gender data override in ``config.models_dir``, the spaCy model name and version,
+source and data files (including the bundled ``gender_data.json.gz``), the spaCy model name and version,
 ``config.ner_model``, and the names, sizes and modification times of the files under ``config.models_dir/embedding``.
 
 Entries hold only dicts, lists, ints, strings and tensors, are written atomically (temp file then ``os.replace``) and
@@ -44,7 +44,6 @@ COREF_PACKAGE_DIR: Path = Path(_coref_package.__file__).resolve().parent
 """Directory of the ``lang3s.nlp.pipeline.coref`` package, whose source and data files shape the features."""
 
 _FINGERPRINT_SUFFIXES = (".py", ".txt", ".gz")
-_GENDER_OVERRIDES = ("gender_data.json.gz", "gender_data.json")
 _ENTRY_VERSION = 1
 _BATCH_KEYS = frozenset({"emb", "pos_idx", "ner_idx", "gender_idx"})
 _INTEGER_DTYPES = frozenset({torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64})
@@ -102,15 +101,10 @@ def feature_fingerprint() -> str:
         if path.is_file() and path.name.endswith(_FINGERPRINT_SUFFIXES):
             _update(digest, f"coref/{path.name}", path.read_bytes())
 
-    models_dir = config.models_dir
-    for name in _GENDER_OVERRIDES:
-        path = models_dir / name
-        _update(digest, f"override/{name}", path.read_bytes() if path.is_file() else b"<absent>")
-
     _update(digest, "spacy", json.dumps(list(spacy_model_identity())).encode())
     _update(digest, "ner_model", str(config.ner_model).encode())
 
-    embedding_dir = models_dir / "embedding"
+    embedding_dir = config.models_dir / "embedding"
     files: list[list[Any]] = []
     if embedding_dir.is_dir():
         for path in sorted(embedding_dir.rglob("*")):

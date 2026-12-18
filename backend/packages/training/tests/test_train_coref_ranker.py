@@ -6,10 +6,9 @@ aligns gold mentions to inference-eligible NER entities by head token, builds fe
 writes ``coref.pt`` (atomically) plus ``coref.pt.metrics.json``.
 
 Offline: the Embedder is a deterministic fake (dimension 8), NER is a fake pipeline step that tags a fixed set of
-names, the gender lexicon is the bundled one (``config.root_dir`` points at ``tmp_path``, so no models-dir override is
-read), and spaCy tokenization uses the locked ``en_core_web_sm`` workspace dependency. No model is downloaded and no
-GPU is used. The module under test is imported in each test, so its absence fails the tests here without breaking
-collection elsewhere.
+names, the gender lexicon is the bundled one, ``config.root_dir`` points at ``tmp_path``, and spaCy tokenization uses
+the locked ``en_core_web_sm`` workspace dependency. No model is downloaded and no GPU is used. The module under test
+is imported in each test, so its absence fails the tests here without breaking collection elsewhere.
 """
 
 from __future__ import annotations
@@ -130,9 +129,8 @@ class _Explodes:
 def offline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     """Every test: deterministic fake embedder and only the bundled gender lexicon.
 
-    ``config.root_dir`` (and so ``config.models_dir``) points under ``tmp_path``, so no ``gender_data`` override on
-    the developer's machine is read. The shared lexicon cache is cleared before and after, so each test loads it
-    against its own empty models dir.
+    ``config.root_dir`` points under ``tmp_path``, so nothing on the developer's machine is read. The shared lexicon
+    cache is cleared before and after, so each test loads its own copy of the bundled data.
     """
     monkeypatch.setattr("lang3s.nlp.pipeline.core.Embedder", FakeEmbedder)
     monkeypatch.setattr(config, "root_dir", tmp_path / "offline-root")

@@ -2,9 +2,9 @@
 
 ``lang3s.training.coref.feature_cache`` stores each document's ``TrainingExample`` and its gold and dropped mention
 counts under a key built from the document (id, source, text, clusters) and a feature fingerprint (the
-``lang3s.nlp.pipeline.coref`` source files, the gender data override, the spaCy model identity, ``config.ner_model``,
-and the files under ``config.models_dir / "embedding"``). ``train_coref_ranker`` gains ``--cache-dir`` and
-``--no-cache``.
+``lang3s.nlp.pipeline.coref`` source and data files, including the bundled ``gender_data.json.gz``, the spaCy model
+identity, ``config.ner_model``, and the files under ``config.models_dir / "embedding"``). ``train_coref_ranker`` gains
+``--cache-dir`` and ``--no-cache``.
 
 Offline, like ``test_train_coref_ranker``: the embedder is a deterministic fake, NER is a fake pipeline step, spaCy
 tokenization uses the locked ``en_core_web_sm`` dependency, and ``config.root_dir`` points under ``tmp_path``. The
@@ -504,11 +504,6 @@ def _models_dir() -> Path:
     return config.models_dir
 
 
-def _change_gender_override_added(monkeypatch: pytest.MonkeyPatch) -> None:
-    _models_dir().mkdir(parents=True, exist_ok=True)
-    (_models_dir() / "gender_data.json").write_text(json.dumps({"heads": {}}))
-
-
 def _change_spacy_version(monkeypatch: pytest.MonkeyPatch) -> None:
     name, _ = _cache().spacy_model_identity()
     monkeypatch.setattr(_cache(), "spacy_model_identity", lambda: (name, "999.0.0-test"))
@@ -526,8 +521,8 @@ def _change_embedding_added(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "change",
-    [_change_gender_override_added, _change_spacy_version, _change_ner_model, _change_embedding_added],
-    ids=["gender-override-added", "spacy-version", "ner-model", "embedding-file-added"],
+    [_change_spacy_version, _change_ner_model, _change_embedding_added],
+    ids=["spacy-version", "ner-model", "embedding-file-added"],
 )
 def test_fingerprint_change_rebuilds_every_document(
     change: Callable[[pytest.MonkeyPatch], None],
@@ -541,27 +536,6 @@ def test_fingerprint_change_rebuilds_every_document(
 ):
     warm()
     change(monkeypatch)
-    get_gender_lexicon.cache_clear()
-
-    spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
-
-    assert set(spy.doc_ids) == ALL_DOC_IDS
-    assert _cache_counts(caplog) == (0, N_DOCS)
-
-
-def test_changed_gender_override_rebuilds_every_document(
-    pipeline: Any,
-    inputs: list[Path],
-    cache_dir: Path,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-    warm: Callable[[], None],
-):
-    _models_dir().mkdir(parents=True, exist_ok=True)
-    override = _models_dir() / "gender_data.json"
-    override.write_text(json.dumps({"heads": {}}))
-    warm()
-    override.write_text(json.dumps({"heads": {}, "phrases": {}}))
     get_gender_lexicon.cache_clear()
 
     spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
@@ -723,30 +697,46 @@ def test_feature_fingerprint_reads_coref_package_dir_at_call_time(coref_copy: Ca
     assert edited != copied
 
 
-@pytest.mark.parametrize("name", ["gender_data.json", "gender_data.json.gz"])
-def test_feature_fingerprint_changes_when_a_gender_override_is_added(name: str):
+def _write_gender_data(path: Path, payload: dict[str, Any]) -> None:
+    path.write_bytes(gzip.compress(json.dumps(payload).encode("utf-8"), mtime=0))
+
+
+def test_feature_fingerprint_changes_when_the_bundled_gender_data_changes(coref_copy: Callable[[], Path]):
+    """Story 131 AC3: a different valid bundled ``gender_data.json.gz`` changes the digest."""
+    copy = coref_copy()
+    bundled = copy / "gender_data.json.gz"
+    _write_gender_data(bundled, {"given_names": {"priya": [0, 50, 0, 0]}, "heads": {}, "phrases": {}})
     before = _cache().feature_fingerprint()
-    _models_dir().mkdir(parents=True, exist_ok=True)
-    payload = json.dumps({"heads": {}}).encode()
-    (_models_dir() / name).write_bytes(gzip.compress(payload) if name.endswith(".gz") else payload)
+    _write_gender_data(bundled, {"given_names": {"priya": [50, 0, 0, 0]}, "heads": {}, "phrases": {}})
 
     assert _cache().feature_fingerprint() != before
 
 
-@pytest.mark.parametrize("name", ["gender_data.json", "gender_data.json.gz"])
-def test_feature_fingerprint_changes_when_a_gender_override_changes(name: str):
-    _models_dir().mkdir(parents=True, exist_ok=True)
-    path = _models_dir() / name
+class _RecordingPath(Path):
+    """A path that records every path derived from it (``/``, ``joinpath``, ``with_name``, ...) in ``derived``."""
 
-    def write(payload: dict[str, Any]) -> None:
-        raw = json.dumps(payload).encode()
-        path.write_bytes(gzip.compress(raw, mtime=0) if name.endswith(".gz") else raw)
+    derived: list[str]
 
-    write({"heads": {}})
-    before = _cache().feature_fingerprint()
-    write({"heads": {"nurse": "Fem"}})
+    def with_segments(self, *pathsegments: Any) -> Any:
+        child = type(self)(*pathsegments)
+        child.derived = self.derived
+        self.derived.append(str(child))
+        return child
 
-    assert _cache().feature_fingerprint() != before
+
+def test_feature_fingerprint_builds_no_gender_path_under_models_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """Story 131 AC3: the fingerprint derives no gender data path from ``config.models_dir``.
+
+    ``config.models_dir`` still holds the embedding files, so it is replaced by a path that records every path built
+    from it instead of being forbidden outright.
+    """
+    root = _RecordingPath(tmp_path / "recorded-models")
+    root.derived = []
+    monkeypatch.setattr(type(config), "models_dir", property(lambda _self: root))
+
+    assert re.fullmatch(r"[0-9a-f]+", _cache().feature_fingerprint())
+    gender_paths = [path for path in root.derived if "gender" in Path(path).name.lower()]
+    assert gender_paths == [], f"feature_fingerprint() built gender data paths under models_dir: {gender_paths}"
 
 
 def test_feature_fingerprint_changes_with_the_spacy_model_version(monkeypatch: pytest.MonkeyPatch):
