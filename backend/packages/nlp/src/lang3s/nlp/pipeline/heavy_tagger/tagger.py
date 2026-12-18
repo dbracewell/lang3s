@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable
 
 from lang3s.core.extra.typing import SingletonMeta
-from lang3s.nlp.schema import format_source
+from lang3s.nlp.schema import format_source, mean_token_embedding
 
 from ..versioning import package_version
 from .multi_task_transformer import MultiTaskTransformer
@@ -86,14 +86,16 @@ class HeavyTagger(metaclass=SingletonMeta):
     ) -> None:
         """Helper to create and attach a span TextAnnotation to document text."""
         if start is not None and label:
+            span_tokens = sentence.tokens[start:end]
             doc.text.add_annotation(
-                content=" ".join([t.content for t in sentence.tokens[start:end]]),
+                content=" ".join([t.content for t in span_tokens]),
                 start=start + sentence.start,
                 end=end + sentence.start,
                 sentence_index=sentence.sentence_index,
                 type_=annotation_type,
                 source=format_source(source_name, package_version()),
                 value=label,
+                embedding=mean_token_embedding(span_tokens),
             )
 
 
