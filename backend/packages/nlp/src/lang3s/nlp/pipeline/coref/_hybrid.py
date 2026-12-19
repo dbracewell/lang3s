@@ -1,15 +1,16 @@
 """Hybrid coreference pipeline: Stanford sieves, the neural semantic ranker and Cluster-Aware Hobbs on one state.
 
 ``HybridCorefPipeline.run`` extracts the document's mentions into one ``CorefState`` and runs the passes in precision
-order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``), the neural semantic pass
-(stage ``neural``, only with a ranker) and the cluster-aware Hobbs pronoun pass (stage ``hobbs``). One finalization
-then writes every multi-mention cluster to the document: the cluster's name span (``cluster_name``: a full proper name
-without padding or role titles, else the earliest nominal, else the earliest mention) gets an ``ENTITY`` annotation
-(reused when one has exactly that span, created otherwise), and every other member's entity annotation (created when
-missing) and every pronoun member's tokens get ``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of that name entity.
-Non-referring members (one-word relative or demonstrative pronouns and ``what``) stay in clustering but are never
-written: no entity is created, retyped or stamped over them and their tokens are not stamped. A cluster with no other
-member writes nothing.
+order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``, run by ``run_sieve_stage``,
+which the ``FastCorefRanker`` trainer shares), the neural semantic pass (stage ``neural``, only with a ranker) and the
+cluster-aware Hobbs pronoun pass (stage ``hobbs``). ``load`` warns when the ranker checkpoint lacks ``"example_format"``
+(a legacy ranker trained on entity-only examples). One finalization then writes every multi-mention cluster to the
+document: the cluster's name span (``cluster_name``: a full proper name without padding or role titles, else the
+earliest nominal, else the earliest mention) gets an ``ENTITY`` annotation (reused when one has exactly that span,
+created otherwise), and every other member's entity annotation (created when missing) and every pronoun member's tokens
+get ``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of that name entity. Non-referring members (one-word relative or
+demonstrative pronouns and ``what``) stay in clustering but are never written: no entity is created, retyped or stamped
+over them and their tokens are not stamped. A cluster with no other member writes nothing.
 """
 
 from __future__ import annotations
@@ -35,18 +36,11 @@ from lang3s.nlp.schema import (
 from ..versioning import package_version
 from ._cluster_naming import ClusterName, cluster_name
 from ._coref_ranker import FastCorefRanker
-from ._sieve_head_match import language_person_titles, proper_head_noun_match, relaxed_head_match, strict_head_match
+from ._neural_examples import run_sieve_stage
+from ._sieve_head_match import language_person_titles
 from ._sieve_mentions import extract_sieve_mentions
 from ._sieve_neural import neural_semantic_pass
-from ._sieve_passes import exact_string_match, relaxed_exact_string_match
-from ._sieve_precise import (
-    acronym_match,
-    appositive_match,
-    demonym_match,
-    predicate_nominative_match,
-    role_appositive_match,
-)
-from ._sieve_pronouns import hobbs_pronoun_pass, speaker_discourse_pass
+from ._sieve_pronouns import hobbs_pronoun_pass
 from ._sieve_state import CorefState, MentionCluster
 
 __all__ = ["HybridCorefPipeline", "get_hybrid_coref_pipeline"]
@@ -107,6 +101,12 @@ class HybridCorefPipeline:
         )
         ranker.load_state_dict(checkpoint["model_state_dict"])
         ranker.eval()
+        if "example_format" not in checkpoint:
+            logger.warning(
+                "Coreference ranker %s has no example_format: it was trained on legacy entity-only examples, not the"
+                " hybrid neural pass's examples; retrain it with lang3s.training.coref.train_coref_ranker",
+                filepath,
+            )
         return cls(ranker=ranker, stages=stages)
 
     def run(self, document: Document) -> None:
@@ -115,17 +115,7 @@ class HybridCorefPipeline:
             return
         state = CorefState(extract_sieve_mentions(document), language_code=document.language)
         if "sieve" in self.stages:
-            speaker_discourse_pass(state, document)
-            exact_string_match(state)
-            relaxed_exact_string_match(state)
-            appositive_match(state)
-            predicate_nominative_match(state)
-            role_appositive_match(state)
-            acronym_match(state)
-            demonym_match(state)
-            strict_head_match(state)
-            proper_head_noun_match(state)
-            relaxed_head_match(state)
+            run_sieve_stage(state, document)
         if "neural" in self.stages and self.ranker is not None:
             neural_semantic_pass(state, document, self.ranker)
         if "hobbs" in self.stages:

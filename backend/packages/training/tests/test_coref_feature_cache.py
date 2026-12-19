@@ -6,6 +6,13 @@ counts under a key built from the document (id, source, text, clusters) and a fe
 identity, ``config.ner_model``, and the files under ``config.models_dir / "embedding"``). ``train_coref_ranker`` gains
 ``--cache-dir`` and ``--no-cache``.
 
+Story 129 (AC4): the fingerprint also covers ``lang3s.nlp.pipeline.core`` (the span-embedding back-fill, file
+``PIPELINE_CORE_FILE``), the heavy tagger package's ``.py`` files (``HEAVY_TAGGER_DIR``) and the names, sizes and
+modification times of the files under ``config.adapters_dir`` (the heavy tagger weights). The entry version is 2: an
+entry in the old format (version 1) is discarded and rebuilt. Entries carry the anaphor ``kinds`` of each example
+(``"entity"`` or ``"nominal"``) and the per-kind ``gold_counts`` (``{"aligned": n, "dropped": n}`` for ``"entity"``,
+``"nominal"`` and ``"pronoun"``).
+
 Offline, like ``test_train_coref_ranker``: the embedder is a deterministic fake, NER is a fake pipeline step, spaCy
 tokenization uses the locked ``en_core_web_sm`` dependency, and ``config.root_dir`` points under ``tmp_path``. The
 modules under test are imported inside each test, so a missing module fails each test rather than collection.
@@ -161,6 +168,8 @@ def _jsonl_record(a: str, b: str) -> dict[str, Any]:
         "generated_text": (
             f'<m c="1">{a}</m> met <m c="2">{b}</m> in <m c="3">Paris</m>. '
             f'<m c="1">{a}</m> thanked <m c="2">{b}</m>. '
+            # Story 129: the sieves link the repeated names; "The city" is the anaphor the neural pass scores.
+            f'<m c="3">The city</m> was busy. '
             f'Later <m c="2">{b}</m> called <m c="1">{a}</m> and <m c="1">she</m> smiled.'
         )
     }
@@ -172,6 +181,7 @@ def _jsonl_record_untagged_paris(a: str, b: str) -> dict[str, Any]:
         "generated_text": (
             f'<m c="1">{a}</m> met <m c="2">{b}</m> in Paris. '
             f'<m c="1">{a}</m> thanked <m c="2">{b}</m>. '
+            f'<m c="3">The city</m> was busy. '
             f'Later <m c="2">{b}</m> called <m c="1">{a}</m> and <m c="1">she</m> smiled.'
         )
     }
@@ -519,10 +529,17 @@ def _change_embedding_added(monkeypatch: pytest.MonkeyPatch) -> None:
     (embedding / "model.safetensors").write_bytes(b"weights")
 
 
+def _change_adapter_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Story 129: new heavy tagger weights under ``config.adapters_dir``."""
+    adapter = config.adapters_dir / "pos"
+    adapter.mkdir(parents=True, exist_ok=True)
+    (adapter / "adapter_model.safetensors").write_bytes(b"adapter weights")
+
+
 @pytest.mark.parametrize(
     "change",
-    [_change_spacy_version, _change_ner_model, _change_embedding_added],
-    ids=["spacy-version", "ner-model", "embedding-file-added"],
+    [_change_spacy_version, _change_ner_model, _change_embedding_added, _change_adapter_added],
+    ids=["spacy-version", "ner-model", "embedding-file-added", "heavy-tagger-adapter-added"],
 )
 def test_fingerprint_change_rebuilds_every_document(
     change: Callable[[pytest.MonkeyPatch], None],
@@ -605,6 +622,77 @@ def test_changed_coref_source_file_rebuilds_every_document(
     assert _cache_counts(caplog) == (0, N_DOCS)
 
 
+@pytest.fixture
+def core_copy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], Path]:
+    """Story 129: a tmp copy of ``lang3s/nlp/pipeline/core.py`` patched in as ``PIPELINE_CORE_FILE``."""
+
+    def _copy() -> Path:
+        import lang3s.nlp.pipeline.core as core
+
+        copy = tmp_path / "pipeline-core-copy" / "core.py"
+        copy.parent.mkdir()
+        shutil.copyfile(Path(core.__file__), copy)
+        monkeypatch.setattr(_cache(), "PIPELINE_CORE_FILE", copy)
+        return copy
+
+    return _copy
+
+
+@pytest.fixture
+def heavy_tagger_copy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], Path]:
+    """Story 129: a tmp copy of the heavy tagger package patched in as ``HEAVY_TAGGER_DIR``."""
+
+    def _copy() -> Path:
+        import lang3s.nlp.pipeline.heavy_tagger as heavy_tagger
+
+        copy = tmp_path / "heavy-tagger-copy"
+        shutil.copytree(Path(heavy_tagger.__file__).parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        monkeypatch.setattr(_cache(), "HEAVY_TAGGER_DIR", copy)
+        return copy
+
+    return _copy
+
+
+def test_changed_span_embedding_backfill_rebuilds_every_document(
+    core_copy: Callable[[], Path],
+    warm: Callable[[], None],
+    pipeline: Any,
+    inputs: list[Path],
+    cache_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    copy = core_copy()
+    warm()
+    with copy.open("a", encoding="utf-8") as handle:
+        handle.write("\n# back-fill change\n")
+
+    spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
+
+    assert set(spy.doc_ids) == ALL_DOC_IDS
+    assert _cache_counts(caplog) == (0, N_DOCS)
+
+
+def test_changed_heavy_tagger_source_rebuilds_every_document(
+    heavy_tagger_copy: Callable[[], Path],
+    warm: Callable[[], None],
+    pipeline: Any,
+    inputs: list[Path],
+    cache_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    copy = heavy_tagger_copy()
+    warm()
+    with (copy / "tagger.py").open("a", encoding="utf-8") as handle:
+        handle.write("\n# tagger change\n")
+
+    spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
+
+    assert set(spy.doc_ids) == ALL_DOC_IDS
+    assert _cache_counts(caplog) == (0, N_DOCS)
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # AC2: cache_key and feature_fingerprint, component by component
 # --------------------------------------------------------------------------------------------------------------------
@@ -654,6 +742,18 @@ def test_coref_package_dir_is_the_coref_pipeline_package():
     assert Path(_cache().COREF_PACKAGE_DIR).resolve() == Path(coref.__file__).resolve().parent
 
 
+def test_pipeline_core_file_is_the_pipeline_core_module():
+    import lang3s.nlp.pipeline.core as core
+
+    assert Path(_cache().PIPELINE_CORE_FILE).resolve() == Path(core.__file__).resolve()
+
+
+def test_heavy_tagger_dir_is_the_heavy_tagger_package():
+    import lang3s.nlp.pipeline.heavy_tagger as heavy_tagger
+
+    assert Path(_cache().HEAVY_TAGGER_DIR).resolve() == Path(heavy_tagger.__file__).resolve().parent
+
+
 def test_spacy_model_identity_names_the_english_model():
     from lang3s.nlp.pipeline.spacy import SPACY_MODELS
 
@@ -695,6 +795,102 @@ def test_feature_fingerprint_reads_coref_package_dir_at_call_time(coref_copy: Ca
     edited = _cache().feature_fingerprint()
 
     assert edited != copied
+
+
+def test_feature_fingerprint_changes_with_the_pipeline_core_file(core_copy: Callable[[], Path]):
+    """Story 129 AC4: ``_backfill_span_embeddings`` lives in ``lang3s.nlp.pipeline.core``."""
+    copy = core_copy()
+    before = _cache().feature_fingerprint()
+    copy.write_text(copy.read_text(encoding="utf-8").replace("_backfill_span_embeddings", "_backfill_spans"))
+
+    assert _cache().feature_fingerprint() != before
+
+
+def test_feature_fingerprint_reads_the_pipeline_core_file_at_call_time(core_copy: Callable[[], Path]):
+    copy = core_copy()
+    before = _cache().feature_fingerprint()
+    copy.write_bytes(copy.read_bytes() + b"\n")
+
+    assert _cache().feature_fingerprint() != before
+
+
+@pytest.mark.parametrize("name", ["tagger.py", "heads.py", "multi_task_transformer.py", "__init__.py"])
+def test_feature_fingerprint_changes_with_a_heavy_tagger_source_file(heavy_tagger_copy: Callable[[], Path], name: str):
+    copy = heavy_tagger_copy()
+    before = _cache().feature_fingerprint()
+    path = copy / name
+    path.write_bytes(path.read_bytes() + b"\n")
+
+    assert _cache().feature_fingerprint() != before
+
+
+def test_feature_fingerprint_changes_with_a_new_heavy_tagger_source_file(heavy_tagger_copy: Callable[[], Path]):
+    copy = heavy_tagger_copy()
+    before = _cache().feature_fingerprint()
+    (copy / "new_head.py").write_text("X = 1\n")
+
+    assert _cache().feature_fingerprint() != before
+
+
+def test_feature_fingerprint_works_without_an_adapters_dir():
+    assert not config.adapters_dir.exists()
+
+    assert re.fullmatch(r"[0-9a-f]+", _cache().feature_fingerprint())
+
+
+@pytest.fixture
+def adapter_file() -> Path:
+    adapter = config.adapters_dir / "pos"
+    adapter.mkdir(parents=True)
+    path = adapter / "adapter_model.safetensors"
+    path.write_bytes(b"adapter weights")
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    return path
+
+
+def test_feature_fingerprint_changes_when_an_adapter_file_is_added(adapter_file: Path):
+    before = _cache().feature_fingerprint()
+    (adapter_file.parent / "adapter_config.json").write_text("{}")
+
+    assert _cache().feature_fingerprint() != before
+
+
+def test_feature_fingerprint_changes_with_an_adapter_file_size(adapter_file: Path):
+    before = _cache().feature_fingerprint()
+    adapter_file.write_bytes(b"retrained adapter weights")
+    os.utime(adapter_file, ns=(1_000_000_000, 1_000_000_000))
+
+    assert _cache().feature_fingerprint() != before
+
+
+def test_feature_fingerprint_changes_with_an_adapter_file_mtime(adapter_file: Path):
+    before = _cache().feature_fingerprint()
+    os.utime(adapter_file, ns=(2_000_000_000, 2_000_000_000))
+
+    assert _cache().feature_fingerprint() != before
+
+
+def test_feature_fingerprint_changes_with_an_adapter_file_name(adapter_file: Path):
+    before = _cache().feature_fingerprint()
+    renamed = adapter_file.with_name("renamed.safetensors")
+    adapter_file.rename(renamed)
+    os.utime(renamed, ns=(1_000_000_000, 1_000_000_000))
+
+    assert _cache().feature_fingerprint() != before
+
+
+def test_feature_fingerprint_tells_adapter_files_from_embedding_files():
+    """The same file under ``adapters_dir`` or ``models_dir/embedding`` gives different digests."""
+    adapter = config.adapters_dir / "model.safetensors"
+    adapter.parent.mkdir(parents=True)
+    adapter.write_bytes(b"weights")
+    os.utime(adapter, ns=(1_000_000_000, 1_000_000_000))
+    as_adapter = _cache().feature_fingerprint()
+    embedding = _models_dir() / "embedding" / "model.safetensors"
+    embedding.parent.mkdir(parents=True)
+    adapter.rename(embedding)
+
+    assert _cache().feature_fingerprint() != as_adapter
 
 
 def _write_gender_data(path: Path, payload: dict[str, Any]) -> None:
@@ -860,7 +1056,17 @@ def _example() -> Any:
         targets=targets,
         gender_idx=[genders[i] for i in sorted(golds)],
         embedding_dim=DIM,
+        kinds=["nominal", "entity", "nominal"],
     )
+
+
+def _gold_counts(total: int, dropped: int) -> dict[str, dict[str, int]]:
+    """Per-kind gold mention counts with ``total`` gold mentions, ``dropped`` of them dropped (story 129)."""
+    return {
+        "entity": {"aligned": total - dropped, "dropped": dropped},
+        "nominal": {"aligned": 0, "dropped": 0},
+        "pronoun": {"aligned": 0, "dropped": 0},
+    }
 
 
 def _assert_same_batch(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> None:
@@ -876,15 +1082,17 @@ def test_store_then_load_round_trips_a_training_example(cache_dir: Path):
     example = _example()
 
     cache = fc.FeatureCache(cache_dir)
-    cache.store("k1", fc.CachedDocument(example=example, gold_total=9, dropped=2))
+    cache.store("k1", fc.CachedDocument(example=example, gold_total=9, dropped=2, gold_counts=_gold_counts(9, 2)))
     loaded = cache.load("k1")
 
     assert isinstance(loaded, fc.CachedDocument)
     assert loaded.gold_total == 9
     assert loaded.dropped == 2
+    assert loaded.gold_counts == _gold_counts(9, 2)
     got = loaded.example
     assert got is not None
     assert got.source == "wikinews"
+    assert got.kinds == ["nominal", "entity", "nominal"]
     assert got.embedding_dim == DIM
     assert got.gender_idx == example.gender_idx
     assert got.pairs.routing == example.pairs.routing
@@ -907,10 +1115,96 @@ def test_store_then_load_round_trips_a_document_without_an_example(cache_dir: Pa
     fc = _cache()
     cache = fc.FeatureCache(cache_dir)
 
-    cache.store("empty", fc.CachedDocument(example=None, gold_total=3, dropped=3))
+    cache.store("empty", fc.CachedDocument(example=None, gold_total=3, dropped=3, gold_counts=_gold_counts(3, 3)))
     loaded = cache.load("empty")
 
-    assert loaded == fc.CachedDocument(example=None, gold_total=3, dropped=3)
+    assert loaded == fc.CachedDocument(example=None, gold_total=3, dropped=3, gold_counts=_gold_counts(3, 3))
+
+
+def test_store_then_load_round_trips_per_kind_gold_counts(cache_dir: Path):
+    """Story 129 AC3/AC4: the per-kind aligned and dropped counts survive the cache unchanged."""
+    fc = _cache()
+    counts = {
+        "entity": {"aligned": 4, "dropped": 1},
+        "nominal": {"aligned": 2, "dropped": 3},
+        "pronoun": {"aligned": 5, "dropped": 0},
+    }
+
+    fc.FeatureCache(cache_dir).store(
+        "k", fc.CachedDocument(example=_example(), gold_total=15, dropped=4, gold_counts=counts)
+    )
+    loaded = fc.FeatureCache(cache_dir).load("k")
+
+    assert loaded is not None
+    assert loaded.gold_counts == counts
+    assert loaded.example is not None
+    assert loaded.example.kinds == ["nominal", "entity", "nominal"]
+
+
+def test_stored_entries_have_version_2(cache_dir: Path):
+    fc = _cache()
+    fc.FeatureCache(cache_dir).store(
+        "k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0))
+    )
+
+    payload = torch.load(cache_dir / "k.pt", map_location="cpu", weights_only=True)
+
+    assert payload["version"] == 2
+
+
+def _to_version_1(payload: dict[str, Any]) -> None:
+    """Rewrite a stored entry in the story 128 format: version 1, no per-kind counts, no anaphor kinds."""
+    payload["version"] = 1
+    payload.pop("gold_counts", None)
+    if payload.get("example") is not None:
+        payload["example"].pop("kinds", None)
+
+
+def test_load_discards_an_entry_in_the_old_format(cache_dir: Path, caplog: pytest.LogCaptureFixture):
+    """Story 129 AC4: a version-1 entry is never reused."""
+    fc = _cache()
+    caplog.set_level(logging.INFO)
+    path = _store_valid(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    _to_version_1(payload)
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+    assert _discard_logged(caplog)
+
+
+def test_load_discards_a_version_1_entry_even_with_new_fields(cache_dir: Path, caplog: pytest.LogCaptureFixture):
+    fc = _cache()
+    caplog.set_level(logging.INFO)
+    path = _store_valid(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    payload["version"] = 1
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+
+
+def test_run_rebuilds_every_entry_in_the_old_format(
+    warm: Callable[[], None],
+    pipeline: Any,
+    inputs: list[Path],
+    cache_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    warm()
+    for path in _entries(cache_dir):
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+        _to_version_1(payload)
+        torch.save(payload, path)
+
+    spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
+
+    assert set(spy.doc_ids) == ALL_DOC_IDS
+    assert _cache_counts(caplog) == (0, N_DOCS)
+    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 2 for p in _entries(cache_dir))
 
 
 def test_load_of_a_missing_key_is_a_miss(cache_dir: Path):
@@ -919,7 +1213,9 @@ def test_load_of_a_missing_key_is_a_miss(cache_dir: Path):
 
 def test_stored_entry_is_plain_data_loadable_with_weights_only(cache_dir: Path):
     fc = _cache()
-    fc.FeatureCache(cache_dir).store("k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0))
+    fc.FeatureCache(cache_dir).store(
+        "k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0))
+    )
 
     torch.load(cache_dir / "k.pt", map_location="cpu", weights_only=True)
 
@@ -933,7 +1229,9 @@ def test_store_creates_the_directory(tmp_path: Path):
     fc = _cache()
     directory = tmp_path / "a" / "b" / "cache"
 
-    fc.FeatureCache(directory).store("k", fc.CachedDocument(example=None, gold_total=0, dropped=0))
+    fc.FeatureCache(directory).store(
+        "k", fc.CachedDocument(example=None, gold_total=0, dropped=0, gold_counts=_gold_counts(0, 0))
+    )
 
     assert (directory / "k.pt").is_file()
 
@@ -950,7 +1248,9 @@ def test_store_writes_a_same_directory_temp_file_then_replaces(monkeypatch: pyte
 
     monkeypatch.setattr(os, "replace", spy)
 
-    fc.FeatureCache(cache_dir).store("k", fc.CachedDocument(example=_example(), gold_total=4, dropped=1))
+    fc.FeatureCache(cache_dir).store(
+        "k", fc.CachedDocument(example=_example(), gold_total=4, dropped=1, gold_counts=_gold_counts(4, 1))
+    )
 
     assert len(calls) == 1
     src, dst = calls[0]
@@ -973,7 +1273,9 @@ def test_failed_store_leaves_no_temp_file(monkeypatch: pytest.MonkeyPatch, cache
     monkeypatch.setattr(torch, "save", bad_save)
 
     try:
-        fc.FeatureCache(cache_dir).store("k", fc.CachedDocument(example=None, gold_total=0, dropped=0))
+        fc.FeatureCache(cache_dir).store(
+            "k", fc.CachedDocument(example=None, gold_total=0, dropped=0, gold_counts=_gold_counts(0, 0))
+        )
     except RuntimeError:
         pass
 
@@ -984,7 +1286,7 @@ def test_failed_store_leaves_no_temp_file(monkeypatch: pytest.MonkeyPatch, cache
 def test_load_uses_weights_only(monkeypatch: pytest.MonkeyPatch, cache_dir: Path):
     fc = _cache()
     cache = fc.FeatureCache(cache_dir)
-    cache.store("k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0))
+    cache.store("k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)))
     calls: list[dict[str, Any]] = []
     real_load = torch.load
 
@@ -1035,7 +1337,7 @@ def test_load_discards_an_unreadable_entry(kind: str, cache_dir: Path, caplog: p
     fc = _cache()
     caplog.set_level(logging.INFO)
     cache = fc.FeatureCache(cache_dir)
-    cache.store("k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0))
+    cache.store("k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)))
     _write_corrupt(cache_dir / "k.pt", kind)
 
     assert cache.load("k") is None
@@ -1076,7 +1378,9 @@ def test_run_rebuilds_a_corrupt_entry(
 
 def _store_valid(cache_dir: Path, key: str = "k") -> Path:
     fc = _cache()
-    fc.FeatureCache(cache_dir).store(key, fc.CachedDocument(example=_example(), gold_total=9, dropped=2))
+    fc.FeatureCache(cache_dir).store(
+        key, fc.CachedDocument(example=_example(), gold_total=9, dropped=2, gold_counts=_gold_counts(9, 2))
+    )
     return cache_dir / f"{key}.pt"
 
 
@@ -1257,6 +1561,34 @@ def _dropped_exceeds_gold_total(p: dict[str, Any]) -> None:
     p["dropped"] = p["gold_total"] + 1
 
 
+def _kinds_longer_than_targets(p: dict[str, Any]) -> None:
+    p["example"]["kinds"].append("entity")
+
+
+def _kinds_missing(p: dict[str, Any]) -> None:
+    del p["example"]["kinds"]
+
+
+def _kind_unknown(p: dict[str, Any]) -> None:
+    p["example"]["kinds"][0] = "banana"
+
+
+def _gold_counts_missing(p: dict[str, Any]) -> None:
+    del p["gold_counts"]
+
+
+def _gold_counts_not_a_dict(p: dict[str, Any]) -> None:
+    p["gold_counts"] = [1, 2]
+
+
+def _gold_count_negative(p: dict[str, Any]) -> None:
+    p["gold_counts"]["entity"]["aligned"] = -1
+
+
+def _gold_count_not_an_int(p: dict[str, Any]) -> None:
+    p["gold_counts"]["nominal"]["dropped"] = 1.5
+
+
 NESTED_MUTATIONS: dict[str, Callable[[dict[str, Any]], None]] = {
     "mention-emb-1d": _m_emb_1d,
     "mention-emb-wrong-dim": _m_emb_wrong_dim,
@@ -1293,6 +1625,13 @@ NESTED_MUTATIONS: dict[str, Callable[[dict[str, Any]], None]] = {
     "gold-total-negative": _gold_total_negative,
     "dropped-negative": _dropped_negative,
     "dropped-exceeds-gold-total": _dropped_exceeds_gold_total,
+    "kinds-longer-than-targets": _kinds_longer_than_targets,
+    "kinds-missing": _kinds_missing,
+    "kind-unknown": _kind_unknown,
+    "gold-counts-missing": _gold_counts_missing,
+    "gold-counts-not-a-dict": _gold_counts_not_a_dict,
+    "gold-count-negative": _gold_count_negative,
+    "gold-count-not-an-int": _gold_count_not_an_int,
 }
 
 

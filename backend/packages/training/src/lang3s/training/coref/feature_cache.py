@@ -1,10 +1,12 @@
-"""On-disk cache of coreference ranker training features, so retraining skips the tokenization, embedding and NER run.
+"""On-disk cache of coreference ranker training features, so retraining skips the annotation pipeline run.
 
-Each document's ``TrainingExample`` (or ``None`` when it has no candidate pairs) and its gold and dropped mention
-counts are stored as ``<key>.pt`` under the cache directory. The key (``cache_key``) hashes the document id, source,
-text and clusters together with the feature fingerprint (``feature_fingerprint``): the ``lang3s.nlp.pipeline.coref``
-source and data files (including the bundled ``gender_data.json.gz``), the spaCy model name and version,
-``config.ner_model``, and the names, sizes and modification times of the files under ``config.models_dir/embedding``.
+Each document's ``TrainingExample`` (or ``None`` when it has no anaphor with candidates), its gold and dropped mention
+counts and its per-kind gold mention counts are stored as ``<key>.pt`` under the cache directory. The key
+(``cache_key``) hashes the document id, source, text and clusters together with the feature fingerprint
+(``feature_fingerprint``): the ``lang3s.nlp.pipeline.coref`` source and data files (including the bundled
+``gender_data.json.gz``), ``lang3s.nlp.pipeline.core`` (the span-embedding back-fill), the heavy tagger's source
+files, the spaCy model name and version, ``config.ner_model``, and the names, sizes and modification times of the files
+under ``config.models_dir/embedding`` and ``config.adapters_dir`` (the heavy tagger weights).
 
 Entries hold only dicts, lists, ints, strings and tensors, are written atomically (temp file then ``os.replace``) and
 are read with ``torch.load(weights_only=True)``. An unreadable or wrong-shaped entry is logged, deleted, and reported
@@ -29,7 +31,11 @@ from lang3s.nlp.pipeline.coref import CandidatePairs
 from lang3s.training.coref.coref_corpora import CorefDocument
 
 __all__ = [
+    "ANAPHOR_KINDS",
     "COREF_PACKAGE_DIR",
+    "GOLD_KINDS",
+    "HEAVY_TAGGER_DIR",
+    "PIPELINE_CORE_FILE",
     "CachedDocument",
     "FeatureCache",
     "TrainingExample",
@@ -43,30 +49,48 @@ logger = logging.getLogger(__name__)
 COREF_PACKAGE_DIR: Path = Path(_coref_package.__file__).resolve().parent
 """Directory of the ``lang3s.nlp.pipeline.coref`` package, whose source and data files shape the features."""
 
+PIPELINE_CORE_FILE: Path = COREF_PACKAGE_DIR.parent / "core.py"
+"""The ``lang3s.nlp.pipeline.core`` module, whose span-embedding back-fill shapes the mention embeddings."""
+
+HEAVY_TAGGER_DIR: Path = COREF_PACKAGE_DIR.parent / "heavy_tagger"
+"""Directory of the ``lang3s.nlp.pipeline.heavy_tagger`` package, whose tags shape the sieve mentions."""
+
 _FINGERPRINT_SUFFIXES = (".py", ".txt", ".gz")
-_ENTRY_VERSION = 1
+_ENTRY_VERSION = 2
+_GOLD_COUNT_KEYS = frozenset({"aligned", "dropped"})
+
+ANAPHOR_KINDS = ("entity", "nominal")
+"""Kinds of the anaphors the neural pass scores (pronouns are never anaphors)."""
+
+GOLD_KINDS = ("entity", "nominal", "pronoun")
+"""Kinds of gold mentions counted as aligned or dropped."""
 _BATCH_KEYS = frozenset({"emb", "pos_idx", "ner_idx", "gender_idx"})
 _INTEGER_DTYPES = frozenset({torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64})
 
 
 @dataclass
 class TrainingExample:
-    """One document's candidate pairs and, per mention with candidates, its pair indices and gold score positions."""
+    """One document's candidate pairs and, per anaphor, its pair indices, gold score positions, gender and kind."""
 
     source: str
     pairs: CandidatePairs
     targets: list[tuple[torch.Tensor, torch.Tensor, set[int]]]
     gender_idx: list[int]
     embedding_dim: int
+    kinds: list[str]
 
 
 @dataclass
 class CachedDocument:
-    """A document's training example (``None`` without candidate pairs) and its gold and dropped mention counts."""
+    """A document's training example (``None`` without anaphors) and its gold mention counts.
+
+    ``gold_counts`` maps each of ``GOLD_KINDS`` to ``{"aligned": n, "dropped": n}``.
+    """
 
     example: TrainingExample | None
     gold_total: int
     dropped: int
+    gold_counts: dict[str, dict[str, int]]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -101,18 +125,28 @@ def feature_fingerprint() -> str:
         if path.is_file() and path.name.endswith(_FINGERPRINT_SUFFIXES):
             _update(digest, f"coref/{path.name}", path.read_bytes())
 
+    _update(digest, "pipeline/core.py", Path(PIPELINE_CORE_FILE).read_bytes())
+    tagger_dir = Path(HEAVY_TAGGER_DIR)
+    for path in sorted(tagger_dir.iterdir(), key=lambda p: p.name):
+        if path.is_file() and path.suffix == ".py":
+            _update(digest, f"heavy_tagger/{path.name}", path.read_bytes())
+
     _update(digest, "spacy", json.dumps(list(spacy_model_identity())).encode())
     _update(digest, "ner_model", str(config.ner_model).encode())
+    _update(digest, "embedding", json.dumps(_file_stats(config.models_dir / "embedding")).encode())
+    _update(digest, "adapters", json.dumps(_file_stats(config.adapters_dir)).encode())
+    return digest.hexdigest()
 
-    embedding_dir = config.models_dir / "embedding"
+
+def _file_stats(directory: Path) -> list[list[Any]]:
+    """Relative name, size and modification time of every file under ``directory`` (empty when it is missing)."""
     files: list[list[Any]] = []
-    if embedding_dir.is_dir():
-        for path in sorted(embedding_dir.rglob("*")):
+    if directory.is_dir():
+        for path in sorted(directory.rglob("*")):
             if path.is_file():
                 stat = path.stat()
-                files.append([path.relative_to(embedding_dir).as_posix(), stat.st_size, stat.st_mtime_ns])
-    _update(digest, "embedding", json.dumps(sorted(files)).encode())
-    return digest.hexdigest()
+                files.append([path.relative_to(directory).as_posix(), stat.st_size, stat.st_mtime_ns])
+    return sorted(files)
 
 
 def cache_key(coref_doc: CorefDocument, fingerprint: str) -> str:
@@ -146,6 +180,7 @@ def _encode(entry: CachedDocument) -> dict[str, Any]:
             "source": example.source,
             "embedding_dim": int(example.embedding_dim),
             "gender_idx": [int(g) for g in example.gender_idx],
+            "kinds": list(example.kinds),
             "mention_batch": dict(pairs.mention_batch),
             "candidate_batch": dict(pairs.candidate_batch),
             "distances": pairs.distances,
@@ -158,6 +193,7 @@ def _encode(entry: CachedDocument) -> dict[str, Any]:
         "version": _ENTRY_VERSION,
         "gold_total": int(entry.gold_total),
         "dropped": int(entry.dropped),
+        "gold_counts": {kind: {key: int(n) for key, n in counts.items()} for kind, counts in entry.gold_counts.items()},
         "example": encoded,
     }
 
@@ -253,7 +289,11 @@ def _decode_example(value: Any) -> TrainingExample:
         routing[_int(index, "routing key")] = pair_indices
     targets = [_decode_target(item, n_pairs) for item in _list(value.get("targets"), "targets")]
     gender_idx = _ints(value.get("gender_idx"), "gender_idx")
-    _expect(len(targets) == len(gender_idx) == len(routing), "targets, gender_idx and routing lengths differ")
+    kinds = [_expect_str(kind, "kind") for kind in _list(value.get("kinds"), "kinds")]
+    _expect(all(kind in ANAPHOR_KINDS for kind in kinds), "kinds has an unknown kind")
+    _expect(
+        len(targets) == len(gender_idx) == len(kinds) == len(routing), "targets, gender_idx, kinds and routing differ"
+    )
     pairs = CandidatePairs(
         mention_batch=mention_batch,
         candidate_batch=candidate_batch,
@@ -266,22 +306,36 @@ def _decode_example(value: Any) -> TrainingExample:
         targets=targets,
         gender_idx=gender_idx,
         embedding_dim=embedding_dim,
+        kinds=kinds,
     )
+
+
+def _decode_gold_counts(value: Any) -> dict[str, dict[str, int]]:
+    _expect(isinstance(value, dict) and set(value) == set(GOLD_KINDS), "gold_counts does not have every kind")
+    counts: dict[str, dict[str, int]] = {}
+    for kind in GOLD_KINDS:
+        item = value[kind]
+        _expect(isinstance(item, dict) and set(item) == _GOLD_COUNT_KEYS, f"gold_counts.{kind} has unexpected keys")
+        counts[kind] = {key: _int(item[key], f"gold_counts.{kind}.{key}") for key in sorted(_GOLD_COUNT_KEYS)}
+        _expect(all(n >= 0 for n in counts[kind].values()), f"gold_counts.{kind} has a negative count")
+    return counts
 
 
 def _decode(value: Any) -> CachedDocument:
     _expect(isinstance(value, dict), "entry is not a dict")
-    _expect(set(value) == {"version", "gold_total", "dropped", "example"}, "entry has unexpected keys")
-    _expect(value["version"] == _ENTRY_VERSION, "entry has an unknown version")
+    _expect(value.get("version") == _ENTRY_VERSION, "entry has an unknown version")
+    _expect(set(value) == {"version", "gold_total", "dropped", "gold_counts", "example"}, "entry has unexpected keys")
     gold_total = _int(value["gold_total"], "gold_total")
     dropped = _int(value["dropped"], "dropped")
     _expect(gold_total >= 0, "gold_total is negative")
     _expect(0 <= dropped <= gold_total, "dropped is outside [0, gold_total]")
+    gold_counts = _decode_gold_counts(value["gold_counts"])
     example = value["example"]
     return CachedDocument(
         example=None if example is None else _decode_example(example),
         gold_total=gold_total,
         dropped=dropped,
+        gold_counts=gold_counts,
     )
 
 
