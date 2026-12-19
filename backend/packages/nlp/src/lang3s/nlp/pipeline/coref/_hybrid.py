@@ -7,6 +7,9 @@ then writes every multi-mention cluster to the document: the cluster's name span
 without padding or role titles, else the earliest nominal, else the earliest mention) gets an ``ENTITY`` annotation
 (reused when one has exactly that span, created otherwise), and every other member's entity annotation (created when
 missing) and every pronoun member's tokens get ``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of that name entity.
+Non-referring members (one-word relative or demonstrative pronouns and ``what``) stay in clustering but are never
+written: no entity is created, retyped or stamped over them and their tokens are not stamped. A cluster with no other
+member writes nothing.
 """
 
 from __future__ import annotations
@@ -133,12 +136,21 @@ class HybridCorefPipeline:
 def _entity_type(
     cluster: MentionCluster, name: ClusterName, entity_by_span: dict[tuple[int, int], TextAnnotation]
 ) -> str:
-    """The name span's entity type, else the canonical entity's, else the most common member type, else ``MISC``."""
-    for span in (name.span, (cluster.canonical.start, cluster.canonical.end)):
+    """The name span's entity type, else the canonical entity's, else the most common member type, else ``MISC``.
+
+    Entities over non-referring members never decide the type.
+    """
+    canonical = cluster.canonical
+    spans = [name.span] if canonical.is_non_referring else [name.span, (canonical.start, canonical.end)]
+    for span in spans:
         entity = entity_by_span.get(span)
         if entity is not None and entity.value:
             return entity.value
-    values = [e.value for m in cluster.mentions if (e := entity_by_span.get((m.start, m.end))) is not None and e.value]
+    values = [
+        e.value
+        for m in cluster.mentions
+        if not m.is_non_referring and (e := entity_by_span.get((m.start, m.end))) is not None and e.value
+    ]
     return Counter(values).most_common(1)[0][0] if values else DEFAULT_ENTITY_TYPE
 
 
@@ -168,8 +180,12 @@ def _finalize(state: CorefState, text: Text) -> None:
     entity_by_span: dict[tuple[int, int], TextAnnotation] = {}
     for entity in text.entities:
         entity_by_span.setdefault((entity.start, entity.end), entity)
-    clusters = [cluster for cluster in state.clusters() if len(cluster.mentions) >= 2]
-    clustered_spans = {(m.start, m.end) for cluster in clusters for m in cluster.mentions}
+    clusters = [
+        cluster
+        for cluster in state.clusters()
+        if len(cluster.mentions) >= 2 and any(not m.is_non_referring for m in cluster.mentions)
+    ]
+    clustered_spans = {(m.start, m.end) for cluster in clusters for m in cluster.mentions if not m.is_non_referring}
     titles = language_person_titles(state.language_code)
     tokens = text.tokens
 
@@ -187,6 +203,12 @@ def _finalize(state: CorefState, text: Text) -> None:
             if (mention.start, mention.end) == name.span:
                 continue
             entity = entity_by_span.get((mention.start, mention.end))
+            if mention.is_non_referring:
+                # An existing entity (e.g. NER) is counted under the cluster's name but never retyped or removed.
+                if entity is not None:
+                    for key, value in stamps.items():
+                        entity[key] = value
+                continue
             if entity is None:
                 entity_by_span[(mention.start, mention.end)] = _add_entity(
                     text, mention.start, mention.end, mention.sentence_index, entity_type, dict(stamps)

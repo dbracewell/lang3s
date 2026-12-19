@@ -2,9 +2,11 @@
 
 Walks every sentence's constituent tree in left-to-right, breadth-first order and emits ordered ``SieveMention``
 records for ``NP`` nodes (which include pronouns) and entity annotations. Entities that do not match a tree node follow
-the smallest ``NP`` that contains them. Non-coreferent entity types (dates, cardinals, money, ...), pleonastic ``it``
-and duplicate spans are dropped. Each mention carries the gender, number, animacy, person and NER attributes that
-``MentionCluster`` accumulates when sieves merge clusters. An empty attribute set means "unknown".
+the smallest ``NP`` that contains them. Non-coreferent entity types (dates, cardinals, money, ...), pleonastic ``it``,
+existential ``there`` (tag ``EX`` or dependency ``expl``) and duplicate spans are dropped. One-word relative pronouns,
+demonstratives and ``what`` stay mentions for clustering but are flagged ``is_non_referring``: they name nothing, so the
+coref step writes no entity or stamp over them. Each mention carries the gender, number, animacy, person and NER
+attributes that ``MentionCluster`` accumulates when sieves merge clusters. An empty attribute set means "unknown".
 """
 
 from __future__ import annotations
@@ -35,6 +37,11 @@ PERSON_ENT_TYPE = "PERSON"
 PROPER_NOUN_POS = "PROPN"
 # ``MentionFeatures.animacy`` values that carry agreement information (``collective`` is flagged separately)
 KNOWN_ANIMACIES = frozenset({"animate", "inanimate"})
+# Fine-grained tag and dependency of existential ``there``
+EXISTENTIAL_TAG = "EX"
+EXPLETIVE_RELATION = "expl"
+# One-word mentions that name nothing: relative pronouns, demonstratives and ``what``
+NON_REFERRING_WORDS = frozenset({"which", "that", "who", "whom", "whose", "this", "these", "those", "what"})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,6 +59,7 @@ class SieveMention:
     is_proper: bool = False
     is_entity: bool = False
     is_collective: bool = False
+    is_non_referring: bool = False
     genders: frozenset[str] = frozenset()
     numbers: frozenset[str] = frozenset()
     animacies: frozenset[str] = frozenset()
@@ -129,6 +137,21 @@ def _ordered_candidates(
     return [(node, entity) for _, node, entity in keyed]
 
 
+def _is_existential(node: ConstituentNode, tokens: list[TextAnnotation]) -> bool:
+    """True for a one-token mention tagged ``EX`` or attached as ``expl`` (existential ``there``)."""
+    if node.end - node.start != 1:
+        return False
+    token = tokens[node.start]
+    return token.get(Metadata.TAG) == EXISTENTIAL_TAG or token.get(Metadata.RELATION) == EXPLETIVE_RELATION
+
+
+def _is_non_referring(node: ConstituentNode, feats: MentionFeatures) -> bool:
+    """True for a one-word relative pronoun, demonstrative pronoun or ``what`` (not ``that plan``)."""
+    if node.end - node.start != 1 or node.head_token is None:
+        return False
+    return feats.is_relative or node.head_token.content.lower() in NON_REFERRING_WORDS
+
+
 def _mention(index: int, node: ConstituentNode, entity: TextAnnotation | None, feats: MentionFeatures) -> SieveMention:
     head = node.head_token
     is_proper = (
@@ -149,6 +172,7 @@ def _mention(index: int, node: ConstituentNode, entity: TextAnnotation | None, f
         is_proper=is_proper,
         is_entity=entity is not None,
         is_collective=feats.animacy == "collective",
+        is_non_referring=_is_non_referring(node, feats),
         genders=frozenset() if genders >= ANY_GENDER else genders,
         numbers=frozenset({feats.number}) & KNOWN_NUMBERS,
         animacies=frozenset({feats.animacy}) & KNOWN_ANIMACIES,
@@ -219,7 +243,7 @@ def extract_sieve_mentions(document: Document) -> list[SieveMention]:
             span = (node.start, node.end)
             if span in seen:
                 continue
-            if entity is not None and _is_non_coref_entity(entity):
+            if (entity is not None and _is_non_coref_entity(entity)) or _is_existential(node, tokens):
                 seen.add(span)
                 continue
             feats = _features(node, entity, language_code)
