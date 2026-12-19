@@ -2,8 +2,8 @@
 
 Interface under test (approved design):
 
-- ``MentionCluster.canonical`` (``_sieve_state.py``) is unchanged; the clustering passes keep using it.
-- ``_hybrid._finalize(state, text)`` picks each multi-mention cluster's name span with a new naming step:
+- ``MentionCluster.canonical`` (``sieve_state.py``) is unchanged; the clustering passes keep using it.
+- ``hybrid._finalize(state, text)`` picks each multi-mention cluster's name span with a new naming step:
   1. The name span of a proper mention is the contiguous run of ``PROPN`` tokens holding the mention's head, with
      leading adverbs, quotes, quoted words and common-noun roles dropped ("even", "'lies'", "Charity boss"), then
      leading person role titles from the language's ``common_person_titles`` ("prime minister") stripped. Honorifics
@@ -35,26 +35,26 @@ import numpy as np
 import pytest
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import (
-    PROFILES,
-    BenchmarkDocument,
-    CorefState,
-    GenderLexicon,
-    HybridCorefPipeline,
-    MentionCluster,
-    ProfileRun,
-    SieveMention,
-    _mention_gender,
-    extract_sieve_mentions,
-    load_benchmark,
-    run_profiles,
-)
-from lang3s.nlp.pipeline.coref._cluster_naming import (  # pyright: ignore[reportPrivateUsage]
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.cluster_naming import (  # pyright: ignore[reportPrivateUsage]
     ClusterName,
     cluster_name,
     proper_name_span,
 )
-from lang3s.nlp.pipeline.coref._hybrid import _finalize  # pyright: ignore[reportPrivateUsage]
+from lang3s.nlp.pipeline.coref.eval.benchmark import (
+    PROFILES,
+    BenchmarkDocument,
+    ProfileRun,
+    load_benchmark,
+    run_profiles,
+)
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.hybrid import (
+    HybridCorefPipeline,
+    _finalize,  # pyright: ignore[reportPrivateUsage]
+)
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState, MentionCluster
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 Span = tuple[int, int]
@@ -875,7 +875,7 @@ def test_ac3_benchmark_coref_step_creates_no_entity_over_a_trimmed_name(
 
 
 # ====================================================================================================================
-# Direct unit tests of the naming step (``_cluster_naming``): proper_name_span and cluster_name tie-breaks
+# Direct unit tests of the naming step (``cluster_naming``): proper_name_span and cluster_name tie-breaks
 # ====================================================================================================================
 
 # Explicit titles so the tests do not depend on the bundled language data; "mr" is listed to prove honorifics are kept

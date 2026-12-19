@@ -23,10 +23,10 @@ from lang3s.nlp.utils.constituent_tree import (
     get_grammatical_role,
 )
 
-from ._gender_words import FEMININE_WORDS, MASCULINE_WORDS
-from ._helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
-from ._mention_gender import lexicon_gender
-from ._quotes import NON_COREF_ENT_TYPES
+from .gender_words import FEMININE_WORDS, MASCULINE_WORDS
+from .helper import NO_COREF_ONTOLOGY_TYPES, should_perform_coref
+from .mention_gender import lexicon_gender
+from .quotes import NON_COREF_ENT_TYPES
 
 # Grammatical role salience ranking (lower index = higher priority/salience)
 GRAMMATICAL_ROLE_PRIORITY: dict[str, int] = {

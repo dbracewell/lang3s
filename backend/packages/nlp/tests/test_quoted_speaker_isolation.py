@@ -12,7 +12,7 @@ speaker's cluster, the old "never directly through the other pronoun" check has 
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 

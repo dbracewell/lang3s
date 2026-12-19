@@ -1,7 +1,7 @@
 """Story 122: Hobbs and the neural coref ranker consult ``GenderLexicon`` for mention gender.
 
 Every document here is hand-built (no spaCy model) and every lexicon is a small in-memory ``GenderLexicon``
-patched in through ``lang3s.nlp.pipeline.coref._mention_gender.get_gender_lexicon``.
+patched in through ``lang3s.nlp.pipeline.coref.mention_gender.get_gender_lexicon``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,8 @@ from typing import Any
 import pytest
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import GenderInfo, GenderLexicon, _mention_gender
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderInfo, GenderLexicon
 from lang3s.nlp.pipeline.coref.hobbs import FEMININE_WORDS, MentionFeatures, check_agreement, extract_mention_features
 from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, Text, TextAnnotation
@@ -694,7 +695,7 @@ def test_the_injury_never_masc_or_fem_even_when_listed_as_a_name(use_lexicon):
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC4: helper functions in _mention_gender
+# AC4: helper functions in mention_gender
 # --------------------------------------------------------------------------------------------------------------------
 
 

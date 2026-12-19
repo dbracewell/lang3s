@@ -33,9 +33,9 @@ from functools import cache
 from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
-from ._person_names import PERSON_HONORIFICS, person_name_words
-from ._sieve_mentions import SieveMention
-from ._sieve_state import CorefState, MentionCluster
+from .person_names import PERSON_HONORIFICS, person_name_words
+from .sieve_mentions import SieveMention
+from .sieve_state import CorefState, MentionCluster
 
 __all__ = [
     "language_person_titles",

@@ -19,17 +19,16 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import (
-    CorefState,
-    GenderLexicon,
-    SieveMention,
-    _mention_gender,
-    extract_sieve_mentions,
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.sieve_head_match import (
     modifiers_compatible,
     proper_head_noun_match,
     relaxed_head_match,
     strict_head_match,
 )
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 Sieve = Callable[[CorefState], None]

@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from lang3s.nlp.pipeline.core import build_pipeline
-from lang3s.nlp.pipeline.coref import coref_pipeline_step
+from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
 from lang3s.nlp.pipeline.event import event_extraction_step
 from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
 from lang3s.nlp.pipeline.keyword import keyphrase_extraction_step

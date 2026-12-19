@@ -34,16 +34,13 @@ import pytest
 import torch
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import (
-    MASK_SCORE,
-    CorefState,
-    FastCorefRanker,
-    GenderLexicon,
-    HybridCorefPipeline,
-    _mention_gender,
-    extract_sieve_mentions,
-    neural_semantic_pass,
-)
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE, FastCorefRanker
+from lang3s.nlp.pipeline.coref.sieve_mentions import extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_neural import neural_semantic_pass
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 EMB = 8
@@ -656,7 +653,7 @@ def test_ac4_pass_does_not_merge_on_a_tie_with_the_own_score():
 
 
 def test_ac4_pass_asks_for_the_no_antecedent_score_of_each_anaphors_own_rows():
-    from lang3s.nlp.pipeline.coref import batch_anaphor_examples, iter_anaphor_examples
+    from lang3s.nlp.pipeline.coref.neural_examples import batch_anaphor_examples, iter_anaphor_examples
 
     doc = _three_sentences()
     expected = [batch_anaphor_examples([e]).mention_batch for e in iter_anaphor_examples(_state(doc))]

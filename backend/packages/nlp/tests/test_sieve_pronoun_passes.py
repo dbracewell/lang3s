@@ -19,19 +19,14 @@ from typing import Any
 import pytest
 
 from lang3s.nlp.language import get_language
-from lang3s.nlp.pipeline.coref import (
-    CorefState,
-    GenderLexicon,
-    MentionCluster,
-    SieveMention,
-    _mention_gender,
-    appositive_match,
-    exact_string_match,
-    extract_sieve_mentions,
-    hobbs_pronoun_pass,
-    speaker_discourse_pass,
-)
-from lang3s.nlp.pipeline.coref._direct_speech import find_speech_contexts
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.direct_speech import find_speech_contexts
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_passes import exact_string_match
+from lang3s.nlp.pipeline.coref.sieve_precise import appositive_match
+from lang3s.nlp.pipeline.coref.sieve_pronouns import hobbs_pronoun_pass, speaker_discourse_pass
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState, MentionCluster
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 # --------------------------------------------------------------------------------------------------------------------

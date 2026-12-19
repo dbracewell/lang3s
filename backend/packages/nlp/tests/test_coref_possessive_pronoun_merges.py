@@ -6,7 +6,7 @@ Behaviour under test (approved design):
   head "Y": the possessor's entity type (PERSON, ORG) no longer leaks into the phrase, so "Mr Kennedy's tour" is
   singular, inanimate, not collective and neither masculine nor feminine (AC3). The possessor "Mr Kennedy" keeps its
   title and is masculine, so "he" resolves to it (AC1).
-- ``CorefState`` (``_sieve_state.py``) never lets a cluster holding "he", "she", "him", "her", "his" or "hers" merge
+- ``CorefState`` (``sieve_state.py``) never lets a cluster holding "he", "she", "him", "her", "his" or "hers" merge
   with a cluster whose non-pronoun mentions are all inanimate nominals (AC4). Every pass merges through
   ``CorefState.merge`` / ``can_merge``.
 
@@ -25,19 +25,18 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import (
+from lang3s.nlp.pipeline.coref.eval.benchmark import (
     PROFILES,
     BenchmarkDocument,
-    CorefState,
-    HybridCorefPipeline,
     ProfileRun,
-    SieveMention,
-    extract_predicted_clusters,
-    extract_sieve_mentions,
     load_benchmark,
     run_profiles,
     trap_violations,
 )
+from lang3s.nlp.pipeline.coref.eval.coref_eval import extract_predicted_clusters
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata
 

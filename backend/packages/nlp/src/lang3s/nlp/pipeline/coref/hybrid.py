@@ -35,14 +35,14 @@ from lang3s.nlp.schema import (
 )
 
 from ..versioning import package_version
-from ._cluster_naming import ClusterName, cluster_name
-from ._neural_examples import run_sieve_stage
-from ._sieve_head_match import language_person_titles
-from ._sieve_mentions import extract_sieve_mentions
-from ._sieve_neural import neural_semantic_pass
-from ._sieve_pronouns import hobbs_pronoun_pass
-from ._sieve_state import CorefState, MentionCluster
+from .cluster_naming import ClusterName, cluster_name
+from .neural_examples import run_sieve_stage
 from .ranker import FastCorefRanker, load_ranker
+from .sieve_head_match import language_person_titles
+from .sieve_mentions import extract_sieve_mentions
+from .sieve_neural import neural_semantic_pass
+from .sieve_pronouns import hobbs_pronoun_pass
+from .sieve_state import CorefState, MentionCluster
 
 __all__ = ["HybridCorefPipeline", "get_hybrid_coref_pipeline"]
 

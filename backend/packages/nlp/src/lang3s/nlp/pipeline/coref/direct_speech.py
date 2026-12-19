@@ -13,7 +13,7 @@ from collections.abc import Sequence, Set
 
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
-from ._quotes import (
+from .quotes import (
     CLOSE_CURLY_QUOTE,
     OPEN_CURLY_QUOTE,
     SPEAKER_RELATION,

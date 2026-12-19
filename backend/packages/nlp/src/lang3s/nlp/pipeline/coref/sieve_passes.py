@@ -14,8 +14,8 @@ from collections.abc import Callable, Sequence
 
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
-from ._sieve_mentions import SieveMention
-from ._sieve_state import CorefState
+from .sieve_mentions import SieveMention
+from .sieve_state import CorefState
 
 __all__ = ["exact_string_match", "relaxed_exact_string_match"]
 

@@ -2,10 +2,10 @@
 
 Behaviour under test (approved design):
 
-- ``extract_sieve_mentions`` (``_sieve_mentions.py``) drops a one-token mention whose token is tagged ``EX`` or has the
+- ``extract_sieve_mentions`` (``sieve_mentions.py``) drops a one-token mention whose token is tagged ``EX`` or has the
   dependency ``expl`` (existential "there"), the way it already drops pleonastic "it" (AC1).
 - One-token mentions that are relative pronouns ("which", "that", "who", "whom", "whose"), one-word demonstratives
-  ("this", "that", "these", "those") or "what" stay in clustering, but ``_hybrid._finalize`` creates no entity over
+  ("this", "that", "these", "those") or "what" stay in clustering, but ``hybrid._finalize`` creates no entity over
   them and does not stamp their tokens (AC2). An existing (NER) entity on them is never removed or retyped, but it
   does get the cluster name's ``COREF`` / ``COREF_TEXT`` stamp (AC5, human decision). The naming step
   never picks them, and a cluster with no member that can be named writes nothing (AC3). A demonstrative inside a
@@ -29,22 +29,19 @@ import numpy as np
 import pytest
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import (
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.cluster_naming import cluster_name  # pyright: ignore[reportPrivateUsage]
+from lang3s.nlp.pipeline.coref.eval.benchmark import (
     PROFILES,
     BenchmarkDocument,
-    CorefState,
-    GenderLexicon,
-    HybridCorefPipeline,
-    MentionCluster,
     ProfileRun,
-    SieveMention,
-    _mention_gender,
-    extract_sieve_mentions,
     load_benchmark,
     run_profiles,
 )
-from lang3s.nlp.pipeline.coref._cluster_naming import cluster_name  # pyright: ignore[reportPrivateUsage]
-from lang3s.nlp.pipeline.coref._hybrid import _entity_type, _finalize  # pyright: ignore[reportPrivateUsage]
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline, _entity_type, _finalize  # pyright: ignore[reportPrivateUsage]
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState, MentionCluster
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation, source_component
 
 Span = tuple[int, int]

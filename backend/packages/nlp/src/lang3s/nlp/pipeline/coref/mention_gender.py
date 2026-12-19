@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from lang3s.nlp.ontology import Ontology, get_ontology
 from lang3s.nlp.schema import AnnotationTypes, Metadata, Text, TextAnnotation
 
-from ._gender_lexicon import HONORIFICS, GenderInfo, get_gender_lexicon
+from .gender_lexicon import HONORIFICS, GenderInfo, get_gender_lexicon
 
 __all__ = ["get_gender_lexicon", "lexicon_gender", "person_surnames", "title_gender"]
 

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ._gender_words import FEMININE_WORDS, MASCULINE_WORDS
+from .gender_words import FEMININE_WORDS, MASCULINE_WORDS
 
 _HERE = Path(__file__).resolve().parent
 _BUNDLED_DATA = _HERE / "gender_data.json.gz"

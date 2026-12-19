@@ -1,6 +1,7 @@
 """Story 116: multi-genre real-world coreference benchmark and quality gates.
 
-Interface under test (approved design, ``_benchmark.py``, re-exported from ``lang3s.nlp.pipeline.coref``):
+Interface under test (approved design, ``lang3s.nlp.pipeline.coref.eval.benchmark``; the package root re-exports
+nothing):
 
 - ``GENRES = ("political_news", "business_ma", "narrative_dialogue", "technical", "precision_trap")`` and
   ``TRAP_KINDS = ("same_surname", "korea", "us_pronoun", "pleonastic_it", "unattributed_quote")``.
@@ -40,22 +41,24 @@ import pytest
 import torch
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import (
+from lang3s.nlp.pipeline.coref.eval import benchmark as _benchmark
+from lang3s.nlp.pipeline.coref.eval.benchmark import (
     GENRES,
-    PHENOMENA,
     PROFILES,
     TRAP_KINDS,
     BenchmarkAlignmentError,
     BenchmarkDocument,
-    CorpusEvaluation,
-    GoldDocument,
     ProfileRun,
-    _benchmark,
     align_char_span,
-    extract_predicted_clusters,
     load_benchmark,
     run_profiles,
     trap_violations,
+)
+from lang3s.nlp.pipeline.coref.eval.coref_eval import (
+    PHENOMENA,
+    CorpusEvaluation,
+    GoldDocument,
+    extract_predicted_clusters,
 )
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata

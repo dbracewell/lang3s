@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from lang3s.nlp.pipeline.coref._quotes import (
+from lang3s.nlp.pipeline.coref.quotes import (
     AttributedQuote,
     find_attributed_quotes,
     find_quote_spans,

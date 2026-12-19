@@ -16,10 +16,10 @@ from typing import Literal
 
 from lang3s.nlp.schema import Document, Metadata
 
-from ._conll_metrics import CorefMetrics, Score, evaluate_partitions, micro_average
-from ._hybrid import HybridCorefPipeline
-from ._sieve_mentions import span_head
-from .ranker import FastCorefRanker
+from ..hybrid import HybridCorefPipeline
+from ..ranker import FastCorefRanker
+from ..sieve_mentions import span_head
+from .conll_metrics import CorefMetrics, Score, evaluate_partitions, micro_average
 
 __all__ = [
     "PHENOMENA",

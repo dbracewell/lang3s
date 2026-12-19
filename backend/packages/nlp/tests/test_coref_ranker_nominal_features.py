@@ -1,7 +1,7 @@
 """Story 130 (AC1, AC2, AC3, AC6): the mention features nominal anaphors need, from ``create_coref_mention``.
 
-Interface under test (approved design, ``_coref_ranker.py`` and ``_nominal_classes.py``, exported from
-``lang3s.nlp.pipeline.coref``):
+Interface under test (approved design, ``_coref_ranker.py`` (now ``ranker.py``) and ``nominal_classes.py``; since story
+138 the names are public from those modules and the ``lang3s.nlp.pipeline.coref`` package re-exports nothing):
 
 - ``DETERMINER_MAP = {"proper": 1, "definite": 2, "demonstrative": 3, "possessive": 4, "indefinite": 5, "bare": 6}``
   (0 is unknown) and feature key ``det_idx``. English rules on the mention's head: a ``PROPN`` head is proper, a
@@ -12,7 +12,7 @@ Interface under test (approved design, ``_coref_ranker.py`` and ``_nominal_class
 - ``NUMBER_MAP = {"Sing": 1, "Plur": 2}`` (0 is unknown) from the head's ``Metadata.NUMBER``, feature key
   ``number_idx``; ``gender_idx`` keeps its own rules.
 - A non-entity mention whose common-noun head lemma is listed in the nominal classes gets ``NER_MAP[class]`` as its
-  ``ner_idx`` (``_nominal_classes.nominal_class(lemma)``, which reads ``_nominal_classes.load_nominal_classes()``
+  ``ner_idx`` (``nominal_classes.nominal_class(lemma)``, which reads ``nominal_classes.load_nominal_classes()``
   through its module-level name, so tests patch that loader with an in-memory list). Entity mentions keep their NER
   type, and ``gender_idx`` is computed from the NER index before the nominal class is applied.
 - Feature key ``head_emb``: the head token's embedding as a float32 tensor next to the span mean ``emb`` (the span
@@ -37,20 +37,16 @@ import pytest
 import torch
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import (
-    GENDER_ANIMACY_MAP,
-    CorefState,
-    GenderLexicon,
-    _mention_gender,
-    create_coref_mention,
-    exact_string_match,
-    extract_sieve_mentions,
-)
-from lang3s.nlp.pipeline.coref.ranker import NER_MAP
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, NER_MAP, create_coref_mention
+from lang3s.nlp.pipeline.coref.sieve_mentions import extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_passes import exact_string_match
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 DIM = config.semantic_embedding_dimension
-NOMINAL_CLASSES_MODULE = "lang3s.nlp.pipeline.coref._nominal_classes"
+NOMINAL_CLASSES_MODULE = "lang3s.nlp.pipeline.coref.nominal_classes"
 
 PROPER, DEFINITE, DEMONSTRATIVE, POSSESSIVE, INDEFINITE, BARE, UNKNOWN = 1, 2, 3, 4, 5, 6, 0
 SING, PLUR = 1, 2
@@ -67,13 +63,13 @@ TEST_CLASSES = {
 
 
 def _det_map() -> dict[str, int]:
-    from lang3s.nlp.pipeline.coref import DETERMINER_MAP
+    from lang3s.nlp.pipeline.coref.ranker import DETERMINER_MAP
 
     return DETERMINER_MAP
 
 
 def _number_map() -> dict[str, int]:
-    from lang3s.nlp.pipeline.coref import NUMBER_MAP
+    from lang3s.nlp.pipeline.coref.ranker import NUMBER_MAP
 
     return NUMBER_MAP
 
@@ -208,7 +204,7 @@ def lexicon(monkeypatch: pytest.MonkeyPatch) -> Iterator[GenderLexicon]:
 
 
 def _patch_nominal_classes(monkeypatch: pytest.MonkeyPatch, classes: dict[str, str]) -> None:
-    """Replace ``_nominal_classes.load_nominal_classes`` with an in-memory list.
+    """Replace ``nominal_classes.load_nominal_classes`` with an in-memory list.
 
     Before the module exists there is nothing to patch; the tests then fail on their assertions (missing behavior)
     instead of erroring in the fixture.
@@ -238,7 +234,7 @@ def no_nominal_classes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_ac1_determiner_map_is_exported_with_the_pinned_indices():
-    import lang3s.nlp.pipeline.coref as coref
+    import lang3s.nlp.pipeline.coref.ranker as ranker
 
     assert _det_map() == {
         "proper": 1,
@@ -248,14 +244,14 @@ def test_ac1_determiner_map_is_exported_with_the_pinned_indices():
         "indefinite": 5,
         "bare": 6,
     }
-    assert "DETERMINER_MAP" in coref.__all__
+    assert hasattr(ranker, "DETERMINER_MAP")
 
 
 def test_ac1_number_map_is_exported_with_the_pinned_indices():
-    import lang3s.nlp.pipeline.coref as coref
+    import lang3s.nlp.pipeline.coref.ranker as ranker
 
     assert _number_map() == {"Sing": 1, "Plur": 2}
-    assert "NUMBER_MAP" in coref.__all__
+    assert hasattr(ranker, "NUMBER_MAP")
 
 
 # ====================================================================================================================
@@ -817,7 +813,7 @@ THE_TECH_GIANT = [("The", "DET"), ("tech", "NOUN"), ("giant", "NOUN")]
 
 
 def _examples(state: CorefState) -> dict[tuple[int, int], Any]:
-    from lang3s.nlp.pipeline.coref import iter_anaphor_examples
+    from lang3s.nlp.pipeline.coref.neural_examples import iter_anaphor_examples
 
     return {(e.anaphor.start, e.anaphor.end): e for e in iter_anaphor_examples(state)}
 
@@ -919,7 +915,7 @@ def test_ac3_cluster_candidate_head_embedding_is_not_the_members_mean(no_nominal
 
 
 def test_ac3_batches_carry_determiner_number_and_head_embedding(no_nominal_classes: None):
-    from lang3s.nlp.pipeline.coref import batch_anaphor_examples
+    from lang3s.nlp.pipeline.coref.neural_examples import batch_anaphor_examples
 
     doc = _multi_sentence_doc(
         [_trans(APPLE, SAMSUNG, "sued"), _intrans(THE_TECH_GIANT, "won")], [(0, 1, "ORG"), (2, 3, "ORG")]
@@ -947,7 +943,7 @@ def test_ac3_batches_carry_determiner_number_and_head_embedding(no_nominal_class
 
 
 def test_ac3_the_giant_is_definite_against_proper_candidates_in_the_batch(no_nominal_classes: None):
-    from lang3s.nlp.pipeline.coref import batch_anaphor_examples
+    from lang3s.nlp.pipeline.coref.neural_examples import batch_anaphor_examples
 
     doc = _multi_sentence_doc(
         [_trans(APPLE, SAMSUNG, "sued"), _intrans(THE_TECH_GIANT, "won")], [(0, 1, "ORG"), (2, 3, "ORG")]

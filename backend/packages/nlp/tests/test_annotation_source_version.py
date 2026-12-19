@@ -329,12 +329,13 @@ def test_ac5_event_argument_spans_built_by_the_extractor_use_the_package_version
 # ====================================================================================================================
 def test_ac5_coref_annotations_use_the_package_version(monkeypatch: pytest.MonkeyPatch):
     from lang3s.nlp.embedding import EmbeddingResult
-    from lang3s.nlp.pipeline.coref import HybridCorefPipeline, coref_pipeline_step
+    from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+    from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
     from lang3s.nlp.pipeline.spacy import core_nlp
     from lang3s.nlp.pipeline.typedefs import PipelineDocument
 
     monkeypatch.setattr(
-        "lang3s.nlp.pipeline.coref._pipeline_step.get_hybrid_coref_pipeline",
+        "lang3s.nlp.pipeline.coref.pipeline_step.get_hybrid_coref_pipeline",
         lambda: HybridCorefPipeline(),
     )
     doc = Document.create_text_document(

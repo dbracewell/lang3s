@@ -13,12 +13,10 @@ from pathlib import Path
 import click
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import (
+from lang3s.nlp.pipeline.coref.eval.benchmark import (
     PROFILES,
     BenchmarkDocument,
-    ComparisonReport,
     ErrorCluster,
-    HybridCorefPipeline,
     ProfileRun,
     false_merges,
     false_splits,
@@ -26,6 +24,8 @@ from lang3s.nlp.pipeline.coref import (
     run_profiles,
     trap_violations,
 )
+from lang3s.nlp.pipeline.coref.eval.coref_eval import ComparisonReport
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 from lang3s.nlp.schema import Document
 
 __all__ = ["coref_eval_cli"]

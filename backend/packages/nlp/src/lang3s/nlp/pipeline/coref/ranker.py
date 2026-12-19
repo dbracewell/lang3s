@@ -31,10 +31,10 @@ from lang3s.nlp.language import get_language
 from lang3s.nlp.ontology import Ontology, get_ontology
 from lang3s.nlp.schema import AnnotationTypes, Metadata, TextAnnotation
 
-from ._helper import should_perform_coref
-from ._mention_gender import lexicon_gender, title_gender
-from ._nominal_classes import nominal_class
+from .helper import should_perform_coref
 from .hobbs import PRONOUN_FEATURES
+from .mention_gender import lexicon_gender, title_gender
+from .nominal_classes import nominal_class
 
 logger = get_logger(__name__)
 

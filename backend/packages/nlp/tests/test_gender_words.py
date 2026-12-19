@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import _gender_words
-from lang3s.nlp.pipeline.coref._gender_words import FEMININE_WORDS, MASCULINE_WORDS
+from lang3s.nlp.pipeline.coref import gender_words as _gender_words
+from lang3s.nlp.pipeline.coref.gender_words import FEMININE_WORDS, MASCULINE_WORDS
 
 _COREF_DIR = Path(_gender_words.__file__).resolve().parent
 TITLE_ALLOWLIST = frozenset({"mr", "lord", "count", "queen"})

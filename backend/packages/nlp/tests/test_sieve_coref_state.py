@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import CorefState, MentionCluster, SieveMention
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState, MentionCluster
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 

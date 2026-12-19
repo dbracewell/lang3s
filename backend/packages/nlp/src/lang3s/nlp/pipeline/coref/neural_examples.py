@@ -26,19 +26,19 @@ import torch
 
 from lang3s.nlp.schema import Document, TextAnnotation
 
-from ._sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
-from ._sieve_mentions import SieveMention
-from ._sieve_passes import exact_string_match, relaxed_exact_string_match
-from ._sieve_precise import (
+from .ranker import GENDER_ANIMACY_MAP, RANKER_FEATURE_KEYS, CandidatePairs, create_coref_mention
+from .sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
+from .sieve_mentions import SieveMention
+from .sieve_passes import exact_string_match, relaxed_exact_string_match
+from .sieve_precise import (
     acronym_match,
     appositive_match,
     demonym_match,
     predicate_nominative_match,
     role_appositive_match,
 )
-from ._sieve_pronouns import speaker_discourse_pass
-from ._sieve_state import CorefState, MentionCluster
-from .ranker import GENDER_ANIMACY_MAP, RANKER_FEATURE_KEYS, CandidatePairs, create_coref_mention
+from .sieve_pronouns import speaker_discourse_pass
+from .sieve_state import CorefState, MentionCluster
 
 __all__ = ["AnaphorExample", "batch_anaphor_examples", "iter_anaphor_examples", "run_sieve_stage"]
 

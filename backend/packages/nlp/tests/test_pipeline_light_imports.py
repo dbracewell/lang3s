@@ -125,7 +125,7 @@ def test_main_does_not_import_from_pipeline_package():
 def test_main_builds_default_pipeline_with_same_steps(monkeypatch: pytest.MonkeyPatch):
     import lang3s.nlp.main as nlp_main
     from lang3s.nlp.pipeline.core import build_pipeline
-    from lang3s.nlp.pipeline.coref import coref_pipeline_step
+    from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
     from lang3s.nlp.pipeline.event import event_extraction_step
     from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
     from lang3s.nlp.pipeline.keyword import keyphrase_extraction_step
@@ -165,14 +165,14 @@ def test_main_builds_default_pipeline_with_same_steps(monkeypatch: pytest.Monkey
 
 # --- Story 109 AC6: the gender lexicon loads no heavy dependency ----------------------------------------------------
 
-GENDER_LEXICON_PY = NLP_SRC / "pipeline" / "coref" / "_gender_lexicon.py"
+GENDER_LEXICON_PY = NLP_SRC / "pipeline" / "coref" / "gender_lexicon.py"
 _HEAVY_ROOTS = {"torch", "gliner", "transformers", "sklearn", "nltk", "spacy", "numpy", "pydantic_ai"}
 
 
 def test_gender_lexicon_import_does_not_load_gliner_sklearn_or_nltk(tmp_path: Path):
     # The coref package itself already loads torch/spaCy/numpy; the lexicon must not add anything on top of that.
-    leaked = _leaked_modules("lang3s.nlp.pipeline.coref._gender_lexicon", ["gliner", "sklearn", "nltk"], tmp_path)
-    assert leaked == [], f"importing lang3s.nlp.pipeline.coref._gender_lexicon loaded: {leaked}"
+    leaked = _leaked_modules("lang3s.nlp.pipeline.coref.gender_lexicon", ["gliner", "sklearn", "nltk"], tmp_path)
+    assert leaked == [], f"importing lang3s.nlp.pipeline.coref.gender_lexicon loaded: {leaked}"
 
 
 def test_gender_lexicon_module_imports_no_heavy_library():
@@ -184,4 +184,4 @@ def test_gender_lexicon_module_imports_no_heavy_library():
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             roots.append(node.module.split(".")[0])
     heavy = sorted(set(roots) & _HEAVY_ROOTS)
-    assert heavy == [], f"_gender_lexicon.py imports heavy libraries: {heavy}"
+    assert heavy == [], f"gender_lexicon.py imports heavy libraries: {heavy}"
