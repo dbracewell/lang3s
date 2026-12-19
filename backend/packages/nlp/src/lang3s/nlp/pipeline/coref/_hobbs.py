@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -604,10 +604,15 @@ def extract_mention_features(
             animacy = "inanimate"
             gender = {"Neut"}
 
+    # The core tokens of a possessive phrase "X's Y" drop the possessor "X's", so the phrase takes its features from
+    # its head "Y" ("Mr Kennedy's tour" is inanimate, not a PERSON). A possessor mention ("Mr Kennedy", whose head is
+    # itself the poss dependent) keeps all its tokens, including its title.
+    core_tokens = _possessive_core_tokens(span_tokens, head)
+
     # 2. Check SpaCy token ENT_TYPE metadata
     ent_type_meta = head.get(Metadata.ENT_TYPE, "")
     if not ent_type_meta:
-        for t in span_tokens:
+        for t in core_tokens:
             if t.get(Metadata.ENT_TYPE):
                 ent_type_meta = t[Metadata.ENT_TYPE]
                 break
@@ -641,14 +646,7 @@ def extract_mention_features(
         gender = {head[Metadata.GENDER]}  # type:ignore
 
     # 4. Check lexical tokens (titles, head noun, given names) for gender & animacy
-    # Only inspect tokens belonging to the core head (skip pre-nominal possessor tokens)
-    poss_idx = next((p.start for p in span_tokens if p.get(Metadata.RELATION) == "poss"), -1)
-    core_tokens = [
-        t for t in span_tokens if t.get(Metadata.RELATION) != "poss" and (poss_idx == -1 or t.start > poss_idx)
-    ]
-    if not core_tokens:
-        core_tokens = [head]
-
+    # Only inspect the core tokens (pre-nominal possessor tokens are skipped)
     head_lemma = head.lemma.lower()
     if head_lemma in MASCULINE_WORDS or word_lower in MASCULINE_WORDS:
         gender = {"Masc"}
@@ -740,6 +738,32 @@ def extract_mention_features(
     )
     node.features = feats
     return feats
+
+
+def _possessive_core_tokens(span_tokens: Sequence[TextAnnotation], head: TextAnnotation) -> list[TextAnnotation]:
+    """Return the span tokens after the possessor of ``head`` ("tour" in "Mr Kennedy's tour").
+
+    The possessor is the ``poss`` dependent of the head together with every span token before it and its ``case``
+    marker ("'s"). A span whose head is not possessed (including a possessor mention such as "Mr Kennedy", whose head
+    is itself the ``poss`` dependent of a word outside the span) keeps all its tokens.
+    """
+    possessors = [
+        t
+        for t in span_tokens
+        if t.get(Metadata.RELATION) == "poss" and t.get(Metadata.HEAD) == head.start and t is not head
+    ]
+    if not possessors:
+        return list(span_tokens)
+    possessor = possessors[-1]
+    end = max(
+        [possessor.start]
+        + [
+            t.start
+            for t in span_tokens
+            if t.get(Metadata.RELATION) == "case" and t.get(Metadata.HEAD) == possessor.start
+        ]
+    )
+    return [t for t in span_tokens if t.start > end] or [head]
 
 
 def _has_np_or_s_between(node: ConstituentNode, ancestor: ConstituentNode) -> bool:

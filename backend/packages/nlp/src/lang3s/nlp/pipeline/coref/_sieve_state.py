@@ -8,6 +8,10 @@ plural regardless of merge order. ``can_merge`` blocks hard clashes so every sie
 agreement: ``Masc``/``Fem`` (any disjoint genders), ``Sing``/``Plur`` (unless a collective organization meets
 ``they``), ``animate``/``inanimate``, distinct ``PERSON`` names, and i-within-i (nested spans in one sentence whose
 heads differ or are unknown; ``Prime Minister Boris Johnson`` may merge with ``Boris Johnson``, which shares its head).
+A cluster holding a gendered pronoun (``he``, ``she``, ``him``, ``her``, ``his``, ``hers``; matched on the lowercased
+text, so it holds even when the pronoun carries no animacy) never merges with a cluster that has at least one
+non-pronoun mention and whose non-pronoun mentions are all ``inanimate`` (``the tour``); a pronoun-only cluster does
+not count as inanimate.
 """
 
 from __future__ import annotations
@@ -24,6 +28,8 @@ __all__ = ["CorefState", "MentionCluster"]
 
 # Plural third-person pronouns that may refer to a (grammatically singular) collective organization
 PLURAL_THEY_PRONOUNS = frozenset({"they", "them", "their", "theirs", "themselves", "themself"})
+# Gendered third-person pronouns that only refer to animate entities
+GENDERED_PRONOUNS = frozenset({"he", "she", "him", "her", "his", "hers"})
 # NER labels that name a person
 PERSON_NER_TYPES = frozenset({"person", "per"})
 
@@ -170,6 +176,8 @@ class CorefState:
             return True
         if _clash(a.numbers, b.numbers) and not _collective_they(a, b) and not _collective_they(b, a):
             return True
+        if _gendered_meets_inanimate(a, b) or _gendered_meets_inanimate(b, a):
+            return True
         for ma in a.mentions:
             for mb in b.mentions:
                 if _nested(ma, mb) or self._incompatible_persons(ma, mb):
@@ -184,6 +192,14 @@ class CorefState:
 
 def _collective_they(collective: MentionCluster, other: MentionCluster) -> bool:
     return collective.is_collective and other.plural_only_from_they
+
+
+def _gendered_meets_inanimate(gendered: MentionCluster, other: MentionCluster) -> bool:
+    """True if ``gendered`` holds a he/she-family pronoun and ``other`` has only inanimate non-pronoun mentions."""
+    if not any(m.is_pronoun and m.text.lower() in GENDERED_PRONOUNS for m in gendered.mentions):
+        return False
+    nominals = [m for m in other.mentions if not m.is_pronoun]
+    return bool(nominals) and all(m.animacies == {"inanimate"} for m in nominals)
 
 
 def _merged_numbers(a: MentionCluster, b: MentionCluster) -> frozenset[str]:
