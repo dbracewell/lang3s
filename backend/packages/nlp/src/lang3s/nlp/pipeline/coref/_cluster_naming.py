@@ -13,6 +13,9 @@ poor entity name: a leading adverb (``even Mr Blair``), a quoted word (``'lies' 
 3. Without a proper mention, the earliest nominal (non-pronoun) mention names the cluster, entity nominals first.
 4. A cluster of pronouns only is named by its earliest mention.
 
+Non-referring mentions (``SieveMention.is_non_referring``: one-word relative or demonstrative pronouns and ``what``)
+never name a cluster; only a cluster made of nothing else falls back to its earliest mention.
+
 The chosen mention's trimmed name span is used only when a member mention or an existing entity annotation (that is
 not a mention of another cluster) already covers exactly that span; otherwise the proper mention's own span names the
 cluster, so the coref step never creates an entity over a trimmed name and no mention is counted twice.
@@ -137,7 +140,8 @@ def cluster_name(
     Returns:
         The name span and the member mention it comes from.
     """
-    proper = [m for m in cluster.mentions if m.is_proper]
+    referring = [m for m in cluster.mentions if not m.is_non_referring]
+    proper = [m for m in referring if m.is_proper]
     if proper:
         members = {(m.start, m.end) for m in cluster.mentions}
         names = {m.index: proper_name_span(m, tokens, titles) for m in proper}
@@ -158,10 +162,10 @@ def cluster_name(
                 c.mention.index,
             ),
         )
-    nominals = [m for m in cluster.mentions if not m.is_pronoun]
+    nominals = [m for m in referring if not m.is_pronoun]
     for group in ([m for m in nominals if m.is_entity], nominals):
         if group:
             mention = min(group, key=lambda m: m.index)
             return ClusterName(mention.start, mention.end, mention)
-    mention = cluster.mentions[0]
+    mention = (referring or cluster.mentions)[0]
     return ClusterName(mention.start, mention.end, mention)
