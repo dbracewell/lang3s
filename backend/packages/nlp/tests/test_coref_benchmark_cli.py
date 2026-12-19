@@ -29,6 +29,18 @@ Interface under test (approved design):
 
 Documents are parsed with the installed ``en_core_web_sm``; predicted clusters are stamped by hand as ``ENTITY``
 annotations with ``Metadata.COREF`` ids. No model download, no GPU, no real ``coref.pt``.
+
+Story 139: by default ``coref-eval`` annotates the loaded documents with the production pre-coref steps before it runs
+any profile, and ``--parse-only`` keeps the spaCy-only behavior. Every report starts with the line
+``Annotation mode: production`` or ``Annotation mode: parse-only``. **Seam (the implementation must follow it):**
+``lang3s.nlp.coref_benchmark`` imports ``pre_coref_steps`` and ``annotate_parsed`` from ``lang3s.nlp.pipeline.core``
+as module-level names, and in production mode calls
+``coref_benchmark.annotate_parsed(documents, coref_benchmark.pre_coref_steps())`` (``documents`` being the loaded
+``BenchmarkDocument.document`` objects) after loading the dataset and before the first ``run_profiles`` call, which it
+also makes through the module-level name. In ``--parse-only`` mode it calls neither. The autouse fixture
+``no_pre_coref_models`` replaces both names with no-op fakes so the story 116 and story 130 CLI tests below never load
+the embedding, heavy-tagger or NER models; the story 139 tests replace them again with recording fakes that wrap the
+real ``annotate_parsed`` with a fake ``embed``.
 """
 
 from __future__ import annotations
@@ -402,6 +414,22 @@ def test_negative_pair_in_different_predicted_clusters_is_no_violation():
 # ====================================================================================================================
 # AC3: the coref-eval CLI
 # ====================================================================================================================
+
+
+@pytest.fixture(autouse=True)
+def no_pre_coref_models(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Story 139: the CLI's production annotation runs no model here (no pre-coref steps, no embedding).
+
+    Returns the list of ``annotate_parsed`` calls, for tests that want to look at them.
+    """
+    calls: list[Any] = []
+
+    def no_op_annotate_parsed(docs: Any, steps: Any, *args: Any, **kwargs: Any) -> None:
+        calls.append((list(docs), list(steps)))
+
+    monkeypatch.setattr(coref_benchmark, "pre_coref_steps", lambda: [], raising=False)
+    monkeypatch.setattr(coref_benchmark, "annotate_parsed", no_op_annotate_parsed, raising=False)
+    return calls
 
 
 @pytest.fixture
@@ -815,3 +843,376 @@ def test_ac6_cli_without_checkpoints_runs_no_checkpoint_profile(conll_file: Path
 
     assert result.exit_code == 0, result.output
     assert "hybrid:" not in result.output
+
+
+# ====================================================================================================================
+# Story 139: coref-eval annotates the benchmark with the production pre-coref steps (AC2, AC3, AC4, AC5)
+# ====================================================================================================================
+
+PRODUCTION_LINE = "Annotation mode: production"
+PARSE_ONLY_LINE = "Annotation mode: parse-only"
+
+
+def _empty_embedding() -> Any:
+    from lang3s.nlp.embedding import EmbeddingResult
+
+    return EmbeddingResult(word_embeddings=[], sentence_embeddings=[], token_embeddings=[], mapping=[])
+
+
+def _fake_embed(docs: list[Document]) -> list[Any]:
+    """Stands in for the default ``embed`` of ``annotate_parsed``: one empty result per document, no model."""
+    return [_empty_embedding() for _ in docs]
+
+
+def _layout(doc: Document) -> list[tuple[str, Any, Any]]:
+    """Every token's text and character offsets."""
+    return [(t.content, t.get(Metadata.START_CHAR), t.get(Metadata.END_CHAR)) for t in doc.text.tokens]
+
+
+def _gold_surfaces(doc: BenchmarkDocument) -> list[list[tuple[Span, str]]]:
+    """Every gold cluster's token spans with the document text they cover."""
+    tokens = doc.document.text.tokens
+    content = doc.document.text.content
+    return [
+        [
+            (span, content[tokens[span[0]].get(Metadata.START_CHAR) : tokens[span[1] - 1].get(Metadata.END_CHAR)])
+            for span in cluster.spans
+        ]
+        for cluster in doc.clusters
+    ]
+
+
+class Recorder:
+    """Records the order of pre-coref step calls and ``run_profiles`` calls, and what each one saw."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.step_docs: dict[str, list[int]] = {}
+        self.loaded: list[BenchmarkDocument] = []
+        self.loaded_layouts: list[list[tuple[str, Any, Any]]] = []
+        self.loaded_gold: list[list[list[tuple[Span, str]]]] = []
+        self.profile_calls: list[list[BenchmarkDocument]] = []
+
+    def step(self, name: str) -> Any:
+        from lang3s.nlp.pipeline.typedefs import PipelineDocument
+
+        def run(docs: list[PipelineDocument], tasks: Any = None) -> None:
+            self.events.append(name)
+            for pdoc in docs:
+                assert isinstance(pdoc, PipelineDocument)
+                self.step_docs.setdefault(name, []).append(id(pdoc.document))
+                token = pdoc.document.text.tokens[0]
+                # Like NER: add an annotation, never touch the tokens.
+                pdoc.document.text.add_annotation(
+                    start=0,
+                    end=1,
+                    type_=AnnotationTypes.ENTITY,
+                    value="ORG",
+                    content=token.content,
+                    source=name,
+                    sentence_index=token.sentence_index,
+                )
+
+        return run
+
+
+@pytest.fixture
+def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
+    """Fake recording pre-coref steps, the real ``annotate_parsed`` with a fake embed, and spies on loading/profiles."""
+    import lang3s.nlp.pipeline.core as core
+
+    rec = Recorder()
+    steps = [rec.step("heavy_tagger"), rec.step("ner")]
+
+    def annotate_parsed(docs: Any, pre_steps: Any, *args: Any, **kwargs: Any) -> None:
+        real = getattr(core, "annotate_parsed")
+        kwargs["embed"] = _fake_embed
+        real(docs, pre_steps, *args, **kwargs)
+
+    real_load = coref_benchmark.load_dataset
+    real_run_profiles = coref_benchmark.run_profiles
+
+    def load_dataset(path: Any) -> list[BenchmarkDocument]:
+        docs = real_load(path)
+        rec.loaded = list(docs)
+        rec.loaded_layouts = [_layout(doc.document) for doc in docs]
+        rec.loaded_gold = [_gold_surfaces(doc) for doc in docs]
+        return docs
+
+    def run_profiles(docs: Any, profiles: Any, **kwargs: Any) -> Any:
+        docs = list(docs)
+        rec.events.append("profiles")
+        rec.profile_calls.append(docs)
+        return real_run_profiles(docs, profiles, **kwargs)
+
+    monkeypatch.setattr(coref_benchmark, "pre_coref_steps", lambda: list(steps), raising=False)
+    monkeypatch.setattr(coref_benchmark, "annotate_parsed", annotate_parsed, raising=False)
+    monkeypatch.setattr(coref_benchmark, "load_dataset", load_dataset)
+    monkeypatch.setattr(coref_benchmark, "run_profiles", run_profiles)
+    return rec
+
+
+def _explode(*args: Any, **kwargs: Any) -> Any:
+    raise AssertionError("parse-only mode must not run the pre-coref steps or embed")
+
+
+@pytest.fixture
+def forbid_annotation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any pre-coref annotation or embedding fails the test."""
+    import lang3s.nlp.pipeline.core as core
+
+    monkeypatch.setattr(coref_benchmark, "pre_coref_steps", _explode, raising=False)
+    monkeypatch.setattr(coref_benchmark, "annotate_parsed", _explode, raising=False)
+    monkeypatch.setattr(core, "pre_coref_steps", _explode, raising=False)
+    monkeypatch.setattr(core, "annotate_parsed", _explode, raising=False)
+    monkeypatch.setattr(core, "Embedder", _explode)
+
+
+def test_story139_ac3_cli_help_lists_the_parse_only_option():
+    result = _invoke("--help")
+
+    assert result.exit_code == 0
+    assert "--parse-only" in result.output
+
+
+def test_story139_ac2_ac4_default_mode_runs_each_step_once_per_document_before_any_profile(
+    conll_file: Path, empty_models_dir: Path, recorder: Recorder
+):
+    result = _invoke("--dataset", str(conll_file), "--profile", "hobbs", "--profile", "sieve", "--top", "0")
+
+    assert result.exit_code == 0, result.output
+    loaded_ids = sorted(id(doc.document) for doc in recorder.loaded)
+    assert len(loaded_ids) == 2
+    assert set(recorder.step_docs) == {"heavy_tagger", "ner"}, recorder.events
+    for name, seen in recorder.step_docs.items():
+        assert sorted(seen) == loaded_ids, f"step {name!r} must see every loaded document exactly once"
+    assert recorder.events.index("profiles") > max(
+        i for i, event in enumerate(recorder.events) if event != "profiles"
+    ), recorder.events
+    assert recorder.events[:2] == ["heavy_tagger", "ner"], recorder.events
+
+
+def test_story139_ac4_profiles_score_the_annotated_documents_with_unchanged_tokens_and_gold_spans(
+    conll_file: Path, empty_models_dir: Path, recorder: Recorder
+):
+    result = _invoke("--dataset", str(conll_file), "--profile", "hobbs", "--top", "0")
+
+    assert result.exit_code == 0, result.output
+    assert len(recorder.profile_calls) == 1
+    scored = recorder.profile_calls[0]
+    assert [id(doc.document) for doc in scored] == [id(doc.document) for doc in recorder.loaded]
+    # The steps annotated the very documents the profiles score...
+    for doc in scored:
+        sources = {a.source for a in doc.document.text.annotations if a.type_ == AnnotationTypes.ENTITY}
+        assert {"heavy_tagger", "ner"} <= sources, sources
+    # ...and changed no token boundary, so every gold mention covers the same token span and text.
+    assert [_layout(doc.document) for doc in scored] == recorder.loaded_layouts
+    assert [_gold_surfaces(doc) for doc in scored] == recorder.loaded_gold
+    assert {frozenset(cluster.spans) for cluster in scored[0].clusters} == PART_000_CLUSTERS
+
+
+def test_story139_ac4_steps_run_once_even_when_checkpoints_add_profile_runs(
+    conll_file: Path, empty_models_dir: Path, recorder: Recorder, tmp_path: Path
+):
+    story_checkpoints = _story_checkpoints(tmp_path)
+    result = _invoke(
+        "--dataset",
+        str(conll_file),
+        "--profile",
+        "hobbs",
+        "--checkpoint",
+        f"130={story_checkpoints['130']}",
+        "--top",
+        "0",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert recorder.events.count("profiles") == 2, recorder.events
+    assert recorder.events[:2] == ["heavy_tagger", "ner"], recorder.events
+    assert recorder.events[2:] == ["profiles", "profiles"], recorder.events
+    loaded_ids = sorted(id(doc.document) for doc in recorder.loaded)
+    for seen in recorder.step_docs.values():
+        assert sorted(seen) == loaded_ids
+
+
+def test_story139_ac2_default_report_starts_with_the_production_mode_line(
+    conll_file: Path, empty_models_dir: Path, recorder: Recorder
+):
+    result = _invoke("--dataset", str(conll_file), "--profile", "hybrid", "--profile", "hobbs", "--top", "0")
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert lines[0] == PRODUCTION_LINE, result.output
+    assert PARSE_ONLY_LINE not in result.output
+    assert any("Skipping profile 'hybrid'" in line for line in lines[1:])
+
+
+def test_story139_ac3_parse_only_runs_no_pre_coref_step_and_says_so(
+    conll_file: Path, empty_models_dir: Path, forbid_annotation: None
+):
+    result = _invoke("--dataset", str(conll_file), "--parse-only", "--profile", "hobbs", "--top", "2")
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert lines[0] == PARSE_ONLY_LINE, result.output
+    assert PRODUCTION_LINE not in result.output
+    assert any(line.startswith("hobbs ") for line in lines)
+
+
+def test_story139_ac3_parse_only_prints_the_same_tables_as_before(
+    conll_file: Path, empty_models_dir: Path, forbid_annotation: None
+):
+    """The report after the mode line is exactly what the CLI printed before story 139 (rebuilt from its parts)."""
+    from lang3s.nlp.pipeline.coref.eval.benchmark import PROFILES, run_profiles
+    from lang3s.nlp.pipeline.coref.eval.coref_eval import ComparisonReport
+
+    result = _invoke(
+        "--dataset", str(conll_file), "--parse-only", "--profile", "hobbs", "--profile", "sieve+hobbs", "--top", "2"
+    )
+
+    assert result.exit_code == 0, result.output
+    docs = load_dataset(conll_file)
+    runs = run_profiles(docs, {name: PROFILES[name] for name in ("hobbs", "sieve+hobbs")})
+    report = ComparisonReport(profiles={name: run.evaluation for name, run in runs.items()})
+    expected = [*report.format_table().splitlines(), "", *report.format_phenomenon_table().splitlines()]
+    for name, run in runs.items():
+        violations = sum(len(trap_violations(g, p)) for g, p in zip(docs, run.documents, strict=True))
+        expected += ["", f"Profile '{name}': {violations} trap violations"]
+        for title, find in (("False merges", false_merges), ("False splits", false_splits)):
+            errors = sorted(
+                (e for g, p in zip(docs, run.documents, strict=True) for e in find(g, p)),
+                key=lambda e: (-e.entities, -len(e.mentions)),
+            )
+            expected.append(f"{title} (top {min(2, len(errors))} of {len(errors)}):")
+            for error in errors[:2]:
+                mentions = " | ".join(repr(m) for m in error.mentions)
+                expected.append(f"  [{error.document}] {error.entities} entities: {mentions}")
+
+    assert result.output.splitlines()[1:] == expected
+
+
+def test_story139_ac3_parse_only_and_production_with_no_op_steps_print_the_same_tables(
+    monkeypatch: pytest.MonkeyPatch, conll_file: Path, empty_models_dir: Path
+):
+    import lang3s.nlp.pipeline.core as core
+
+    def annotate_parsed(docs: Any, steps: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs["embed"] = _fake_embed
+        getattr(core, "annotate_parsed")(docs, steps, *args, **kwargs)
+
+    monkeypatch.setattr(coref_benchmark, "annotate_parsed", annotate_parsed, raising=False)
+    args = ("--dataset", str(conll_file), "--profile", "hobbs", "--profile", "sieve", "--top", "3")
+
+    production = _invoke(*args)
+    parse_only = _invoke(*args, "--parse-only")
+
+    assert production.exit_code == 0, production.output
+    assert parse_only.exit_code == 0, parse_only.output
+    assert production.output.splitlines()[0] == PRODUCTION_LINE
+    assert parse_only.output.splitlines()[0] == PARSE_ONLY_LINE
+    assert production.output.splitlines()[1:] == parse_only.output.splitlines()[1:]
+
+
+def test_story139_ac2_a_dataset_that_fails_to_load_runs_no_step(
+    tmp_path: Path, empty_models_dir: Path, forbid_annotation: None
+):
+    path = tmp_path / "broken.json"
+    path.write_text('{"version": 1, "documents": [', encoding="utf-8")
+
+    result = _invoke("--dataset", str(path), "--profile", "hobbs")
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, SystemExit)
+    assert "Traceback" not in result.output
+    assert "broken.json" in result.output
+
+
+def test_story139_ac5_the_benchmark_gate_path_parses_with_spacy_only(forbid_annotation: None):
+    """The story 116 gate (``load_benchmark`` then ``run_profiles``) never runs the pre-coref steps or embeds."""
+    from lang3s.nlp.pipeline.coref.eval.benchmark import PROFILES, load_benchmark, run_profiles
+
+    docs = load_benchmark(BENCHMARK_FIXTURE)
+    runs = run_profiles(docs, {"sieve+hobbs": PROFILES["sieve+hobbs"]})
+
+    assert docs
+    assert set(runs) == {"sieve+hobbs"}
+
+
+def test_story139_ac2_no_profile_to_run_fails_before_any_pre_coref_annotation(
+    monkeypatch: pytest.MonkeyPatch, conll_file: Path, empty_models_dir: Path
+):
+    """``--profile hybrid`` without ``coref.pt`` leaves nothing to run: fail fast, without loading the step models."""
+    calls: list[str] = []
+
+    def record(name: str) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            calls.append(name)
+            return []
+
+        return call
+
+    monkeypatch.setattr(coref_benchmark, "pre_coref_steps", record("pre_coref_steps"), raising=False)
+    monkeypatch.setattr(coref_benchmark, "annotate_parsed", record("annotate_parsed"), raising=False)
+
+    result = _invoke("--dataset", str(conll_file), "--profile", "hybrid")
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, SystemExit)
+    assert "No profile to run." in result.output
+    assert "Traceback" not in result.output
+    assert calls == [], "no pre-coref step may run when there is no profile to run"
+
+
+def test_story139_ac2_production_mode_annotates_in_batches_of_at_most_the_production_batch_size(
+    monkeypatch: pytest.MonkeyPatch, conll_file: Path, empty_models_dir: Path
+):
+    """Like production, ``coref-eval`` annotates in batches of at most 100 documents, all before any profile runs."""
+    import copy
+
+    batch_size = getattr(coref_benchmark, "ANNOTATION_BATCH_SIZE", None)
+    assert batch_size == 100, "coref_benchmark.ANNOTATION_BATCH_SIZE must match production's batch size (100)"
+
+    base = load_dataset(conll_file)
+    many = [copy.deepcopy(base[k % len(base)]) for k in range(batch_size + 3)]
+    assert len({id(doc.document) for doc in many}) == len(many)
+
+    events: list[str] = []
+    batches: list[list[int]] = []
+    step_lists: list[list[Any]] = []
+    pre_calls: list[int] = []
+    sentinel_steps = [object(), object()]
+
+    def fake_pre_coref_steps() -> list[Any]:
+        pre_calls.append(1)
+        return list(sentinel_steps)
+
+    def fake_annotate_parsed(docs: Any, steps: Any, *args: Any, **kwargs: Any) -> None:
+        events.append("annotate")
+        batches.append([id(doc) for doc in docs])
+        step_lists.append(list(steps))
+
+    real_run_profiles = coref_benchmark.run_profiles
+
+    def run_profiles(docs: Any, profiles: Any, **kwargs: Any) -> Any:
+        events.append("profiles")
+        return real_run_profiles(docs, profiles, **kwargs)
+
+    monkeypatch.setattr(coref_benchmark, "pre_coref_steps", fake_pre_coref_steps, raising=False)
+    monkeypatch.setattr(coref_benchmark, "annotate_parsed", fake_annotate_parsed, raising=False)
+    monkeypatch.setattr(coref_benchmark, "load_dataset", lambda path: list(many))
+    monkeypatch.setattr(coref_benchmark, "run_profiles", run_profiles)
+
+    result = _invoke("--dataset", str(conll_file), "--profile", "hobbs", "--top", "0")
+
+    assert result.exit_code == 0, result.output
+    assert len(pre_calls) == 1, "pre_coref_steps() must be called once, not once per batch"
+    assert batches, "production mode must annotate the documents"
+    assert all(0 < len(batch) <= batch_size for batch in batches), [len(batch) for batch in batches]
+    assert [len(batch) for batch in batches] == [batch_size, 3]
+    flattened = [doc_id for batch in batches for doc_id in batch]
+    assert flattened == [id(doc.document) for doc in many], "batches must cover every document once, in order"
+    assert all(len(steps) == 2 and all(a is b for a, b in zip(steps, sentinel_steps)) for steps in step_lists)
+    assert "profiles" in events
+    first_profile = events.index("profiles")
+    assert all(event == "annotate" for event in events[:first_profile]), events
+    assert "annotate" not in events[first_profile:], events
