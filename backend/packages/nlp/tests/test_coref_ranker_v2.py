@@ -16,8 +16,6 @@ Interface under test (approved design):
   ``config.models_dir / "coref.pt"``). A checkpoint with ``"feature_version": 2`` (and ``"meta_dim"``, default 16)
   builds a version-2 ranker; one without ``feature_version`` builds the legacy version-1 ranker and loads it
   unchanged.
-- ``InDocumentCoref`` always uses a version-1 ranker: ``InDocumentCoref()`` builds one, ``load_coref_model`` loads a
-  legacy checkpoint unchanged, and a ``"feature_version": 2`` checkpoint logs a warning and raises ``ValueError``.
 
 Documents are hand-built with one-hot token embeddings, rankers are tiny in-memory ``FastCorefRanker`` instances or
 fakes, and checkpoints are written under ``tmp_path``. No model download, no GPU and no real ``coref.pt``.
@@ -42,7 +40,6 @@ from lang3s.nlp.pipeline.coref import (
     FastCorefRanker,
     GenderLexicon,
     HybridCorefPipeline,
-    InDocumentCoref,
     _mention_gender,
     extract_sieve_mentions,
     neural_semantic_pass,
@@ -865,46 +862,3 @@ def test_ac5_hybrid_load_of_a_missing_explicit_path_warns_and_runs_without_the_r
     assert pipeline.ranker is None
     assert pipeline.stages == ("sieve", "hobbs")
     assert _warnings(caplog)
-
-
-# ====================================================================================================================
-# AC5: InDocumentCoref keeps the legacy ranker and refuses version 2
-# ====================================================================================================================
-
-
-def test_ac5_in_document_coref_builds_a_version_1_ranker():
-    model = InDocumentCoref()
-
-    assert cast(Any, model._model).feature_version == 1  # pyright: ignore[reportPrivateUsage]
-
-
-def test_ac5_in_document_coref_loads_a_legacy_checkpoint_unchanged(models_dir: Path):
-    saved = _save(models_dir / "coref.pt", _ranker(1, seed=7))
-
-    loaded = InDocumentCoref.load_coref_model()
-
-    ranker = cast(Any, loaded._model)  # pyright: ignore[reportPrivateUsage]
-    assert ranker.feature_version == 1
-    _assert_state(ranker, saved)
-
-
-def test_ac5_in_document_coref_loads_an_explicit_version_1_checkpoint(models_dir: Path):
-    saved = _save(models_dir / "coref.pt", _ranker(1, seed=7), feature_version=1)
-
-    loaded = InDocumentCoref.load_coref_model()
-
-    _assert_state(loaded._model, saved)  # pyright: ignore[reportPrivateUsage]
-
-
-def test_ac5_in_document_coref_refuses_a_version_2_checkpoint_with_a_warning(
-    models_dir: Path, caplog: pytest.LogCaptureFixture
-):
-    caplog.set_level(logging.DEBUG)
-    _save(models_dir / "coref.pt", _ranker(2, seed=7), feature_version=2, meta_dim=16)
-
-    with pytest.raises(ValueError):
-        InDocumentCoref.load_coref_model()
-
-    warnings = _warnings(caplog)
-    assert warnings, "refusing a version-2 checkpoint must log a warning"
-    assert any("feature_version" in r.getMessage() or "version" in r.getMessage().lower() for r in warnings)

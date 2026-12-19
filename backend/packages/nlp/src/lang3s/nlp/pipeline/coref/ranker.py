@@ -12,7 +12,7 @@ class and number of both sides, adds the head-to-head embedding similarity to th
 anaphor's own no-antecedent score with a small scorer over its features (``no_antecedent_scores``).
 
 ``build_candidate_pairs`` flattens each mention's antecedent window (``candidate_start``) into ``CandidatePairs`` over
-the ``RANKER_FEATURE_KEYS``, and ``is_ranker_mention`` picks the mentions the legacy engine scores. ``load_ranker`` is
+the ``RANKER_FEATURE_KEYS``, and ``is_ranker_mention`` picks the entity mentions a ranker scores. ``load_ranker`` is
 the one reader of a ranker checkpoint (the keys ``lang3s.training.coref.train_coref_ranker`` writes).
 """
 
@@ -58,8 +58,6 @@ POS_MAP = {
     "VERB": 16,
     "X": 17,
 }
-
-REVERSE_POS_MAP = {v: k for k, v in POS_MAP.items()}
 
 # Mapping of high-level NER category labels to dense feature indices.
 NER_MAP = {

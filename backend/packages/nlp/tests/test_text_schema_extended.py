@@ -224,21 +224,11 @@ def test_interleave_trailing_annotations_and_generator_span():
     assert span.content == "Hello world"
 
 
-def test_ontology_exact_type_and_acronym_sieve():
-    import torch
-
-    from lang3s.nlp.language import get_language
+def test_ontology_exact_type():
     from lang3s.nlp.ontology import Ontology
-    from lang3s.nlp.pipeline.coref._indoc_coref import _apply_nominal_sieve
 
     assert Ontology.is_ontology_type("Person", "Person") is True
     assert Ontology.is_ontology_type("ALL.Entity.Person", "Person") is True
-
-    lang = get_language("en")
-    bob = {"text": "Bob", "ner_idx": 1, "pos_idx": 12}
-    bill = {"text": "Bill", "ner_idx": 1, "pos_idx": 12}
-    scores = torch.tensor([0.0, -5.0])
-    assert _apply_nominal_sieve(lang, bob, [bill], scores, threshold=-1.5) == 0
 
 
 def test_text_annotation_equality_with_populated_cache():

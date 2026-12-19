@@ -1,7 +1,7 @@
 """Story 125 (AC2): ranking helpers shared by coref training and inference.
 
-``is_ranker_mention``, ``candidate_start``, ``CandidatePairs`` and ``build_candidate_pairs`` are extracted from
-``InDocumentCoref`` so ``lang3s.training.coref.train_coref_ranker`` builds the exact same mention filter, antecedent
+``is_ranker_mention``, ``candidate_start``, ``CandidatePairs`` and ``build_candidate_pairs`` live in the public
+``ranker`` module so ``lang3s.training.coref.train_coref_ranker`` builds the exact same mention filter, antecedent
 window and distance buckets as inference. Every document here is hand-built (no spaCy model, no checkpoint).
 
 The helpers are imported inside each test so a missing name fails that test, not collection of the module.
@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 import torch
 
-from lang3s.nlp.pipeline.coref import GenderLexicon, _mention_gender
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 
@@ -100,11 +99,6 @@ def _build(sentences: list[list[Tok]], entities: Sequence[tuple[int, int, str]] 
     return doc
 
 
-class _NoHobbs:
-    def perform_coref(self, document: Document) -> None:
-        return None
-
-
 def _entity(doc: Document, start: int, end: int) -> TextAnnotation:
     for ann in doc.text.annotations_of_type(AnnotationTypes.ENTITY):
         if ann.start == start and ann.end == end:
@@ -168,7 +162,6 @@ def doc() -> Document:
         "create_coref_mention",
         "FastCorefRanker",
         "GENDER_ANIMACY_MAP",
-        "InDocumentCoref",
     ],
 )
 def test_ranking_helpers_are_exported_from_the_coref_package(name: str):
@@ -179,7 +172,7 @@ def test_ranking_helpers_are_exported_from_the_coref_package(name: str):
 
 
 def test_exported_helpers_are_the_ranker_objects():
-    # Story 135: the pair helpers moved from ``_indoc_coref`` to the public ``ranker`` module.
+    # Story 135: the pair helpers live in the public ``ranker`` module.
     from lang3s.nlp.pipeline.coref import ranker
 
     coref = _coref()
@@ -190,7 +183,7 @@ def test_exported_helpers_are_the_ranker_objects():
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# is_ranker_mention: the exact predicate perform_coref uses
+# is_ranker_mention: the ranker's mention filter
 # --------------------------------------------------------------------------------------------------------------------
 
 
@@ -223,34 +216,6 @@ def test_is_ranker_mention_rejects_non_entity_annotations(doc: Document):
 
     assert coref.is_ranker_mention(doc.text.tokens[0], "en") is False
     assert coref.is_ranker_mention(chunk, "en") is False
-
-
-def test_is_ranker_mention_matches_the_mentions_perform_coref_ranks(doc: Document, monkeypatch: pytest.MonkeyPatch):
-    """perform_coref hands exactly the is_ranker_mention entities, sorted by (start, -end), to the ranker."""
-    from lang3s.nlp.pipeline.coref import _indoc_coref
-
-    coref = _coref()
-    seen: list[list[tuple[int, int]]] = []
-
-    def record(self: Any, language: str, mentions: list[TextAnnotation], features: list[dict[str, Any]]) -> None:
-        seen.append([(m.start, m.end) for m in mentions])
-
-    monkeypatch.setattr(_indoc_coref.InDocumentCoref, "process_document_batched", record)
-    monkeypatch.setattr(_indoc_coref, "get_hobbs_coref_model", lambda: _NoHobbs())
-    monkeypatch.setattr(
-        _mention_gender, "get_gender_lexicon", lambda: GenderLexicon(data={}, person_nouns=(), group_nouns=())
-    )
-    for tok in doc.text.tokens:
-        tok.embedding = torch.zeros(4).numpy()
-
-    _indoc_coref.InDocumentCoref().perform_coref(doc)
-
-    expected = sorted(
-        ((e.start, e.end) for e in doc.text.entities if coref.is_ranker_mention(e, "en")),
-        key=lambda se: (se[0], -se[1]),
-    )
-    assert seen == [expected]
-    assert expected == [(0, 2), (3, 4)]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -399,74 +364,3 @@ def test_shared_window_matches_build_candidate_pairs(doc: Document):
         assert pairs.candidate_batch["gender_idx"][pairs.routing[i]].tolist() == [
             feats[j]["gender_idx"] for j in range(start, i)
         ]
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# process_document_batched keeps its behavior and uses the shared helper
-# --------------------------------------------------------------------------------------------------------------------
-
-
-def test_process_document_batched_uses_build_candidate_pairs(doc: Document, monkeypatch: pytest.MonkeyPatch):
-    from lang3s.nlp.pipeline.coref import _indoc_coref
-
-    calls: list[dict[str, Any]] = []
-    real = _indoc_coref.build_candidate_pairs
-
-    def spy(mentions: Any, features: Any, **kwargs: Any) -> Any:
-        calls.append(kwargs)
-        return real(mentions, features, **kwargs)
-
-    monkeypatch.setattr(_indoc_coref, "build_candidate_pairs", spy)
-    model = _indoc_coref.InDocumentCoref(max_antecedents=7)
-    mentions = _entity_mentions(doc, 3)
-
-    model.process_document_batched("en", mentions, _features(3, dim=model._model.embedding_dim))
-
-    assert len(calls) == 1
-    assert calls[0]["max_antecedents"] == 7
-    assert calls[0]["max_distance_bins"] == model._model.max_distance_bins
-
-
-def test_process_document_batched_scores_match_a_reference_pair_loop(doc: Document, monkeypatch: pytest.MonkeyPatch):
-    """The sieve sees the same candidates and scores the pre-refactor loop produced."""
-    from lang3s.nlp.pipeline.coref import _indoc_coref
-
-    torch.manual_seed(0)
-    model = _indoc_coref.InDocumentCoref(max_antecedents=4)
-    dim = model._model.embedding_dim
-    ent = _entity(doc, 0, 2)
-    token = doc.text.tokens[7]
-    mentions = [ent, ent, token, ent, ent, token, ent]
-    feats = _features(len(mentions), dim=dim)
-
-    seen: list[tuple[list[str], torch.Tensor]] = []
-
-    def sieve(language: str, mention: Any, candidates: Any, all_scores: torch.Tensor, threshold: float = -1.5) -> int:
-        seen.append(([c["id"] for c in candidates], all_scores.detach().clone()))
-        return 0
-
-    monkeypatch.setattr(_indoc_coref, "_apply_nominal_sieve", sieve)
-
-    model.process_document_batched("en", mentions, feats)
-
-    ranker = model._model
-    expected: list[tuple[list[str], torch.Tensor]] = []
-    with torch.inference_mode():
-        for i in range(1, len(mentions)):
-            start = max(0, i - 4) if mentions[i].type_ != AnnotationTypes.TOKEN else max(0, i - 2)
-            js = list(range(start, i))
-            m = {
-                "emb": torch.stack([feats[i]["emb"] for _ in js]).float(),
-                **{k: torch.tensor([feats[i][k] for _ in js]) for k in ("pos_idx", "ner_idx", "gender_idx")},
-            }
-            c = {
-                "emb": torch.stack([feats[j]["emb"] for j in js]).float(),
-                **{k: torch.tensor([feats[j][k] for j in js]) for k in ("pos_idx", "ner_idx", "gender_idx")},
-            }
-            d = torch.tensor([min(i - j, ranker.max_distance_bins - 1) for j in js])
-            scores = torch.cat([ranker.dummy_score.view(1), ranker.batch_predict(m, c, d)])
-            expected.append(([feats[j]["id"] for j in js], scores))
-
-    assert [ids for ids, _ in seen] == [ids for ids, _ in expected]
-    for (_, got), (_, want) in zip(seen, expected):
-        assert torch.allclose(got, want, atol=1e-5)
