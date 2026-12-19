@@ -46,11 +46,9 @@ from click.testing import CliRunner
 from lang3s.core import config
 from lang3s.nlp import coref_benchmark
 from lang3s.nlp.__main__ import cli
-from lang3s.nlp.pipeline.coref import (
+from lang3s.nlp.pipeline.coref.eval.benchmark import (
     BenchmarkDocument,
     ErrorCluster,
-    GoldCluster,
-    HybridCorefPipeline,
     TrapViolation,
     false_merges,
     false_splits,
@@ -58,6 +56,8 @@ from lang3s.nlp.pipeline.coref import (
     load_dataset,
     trap_violations,
 )
+from lang3s.nlp.pipeline.coref.eval.coref_eval import GoldCluster
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
@@ -609,7 +609,7 @@ BENCHMARK_DIM = config.semantic_embedding_dimension
 
 def _save_ranker_checkpoint(path: Path, version: int, seed: int) -> Path:
     """A tiny ranker checkpoint: legacy (no ``feature_version``) for version 1, ``feature_version: 2`` otherwise."""
-    from lang3s.nlp.pipeline.coref import FastCorefRanker
+    from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
 
     torch.manual_seed(seed)
     model = cast(Any, FastCorefRanker)(

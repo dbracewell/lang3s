@@ -9,7 +9,8 @@ any) holds no earlier mention and no non-pronoun mention.
 import pytest
 
 from lang3s.nlp.embedding import EmbeddingResult
-from lang3s.nlp.pipeline.coref import HybridCorefPipeline, coref_pipeline_step
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.pipeline.typedefs import PipelineDocument
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
@@ -234,7 +235,7 @@ def test_pleonastic_it_ignored():
 def test_coref_pipeline_step_annotations(monkeypatch: pytest.MonkeyPatch):
     # Story 001: passes with no model files under ROOT_DIR. Story 114: the step runs a ranker-less HybridCorefPipeline.
     monkeypatch.setattr(
-        "lang3s.nlp.pipeline.coref._pipeline_step.get_hybrid_coref_pipeline",
+        "lang3s.nlp.pipeline.coref.pipeline_step.get_hybrid_coref_pipeline",
         lambda: HybridCorefPipeline(),
     )
 

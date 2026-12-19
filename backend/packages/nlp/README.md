@@ -97,6 +97,8 @@ Hybrid coreference resolution system (`HybridCorefPipeline`, run by `coref_pipel
 - **Neural Antecedent Ranker (`FastCorefRanker`)**: Deep MLP scoring pairwise mention compatibility using semantic embeddings, POS tags, NER classes, gender/animacy agreement, and distance embeddings. Version 2 (the default, `feature_version` in the checkpoint) adds the determiner class, grammatical number, head-token embedding similarity, WordNet-derived nominal classes for non-entity nouns (`nominal_classes.txt`), and a per-anaphor no-antecedent scorer; checkpoints without `feature_version` load as the legacy version 1 with a constant `dummy_score`.
 - **Hobbs Pronoun Pass (`hobbs` stage, `HobbsResolver` in `lang3s.nlp.pipeline.coref.hobbs`)**: Jerry Hobbs' (1978) constituent tree search proposes antecedent candidates for pronouns (he/she/it/they/himself) using syntactic dominance, breadth-first traversal, binding theory constraints, and grammatical role salience; the pass merges each pronoun into the first candidate whose cluster agrees with it.
 
+The package root re-exports nothing, so importing it loads neither torch nor spaCy; import names from the module that defines them (for example `lang3s.nlp.pipeline.coref.hybrid` or `lang3s.nlp.pipeline.coref.ranker`). The benchmark, CoNLL metrics and corpus evaluation code behind `python -m lang3s.nlp coref-eval` live in `lang3s.nlp.pipeline.coref.eval`.
+
 ### 8. Event Frame Extraction (`lang3s.nlp.pipeline.event`)
 - **`EventExtractor`**: Lexicon-grounded event extraction mapping verbal and nominal triggers to semantic roles:
   - **Agents**: Active subjects (`nsubj`), nominal possessors (`poss`), passive agents (`by`).
@@ -118,7 +120,7 @@ Pipelines are constructed declaratively using `build_pipeline`:
 
 ```python
 from lang3s.nlp.pipeline.core import build_pipeline
-from lang3s.nlp.pipeline.coref import coref_pipeline_step
+from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
 from lang3s.nlp.pipeline.event import event_extraction_step
 from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
 from lang3s.nlp.pipeline.ner import ner_pipeline_step

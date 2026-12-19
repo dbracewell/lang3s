@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import GenderInfo, GenderLexicon, get_gender_lexicon
-from lang3s.nlp.pipeline.coref import _gender_lexicon as lexicon_module
+from lang3s.nlp.pipeline.coref import gender_lexicon as lexicon_module
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderInfo, GenderLexicon, get_gender_lexicon
 
 MASC = frozenset({"Masc"})
 FEM = frozenset({"Fem"})
@@ -92,11 +92,11 @@ def test_gender_info_is_frozen_dataclass_with_expected_fields():
 
 
 def test_public_names_are_exported_from_coref_package():
-    """AC1: the lexicon lives in ``lang3s.nlp.pipeline.coref``."""
-    import lang3s.nlp.pipeline.coref as coref
+    """AC1: the lexicon lives in ``lang3s.nlp.pipeline.coref`` (story 138: in its public ``gender_lexicon`` module)."""
+    import lang3s.nlp.pipeline.coref.gender_lexicon as coref
 
     for name in ("GenderInfo", "GenderLexicon", "get_gender_lexicon"):
-        assert name in coref.__all__
+        assert hasattr(coref, name)
 
 
 # --- AC1: bundled data only, lazy loading ----------------------------------------------------------------------------
@@ -604,7 +604,7 @@ def test_story124_gender_info_collective_defaults_to_false():
 
 
 def test_story124_bundled_group_nouns_file_ships_next_to_module():
-    """AC1: ``group_nouns.txt`` is bundled next to ``_gender_lexicon.py``."""
+    """AC1: ``group_nouns.txt`` is bundled next to ``gender_lexicon.py``."""
     assert (Path(lexicon_module.__file__).parent / "group_nouns.txt").is_file()
 
 

@@ -2,23 +2,23 @@
 
 Interface under test (approved design):
 
-- ``neural_semantic_pass(state, document, ranker, *, max_antecedents=50) -> None`` (``_sieve_neural.py``, exported from
-  ``lang3s.nlp.pipeline.coref``). Anaphors are non-pronoun mentions whose cluster is still a singleton. Candidates are
-  the clusters of earlier non-pronoun mentions. Each candidate cluster is scored with cluster-enriched features (its
-  canonical mention's features with the mean embedding of its members) through
+- ``neural_semantic_pass(state, document, ranker, *, max_antecedents=50) -> None`` (``sieve_neural.py``; the
+  ``lang3s.nlp.pipeline.coref`` package re-exports nothing). Anaphors are non-pronoun mentions whose cluster is still
+  a singleton. Candidates are the clusters of earlier non-pronoun mentions. Each candidate cluster is scored with
+  cluster-enriched features (its canonical mention's features with the mean embedding of its members) through
   ``ranker.batch_predict(m_dict, c_dict, distances)`` and compared with ``ranker.dummy_score`` (shape ``[1]``). The
   best candidate merges only when its score beats the dummy score and ``CorefState.can_merge`` allows it. Since story
   130 the pass reads the anaphor's own ``ranker.no_antecedent_scores(m_dict)``; the fake ranker returns its dummy
   score there, so these tests keep their meaning.
-- ``HybridCorefPipeline(ranker=None, stages=("sieve", "neural", "hobbs"))`` (``_hybrid.py``, exported from the
-  package) with ``.stages`` and ``.run(document)``. On one shared ``CorefState`` it runs, in this fixed order:
+- ``HybridCorefPipeline(ranker=None, stages=("sieve", "neural", "hobbs"))`` (``hybrid.py``, not re-exported by
+  the package) with ``.stages`` and ``.run(document)``. On one shared ``CorefState`` it runs, in this fixed order:
   ``speaker_discourse_pass``, ``exact_string_match``, ``relaxed_exact_string_match``, ``appositive_match``,
   ``predicate_nominative_match``, ``role_appositive_match``, ``acronym_match``, ``demonym_match``,
   ``strict_head_match``, ``proper_head_noun_match``, ``relaxed_head_match`` (stage ``sieve``),
   ``neural_semantic_pass`` (stage ``neural``, skipped without a ranker), ``hobbs_pronoun_pass`` (stage ``hobbs``),
   then one finalization. **The stage-ordering tests assume every pass is called through its module-level name**: since
-  story 129 the sieve stage runs through ``run_sieve_stage`` in ``_neural_examples`` (so
-  ``monkeypatch.setattr(_neural_examples, "exact_string_match", recorder)`` must intercept the call), while the neural
+  story 129 the sieve stage runs through ``run_sieve_stage`` in ``neural_examples`` (so
+  ``monkeypatch.setattr(neural_examples, "exact_string_match", recorder)`` must intercept the call), while the neural
   and Hobbs passes are looked up in ``_hybrid``.
 - ``HybridCorefPipeline.load(device="cpu", stages=...)`` reads ``config.models_dir / "coref.pt"``. Without it, it logs a
   warning and returns a ranker-less pipeline whose effective ``stages`` drop ``"neural"``.
@@ -56,20 +56,17 @@ import torch
 from lang3s.core import config
 from lang3s.nlp.embedding import EmbeddingResult
 from lang3s.nlp.pipeline.core import _assign_document_embeddings  # pyright: ignore[reportPrivateUsage]
-from lang3s.nlp.pipeline.coref import (
-    CorefState,
-    FastCorefRanker,
-    GenderLexicon,
-    HybridCorefPipeline,
-    SieveMention,
-    _hybrid,
-    _mention_gender,
-    _pipeline_step,
-    coref_pipeline_step,
-    exact_string_match,
-    extract_sieve_mentions,
-    neural_semantic_pass,
-)
+from lang3s.nlp.pipeline.coref import hybrid as _hybrid
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref import pipeline_step as _pipeline_step
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
+from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_neural import neural_semantic_pass
+from lang3s.nlp.pipeline.coref.sieve_passes import exact_string_match
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.pipeline.typedefs import PipelineDocument
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
@@ -480,9 +477,9 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> list[Recorded]:
 
         return record
 
-    # Story 129: the sieve stage runs through ``run_sieve_stage`` in ``_neural_examples``, which looks every sieve pass
+    # Story 129: the sieve stage runs through ``run_sieve_stage`` in ``neural_examples``, which looks every sieve pass
     # up by its module-level name there; the neural and Hobbs passes are still looked up in ``_hybrid``.
-    neural_examples = importlib.import_module("lang3s.nlp.pipeline.coref._neural_examples")
+    neural_examples = importlib.import_module("lang3s.nlp.pipeline.coref.neural_examples")
     for name in SIEVE_ORDER:
         monkeypatch.setattr(neural_examples, name, make(name))
     for name in ("neural_semantic_pass", "hobbs_pronoun_pass"):

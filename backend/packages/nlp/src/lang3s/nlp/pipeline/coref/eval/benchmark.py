@@ -22,7 +22,9 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata
 
-from ._coref_eval import (
+from ..hybrid import HybridCorefPipeline
+from ..ranker import FastCorefRanker
+from .coref_eval import (
     PHENOMENA,
     CorpusEvaluation,
     GoldCluster,
@@ -30,8 +32,6 @@ from ._coref_eval import (
     evaluate_corpus,
     extract_predicted_clusters,
 )
-from ._hybrid import HybridCorefPipeline
-from .ranker import FastCorefRanker
 
 __all__ = [
     "GENRES",

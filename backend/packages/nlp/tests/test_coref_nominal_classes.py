@@ -1,7 +1,7 @@
 """Story 130 (AC2, AC6): the bundled ``nominal_classes.txt`` and its lookup.
 
-Interface under test (approved design, private module ``_nominal_classes.py``, public names exported from
-``lang3s.nlp.pipeline.coref``):
+Interface under test (approved design, public module ``lang3s.nlp.pipeline.coref.nominal_classes``; the package root
+re-exports nothing):
 
 - ``NOMINAL_CLASSES = ("person", "organization", "geo_political_entity", "location", "facility", "product")``.
 - ``parse_nominal_classes(lines: Iterable[str]) -> dict[str, str]`` reads ``lemma<TAB>class`` lines, skipping blank
@@ -37,7 +37,7 @@ COREF_DIR = Path(coref_package.__file__).resolve().parent
 BUNDLED = COREF_DIR / "nominal_classes.txt"
 GROUP_NOUNS = COREF_DIR / "group_nouns.txt"
 NOTICE = COREF_DIR / "NOTICE"
-MODULE = "lang3s.nlp.pipeline.coref._nominal_classes"
+MODULE = "lang3s.nlp.pipeline.coref.nominal_classes"
 CLASSES = ("person", "organization", "geo_political_entity", "location", "facility", "product")
 SYNSET = re.compile(r"\b[a-z][a-z0-9_'-]*\.n\.\d{2}\b")
 
@@ -66,20 +66,21 @@ def _entries() -> list[tuple[str, str]]:
 
 
 def test_nominal_classes_constant_is_exported_in_ner_order():
-    from lang3s.nlp.pipeline.coref import NOMINAL_CLASSES
+    from lang3s.nlp.pipeline.coref.nominal_classes import NOMINAL_CLASSES
 
     assert NOMINAL_CLASSES == CLASSES
-    assert "NOMINAL_CLASSES" in coref_package.__all__
+    assert "NOMINAL_CLASSES" in _module().__all__
 
 
 @pytest.mark.parametrize("name", ["NOMINAL_CLASSES", "load_nominal_classes", "nominal_class", "parse_nominal_classes"])
 def test_lookup_names_are_exported_from_the_package(name: str):
-    assert name in coref_package.__all__
-    assert getattr(coref_package, name) is getattr(_module(), name)
+    # Story 138: public from the ``nominal_classes`` module, not re-exported by the coref package.
+    assert name in _module().__all__
+    assert hasattr(_module(), name)
 
 
 def test_nominal_classes_match_the_ner_map_labels():
-    from lang3s.nlp.pipeline.coref import NOMINAL_CLASSES
+    from lang3s.nlp.pipeline.coref.nominal_classes import NOMINAL_CLASSES
     from lang3s.nlp.pipeline.coref.ranker import NER_MAP
 
     assert set(NOMINAL_CLASSES) == set(NER_MAP)
@@ -102,7 +103,7 @@ IN_MEMORY = [
 
 
 def test_parse_reads_lemma_class_lines_and_skips_headers_and_blanks():
-    from lang3s.nlp.pipeline.coref import parse_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import parse_nominal_classes
 
     assert parse_nominal_classes(IN_MEMORY) == {
         "company": "organization",
@@ -113,7 +114,7 @@ def test_parse_reads_lemma_class_lines_and_skips_headers_and_blanks():
 
 
 def test_parse_accepts_trailing_newlines_from_a_file_handle():
-    from lang3s.nlp.pipeline.coref import parse_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import parse_nominal_classes
 
     assert parse_nominal_classes(["company\torganization\n", "city\tgeo_political_entity\n"]) == {
         "company": "organization",
@@ -122,7 +123,7 @@ def test_parse_accepts_trailing_newlines_from_a_file_handle():
 
 
 def test_parse_of_nothing_is_empty():
-    from lang3s.nlp.pipeline.coref import parse_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import parse_nominal_classes
 
     assert parse_nominal_classes([]) == {}
     assert parse_nominal_classes(["# only a header", ""]) == {}
@@ -140,7 +141,7 @@ def test_parse_of_nothing_is_empty():
     ids=["space-separated", "no-class", "three-fields", "no-lemma", "empty-class"],
 )
 def test_parse_rejects_a_malformed_line(line: str):
-    from lang3s.nlp.pipeline.coref import parse_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import parse_nominal_classes
 
     with pytest.raises(ValueError):
         parse_nominal_classes(["company\torganization", line])
@@ -148,14 +149,14 @@ def test_parse_rejects_a_malformed_line(line: str):
 
 @pytest.mark.parametrize("cls", ["animal", "ORGANIZATION", "gpe", ""])
 def test_parse_rejects_an_unknown_class(cls: str):
-    from lang3s.nlp.pipeline.coref import parse_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import parse_nominal_classes
 
     with pytest.raises(ValueError):
         parse_nominal_classes([f"dog\t{cls}"])
 
 
 def test_load_reads_a_given_path(tmp_path: Path):
-    from lang3s.nlp.pipeline.coref import load_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import load_nominal_classes
 
     path = tmp_path / "classes.txt"
     path.write_text("\n".join(IN_MEMORY) + "\n", encoding="utf-8")
@@ -169,7 +170,7 @@ def test_load_reads_a_given_path(tmp_path: Path):
 
 
 def test_load_of_a_bad_path_file_raises_value_error(tmp_path: Path):
-    from lang3s.nlp.pipeline.coref import load_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import load_nominal_classes
 
     path = tmp_path / "classes.txt"
     path.write_text("dog\tanimal\n", encoding="utf-8")
@@ -180,7 +181,7 @@ def test_load_of_a_bad_path_file_raises_value_error(tmp_path: Path):
 
 def _in_memory(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """Patch the module-level loader with the parsed ``IN_MEMORY`` list; record each call."""
-    from lang3s.nlp.pipeline.coref import parse_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import parse_nominal_classes
 
     calls: list[Any] = []
     classes = parse_nominal_classes(IN_MEMORY)
@@ -195,7 +196,7 @@ def _in_memory(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 def test_nominal_class_looks_lemmas_up_in_the_loaded_list(monkeypatch: pytest.MonkeyPatch):
     in_memory = _in_memory(monkeypatch)
-    from lang3s.nlp.pipeline.coref import nominal_class
+    from lang3s.nlp.pipeline.coref.nominal_classes import nominal_class
 
     assert nominal_class("company") == "organization"
     assert nominal_class("city") == "geo_political_entity"
@@ -205,7 +206,7 @@ def test_nominal_class_looks_lemmas_up_in_the_loaded_list(monkeypatch: pytest.Mo
 
 def test_nominal_class_lowercases_the_lemma(monkeypatch: pytest.MonkeyPatch):
     _in_memory(monkeypatch)
-    from lang3s.nlp.pipeline.coref import nominal_class
+    from lang3s.nlp.pipeline.coref.nominal_classes import nominal_class
 
     assert nominal_class("Company") == "organization"
     assert nominal_class("CITY") == "geo_political_entity"
@@ -214,7 +215,7 @@ def test_nominal_class_lowercases_the_lemma(monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.parametrize("lemma", ["banana", "", "compan", "company organization"])
 def test_nominal_class_of_an_unlisted_lemma_is_none(lemma: str, monkeypatch: pytest.MonkeyPatch):
     _in_memory(monkeypatch)
-    from lang3s.nlp.pipeline.coref import nominal_class
+    from lang3s.nlp.pipeline.coref.nominal_classes import nominal_class
 
     assert nominal_class(lemma) is None
 
@@ -291,7 +292,7 @@ def test_bundled_file_maps_company_and_city():
 
 
 def test_default_load_reads_the_bundled_file():
-    from lang3s.nlp.pipeline.coref import load_nominal_classes, parse_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import load_nominal_classes, parse_nominal_classes
 
     loaded = load_nominal_classes()
 
@@ -300,13 +301,13 @@ def test_default_load_reads_the_bundled_file():
 
 
 def test_default_load_is_cached():
-    from lang3s.nlp.pipeline.coref import load_nominal_classes
+    from lang3s.nlp.pipeline.coref.nominal_classes import load_nominal_classes
 
     assert load_nominal_classes() is load_nominal_classes()
 
 
 def test_nominal_class_reads_the_bundled_file_by_default():
-    from lang3s.nlp.pipeline.coref import nominal_class
+    from lang3s.nlp.pipeline.coref.nominal_classes import nominal_class
 
     assert nominal_class("company") == "organization"
     assert nominal_class("city") == "geo_political_entity"
@@ -327,7 +328,7 @@ def test_notice_mentions_the_bundled_file():
 
 
 def test_runtime_modules_do_not_import_nltk_or_wordnet():
-    for name in ("_nominal_classes.py", "ranker.py"):
+    for name in ("nominal_classes.py", "ranker.py"):
         source = (COREF_DIR / name).read_text(encoding="utf-8")
         assert not re.search(r"^\s*(import|from)\s+(nltk|wordnet)\b", source, re.MULTILINE), name
 
@@ -335,7 +336,7 @@ def test_runtime_modules_do_not_import_nltk_or_wordnet():
 def test_looking_up_a_nominal_class_never_loads_nltk():
     code = (
         "import sys\n"
-        "from lang3s.nlp.pipeline.coref import nominal_class\n"
+        "from lang3s.nlp.pipeline.coref.nominal_classes import nominal_class\n"
         "assert nominal_class('company') == 'organization'\n"
         "print('nltk' in sys.modules)\n"
     )

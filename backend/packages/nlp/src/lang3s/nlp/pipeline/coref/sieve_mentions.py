@@ -19,10 +19,10 @@ from lang3s.nlp.ontology import get_ontology
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode, build_constituent_tree
 
-from ._direct_speech import find_speech_contexts
-from ._helper import NO_COREF_ONTOLOGY_TYPES
-from ._quotes import NON_COREF_ENT_TYPES
+from .direct_speech import find_speech_contexts
+from .helper import NO_COREF_ONTOLOGY_TYPES
 from .hobbs import STANDALONE_POSSESSIVES, MentionFeatures, extract_mention_features, is_singular_pronoun
+from .quotes import NON_COREF_ENT_TYPES
 
 __all__ = ["SieveMention", "extract_sieve_mentions", "span_head"]
 

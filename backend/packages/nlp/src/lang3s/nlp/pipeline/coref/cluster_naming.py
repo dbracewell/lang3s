@@ -29,9 +29,9 @@ from dataclasses import dataclass
 
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
-from ._person_names import PERSON_HONORIFICS
-from ._sieve_mentions import SieveMention
-from ._sieve_state import MentionCluster
+from .person_names import PERSON_HONORIFICS
+from .sieve_mentions import SieveMention
+from .sieve_state import MentionCluster
 
 __all__ = ["ClusterName", "cluster_name", "proper_name_span"]
 

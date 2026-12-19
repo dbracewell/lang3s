@@ -45,7 +45,7 @@ import torch
 
 from lang3s.core import config
 from lang3s.nlp.embedding import EmbeddingResult, SentenceTokenMapping
-from lang3s.nlp.pipeline.coref import get_gender_lexicon
+from lang3s.nlp.pipeline.coref.gender_lexicon import get_gender_lexicon
 from lang3s.nlp.pipeline.typedefs import PipelineDocument
 
 DIM = 8
@@ -787,9 +787,48 @@ def test_feature_fingerprint_changes_with_a_coref_package_file(coref_copy: Calla
 def test_feature_fingerprint_changes_with_a_new_coref_source_file(coref_copy: Callable[[], Path]):
     copy = coref_copy()
     before = _cache().feature_fingerprint()
-    (copy / "_new_feature.py").write_text("X = 1\n")
+    (copy / "new_feature.py").write_text("X = 1\n")
 
     assert _cache().feature_fingerprint() != before
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 138 AC5: runtime coref modules shape the fingerprint; the ``eval/`` subpackage does not
+# --------------------------------------------------------------------------------------------------------------------
+
+RUNTIME_COREF_MODULES = ["sieve_state.py", "hybrid.py", "neural_examples.py", "mention_gender.py"]
+EVAL_COREF_MODULES = ["benchmark.py", "conll_metrics.py", "coref_eval.py", "__init__.py"]
+
+
+@pytest.mark.parametrize("name", RUNTIME_COREF_MODULES)
+def test_ac5_feature_fingerprint_changes_with_a_runtime_coref_module(coref_copy: Callable[[], Path], name: str):
+    copy = coref_copy()
+    path = copy / name
+    assert path.is_file(), f"story 138: runtime module {name} must sit directly in the coref package folder"
+    before = _cache().feature_fingerprint()
+    path.write_bytes(path.read_bytes() + b"\n# runtime change\n")
+
+    assert _cache().feature_fingerprint() != before
+
+
+@pytest.mark.parametrize("name", EVAL_COREF_MODULES)
+def test_ac5_feature_fingerprint_ignores_a_change_under_eval(coref_copy: Callable[[], Path], name: str):
+    copy = coref_copy()
+    path = copy / "eval" / name
+    assert path.is_file(), f"story 138: eval module {name} must live in the coref eval/ subpackage"
+    before = _cache().feature_fingerprint()
+    path.write_bytes(path.read_bytes() + b"\n# benchmark change\n")
+
+    assert _cache().feature_fingerprint() == before
+
+
+def test_ac5_feature_fingerprint_ignores_a_new_module_under_eval(coref_copy: Callable[[], Path]):
+    copy = coref_copy()
+    assert (copy / "eval").is_dir(), "story 138: the coref package must have an eval/ subpackage"
+    before = _cache().feature_fingerprint()
+    (copy / "eval" / "new_report.py").write_text("X = 1\n")
+
+    assert _cache().feature_fingerprint() == before
 
 
 def test_feature_fingerprint_reads_coref_package_dir_at_call_time(coref_copy: Callable[[], Path]):
@@ -1023,7 +1062,7 @@ def test_feature_fingerprint_changes_with_an_embedding_file_name(embedding_file:
 
 
 def _example() -> Any:
-    from lang3s.nlp.pipeline.coref import CandidatePairs
+    from lang3s.nlp.pipeline.coref.ranker import CandidatePairs
     from lang3s.training.coref.train_coref_ranker import TrainingExample
 
     genders = [3, 1, 1, 2]

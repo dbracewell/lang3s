@@ -19,17 +19,11 @@ from pathlib import Path
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import (
-    CorefState,
-    HybridCorefPipeline,
-    SieveMention,
-    exact_string_match,
-    extract_sieve_mentions,
-    proper_head_noun_match,
-    relaxed_exact_string_match,
-    relaxed_head_match,
-    strict_head_match,
-)
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_passes import exact_string_match, relaxed_exact_string_match
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata
 

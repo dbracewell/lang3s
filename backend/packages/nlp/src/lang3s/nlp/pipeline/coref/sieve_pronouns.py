@@ -27,10 +27,7 @@ from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import Document, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode, build_constituent_tree
 
-from ._direct_speech import find_speech_contexts
-from ._quotes import QuoteMap, quote_span_by_token
-from ._sieve_mentions import SieveMention
-from ._sieve_state import CorefState
+from .direct_speech import find_speech_contexts
 from .hobbs import (
     FIRST_PERSON_SINGULAR,
     SECOND_PERSON_SINGULAR,
@@ -38,6 +35,9 @@ from .hobbs import (
     HobbsResolver,
     is_singular_pronoun,
 )
+from .quotes import QuoteMap, quote_span_by_token
+from .sieve_mentions import SieveMention
+from .sieve_state import CorefState
 
 __all__ = ["hobbs_pronoun_pass", "speaker_discourse_pass"]
 

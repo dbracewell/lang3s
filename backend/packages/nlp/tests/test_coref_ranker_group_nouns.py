@@ -4,7 +4,7 @@ Group nouns from story 124 (``band``, ``team``) are collective, animate and Neut
 treats them as plural so they can pair with "they". ``GENDER_ANIMACY_MAP`` and the checkpoint schema do not change.
 
 Every document is hand-built (no spaCy model) and the lexicon is a small in-memory ``GenderLexicon`` patched in
-through ``lang3s.nlp.pipeline.coref._mention_gender.get_gender_lexicon``.
+through ``lang3s.nlp.pipeline.coref.mention_gender.get_gender_lexicon``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import GenderLexicon, _mention_gender
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
 from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 

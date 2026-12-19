@@ -18,9 +18,9 @@ import torch
 
 from lang3s.nlp.schema import Document
 
-from ._neural_examples import batch_anaphor_examples, iter_anaphor_examples
-from ._sieve_state import CorefState
+from .neural_examples import batch_anaphor_examples, iter_anaphor_examples
 from .ranker import FastCorefRanker
+from .sieve_state import CorefState
 
 __all__ = ["neural_semantic_pass"]
 

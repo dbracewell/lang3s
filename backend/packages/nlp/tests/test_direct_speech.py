@@ -12,8 +12,8 @@ from typing import Any, cast
 
 import pytest
 
-from lang3s.nlp.pipeline.coref._direct_speech import find_unquoted_speech
-from lang3s.nlp.pipeline.coref._quotes import AttributedQuote
+from lang3s.nlp.pipeline.coref.direct_speech import find_unquoted_speech
+from lang3s.nlp.pipeline.coref.quotes import AttributedQuote
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
 SPEECH_VERBS = frozenset({"say", "tell"})

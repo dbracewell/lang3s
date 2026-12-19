@@ -5,7 +5,8 @@ Interface under test (approved design):
 - ``ranker`` (renamed from ``_coref_ranker``) defines ``FastCorefRanker``, ``create_coref_mention``, ``MASK_SCORE``,
   ``GENDER_ANIMACY_MAP``, the pair helpers ``is_ranker_mention``, ``candidate_start``, ``CandidatePairs`` and
   ``build_candidate_pairs``, ``load_ranker`` and
-  ``RANKER_FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx")``. The package ``__init__`` keeps re-exporting them.
+  ``RANKER_FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx")``. Since story 138 the package ``__init__`` re-exports
+  nothing.
 - ``load_ranker(path, device="cpu") -> FastCorefRanker | None``: ``None`` for a missing path; otherwise a ranker in eval
   mode built from ``embedding_dim``, ``hidden_dim``, ``max_distance_bins`` and ``model_state_dict`` (with
   ``meta_dim``, default 16, and ``feature_version``, default 1), warning when the checkpoint has no
@@ -64,7 +65,7 @@ def _small_ranker(version: int, seed: int = 0, **kwargs: Any) -> Any:
     torch.manual_seed(seed)
     params: dict[str, Any] = {"embedding_dim": EMB, "hidden_dim": 16, "max_distance_bins": 10}
     params.update(kwargs)
-    model = cast(Any, coref.FastCorefRanker)(**params, feature_version=version)
+    model = cast(Any, _ranker_module().FastCorefRanker)(**params, feature_version=version)
     model.eval()
     return model
 
@@ -157,10 +158,12 @@ def test_ac1_ranker_module_defines_the_function_or_class_itself(name: str):
 
 @pytest.mark.parametrize("name", [n for n in PUBLIC_NAMES if n != "load_ranker"])
 def test_ac1_package_reexports_are_the_ranker_objects(name: str):
+    # Story 138: the coref package re-exports nothing; the names are public only from the ``ranker`` module.
     ranker = _ranker_module()
 
-    assert getattr(coref, name) is getattr(ranker, name)
-    assert name in coref.__all__
+    assert hasattr(ranker, name)
+    assert not hasattr(coref, name)
+    assert name not in getattr(coref, "__all__", ())
 
 
 def test_ac1_private_coref_ranker_module_no_longer_exists():
@@ -304,7 +307,7 @@ def test_ac2_load_ranker_does_not_warn_for_a_hybrid_checkpoint(tmp_path: Path, c
 def test_ac2_hybrid_load_returns_the_ranker_load_ranker_built(
     monkeypatch: pytest.MonkeyPatch, models_dir: Path, tmp_path: Path
 ):
-    from lang3s.nlp.pipeline.coref import _hybrid
+    from lang3s.nlp.pipeline.coref import hybrid as _hybrid
 
     _ranker_module()
     built = _small_ranker(2, seed=1)
@@ -323,7 +326,7 @@ def test_ac2_hybrid_load_returns_the_ranker_load_ranker_built(
 def test_ac2_hybrid_load_passes_the_default_models_dir_path_to_load_ranker(
     monkeypatch: pytest.MonkeyPatch, models_dir: Path
 ):
-    from lang3s.nlp.pipeline.coref import _hybrid
+    from lang3s.nlp.pipeline.coref import hybrid as _hybrid
 
     _ranker_module()
     spy = _Spy(result=_small_ranker(2, seed=1))
@@ -338,7 +341,7 @@ def test_ac2_hybrid_load_passes_the_default_models_dir_path_to_load_ranker(
 def test_ac2_hybrid_load_without_a_checkpoint_warns_and_runs_only_deterministic_stages(
     monkeypatch: pytest.MonkeyPatch, models_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
-    from lang3s.nlp.pipeline.coref import _hybrid
+    from lang3s.nlp.pipeline.coref import hybrid as _hybrid
 
     ranker = _ranker_module()
     caplog.set_level(logging.DEBUG)
@@ -388,22 +391,22 @@ def test_ac3_build_candidate_pairs_batches_hold_the_ranker_feature_keys():
 
 
 def test_ac3_neural_example_feature_keys_extend_the_ranker_feature_keys():
-    from lang3s.nlp.pipeline.coref import _neural_examples
+    from lang3s.nlp.pipeline.coref import neural_examples as _neural_examples
 
     ranker = _ranker_module()
 
     assert _neural_examples.FEATURE_KEYS == (*ranker.RANKER_FEATURE_KEYS, "det_idx", "number_idx")
-    assert "RANKER_FEATURE_KEYS" in (COREF_DIR / "_neural_examples.py").read_text(encoding="utf-8")
+    assert "RANKER_FEATURE_KEYS" in (COREF_DIR / "neural_examples.py").read_text(encoding="utf-8")
 
 
 def test_ac3_neural_semantic_pass_batches_through_the_shared_feature_keys():
-    from lang3s.nlp.pipeline.coref import _sieve_neural
+    from lang3s.nlp.pipeline.coref import sieve_neural as _sieve_neural
 
-    source = (COREF_DIR / "_sieve_neural.py").read_text(encoding="utf-8")
+    source = (COREF_DIR / "sieve_neural.py").read_text(encoding="utf-8")
 
     assert "batch_anaphor_examples" in source
     assert not re.search(r"[\"']pos_idx[\"']", source), "neural_semantic_pass must not spell out the feature keys"
-    assert _sieve_neural.neural_semantic_pass is coref.neural_semantic_pass
+    assert _sieve_neural.neural_semantic_pass.__module__ == "lang3s.nlp.pipeline.coref.sieve_neural"
 
 
 _KEYS = ("pos_idx", "ner_idx", "gender_idx")

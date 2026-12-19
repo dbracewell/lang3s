@@ -22,10 +22,10 @@ from collections.abc import Callable, Iterable, Iterator
 from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
-from ._gender_lexicon import GenderInfo
-from ._mention_gender import lexicon_gender
-from ._sieve_mentions import SieveMention
-from ._sieve_state import CorefState
+from .gender_lexicon import GenderInfo
+from .mention_gender import lexicon_gender
+from .sieve_mentions import SieveMention
+from .sieve_state import CorefState
 
 __all__ = [
     "acronym_match",

@@ -143,7 +143,7 @@ def test_ac1_ranker_keeps_the_pos_map_the_live_code_uses():
 
 
 def test_ac2_the_engine_is_not_in_the_coref_package_all():
-    assert ENGINE_CLASS not in coref.__all__
+    assert ENGINE_CLASS not in getattr(coref, "__all__", ())
 
 
 def test_ac2_the_engine_is_not_an_attribute_of_the_coref_package():
@@ -152,5 +152,8 @@ def test_ac2_the_engine_is_not_an_attribute_of_the_coref_package():
 
 def test_ac2_the_live_coref_exports_remain():
     for name in ("HybridCorefPipeline", "FastCorefRanker", "create_coref_mention", "build_candidate_pairs"):
-        assert name in coref.__all__, name
-        assert hasattr(coref, name), name
+        # Story 138: the live names are public from their modules, not re-exported by the coref package.
+        module = importlib.import_module(
+            "lang3s.nlp.pipeline.coref.hybrid" if name == "HybridCorefPipeline" else "lang3s.nlp.pipeline.coref.ranker"
+        )
+        assert hasattr(module, name), name

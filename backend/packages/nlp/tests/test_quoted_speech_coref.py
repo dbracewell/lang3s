@@ -7,7 +7,7 @@ any) holds no earlier mention and no non-pronoun mention, i.e. nothing it could 
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 

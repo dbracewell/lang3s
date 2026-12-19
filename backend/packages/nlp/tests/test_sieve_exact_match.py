@@ -16,15 +16,11 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import (
-    CorefState,
-    GenderLexicon,
-    SieveMention,
-    _mention_gender,
-    exact_string_match,
-    extract_sieve_mentions,
-    relaxed_exact_string_match,
-)
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_passes import exact_string_match, relaxed_exact_string_match
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 # --------------------------------------------------------------------------------------------------------------------

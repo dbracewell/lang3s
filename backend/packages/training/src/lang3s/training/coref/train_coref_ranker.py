@@ -39,15 +39,10 @@ import torch
 
 from lang3s.core import config
 from lang3s.core.schema import File
-from lang3s.nlp.pipeline.coref import (
-    CorefState,
-    SieveMention,
-    batch_anaphor_examples,
-    extract_sieve_mentions,
-    iter_anaphor_examples,
-    run_sieve_stage,
-)
+from lang3s.nlp.pipeline.coref.neural_examples import batch_anaphor_examples, iter_anaphor_examples, run_sieve_stage
 from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE, FastCorefRanker
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 from lang3s.training.coref.coref_corpora import CorefDocument, read_corpus
 from lang3s.training.coref.feature_cache import (

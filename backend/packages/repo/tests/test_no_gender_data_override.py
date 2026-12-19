@@ -1,6 +1,6 @@
 """Story 131 AC4: no code, test, or documentation in ``nlp`` or ``training`` references a models-dir gender data path.
 
-The gender lexicon loads only the bundled ``gender_data.json.gz`` next to ``_gender_lexicon.py``. This scan reads the
+The gender lexicon loads only the bundled ``gender_data.json.gz`` next to ``gender_lexicon.py``. This scan reads the
 ``nlp`` and ``training`` source and test files and their READMEs line by line and flags any line that:
 
 - mentions both ``models_dir`` and ``gender_data`` (``models_dir / "gender_data.json.gz"``,
@@ -95,7 +95,7 @@ def test_detector_ignores_bundled_gender_data_and_other_models_dir_uses():
 def test_scan_covers_the_nlp_and_training_sources_tests_and_readme():
     files = _scanned_files()
     assert (PACKAGES / "training" / "README.md") in files
-    assert (PACKAGES / "nlp" / "src" / "lang3s" / "nlp" / "pipeline" / "coref" / "_gender_lexicon.py") in files
+    assert (PACKAGES / "nlp" / "src" / "lang3s" / "nlp" / "pipeline" / "coref" / "gender_lexicon.py") in files
     assert (PACKAGES / "training" / "src" / "lang3s" / "training" / "coref" / "feature_cache.py") in files
     assert any(path.parent == PACKAGES / "nlp" / "tests" for path in files)
     assert any(path.parent == PACKAGES / "training" / "tests" for path in files)

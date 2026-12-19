@@ -179,8 +179,8 @@ def test_ac3_the_scan_sees_the_packages_tree():
     scanned = {path.resolve() for path in _text_files()}
 
     assert (COREF_DIR / "__init__.py").resolve() in scanned
-    assert (COREF_DIR / "_sieve_pronouns.py").resolve() in scanned
-    assert (COREF_DIR / "_helper.py").resolve() in scanned
+    assert (COREF_DIR / "sieve_pronouns.py").resolve() in scanned
+    assert (COREF_DIR / "helper.py").resolve() in scanned
     assert (PACKAGES_DIR / "nlp" / "README.md").resolve() in scanned
     assert THIS_FILE not in scanned
 

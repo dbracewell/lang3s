@@ -1,6 +1,7 @@
 """Story 115: reading predicted clusters from ``Metadata.COREF`` and per-phenomenon / per-profile coref evaluation.
 
-Interface under test (approved design, ``_coref_eval.py``, re-exported from ``lang3s.nlp.pipeline.coref``):
+Interface under test (approved design, ``lang3s.nlp.pipeline.coref.eval.coref_eval``; the package root re-exports
+nothing):
 
 - ``PHENOMENA = ("pronominal", "nominal_alias", "appositive_prednom", "acronym_demonym", "quoted_speech",
   "gender_disambiguation", "precision_trap")``.
@@ -37,23 +38,21 @@ from typing import Any
 
 import pytest
 
-import lang3s.nlp.pipeline.coref as coref_package
-from lang3s.nlp.pipeline.coref import (
+from lang3s.nlp.pipeline.coref.eval import conll_metrics as _conll_metrics
+from lang3s.nlp.pipeline.coref.eval import coref_eval as _coref_eval
+from lang3s.nlp.pipeline.coref.eval.conll_metrics import CorefMetrics, Score, micro_average
+from lang3s.nlp.pipeline.coref.eval.coref_eval import (
     PHENOMENA,
     ComparisonReport,
-    CorefMetrics,
     CorpusEvaluation,
     DocumentEvaluation,
     GoldCluster,
     GoldDocument,
-    Score,
-    _coref_eval,
     compare_profiles,
     evaluate_corpus,
     evaluate_document,
     extract_predicted_clusters,
     mention_key,
-    micro_average,
 )
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
@@ -281,9 +280,11 @@ def test_package_exports_evaluation_names() -> None:
         "micro_average",
         "muc",
     }
-    assert expected <= set(coref_package.__all__)
+    # Story 138: the names are public from the ``eval`` modules, not re-exported by the coref package.
+    public = set(_coref_eval.__all__) | set(_conll_metrics.__all__)
+    assert expected <= public
     for name in expected:
-        assert hasattr(coref_package, name)
+        assert hasattr(_coref_eval, name) or hasattr(_conll_metrics, name)
 
 
 def test_phenomena_are_the_story_categories() -> None:

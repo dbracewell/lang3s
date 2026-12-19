@@ -9,8 +9,8 @@ quote go through ``find_attributed_quotes``.
 import pytest
 
 from lang3s.nlp.language import get_language
-from lang3s.nlp.pipeline.coref import HybridCorefPipeline
-from lang3s.nlp.pipeline.coref._quotes import find_attributed_quotes
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.quotes import find_attributed_quotes
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 

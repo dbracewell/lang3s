@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 
 from lang3s.nlp.language import get_language
 
-from ._person_names import is_incompatible_person_pair
-from ._sieve_mentions import SieveMention
+from .person_names import is_incompatible_person_pair
+from .sieve_mentions import SieveMention
 
 __all__ = ["CorefState", "MentionCluster"]
 

@@ -57,7 +57,7 @@ import torch
 
 from lang3s.core import config
 from lang3s.nlp.embedding import EmbeddingResult, SentenceTokenMapping
-from lang3s.nlp.pipeline.coref import get_gender_lexicon
+from lang3s.nlp.pipeline.coref.gender_lexicon import get_gender_lexicon
 from lang3s.nlp.pipeline.typedefs import PipelineDocument
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
@@ -613,7 +613,7 @@ def _align_doc() -> Document:
 
 def _align_mentions(doc: Document, skip: Sequence[str] = ()) -> list[Any]:
     """The hand-built sieve mentions of ``doc`` (without the ``skip`` texts), indexed in order."""
-    from lang3s.nlp.pipeline.coref import SieveMention
+    from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention
 
     tokens = doc.text.tokens
     specs = [spec for spec in ALIGN_MENTIONS if spec[0] not in skip]
@@ -910,7 +910,9 @@ def test_training_builds_examples_with_the_shared_sieve_builder(
     train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """Story 129 AC2: sieve mentions, the sieve stage on a CorefState, then the shared example builder."""
-    import lang3s.nlp.pipeline.coref as coref
+    from lang3s.nlp.pipeline.coref.neural_examples import iter_anaphor_examples, run_sieve_stage
+    from lang3s.nlp.pipeline.coref.sieve_mentions import extract_sieve_mentions
+    from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 
     trainer = _trainer()
     extracted: list[Document] = []
@@ -919,15 +921,15 @@ def test_training_builds_examples_with_the_shared_sieve_builder(
 
     def spy_extract(document: Document) -> Any:
         extracted.append(document)
-        return coref.extract_sieve_mentions(document)
+        return extract_sieve_mentions(document)
 
     def spy_sieve(state: Any, document: Document) -> None:
         sieved.append((state, document))
-        coref.run_sieve_stage(state, document)
+        run_sieve_stage(state, document)
 
     def spy_iter(state: Any, *args: Any, **kwargs: Any) -> Any:
         built.append((state, kwargs))
-        return coref.iter_anaphor_examples(state, *args, **kwargs)
+        return iter_anaphor_examples(state, *args, **kwargs)
 
     monkeypatch.setattr(trainer, "extract_sieve_mentions", spy_extract)
     monkeypatch.setattr(trainer, "run_sieve_stage", spy_sieve)
@@ -938,7 +940,7 @@ def test_training_builds_examples_with_the_shared_sieve_builder(
     n_docs = len(PAIRS) + 1
     assert len(extracted) == len(sieved) == len(built) == n_docs
     assert [document for _, document in sieved] == extracted
-    assert all(isinstance(state, coref.CorefState) for state, _ in sieved)
+    assert all(isinstance(state, CorefState) for state, _ in sieved)
     assert [state for state, _ in built] == [state for state, _ in sieved]
     assert all(kwargs.get("max_antecedents", 50) == 50 for _, kwargs in built)
     assert all(kwargs.get("max_distance_bins", 10) == 10 for _, kwargs in built)
@@ -947,14 +949,14 @@ def test_training_builds_examples_with_the_shared_sieve_builder(
 def test_training_flattens_examples_with_the_shared_batcher(
     train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import lang3s.nlp.pipeline.coref as coref
+    from lang3s.nlp.pipeline.coref.neural_examples import batch_anaphor_examples
 
     trainer = _trainer()
     calls: list[int] = []
 
     def spy(examples: Any) -> Any:
         calls.append(len(examples))
-        return coref.batch_anaphor_examples(examples)
+        return batch_anaphor_examples(examples)
 
     monkeypatch.setattr(trainer, "batch_anaphor_examples", spy)
 
@@ -998,7 +1000,7 @@ def test_default_pipeline_runs_the_heavy_tagger_then_ner(
 def test_trained_checkpoint_round_trips_through_hybrid_load(
     train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from lang3s.nlp.pipeline.coref import HybridCorefPipeline
+    from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 
     monkeypatch.setattr(config, "root_dir", tmp_path / "root")
     config.models_dir.mkdir(parents=True)
@@ -1051,7 +1053,7 @@ def test_checkpoint_is_replaced_from_a_temp_file_in_the_same_directory(
 def test_failed_training_leaves_an_existing_checkpoint_untouched(
     pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from lang3s.nlp.pipeline.coref import FastCorefRanker
+    from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
 
     out_dir = tmp_path / "out"
     out_dir.mkdir()
@@ -1132,7 +1134,7 @@ MASC, FEM, NEUT = 1, 2, 3
 
 
 def _ranker(seed: int = 0) -> Any:
-    from lang3s.nlp.pipeline.coref import FastCorefRanker
+    from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
 
     torch.manual_seed(seed)
     model = FastCorefRanker(embedding_dim=DIM, hidden_dim=16, max_distance_bins=10)
@@ -1149,7 +1151,7 @@ def _no_dropout(model: Any) -> Any:
 
 def _pairs(genders: Sequence[int], seed: int = 0) -> Any:
     """Pair mention ``i`` with every mention ``j < i`` (in order) from hand-built features."""
-    from lang3s.nlp.pipeline.coref import CandidatePairs
+    from lang3s.nlp.pipeline.coref.ranker import CandidatePairs
 
     gen = torch.Generator().manual_seed(seed)
     embs = torch.randn(len(genders), DIM, generator=gen)
@@ -1246,7 +1248,7 @@ def _grads(model: Any) -> dict[str, torch.Tensor]:
 
 
 def test_is_masked_when_every_gold_position_scores_at_or_below_mask_score():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
     from lang3s.training.coref.train_coref_ranker import is_masked
 
     scores = torch.tensor([0.0, MASK_SCORE, MASK_SCORE * 2, 1.5])
@@ -1257,7 +1259,7 @@ def test_is_masked_when_every_gold_position_scores_at_or_below_mask_score():
 
 
 def test_is_masked_is_false_when_any_gold_position_is_above_mask_score():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
     from lang3s.training.coref.train_coref_ranker import is_masked
 
     scores = torch.tensor([0.0, MASK_SCORE, MASK_SCORE + 1.0, -3.0])
@@ -1268,7 +1270,7 @@ def test_is_masked_is_false_when_any_gold_position_is_above_mask_score():
 
 
 def test_is_masked_is_never_true_for_a_dummy_gold_mention():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
     from lang3s.training.coref.train_coref_ranker import is_masked
 
     all_masked = torch.tensor([MASK_SCORE, MASK_SCORE, MASK_SCORE])
@@ -1387,7 +1389,7 @@ def test_a_partly_masked_mention_is_trained_on_its_unmasked_gold():
 
 
 def test_a_dummy_gold_mention_is_not_masked_even_if_every_candidate_is():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
     from lang3s.training.coref.train_coref_ranker import document_loss, is_masked, mention_losses
 
     model = _ranker()
@@ -1721,13 +1723,11 @@ def test_trainer_and_neural_pass_produce_identical_tensors_for_one_document(
 ):
     """Story 129 AC1: the pass, run with a small in-memory ranker whose dummy always wins, scores exactly the
     trainer's per-document tensors (one ``batch_predict`` call per anaphor, in order)."""
-    from lang3s.nlp.pipeline.coref import (
-        CorefState,
-        FastCorefRanker,
-        extract_sieve_mentions,
-        neural_semantic_pass,
-        run_sieve_stage,
-    )
+    from lang3s.nlp.pipeline.coref.neural_examples import run_sieve_stage
+    from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
+    from lang3s.nlp.pipeline.coref.sieve_mentions import extract_sieve_mentions
+    from lang3s.nlp.pipeline.coref.sieve_neural import neural_semantic_pass
+    from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 
     coref_doc, document = _annotated(org_pipeline, tmp_path, APPLE_TEXT)
     example = _trainer().build_document(coref_doc, document).example
@@ -1951,7 +1951,7 @@ def test_train_ranker_trains_the_per_anaphor_no_antecedent_scorer():
 
 
 def test_trainer_builds_a_version_2_ranker_that_hybrid_load_reads_back(train: Callable[..., Path], tmp_path: Path):
-    from lang3s.nlp.pipeline.coref import HybridCorefPipeline
+    from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 
     output = train(tmp_path / "out" / "coref.pt")
     checkpoint = _checkpoint(output)

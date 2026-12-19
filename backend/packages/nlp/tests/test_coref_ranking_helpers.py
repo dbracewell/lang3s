@@ -20,7 +20,8 @@ from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotatio
 
 
 def _coref() -> Any:
-    import lang3s.nlp.pipeline.coref as coref
+    # Story 138: the coref package re-exports nothing; the ranking helpers come from the public ``ranker`` module.
+    import lang3s.nlp.pipeline.coref.ranker as coref
 
     return coref
 
@@ -168,7 +169,6 @@ def test_ranking_helpers_are_exported_from_the_coref_package(name: str):
     coref = _coref()
 
     assert hasattr(coref, name)
-    assert name in coref.__all__
 
 
 def test_exported_helpers_are_the_ranker_objects():

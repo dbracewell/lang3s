@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import torch
 
-from lang3s.nlp.pipeline.coref import FastCorefRanker
+from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
 
 DIM = 8
 MASC, FEM, NEUT, PLUR = 1, 2, 3, 4
@@ -39,15 +39,15 @@ def _ranker() -> FastCorefRanker:
 
 
 def test_mask_score_is_exported_from_the_coref_package():
-    import lang3s.nlp.pipeline.coref as coref
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    import lang3s.nlp.pipeline.coref.ranker as ranker
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
 
-    assert "MASK_SCORE" in coref.__all__
+    assert hasattr(ranker, "MASK_SCORE")
     assert MASK_SCORE == -1e4
 
 
 def test_masc_anaphor_against_neut_candidate_scores_exactly_mask_score():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
 
     model = _ranker()
     with torch.inference_mode():
@@ -58,7 +58,7 @@ def test_masc_anaphor_against_neut_candidate_scores_exactly_mask_score():
 
 
 def test_every_hard_mask_rule_scores_exactly_mask_score():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
 
     anaphors = [MASC, FEM, MASC, FEM, NEUT, NEUT]
     candidates = [FEM, MASC, NEUT, NEUT, MASC, FEM]
@@ -70,7 +70,7 @@ def test_every_hard_mask_rule_scores_exactly_mask_score():
 
 
 def test_unmasked_pairs_score_above_mask_score():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
 
     anaphors = [MASC, FEM, NEUT, PLUR, 0, MASC]
     candidates = [MASC, FEM, NEUT, NEUT, NEUT, 0]
@@ -82,7 +82,7 @@ def test_unmasked_pairs_score_above_mask_score():
 
 
 def test_mixed_batch_masks_only_the_invalid_pair():
-    from lang3s.nlp.pipeline.coref import MASK_SCORE
+    from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE
 
     model = _ranker()
     with torch.inference_mode():

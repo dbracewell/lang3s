@@ -7,7 +7,7 @@ ranker (when ``coref.pt`` is available) and Cluster-Aware Hobbs run over one sha
 from collections.abc import Iterable
 
 from ..typedefs import PipelineDocument
-from ._hybrid import get_hybrid_coref_pipeline
+from .hybrid import get_hybrid_coref_pipeline
 
 
 def coref_pipeline_step(

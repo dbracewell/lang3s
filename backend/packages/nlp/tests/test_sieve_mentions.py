@@ -15,7 +15,9 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref import GenderLexicon, SieveMention, _mention_gender, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 # --------------------------------------------------------------------------------------------------------------------

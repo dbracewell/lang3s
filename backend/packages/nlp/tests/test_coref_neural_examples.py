@@ -1,7 +1,7 @@
 """Story 129: one shared example builder for the hybrid neural pass and the ``FastCorefRanker`` trainer.
 
-Interface under test (approved design, exported from ``lang3s.nlp.pipeline.coref``; private module
-``_neural_examples.py``):
+Interface under test (approved design, public module ``lang3s.nlp.pipeline.coref.neural_examples``; the package root
+re-exports nothing):
 
 - ``iter_anaphor_examples(state, *, max_antecedents=50, max_distance_bins=10) -> Iterator[AnaphorExample]`` is a lazy
   generator evaluated against the live ``CorefState``. An anaphor is a non-pronoun mention whose cluster is a singleton
@@ -17,7 +17,7 @@ Interface under test (approved design, exported from ``lang3s.nlp.pipeline.coref
   position to its pair indices.
 - ``neural_semantic_pass`` scores exactly the builder's tensors (one ``batch_predict`` call per example).
 - ``run_sieve_stage(state, document)`` runs the speaker pass and the deterministic sieves in pipeline order; it looks
-  every pass up through its module-level name in ``_neural_examples``, and ``HybridCorefPipeline.run`` calls it.
+  every pass up through its module-level name in ``neural_examples``, and ``HybridCorefPipeline.run`` calls it.
 - ``HybridCorefPipeline.load`` warns about a checkpoint without ``"example_format"`` (legacy entity-only examples).
 
 Documents are hand-built (no spaCy model, no ``coref.pt``) with one-hot token embeddings, the gender lexicon is a tiny
@@ -40,37 +40,32 @@ import pytest
 import torch
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import (
-    GENDER_ANIMACY_MAP,
-    CorefState,
-    FastCorefRanker,
-    GenderLexicon,
-    HybridCorefPipeline,
-    SieveMention,
-    _hybrid,
-    _mention_gender,
-    create_coref_mention,
-    exact_string_match,
-    extract_sieve_mentions,
-    neural_semantic_pass,
-)
+from lang3s.nlp.pipeline.coref import hybrid as _hybrid
+from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, FastCorefRanker, create_coref_mention
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_neural import neural_semantic_pass
+from lang3s.nlp.pipeline.coref.sieve_passes import exact_string_match
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 Span = tuple[int, int]
 DIM = config.semantic_embedding_dimension
 # Story 130: the batches also carry the determiner class, the number and the head token embedding.
 RANKER_KEYS = {"emb", "pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx", "head_emb"}
-NEURAL_EXAMPLES = "lang3s.nlp.pipeline.coref._neural_examples"
+NEURAL_EXAMPLES = "lang3s.nlp.pipeline.coref.neural_examples"
 
 
 def _iter_examples() -> Callable[..., Iterator[Any]]:
-    from lang3s.nlp.pipeline.coref import iter_anaphor_examples
+    from lang3s.nlp.pipeline.coref.neural_examples import iter_anaphor_examples
 
     return iter_anaphor_examples
 
 
 def _batch_examples() -> Callable[..., Any]:
-    from lang3s.nlp.pipeline.coref import batch_anaphor_examples
+    from lang3s.nlp.pipeline.coref.neural_examples import batch_anaphor_examples
 
     return batch_anaphor_examples
 
@@ -315,7 +310,7 @@ def _by_span(examples: Sequence[Any]) -> dict[Span, Any]:
 def _no_nominal_classes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Story 130: keep the bundled nominal classes (``corp`` may be listed) from classing the untagged ``Acme Corp``."""
     try:
-        module = importlib.import_module("lang3s.nlp.pipeline.coref._nominal_classes")
+        module = importlib.import_module("lang3s.nlp.pipeline.coref.nominal_classes")
     except ModuleNotFoundError:
         return
     monkeypatch.setattr(module, "load_nominal_classes", lambda path=None: {})
@@ -344,7 +339,7 @@ def test_iter_anaphor_examples_is_a_lazy_generator():
 
 def test_anaphors_are_singleton_non_pronoun_mentions_with_candidates():
     """``Apple`` has no earlier mention, so only ``Samsung`` and ``The tech giant`` are anaphors."""
-    from lang3s.nlp.pipeline.coref import AnaphorExample
+    from lang3s.nlp.pipeline.coref.neural_examples import AnaphorExample
 
     state = _state(_apple_tech_giant())
     assert _spans(state) == [(0, 1), (2, 3), (4, 7)], "precondition: the expected mentions"
@@ -595,7 +590,7 @@ def test_an_anaphor_merged_before_the_generator_reaches_it_is_skipped():
 
 
 def test_batch_flattens_examples_into_cpu_candidate_pairs():
-    from lang3s.nlp.pipeline.coref import CandidatePairs
+    from lang3s.nlp.pipeline.coref.ranker import CandidatePairs
 
     examples = _examples(_state(_apple_tech_giant()))
 
@@ -744,7 +739,7 @@ SIEVE_ORDER = [
 
 
 def test_run_sieve_stage_runs_every_sieve_pass_in_order_on_the_state(monkeypatch: pytest.MonkeyPatch):
-    from lang3s.nlp.pipeline.coref import run_sieve_stage
+    from lang3s.nlp.pipeline.coref.neural_examples import run_sieve_stage
 
     module = importlib.import_module(NEURAL_EXAMPLES)
     calls: list[tuple[str, tuple[Any, ...]]] = []
@@ -761,7 +756,7 @@ def test_run_sieve_stage_runs_every_sieve_pass_in_order_on_the_state(monkeypatch
 
 
 def test_run_sieve_stage_links_exact_string_matches():
-    from lang3s.nlp.pipeline.coref import run_sieve_stage
+    from lang3s.nlp.pipeline.coref.neural_examples import run_sieve_stage
 
     doc = _doc(_trans(ACME, SAMSUNG), _intrans(ACME, "won"))
     state = _state(doc)
