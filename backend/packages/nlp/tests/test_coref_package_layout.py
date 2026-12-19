@@ -480,5 +480,6 @@ def test_ac4_coref_eval_cli_keeps_exactly_its_options():
         "profiles": (("--profile",), True, False),
         "checkpoints": (("--checkpoint",), True, False),
         "top": (("--top",), False, False),
+        "parse_only": (("--parse-only",), False, False),
     }
     assert [type(p) for p in command.params if not isinstance(p, click.Option)] == []

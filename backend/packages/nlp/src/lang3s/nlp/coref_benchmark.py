@@ -13,6 +13,8 @@ from pathlib import Path
 import click
 
 from lang3s.core import config
+from lang3s.core.extra.itertools import batch_iterable
+from lang3s.nlp.pipeline.core import annotate_parsed, pre_coref_steps
 from lang3s.nlp.pipeline.coref.eval.benchmark import (
     PROFILES,
     BenchmarkDocument,
@@ -33,6 +35,8 @@ __all__ = ["coref_eval_cli"]
 HYBRID_PROFILE = "hybrid"
 RANKER_CHECKPOINT = "coref.pt"
 CHECKPOINT_PREFIX = "hybrid:"
+# Matches production's batch size.
+ANNOTATION_BATCH_SIZE = 100
 
 
 def _parse_checkpoints(values: Sequence[str]) -> dict[str, Path]:
@@ -95,8 +99,16 @@ def _echo_errors(title: str, errors: list[ErrorCluster], top: int) -> None:
     help="Ranker checkpoint to run as profile 'hybrid:NAME' (repeatable).",
 )
 @click.option("--top", default=5, show_default=True, type=click.IntRange(min=0), help="Error clusters to list.")
-def coref_eval_cli(dataset: Path, profiles: tuple[str, ...], checkpoints: tuple[str, ...], top: int) -> None:
+@click.option(
+    "--parse-only",
+    is_flag=True,
+    help="Keep spaCy-only parsing; skip embedding, heavy tagger and NER.",
+)
+def coref_eval_cli(
+    dataset: Path, profiles: tuple[str, ...], checkpoints: tuple[str, ...], top: int, parse_only: bool
+) -> None:
     """Print the CoNLL F1 table and the top false-merge and false-split clusters of each coreference profile."""
+    click.echo(f"Annotation mode: {'parse-only' if parse_only else 'production'}")
     rankers = _parse_checkpoints(checkpoints)
     try:
         docs = load_dataset(dataset)
@@ -114,6 +126,11 @@ def coref_eval_cli(dataset: Path, profiles: tuple[str, ...], checkpoints: tuple[
             names.remove(HYBRID_PROFILE)
     if not names and not rankers:
         raise click.ClickException("No profile to run.")
+
+    if not parse_only:
+        steps = pre_coref_steps()
+        for batch in batch_iterable((doc.document for doc in docs), ANNOTATION_BATCH_SIZE):
+            annotate_parsed(batch, steps)
 
     runs = run_profiles(docs, {name: PROFILES[name] for name in names}, ranker=ranker) if names else {}
     for name, path in rankers.items():

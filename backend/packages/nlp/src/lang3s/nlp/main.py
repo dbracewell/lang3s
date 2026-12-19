@@ -15,12 +15,10 @@ from lang3s.core.io.format import FileFormat
 from lang3s.core.logger import get_logger
 from lang3s.core.parallel import Event, MultiprocessingManager, QueueSource
 from lang3s.core.schema import File
-from lang3s.nlp.pipeline.core import build_pipeline
+from lang3s.nlp.pipeline.core import build_pipeline, pre_coref_steps
 from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
 from lang3s.nlp.pipeline.event import event_extraction_step
-from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
 from lang3s.nlp.pipeline.keyword import keyphrase_extraction_step
-from lang3s.nlp.pipeline.ner import ner_pipeline_step
 from lang3s.nlp.pipeline.topic import Lang3sTopicModel
 from lang3s.nlp.pipeline.topic.naming import generate_topic_keyphrase_names
 from lang3s.nlp.pipeline.typedefs import Pipeline
@@ -71,8 +69,7 @@ def _get_default_pipeline() -> Pipeline:
     if _default_pipeline is None:
         _default_pipeline = build_pipeline(
             steps=[
-                heavy_tagger_step,
-                ner_pipeline_step,
+                *pre_coref_steps(),
                 coref_pipeline_step,
                 event_extraction_step,
                 keyphrase_extraction_step,
@@ -126,8 +123,7 @@ if __name__ == "__main__":
 
     pipeline: Pipeline = build_pipeline(
         steps=[
-            heavy_tagger_step,
-            ner_pipeline_step,
+            *pre_coref_steps(),
             coref_pipeline_step,
             event_extraction_step,
             keyphrase_extraction_step,

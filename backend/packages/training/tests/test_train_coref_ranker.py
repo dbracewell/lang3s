@@ -21,7 +21,8 @@ design):
   ``"nominal"`` per anaphor) and ``CachedDocument.gold_counts`` (the ``GoldAlignment.counts``).
 - ``evaluate`` adds ``dev_accuracy_by_kind``; the metrics JSON adds ``gold_mentions`` (the summed ``gold_counts`` of
   every train and dev document); the checkpoint adds ``"example_format": "hybrid-v1"``.
-- The default pipeline is ``build_pipeline(steps=[heavy_tagger_step, ner_pipeline_step])``.
+- The default pipeline is ``build_pipeline(steps=[heavy_tagger_step, ner_pipeline_step])``. Story 139: those steps
+  come from ``lang3s.nlp.pipeline.core.pre_coref_steps()`` (looked up on that module when the pipeline is built).
 
 Story 130 trains the version-2 ranker: the checkpoint adds ``"feature_version": 2`` and ``"meta_dim"`` (16), and the
 loss, ``evaluate`` and ``count_masked`` put each anaphor's own ``model.no_antecedent_scores(mention_batch)`` score
@@ -989,6 +990,40 @@ def test_default_pipeline_runs_the_heavy_tagger_then_ner(
     assert _trainer().main(_args(inputs, output, "--epochs", "1", "--dev-fraction", "0.5", "--no-cache")) == 0
 
     assert requested == [[heavy_tagger_step, ner_pipeline_step]]
+
+
+def test_default_pipeline_takes_its_steps_from_the_shared_pre_coref_definition(
+    monkeypatch: pytest.MonkeyPatch, inputs: list[Path], tmp_path: Path
+):
+    """Story 139 AC1: the default pipeline is ``build_pipeline(steps=pre_coref_steps())`` from ``lang3s.nlp``."""
+    import lang3s.nlp.pipeline.core as core
+
+    def sentinel_ner_step(docs: list[PipelineDocument], tasks: Iterable[str] | None = None) -> None:
+        fake_ner_step(docs, tasks)
+
+    shared_calls: list[int] = []
+
+    def fake_pre_coref_steps() -> list[Any]:
+        shared_calls.append(1)
+        return [sentinel_ner_step]
+
+    real_build = core.build_pipeline
+    requested: list[list[Any]] = []
+
+    def fake_build(*args: Any, **kwargs: Any) -> Any:
+        steps = kwargs["steps"] if "steps" in kwargs else args[0]
+        requested.append(list(steps))
+        return real_build(steps=list(steps))
+
+    monkeypatch.setattr(core, "pre_coref_steps", fake_pre_coref_steps, raising=False)
+    monkeypatch.setattr(core, "build_pipeline", fake_build)
+    output = tmp_path / "out" / "coref.pt"
+    output.parent.mkdir()
+
+    assert _trainer().main(_args(inputs, output, "--epochs", "1", "--dev-fraction", "0.5", "--no-cache")) == 0
+
+    assert shared_calls, "the trainer's default pipeline did not call lang3s.nlp.pipeline.core.pre_coref_steps()"
+    assert requested == [[sentinel_ner_step]]
 
 
 # --------------------------------------------------------------------------------------------------------------------

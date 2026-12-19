@@ -531,11 +531,9 @@ def _default_pipeline() -> "Pipeline":
 
     Imported here so models load only after the arguments are validated.
     """
-    from lang3s.nlp.pipeline.core import build_pipeline
-    from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
-    from lang3s.nlp.pipeline.ner import ner_pipeline_step
+    from lang3s.nlp.pipeline.core import build_pipeline, pre_coref_steps
 
-    return build_pipeline(steps=[heavy_tagger_step, ner_pipeline_step])
+    return build_pipeline(steps=pre_coref_steps())
 
 
 def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = None) -> int:
