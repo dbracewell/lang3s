@@ -26,8 +26,6 @@ import torch
 
 from lang3s.nlp.schema import Document, TextAnnotation
 
-from ._coref_ranker import GENDER_ANIMACY_MAP, create_coref_mention
-from ._indoc_coref import CandidatePairs
 from ._sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
 from ._sieve_mentions import SieveMention
 from ._sieve_passes import exact_string_match, relaxed_exact_string_match
@@ -40,11 +38,12 @@ from ._sieve_precise import (
 )
 from ._sieve_pronouns import speaker_discourse_pass
 from ._sieve_state import CorefState, MentionCluster
+from .ranker import GENDER_ANIMACY_MAP, RANKER_FEATURE_KEYS, CandidatePairs, create_coref_mention
 
 __all__ = ["AnaphorExample", "batch_anaphor_examples", "iter_anaphor_examples", "run_sieve_stage"]
 
 # Index feature keys ``FastCorefRanker.batch_predict`` reads (besides the ``emb`` and ``head_emb`` embeddings)
-FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx")
+FEATURE_KEYS = (*RANKER_FEATURE_KEYS, "det_idx", "number_idx")
 
 
 @dataclass(frozen=True)

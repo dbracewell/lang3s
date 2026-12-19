@@ -9,9 +9,10 @@ drift. Gold mentions align to the sieve mentions by head token, including non-en
 is a gold antecedent when it holds a mention of the anaphor's gold cluster, else the anaphor is trained toward the
 dummy. The model is the version-2 ranker (determiner, number and head-embedding features), and each anaphor's
 no-antecedent option is scored by its own ``no_antecedent_scores`` row instead of a global dummy score. The checkpoint
-is written atomically with the keys ``HybridCorefPipeline.load`` reads, ``"example_format": "hybrid-v1"``,
-``"feature_version": 2`` and ``"meta_dim"``, next to ``<output>.metrics.json`` with the dev antecedent accuracy
-(overall, per source, gender and anaphor kind) and the aligned and dropped gold mentions per kind. Each document's
+is written atomically with the keys ``lang3s.nlp.pipeline.coref.ranker.load_ranker`` reads,
+``"example_format": "hybrid-v1"``, ``"feature_version": 2`` and ``"meta_dim"``, next to ``<output>.metrics.json`` with
+the dev antecedent accuracy (overall, per source, gender and anaphor kind) and the aligned and dropped gold mentions per
+kind. Each document's
 features are cached under ``--cache-dir`` (see ``feature_cache``) unless ``--no-cache`` is given::
 
     python -m lang3s.training.coref.train_coref_ranker --input ontogum/conll --input wikicoref \\
@@ -39,15 +40,14 @@ import torch
 from lang3s.core import config
 from lang3s.core.schema import File
 from lang3s.nlp.pipeline.coref import (
-    MASK_SCORE,
     CorefState,
-    FastCorefRanker,
     SieveMention,
     batch_anaphor_examples,
     extract_sieve_mentions,
     iter_anaphor_examples,
     run_sieve_stage,
 )
+from lang3s.nlp.pipeline.coref.ranker import MASK_SCORE, FastCorefRanker
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 from lang3s.training.coref.coref_corpora import CorefDocument, read_corpus
 from lang3s.training.coref.feature_cache import (

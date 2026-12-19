@@ -30,8 +30,8 @@ from ._coref_eval import (
     evaluate_corpus,
     extract_predicted_clusters,
 )
-from ._coref_ranker import FastCorefRanker
 from ._hybrid import HybridCorefPipeline
+from .ranker import FastCorefRanker
 
 __all__ = [
     "GENRES",

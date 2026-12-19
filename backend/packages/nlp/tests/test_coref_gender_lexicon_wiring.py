@@ -15,8 +15,8 @@ import pytest
 
 from lang3s.core import config
 from lang3s.nlp.pipeline.coref import GenderInfo, GenderLexicon, _mention_gender
-from lang3s.nlp.pipeline.coref._coref_ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MentionFeatures, check_agreement, extract_mention_features
+from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, Text, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode
 

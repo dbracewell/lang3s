@@ -46,7 +46,7 @@ from lang3s.nlp.pipeline.coref import (
     exact_string_match,
     extract_sieve_mentions,
 )
-from lang3s.nlp.pipeline.coref._coref_ranker import NER_MAP
+from lang3s.nlp.pipeline.coref.ranker import NER_MAP
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 DIM = config.semantic_embedding_dimension

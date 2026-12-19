@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from lang3s.nlp.pipeline.coref import GenderLexicon, _mention_gender
-from lang3s.nlp.pipeline.coref._coref_ranker import GENDER_ANIMACY_MAP, create_coref_mention
+from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
 
 MASC, FEM, NEUT, PLUR = 1, 2, 3, 4
@@ -149,7 +149,7 @@ def test_gender_animacy_map_is_unchanged():
 
 def test_group_noun_gender_idx_fits_the_existing_gender_embedding_table():
     """``Plur`` reuses an existing index, so the ranker's gender embedding (and the checkpoint) keep their shape."""
-    from lang3s.nlp.pipeline.coref._coref_ranker import FastCorefRanker
+    from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
 
     ranker = FastCorefRanker(embedding_dim=4, hidden_dim=8)
     doc = _common_noun_doc("band")

@@ -30,23 +30,9 @@ from ._coref_eval import (
     extract_predicted_clusters,
     mention_key,
 )
-from ._coref_ranker import (
-    DETERMINER_MAP,
-    GENDER_ANIMACY_MAP,
-    MASK_SCORE,
-    NUMBER_MAP,
-    FastCorefRanker,
-    create_coref_mention,
-)
 from ._gender_lexicon import GenderInfo, GenderLexicon, get_gender_lexicon
 from ._hybrid import HybridCorefPipeline
-from ._indoc_coref import (
-    CandidatePairs,
-    InDocumentCoref,
-    build_candidate_pairs,
-    candidate_start,
-    is_ranker_mention,
-)
+from ._indoc_coref import InDocumentCoref
 from ._neural_examples import AnaphorExample, batch_anaphor_examples, iter_anaphor_examples, run_sieve_stage
 from ._nominal_classes import NOMINAL_CLASSES, load_nominal_classes, nominal_class, parse_nominal_classes
 from ._pipeline_step import coref_pipeline_step
@@ -63,6 +49,18 @@ from ._sieve_precise import (
 )
 from ._sieve_pronouns import hobbs_pronoun_pass, speaker_discourse_pass
 from ._sieve_state import CorefState, MentionCluster
+from .ranker import (
+    DETERMINER_MAP,
+    GENDER_ANIMACY_MAP,
+    MASK_SCORE,
+    NUMBER_MAP,
+    CandidatePairs,
+    FastCorefRanker,
+    build_candidate_pairs,
+    candidate_start,
+    create_coref_mention,
+    is_ranker_mention,
+)
 
 __all__ = [
     "DETERMINER_MAP",

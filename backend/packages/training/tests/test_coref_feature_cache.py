@@ -617,7 +617,7 @@ def test_changed_coref_source_file_rebuilds_every_document(
 ):
     copy = coref_copy()
     warm()
-    with (copy / "_coref_ranker.py").open("a", encoding="utf-8") as handle:
+    with (copy / "ranker.py").open("a", encoding="utf-8") as handle:
         handle.write("\n# feature change\n")
 
     spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
@@ -774,7 +774,7 @@ def test_feature_fingerprint_is_a_stable_hex_digest():
     assert re.fullmatch(r"[0-9a-f]+", first)
 
 
-@pytest.mark.parametrize("name", ["_coref_ranker.py", "person_nouns.txt", "group_nouns.txt", "gender_data.json.gz"])
+@pytest.mark.parametrize("name", ["ranker.py", "person_nouns.txt", "group_nouns.txt", "gender_data.json.gz"])
 def test_feature_fingerprint_changes_with_a_coref_package_file(coref_copy: Callable[[], Path], name: str):
     copy = coref_copy()
     before = _cache().feature_fingerprint()

@@ -17,9 +17,9 @@ from typing import Literal
 from lang3s.nlp.schema import Document, Metadata
 
 from ._conll_metrics import CorefMetrics, Score, evaluate_partitions, micro_average
-from ._coref_ranker import FastCorefRanker
 from ._hybrid import HybridCorefPipeline
 from ._sieve_mentions import span_head
+from .ranker import FastCorefRanker
 
 __all__ = [
     "PHENOMENA",
