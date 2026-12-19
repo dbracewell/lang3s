@@ -4,7 +4,8 @@ Resolves nominal and proper noun mentions using a neural pairwise antecedent
 ranker followed by deterministic rule sieves (string matching, head matching,
 acronym resolution). Resolved clusters identify canonical mentions and propagate
 canonical entity types throughout the Document before handing off to Hobbs'
-algorithm for pronoun resolution.
+algorithm for pronoun resolution. It uses only the legacy version-1 ``FastCorefRanker`` (constant ``dummy_score``);
+``load_coref_model`` refuses a version-2 checkpoint, which only ``HybridCorefPipeline`` reads.
 """
 
 import threading
@@ -16,6 +17,7 @@ from typing import Any
 import torch
 
 from lang3s.core import config
+from lang3s.core.logger import get_logger
 from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation, format_source
 
@@ -28,6 +30,8 @@ from ._coref_ranker import (
 from ._helper import should_perform_coref
 from ._hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
 from ._person_names import is_incompatible_person_pair
+
+logger = get_logger(__name__)
 
 
 def is_ranker_mention(entity: TextAnnotation, language_code: str) -> bool:
@@ -69,7 +73,8 @@ class CandidatePairs:
     """Flattened mention-candidate pairs for ``FastCorefRanker.batch_predict``.
 
     Attributes:
-        mention_batch: Anaphor features per pair (``emb``, ``pos_idx``, ``ner_idx``, ``gender_idx``).
+        mention_batch: Anaphor features per pair (``emb``, ``pos_idx``, ``ner_idx``, ``gender_idx``; the hybrid neural
+            pass's batches also hold ``det_idx``, ``number_idx`` and ``head_emb``).
         candidate_batch: Candidate antecedent features per pair, with the same keys.
         distances: Distance bucket per pair, capped at the last bin.
         routing: Mention index to the pair indices of its candidates, in candidate order.
@@ -396,7 +401,8 @@ class InDocumentCoref:
     """Resolve coreference mentions within a document."""
 
     def __init__(self, device: str = "cpu", max_antecedents=50):
-        self._model = FastCorefRanker()
+        # The legacy engine scores only the version-1 features with the constant dummy score.
+        self._model = FastCorefRanker(feature_version=1)
         self._model.eval()
         self._device = device
         self._model.to(device)
@@ -406,14 +412,30 @@ class InDocumentCoref:
     def load_coref_model(cls, device="cpu"):
         """
         Loads the model from a saved checkpoint and prepares it for inference.
+
+        Only a legacy (version-1) checkpoint is accepted: one without ``feature_version``, or with ``feature_version``
+        1. A newer checkpoint is meant for ``HybridCorefPipeline``.
+
+        Raises:
+            ValueError: If the checkpoint's ``feature_version`` is not 1 (a warning is logged first).
         """
         filepath = config.models_dir / "coref.pt"
         checkpoint = torch.load(filepath, map_location=device, weights_only=True)
+        feature_version = checkpoint.get("feature_version", 1)
+        if feature_version != 1:
+            logger.warning(
+                "Coreference ranker %s has feature_version %s; InDocumentCoref only supports version 1 checkpoints,"
+                " use HybridCorefPipeline instead",
+                filepath,
+                feature_version,
+            )
+            raise ValueError(f"InDocumentCoref cannot load a feature_version {feature_version} coreference ranker")
         coref_ranker = cls(device=device)
         coref_ranker._model = FastCorefRanker(
             embedding_dim=checkpoint["embedding_dim"],
             hidden_dim=checkpoint["hidden_dim"],
             max_distance_bins=checkpoint["max_distance_bins"],
+            feature_version=1,
         )
         coref_ranker._model.load_state_dict(checkpoint["model_state_dict"])
         coref_ranker._model.to(device)

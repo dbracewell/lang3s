@@ -34,6 +34,7 @@ annotations with ``Metadata.COREF`` ids. No model download, no GPU, no real ``co
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -504,6 +505,10 @@ class StubRanker:
         self.calls += 1
         return torch.full((m_dict["emb"].shape[0],), -1.0)
 
+    def no_antecedent_scores(self, m_dict: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Story 130: the neural pass compares against each anaphor's own no-antecedent score."""
+        return self.dummy_score.expand(m_dict["emb"].shape[0])
+
 
 def test_ac3_cli_runs_hybrid_with_the_ranker_from_coref_pt(
     monkeypatch: pytest.MonkeyPatch, conll_file: Path, empty_models_dir: Path
@@ -585,3 +590,228 @@ def test_ac3_cli_reports_invalid_json_without_a_traceback(tmp_path: Path, empty_
     assert "Traceback" not in result.output
     assert isinstance(result.exception, SystemExit)
     assert "broken.json" in result.output
+
+
+# ====================================================================================================================
+# Story 130 AC6: --checkpoint NAME=PATH runs a hybrid profile per ranker checkpoint (v1 and v2)
+#
+# ``coref_eval_cli`` gains a repeatable ``--checkpoint NAME=PATH``. Each becomes the profile ``hybrid:NAME`` (stages
+# ``sieve``, ``neural``, ``hobbs``) run with the ranker from ``HybridCorefPipeline.load(path=PATH).ranker`` (looked
+# up through the module-level name ``coref_benchmark.HybridCorefPipeline``); it appears in the CoNLL F1 table, the
+# phenomenon table (which has ``nominal_alias`` and ``precision_trap`` rows on the story 116 benchmark) and the error
+# sections, next to the ``--profile`` profiles. A value without ``=``, with an empty name, a duplicate name or a
+# missing file is a ``click.ClickException``. Without ``--checkpoint`` the CLI behaves as before.
+# ====================================================================================================================
+
+BENCHMARK_FIXTURE = Path(__file__).parent / "fixtures" / "coref_benchmark.json"
+BENCHMARK_DIM = config.semantic_embedding_dimension
+
+
+def _save_ranker_checkpoint(path: Path, version: int, seed: int) -> Path:
+    """A tiny ranker checkpoint: legacy (no ``feature_version``) for version 1, ``feature_version: 2`` otherwise."""
+    from lang3s.nlp.pipeline.coref import FastCorefRanker
+
+    torch.manual_seed(seed)
+    model = cast(Any, FastCorefRanker)(
+        embedding_dim=BENCHMARK_DIM, hidden_dim=16, max_distance_bins=10, feature_version=version
+    )
+    payload: dict[str, Any] = {
+        "embedding_dim": BENCHMARK_DIM,
+        "hidden_dim": 16,
+        "max_distance_bins": 10,
+        "model_state_dict": model.state_dict(),
+        "example_format": "hybrid-v1",
+    }
+    if version == 2:
+        payload |= {"feature_version": 2, "meta_dim": 16}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(payload, path)
+    return path
+
+
+def _story_checkpoints(tmp_path: Path) -> dict[str, Path]:
+    """The story 129 (legacy, version 1) and story 130 (version 2) checkpoints."""
+    return {
+        "129": _save_ranker_checkpoint(tmp_path / "ckpt" / "coref-129.pt", version=1, seed=129),
+        "130": _save_ranker_checkpoint(tmp_path / "ckpt" / "coref-130.pt", version=2, seed=130),
+    }
+
+
+@pytest.fixture
+def load_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, Any]]:
+    """Record every ``HybridCorefPipeline.load`` call's ``path`` and the loaded ranker, delegating to the real one."""
+    real = HybridCorefPipeline.load.__func__  # type: ignore[attr-defined]
+    seen: list[tuple[Any, Any]] = []
+
+    def spy(cls: type[HybridCorefPipeline], *args: Any, **kwargs: Any) -> HybridCorefPipeline:
+        pipeline = real(cls, *args, **kwargs)
+        seen.append((kwargs.get("path"), pipeline.ranker))
+        return pipeline
+
+    monkeypatch.setattr(coref_benchmark.HybridCorefPipeline, "load", classmethod(spy))
+    return seen
+
+
+def _rows(output: str, first: str) -> list[list[str]]:
+    return [line.split() for line in output.splitlines() if line.split()[:1] == [first]]
+
+
+def test_ac6_cli_help_lists_the_checkpoint_option():
+    result = _invoke("--help")
+
+    assert result.exit_code == 0
+    assert "--checkpoint" in result.output
+
+
+def test_ac6_cli_reports_conll_f1_for_the_129_and_130_checkpoints_on_the_benchmark(
+    empty_models_dir: Path, load_spy: list[tuple[Any, Any]], tmp_path: Path
+):
+    story_checkpoints = _story_checkpoints(tmp_path)
+    result = _invoke(
+        "--dataset",
+        str(BENCHMARK_FIXTURE),
+        "--profile",
+        "sieve+hobbs",
+        "--checkpoint",
+        f"129={story_checkpoints['129']}",
+        "--checkpoint",
+        f"130={story_checkpoints['130']}",
+        "--top",
+        "0",
+    )
+
+    assert result.exit_code == 0, result.output
+    output = result.output
+    # Overall CoNLL F1 table: one row per profile, the CoNLL F1 last.
+    for profile in ("sieve+hobbs", "hybrid:129", "hybrid:130"):
+        rows = _rows(output, profile)
+        assert rows, f"no table row for {profile}:\n{output}"
+        assert re.fullmatch(r"\d+(\.\d+)?", rows[0][-1]), rows[0]
+    # Phenomenon table: the profiles are its columns and nominal_alias / precision_trap are rows with a value each.
+    header = _rows(output, "Phenomenon")
+    assert header and header[0][1:] == ["sieve+hobbs", "hybrid:129", "hybrid:130"], header
+    for phenomenon in ("nominal_alias", "precision_trap"):
+        rows = _rows(output, phenomenon)
+        assert rows, f"no phenomenon row for {phenomenon}:\n{output}"
+        assert len(rows[0]) == 4, rows[0]
+        assert all(re.fullmatch(r"\d+(\.\d+)?", value) for value in rows[0][2:]), rows[0]
+    assert "Profile 'hybrid:129'" in output
+    assert "Profile 'hybrid:130'" in output
+    assert "Skipping profile" not in output
+
+
+def test_ac6_cli_loads_each_checkpoint_from_its_path_with_the_matching_version(
+    empty_models_dir: Path, load_spy: list[tuple[Any, Any]], tmp_path: Path
+):
+    story_checkpoints = _story_checkpoints(tmp_path)
+    result = _invoke(
+        "--dataset",
+        str(BENCHMARK_FIXTURE),
+        "--profile",
+        "hobbs",
+        "--checkpoint",
+        f"129={story_checkpoints['129']}",
+        "--checkpoint",
+        f"130={story_checkpoints['130']}",
+        "--top",
+        "0",
+    )
+
+    assert result.exit_code == 0, result.output
+    by_path = {Path(path): ranker for path, ranker in load_spy if path is not None}
+    assert set(by_path) == {story_checkpoints["129"], story_checkpoints["130"]}
+    assert by_path[story_checkpoints["129"]].feature_version == 1
+    assert by_path[story_checkpoints["130"]].feature_version == 2
+
+
+def test_ac6_cli_checkpoint_profiles_follow_the_selected_profiles_in_option_order(
+    conll_file: Path, empty_models_dir: Path, tmp_path: Path
+):
+    story_checkpoints = _story_checkpoints(tmp_path)
+    result = _invoke(
+        "--dataset",
+        str(conll_file),
+        "--profile",
+        "hobbs",
+        "--checkpoint",
+        f"130={story_checkpoints['130']}",
+        "--checkpoint",
+        f"129={story_checkpoints['129']}",
+        "--top",
+        "0",
+    )
+
+    assert result.exit_code == 0, result.output
+    header = _rows(result.output, "Phenomenon")
+    assert header and header[0][1:] == ["hobbs", "hybrid:130", "hybrid:129"], header
+
+
+def test_ac6_cli_with_checkpoints_and_no_profile_runs_the_default_profiles_too(
+    conll_file: Path, empty_models_dir: Path, tmp_path: Path
+):
+    story_checkpoints = _story_checkpoints(tmp_path)
+    result = _invoke("--dataset", str(conll_file), "--checkpoint", f"130={story_checkpoints['130']}", "--top", "0")
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    for profile in ("hobbs", "sieve", "sieve+hobbs", "hybrid:130"):
+        assert any(line.startswith(f"{profile} ") for line in lines), profile
+    assert "Skipping profile 'hybrid'" in result.output
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["130", "=", "130:path.pt", "=coref.pt"],
+    ids=["no-equals", "empty-name-and-path", "colon", "empty-name"],
+)
+def test_ac6_cli_rejects_a_malformed_checkpoint_without_a_traceback(
+    value: str, conll_file: Path, empty_models_dir: Path
+):
+    result = _invoke("--dataset", str(conll_file), "--profile", "hobbs", "--checkpoint", value)
+
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "no such option" not in result.output.lower()
+    assert "checkpoint" in result.output.lower()
+
+
+def test_ac6_cli_rejects_a_missing_checkpoint_file_without_a_traceback(
+    conll_file: Path, empty_models_dir: Path, tmp_path: Path
+):
+    missing = tmp_path / "nowhere" / "coref-130.pt"
+
+    result = _invoke("--dataset", str(conll_file), "--profile", "hobbs", "--checkpoint", f"130={missing}")
+
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "no such option" not in result.output.lower()
+    assert "coref-130.pt" in result.output
+
+
+def test_ac6_cli_rejects_a_duplicate_checkpoint_name(conll_file: Path, empty_models_dir: Path, tmp_path: Path):
+    story_checkpoints = _story_checkpoints(tmp_path)
+    result = _invoke(
+        "--dataset",
+        str(conll_file),
+        "--profile",
+        "hobbs",
+        "--checkpoint",
+        f"130={story_checkpoints['130']}",
+        "--checkpoint",
+        f"130={story_checkpoints['129']}",
+    )
+
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "no such option" not in result.output.lower()
+    assert "130" in result.output
+
+
+def test_ac6_cli_without_checkpoints_runs_no_checkpoint_profile(conll_file: Path, empty_models_dir: Path):
+    result = _invoke("--dataset", str(conll_file), "--profile", "hobbs", "--top", "0")
+
+    assert result.exit_code == 0, result.output
+    assert "hybrid:" not in result.output

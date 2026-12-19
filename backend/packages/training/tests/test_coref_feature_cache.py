@@ -13,6 +13,10 @@ entry in the old format (version 1) is discarded and rebuilt. Entries carry the 
 (``"entity"`` or ``"nominal"``) and the per-kind ``gold_counts`` (``{"aligned": n, "dropped": n}`` for ``"entity"``,
 ``"nominal"`` and ``"pronoun"``).
 
+Story 130 (AC5): the feature batches also hold ``det_idx`` and ``number_idx`` (1-D non-negative integer tensors) and
+``head_emb`` (a 2-D floating tensor of width ``embedding_dim``, as many rows as ``emb``), and the entry version is 3:
+version-2 entries (story 129 batches without these keys) are discarded and rebuilt.
+
 Offline, like ``test_train_coref_ranker``: the embedder is a deterministic fake, NER is a fake pipeline step, spaCy
 tokenization uses the locked ``en_core_web_sm`` dependency, and ``config.root_dir`` points under ``tmp_path``. The
 modules under test are imported inside each test, so a missing module fails each test rather than collection.
@@ -1025,6 +1029,7 @@ def _example() -> Any:
     genders = [3, 1, 1, 2]
     gen = torch.Generator().manual_seed(0)
     embs = torch.randn(len(genders), DIM, generator=gen)
+    heads = torch.randn(len(genders), DIM, generator=gen)
     m_idx: list[int] = []
     c_idx: list[int] = []
     routing: dict[int, list[int]] = {}
@@ -1040,6 +1045,10 @@ def _example() -> Any:
             "pos_idx": torch.full((len(idx),), 12, dtype=torch.long),
             "ner_idx": torch.full((len(idx),), 1, dtype=torch.long),
             "gender_idx": torch.tensor([genders[k] for k in idx], dtype=torch.long),
+            # Story 130
+            "det_idx": torch.tensor([(k % 6) + 1 for k in idx], dtype=torch.long),
+            "number_idx": torch.tensor([k % 3 for k in idx], dtype=torch.long),
+            "head_emb": heads[idx],
         }
 
     pairs = CandidatePairs(
@@ -1141,7 +1150,7 @@ def test_store_then_load_round_trips_per_kind_gold_counts(cache_dir: Path):
     assert loaded.example.kinds == ["nominal", "entity", "nominal"]
 
 
-def test_stored_entries_have_version_2(cache_dir: Path):
+def test_stored_entries_have_version_3(cache_dir: Path):
     fc = _cache()
     fc.FeatureCache(cache_dir).store(
         "k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0))
@@ -1149,7 +1158,7 @@ def test_stored_entries_have_version_2(cache_dir: Path):
 
     payload = torch.load(cache_dir / "k.pt", map_location="cpu", weights_only=True)
 
-    assert payload["version"] == 2
+    assert payload["version"] == 3
 
 
 def _to_version_1(payload: dict[str, Any]) -> None:
@@ -1158,6 +1167,81 @@ def _to_version_1(payload: dict[str, Any]) -> None:
     payload.pop("gold_counts", None)
     if payload.get("example") is not None:
         payload["example"].pop("kinds", None)
+
+
+def _to_version_2(payload: dict[str, Any]) -> None:
+    """Rewrite a stored entry in the story 129 format: version 2, batches without the story 130 features."""
+    payload["version"] = 2
+    if payload.get("example") is not None:
+        for side in ("mention_batch", "candidate_batch"):
+            for key in ("det_idx", "number_idx", "head_emb"):
+                payload["example"][side].pop(key, None)
+
+
+def test_store_then_load_round_trips_the_story_130_features(cache_dir: Path):
+    fc = _cache()
+    example = _example()
+
+    fc.FeatureCache(cache_dir).store(
+        "k", fc.CachedDocument(example=example, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0))
+    )
+    loaded = fc.FeatureCache(cache_dir).load("k")
+
+    assert loaded is not None and loaded.example is not None
+    for side in ("mention_batch", "candidate_batch"):
+        got = getattr(loaded.example.pairs, side)
+        want = getattr(example.pairs, side)
+        assert {"det_idx", "number_idx", "head_emb"} <= set(got)
+        for key in ("det_idx", "number_idx", "head_emb"):
+            assert got[key].dtype == want[key].dtype, key
+            assert torch.equal(got[key], want[key]), key
+
+
+def test_load_discards_a_version_2_entry(cache_dir: Path, caplog: pytest.LogCaptureFixture):
+    """Story 130 AC5: a story 129 entry (version 2, no determiner, number or head embedding) is never reused."""
+    fc = _cache()
+    caplog.set_level(logging.INFO)
+    path = _store_valid(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    _to_version_2(payload)
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+    assert _discard_logged(caplog)
+
+
+def test_load_discards_a_version_2_entry_even_with_the_new_features(cache_dir: Path, caplog: pytest.LogCaptureFixture):
+    fc = _cache()
+    caplog.set_level(logging.INFO)
+    path = _store_valid(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    payload["version"] = 2
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+
+
+def test_run_rebuilds_every_version_2_entry(
+    warm: Callable[[], None],
+    pipeline: Any,
+    inputs: list[Path],
+    cache_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    warm()
+    for path in _entries(cache_dir):
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+        _to_version_2(payload)
+        torch.save(payload, path)
+
+    spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
+
+    assert set(spy.doc_ids) == ALL_DOC_IDS
+    assert _cache_counts(caplog) == (0, N_DOCS)
+    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 3 for p in _entries(cache_dir))
 
 
 def test_load_discards_an_entry_in_the_old_format(cache_dir: Path, caplog: pytest.LogCaptureFixture):
@@ -1204,7 +1288,7 @@ def test_run_rebuilds_every_entry_in_the_old_format(
 
     assert set(spy.doc_ids) == ALL_DOC_IDS
     assert _cache_counts(caplog) == (0, N_DOCS)
-    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 2 for p in _entries(cache_dir))
+    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 3 for p in _entries(cache_dir))
 
 
 def test_load_of_a_missing_key_is_a_miss(cache_dir: Path):
@@ -1461,6 +1545,46 @@ def _metadata_negative(p: dict[str, Any]) -> None:
     _mb(p)["ner_idx"] = torch.full((_n_pairs(p),), -1, dtype=torch.long)
 
 
+def _head_emb_1d(p: dict[str, Any]) -> None:
+    _mb(p)["head_emb"] = torch.zeros(_n_pairs(p))
+
+
+def _head_emb_wrong_dim(p: dict[str, Any]) -> None:
+    _cb(p)["head_emb"] = torch.zeros(_n_pairs(p), DIM + 1)
+
+
+def _head_emb_integer_dtype(p: dict[str, Any]) -> None:
+    _mb(p)["head_emb"] = _mb(p)["head_emb"].long()
+
+
+def _head_emb_rows_mismatch(p: dict[str, Any]) -> None:
+    _cb(p)["head_emb"] = _cb(p)["head_emb"][:-1]
+
+
+def _missing_head_emb(p: dict[str, Any]) -> None:
+    del _cb(p)["head_emb"]
+
+
+def _missing_det_idx(p: dict[str, Any]) -> None:
+    del _mb(p)["det_idx"]
+
+
+def _missing_number_idx(p: dict[str, Any]) -> None:
+    del _cb(p)["number_idx"]
+
+
+def _det_idx_float(p: dict[str, Any]) -> None:
+    _mb(p)["det_idx"] = _mb(p)["det_idx"].float()
+
+
+def _number_idx_negative(p: dict[str, Any]) -> None:
+    _cb(p)["number_idx"] = torch.full((_n_pairs(p),), -1, dtype=torch.long)
+
+
+def _det_idx_rows_mismatch(p: dict[str, Any]) -> None:
+    _mb(p)["det_idx"] = _mb(p)["det_idx"][:-1]
+
+
 def _distances_float(p: dict[str, Any]) -> None:
     p["example"]["distances"] = p["example"]["distances"].float()
 
@@ -1602,6 +1726,16 @@ NESTED_MUTATIONS: dict[str, Callable[[dict[str, Any]], None]] = {
     "metadata-float": _metadata_float,
     "metadata-2d": _metadata_2d,
     "metadata-negative": _metadata_negative,
+    "head-emb-1d": _head_emb_1d,
+    "head-emb-wrong-dim": _head_emb_wrong_dim,
+    "head-emb-integer-dtype": _head_emb_integer_dtype,
+    "head-emb-rows-mismatch": _head_emb_rows_mismatch,
+    "missing-head-emb": _missing_head_emb,
+    "missing-det-idx": _missing_det_idx,
+    "missing-number-idx": _missing_number_idx,
+    "det-idx-float": _det_idx_float,
+    "number-idx-negative": _number_idx_negative,
+    "det-idx-rows-mismatch": _det_idx_rows_mismatch,
     "distances-float": _distances_float,
     "distances-2d": _distances_2d,
     "distances-wrong-length": _distances_wrong_length,

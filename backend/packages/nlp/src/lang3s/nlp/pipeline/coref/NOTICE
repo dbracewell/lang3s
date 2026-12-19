@@ -16,3 +16,7 @@ person_nouns.txt
 group_nouns.txt
   Derived from Princeton WordNet 3.0 via NLTK (WordNet 3.0 license, see above). Its header records the
   selection rule and the command used to regenerate it.
+
+nominal_classes.txt
+  Derived from Princeton WordNet 3.0 via NLTK (WordNet 3.0 license, see above). Its header records the anchor
+  synsets, the first-sense hypernym rule and the command used to regenerate it.

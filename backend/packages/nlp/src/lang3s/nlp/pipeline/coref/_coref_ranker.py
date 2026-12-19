@@ -1,8 +1,15 @@
 """Neural pairwise ranking model for in-document coreference resolution.
 
-Extracts feature dictionaries from mention annotations (embeddings, POS tags,
-NER entity types, gender/animacy, and bucketed distances) and scores
-mention-candidate pairs with hard agreement constraints.
+``create_coref_mention`` extracts a feature dictionary from a mention annotation: the span embedding (``emb``) and the
+head token's embedding (``head_emb``), the head's POS index, the NER class (an entity's ontology type, or for a
+non-entity common-noun head its ``nominal_classes.txt`` class), gender/animacy, the determiner class (``det_idx``,
+English rules) and the grammatical number (``number_idx``).
+
+``FastCorefRanker`` scores mention-candidate pairs with hard agreement constraints. ``feature_version=1`` is the legacy
+model (span embeddings, POS, NER, gender and distance, with one constant ``dummy_score`` as the no-antecedent score) so
+checkpoints without ``feature_version`` load unchanged. ``feature_version=2`` (the default) also embeds the determiner
+class and number of both sides, adds the head-to-head embedding similarity to the scorer input, and computes each
+anaphor's own no-antecedent score with a small scorer over its features (``no_antecedent_scores``).
 """
 
 from typing import Any
@@ -16,6 +23,7 @@ from lang3s.nlp.ontology import Ontology, get_ontology
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
 from ._mention_gender import lexicon_gender, title_gender
+from ._nominal_classes import nominal_class
 
 # Mapping of coarse Universal POS tags to dense feature indices.
 POS_MAP = {
@@ -49,6 +57,32 @@ NER_MAP = {
     "facility": 5,
     "product": 6,
 }
+
+# Determiner class of a mention, read from its head (0 is unknown: pronouns and non-English documents).
+DETERMINER_MAP = {
+    "proper": 1,
+    "definite": 2,
+    "demonstrative": 3,
+    "possessive": 4,
+    "indefinite": 5,
+    "bare": 6,
+}
+
+# Grammatical number of a mention's head (``Metadata.NUMBER``); 0 is unknown.
+NUMBER_MAP = {
+    "Sing": 1,
+    "Plur": 2,
+}
+
+# Ranker feature versions: 1 is the legacy model, 2 adds determiner, number, head embedding and the per-anaphor
+# no-antecedent scorer.
+FEATURE_VERSIONS = (1, 2)
+
+_POSSESSIVE_RELATIONS = frozenset({"poss", "nmod:poss"})
+_DETERMINER_RELATIONS = frozenset({"det", "predet"})
+_DEMONSTRATIVES = frozenset({"this", "that", "these", "those"})
+_DEFINITES = frozenset({"the"})
+_INDEFINITES = frozenset({"a", "an", "another", "some", "any"})
 
 # Score given to hard-masked (agreement-violating) candidate pairs. Low enough that softmax gives them ~0 probability,
 # yet finite so a row of masked scores never produces NaN.
@@ -101,11 +135,53 @@ def _lexical_gender(annotation: TextAnnotation, head: TextAnnotation, ner_idx: i
     return None
 
 
+def _language(annotation: TextAnnotation) -> str:
+    """The base language code of the annotation's document (``"en"`` when it has no live document)."""
+    try:
+        language = annotation.document.language
+    except AttributeError:
+        return "en"
+    return str(language or "en").replace("_", "-").split("-")[0].lower()
+
+
+def _dependents(head: TextAnnotation) -> list[TextAnnotation]:
+    """The tokens whose ``Metadata.HEAD`` is ``head``'s start, other than ``head`` itself."""
+    try:
+        tokens = head.sentence.tokens
+    except RuntimeError:
+        tokens = head.owner.tokens
+    return [t for t in tokens if t.get(Metadata.HEAD) == head.start and t.start != head.start]
+
+
+def _determiner_class(head: TextAnnotation, language: str) -> int:
+    """``DETERMINER_MAP`` index of a mention from its head and the head's own dependents (English only, else 0)."""
+    if language != "en":
+        return 0
+    if head.value == "PROPN":
+        return DETERMINER_MAP["proper"]
+    if head.value == "PRON":
+        return 0
+    dependents = _dependents(head)
+    if any(t.get(Metadata.RELATION) in _POSSESSIVE_RELATIONS or t.get(Metadata.TAG) == "PRP$" for t in dependents):
+        return DETERMINER_MAP["possessive"]
+    words = {
+        t.content.lower() for t in dependents if t.value == "DET" or t.get(Metadata.RELATION) in _DETERMINER_RELATIONS
+    }
+    if words & _DEMONSTRATIVES:
+        return DETERMINER_MAP["demonstrative"]
+    if words & _DEFINITES:
+        return DETERMINER_MAP["definite"]
+    if words & _INDEFINITES:
+        return DETERMINER_MAP["indefinite"]
+    return DETERMINER_MAP["bare"]
+
+
 def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
     """Build the feature dictionary representation of a candidate coreference mention.
 
-    Extracts token/mention embeddings, cleaned surface text, POS index,
-    ontology entity classification, and inferred gender/animacy.
+    Extracts the span and head token embeddings, cleaned surface text, POS index, the NER class (an entity's ontology
+    type, or the ``nominal_classes.txt`` class of a non-entity common-noun head), inferred gender/animacy (from the NER
+    class before the nominal class applies), the determiner class and the grammatical number.
 
     Args:
         annotation: The TextAnnotation representing the mention.
@@ -116,8 +192,14 @@ def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
     embedding = annotation.embedding
     if embedding is None:
         embedding = np.mean([t.embedding for t in annotation.tokens], axis=0)
+    head = annotation.head
+    # A token without an embedding holds None or the all-zero default; the span embedding stands in for it then.
+    head_embedding = head.embedding
+    if head_embedding is None or not np.any(head_embedding):
+        head_embedding = embedding
     mention: dict[str, Any] = {
         "emb": torch.from_numpy(embedding).float(),
+        "head_emb": torch.from_numpy(np.asarray(head_embedding)).float(),
         "text": annotation.content,
         "id": annotation.id,
         "type": annotation.type_,
@@ -129,8 +211,8 @@ def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
         "value": annotation.value if annotation.type_ == "entity" else "",
     }
 
-    head = annotation.head
     mention["pos_idx"] = POS_MAP.get(head.value, 0)
+    mention["det_idx"] = _determiner_class(head, _language(annotation))
 
     ont_type = ""
     if annotation.type_ == "entity":
@@ -147,6 +229,7 @@ def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
 
     gender = head.get(Metadata.GENDER, None)
     number = head.get(Metadata.NUMBER, None)
+    mention["number_idx"] = NUMBER_MAP.get(number, 0) if isinstance(number, str) else 0
     mention["gender_idx"] = 0
 
     if gender:
@@ -168,6 +251,12 @@ def create_coref_mention(annotation: TextAnnotation) -> dict[str, Any]:
         else:
             mention["gender_idx"] = 0
 
+    # A non-entity common-noun head ("the company") takes its nominal class; gender above kept the pre-class NER index.
+    if annotation.type_ != "entity" and head.value == "NOUN":
+        cls = nominal_class(head.lemma)
+        if cls is not None:
+            mention["ner_idx"] = NER_MAP[cls]
+
     return mention
 
 
@@ -176,8 +265,17 @@ class FastCorefRanker(nn.Module):
 
     Embeds POS, NER, and gender/animacy tags alongside semantic embeddings and
     one-hot distance features. Employs hard masking to rule out gender clashes
-    and animacy mismatches.
+    and animacy mismatches. Version 2 also embeds the determiner class and number of both sides, feeds the
+    head-to-head embedding similarity to the scorer, and scores each anaphor's no-antecedent option with a small
+    scorer over its own features instead of the constant ``dummy_score`` of version 1.
     """
+
+    # Version 1 only: the constant no-antecedent score.
+    dummy_score: nn.Parameter
+    # Version 2 only: determiner and number embeddings and the per-anaphor no-antecedent scorer.
+    det_embeddings: nn.Embedding
+    number_embeddings: nn.Embedding
+    no_antecedent_scorer: nn.Sequential
 
     def __init__(
         self,
@@ -186,24 +284,34 @@ class FastCorefRanker(nn.Module):
         meta_dim: int = 16,
         max_distance_bins: int = 10,
         device: str = "cpu",
+        feature_version: int = 2,
     ) -> None:
         """Initialize embeddings and the MLP scoring network.
 
         Args:
             embedding_dim: Dimensionality of semantic text embeddings.
             hidden_dim: Hidden dimension of the MLP scorer.
-            meta_dim: Dimension for metadata categorical embeddings (POS, NER, gender).
+            meta_dim: Dimension for metadata categorical embeddings (POS, NER, gender, determiner, number).
             max_distance_bins: Number of discrete sentence-distance buckets.
             device: Computation device ('cpu', 'cuda', etc.).
+            feature_version: 1 for the legacy features and constant ``dummy_score``, 2 for the determiner, number and
+                head-embedding features and the per-anaphor no-antecedent scorer.
+
+        Raises:
+            ValueError: If ``feature_version`` is not one of ``FEATURE_VERSIONS``.
         """
         super().__init__()
+        if feature_version not in FEATURE_VERSIONS:
+            raise ValueError(f"Unknown FastCorefRanker feature_version {feature_version}; expected one of 1 or 2")
         num_pos_tags = len(POS_MAP) + 1
         num_ner_tags = len(NER_MAP) + 1
         num_gender_tags = len(GENDER_ANIMACY_MAP) + 1
         self.device = device
+        self.feature_version = feature_version
 
         self.embedding_dim = embedding_dim
         self.hidden_dim = hidden_dim
+        self.meta_dim = meta_dim
         self.max_distance_bins = max_distance_bins
 
         self.pos_embeddings = nn.Embedding(num_pos_tags, meta_dim)
@@ -211,6 +319,11 @@ class FastCorefRanker(nn.Module):
         self.gender_embeddings = nn.Embedding(num_gender_tags, meta_dim)
 
         input_dim = (embedding_dim * 3) + max_distance_bins + (meta_dim * 6) + 3
+        if feature_version == 2:
+            self.det_embeddings = nn.Embedding(len(DETERMINER_MAP) + 1, meta_dim)
+            self.number_embeddings = nn.Embedding(len(NUMBER_MAP) + 1, meta_dim)
+            # Head-to-head similarity, determiner and number embeddings of both sides, and a same-number flag.
+            input_dim += embedding_dim + (meta_dim * 4) + 1
 
         self.scorer = nn.Sequential(
             nn.Linear(input_dim, hidden_dim),
@@ -221,12 +334,36 @@ class FastCorefRanker(nn.Module):
             nn.Linear(hidden_dim // 2, 1),
         )
 
-        self.dummy_score = nn.Parameter(torch.tensor([0.0]))
+        if feature_version == 1:
+            self.dummy_score = nn.Parameter(torch.tensor([0.0]))
+        else:
+            # The anaphor's span and head embeddings and its POS, NER, gender, determiner and number embeddings.
+            no_antecedent_hidden = max(hidden_dim // 4, 1)
+            self.no_antecedent_scorer = nn.Sequential(
+                nn.Linear((embedding_dim * 2) + (meta_dim * 5), no_antecedent_hidden),
+                nn.ReLU(),
+                nn.Linear(no_antecedent_hidden, 1),
+            )
         self.distance_embeddings = nn.Embedding(max_distance_bins, max_distance_bins)
         self.distance_embeddings.weight.data.copy_(torch.eye(max_distance_bins))
         self.distance_embeddings.weight.requires_grad = False
 
         self.to(device)
+
+    def _stack(self, rows: list[dict[str, Any]]) -> dict[str, torch.Tensor]:
+        """Batch feature dictionaries into the tensors ``batch_predict`` reads for this version."""
+        batch = {
+            "emb": torch.stack([torch.as_tensor(r["emb"]) for r in rows]).float().to(self.device),
+            **{
+                key: torch.tensor([int(r[key]) for r in rows], dtype=torch.long, device=self.device)
+                for key in ("pos_idx", "ner_idx", "gender_idx")
+            },
+        }
+        if self.feature_version == 2:
+            batch["head_emb"] = torch.stack([torch.as_tensor(r["head_emb"]) for r in rows]).float().to(self.device)
+            for key in ("det_idx", "number_idx"):
+                batch[key] = torch.tensor([int(r[key]) for r in rows], dtype=torch.long, device=self.device)
+        return batch
 
     def forward(
         self,
@@ -242,76 +379,41 @@ class FastCorefRanker(nn.Module):
             distances: Bucket indices representing sentence distance.
 
         Returns:
-            Tensor of scores prepended with the dummy (unlinked) score at index 0.
+            Tensor of scores prepended with the mention's no-antecedent (unlinked) score at index 0.
         """
-        num_cands = len(candidates)
-        if num_cands == 0:
-            return self.dummy_score.view(1)
+        anaphor = self._stack([mention])
+        no_antecedent = self.no_antecedent_scores(anaphor)
+        if not candidates:
+            return no_antecedent
+        m_dict = {key: tensor.expand(len(candidates), *tensor.shape[1:]) for key, tensor in anaphor.items()}
+        candidate_scores = self.batch_predict(m_dict, self._stack(candidates), distances.to(self.device))
+        return torch.cat([no_antecedent, candidate_scores])
 
-        # Stack all the text embeddings
-        cand_embs = torch.stack([c["emb"] for c in candidates]).to(self.device)
-        ment_emb_repeated = mention["emb"].to(self.device).unsqueeze(0).expand(num_cands, -1)
+    def no_antecedent_scores(self, m_dict: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Score each row's anaphor for having no antecedent.
 
-        # Get Metadata Embeddings for the current Mention
-        m_pos = torch.tensor([mention["pos_idx"]] * num_cands, device=self.device)
-        m_ner = torch.tensor([mention["ner_idx"]] * num_cands, device=self.device)
-        m_gen = torch.tensor([mention["gender_idx"]] * num_cands, device=self.device)
+        Args:
+            m_dict: Batched anaphor tensors (the ``batch_predict`` mention batch).
 
-        # Get Metadata Embeddings for the Candidates
-        c_pos = torch.tensor([c["pos_idx"] for c in candidates], device=self.device)
-        c_ner = torch.tensor([c["ner_idx"] for c in candidates], device=self.device)
-        c_gen = torch.tensor([c["gender_idx"] for c in candidates], device=self.device)
-
-        ment_pos = self.pos_embeddings(m_pos)
-        ment_ner = self.ner_embeddings(m_ner)
-        ment_gen = self.gender_embeddings(m_gen)
-
-        cand_pos = self.pos_embeddings(c_pos)
-        cand_ner = self.ner_embeddings(c_ner)
-        cand_gen = self.gender_embeddings(c_gen)
-
-        similarity = ment_emb_repeated * cand_embs
-        dist_feats = self.distance_embeddings(distances)
-
-        # .float().unsqueeze(1) turns the True/False arrays into [num_cands, 1] columns
-        same_gender = ((c_gen == m_gen) & (m_gen != 0)).float().unsqueeze(1)
-        same_ner = ((c_ner == m_ner) & (m_ner != 0)).float().unsqueeze(1)
-
-        # 1.0 if comparing a NOUN (8) to a PROPN (12)
-        is_nominal_pair = (((m_pos == 8) & (c_pos == 12)) | ((m_pos == 12) & (c_pos == 8))).float().unsqueeze(1)
-
-        pair_reps = torch.cat(
+        Returns:
+            One score per row: the constant ``dummy_score`` for version 1, the anaphor's own score for version 2.
+        """
+        n = m_dict["emb"].shape[0]
+        if self.feature_version == 1:
+            return self.dummy_score.expand(n)
+        features = torch.cat(
             [
-                ment_emb_repeated,
-                cand_embs,
-                similarity,
-                dist_feats,
-                ment_pos,
-                cand_pos,
-                ment_ner,
-                cand_ner,
-                ment_gen,
-                cand_gen,
-                same_gender,
-                same_ner,
-                is_nominal_pair,
+                m_dict["emb"],
+                m_dict["head_emb"],
+                self.pos_embeddings(m_dict["pos_idx"]),
+                self.ner_embeddings(m_dict["ner_idx"]),
+                self.gender_embeddings(m_dict["gender_idx"]),
+                self.det_embeddings(m_dict["det_idx"]),
+                self.number_embeddings(m_dict["number_idx"]),
             ],
             dim=1,
         )
-
-        candidate_scores = self.scorer(pair_reps).squeeze(-1)
-
-        m_gen = mention["gender_idx"]
-        c_gens = torch.tensor([c["gender_idx"] for c in candidates], device=self.device)
-        gender_clash = ((m_gen == 1) & (c_gens == 2)) | ((m_gen == 2) & (c_gens == 1))
-        animacy_clash = ((m_gen == 1) | (m_gen == 2)) & (c_gens == 3)
-        animacy_clash_rev = (m_gen == 3) & ((c_gens == 1) | (c_gens == 2))
-
-        invalid_pairs = gender_clash | animacy_clash | animacy_clash_rev
-        candidate_scores = candidate_scores.masked_fill(invalid_pairs, MASK_SCORE)
-        all_scores = torch.cat([self.dummy_score, candidate_scores])
-
-        return all_scores
+        return self.no_antecedent_scorer(features).squeeze(-1)
 
     def batch_predict(
         self,
@@ -322,8 +424,8 @@ class FastCorefRanker(nn.Module):
         """Process flattened tensors of shape [Total_Pairs] across an entire document.
 
         Args:
-            m_dict: Dictionary containing batched mention tensors ('emb', 'pos_idx',
-                'ner_idx', 'gender_idx').
+            m_dict: Dictionary containing batched mention tensors ('emb', 'pos_idx', 'ner_idx', 'gender_idx', and for
+                version 2 'det_idx', 'number_idx' and 'head_emb'). Keys a version does not read are ignored.
             c_dict: Dictionary containing batched candidate tensors with the same keys.
             distances: 1D tensor of distance bucket indices between pairs.
 
@@ -354,24 +456,34 @@ class FastCorefRanker(nn.Module):
         is_nominal_pair = (((m_pos == 8) & (c_pos == 12)) | ((m_pos == 12) & (c_pos == 8))).float().unsqueeze(1)
 
         # 4. Concatenate and Score
-        pair_reps = torch.cat(
-            [
-                m_dict["emb"],
-                c_dict["emb"],
-                similarity,
-                dist_feats,
-                ment_pos,
-                cand_pos,
-                ment_ner,
-                cand_ner,
-                ment_gen,
-                cand_gen,
-                same_gender,
-                same_ner,
-                is_nominal_pair,
-            ],
-            dim=1,
-        )
+        parts = [
+            m_dict["emb"],
+            c_dict["emb"],
+            similarity,
+            dist_feats,
+            ment_pos,
+            cand_pos,
+            ment_ner,
+            cand_ner,
+            ment_gen,
+            cand_gen,
+            same_gender,
+            same_ner,
+            is_nominal_pair,
+        ]
+        if self.feature_version == 2:
+            same_number = (
+                ((c_dict["number_idx"] == m_dict["number_idx"]) & (m_dict["number_idx"] != 0)).float().unsqueeze(1)
+            )
+            parts += [
+                m_dict["head_emb"] * c_dict["head_emb"],
+                self.det_embeddings(m_dict["det_idx"]),
+                self.det_embeddings(c_dict["det_idx"]),
+                self.number_embeddings(m_dict["number_idx"]),
+                self.number_embeddings(c_dict["number_idx"]),
+                same_number,
+            ]
+        pair_reps = torch.cat(parts, dim=1)
 
         candidate_scores = self.scorer(pair_reps).squeeze(-1)
 

@@ -23,6 +23,10 @@ design):
   every train and dev document); the checkpoint adds ``"example_format": "hybrid-v1"``.
 - The default pipeline is ``build_pipeline(steps=[heavy_tagger_step, ner_pipeline_step])``.
 
+Story 130 trains the version-2 ranker: the checkpoint adds ``"feature_version": 2`` and ``"meta_dim"`` (16), and the
+loss, ``evaluate`` and ``count_masked`` put each anaphor's own ``model.no_antecedent_scores(mention_batch)`` score
+(the row of the anaphor's first pair) at position 0 instead of the global ``dummy_score``.
+
 Offline: the Embedder is a deterministic fake (dimension 8), NER is a fake pipeline step that tags a fixed set of
 names, the gender lexicon is the bundled one, ``config.root_dir`` points at ``tmp_path``, and spaCy tokenization uses
 the locked ``en_core_web_sm`` workspace dependency. No model is downloaded and no GPU is used. The module under test
@@ -59,7 +63,16 @@ from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 MODULE = "lang3s.training.coref.train_coref_ranker"
 DIM = 8
-CHECKPOINT_KEYS = {"embedding_dim", "hidden_dim", "max_distance_bins", "model_state_dict", "example_format"}
+CHECKPOINT_KEYS = {
+    "embedding_dim",
+    "hidden_dim",
+    "max_distance_bins",
+    "model_state_dict",
+    "example_format",
+    # Story 130
+    "feature_version",
+    "meta_dim",
+}
 TRAINING_README = Path(__file__).resolve().parents[1] / "README.md"
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -785,13 +798,15 @@ def test_training_writes_a_checkpoint_with_exactly_the_existing_keys(train: Call
     assert checkpoint["hidden_dim"] == 1024
     assert checkpoint["max_distance_bins"] == 10
     assert checkpoint["example_format"] == "hybrid-v1"
+    assert checkpoint["feature_version"] == 2
+    assert checkpoint["meta_dim"] == 16
 
 
 def test_checkpoint_state_dict_fits_a_fresh_ranker_and_was_trained(train: Callable[..., Path], tmp_path: Path):
     from lang3s.nlp.pipeline.coref import FastCorefRanker
 
     checkpoint = _checkpoint(train(tmp_path / "out" / "coref.pt"))
-    ranker = FastCorefRanker(embedding_dim=DIM, hidden_dim=1024, max_distance_bins=10)
+    ranker = FastCorefRanker(embedding_dim=DIM, hidden_dim=1024, meta_dim=16, max_distance_bins=10, feature_version=2)
     fresh = {k: v.clone() for k, v in ranker.state_dict().items()}
 
     ranker.load_state_dict(checkpoint["model_state_dict"])
@@ -917,27 +932,33 @@ def test_default_pipeline_runs_the_heavy_tagger_then_ner(
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC4: the checkpoint loads unchanged through InDocumentCoref.load_coref_model
+# AC4/AC5 (story 130): the trained version-2 checkpoint loads through HybridCorefPipeline.load() from the default
+# models_dir path, and InDocumentCoref.load_coref_model() refuses it
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_checkpoint_round_trips_through_load_coref_model(
+def test_trained_checkpoint_round_trips_through_hybrid_load_and_is_refused_by_in_document_coref(
     train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from lang3s.nlp.pipeline.coref import InDocumentCoref
+    from lang3s.nlp.pipeline.coref import HybridCorefPipeline, InDocumentCoref
 
     monkeypatch.setattr(config, "root_dir", tmp_path / "root")
     config.models_dir.mkdir(parents=True)
     output = train(config.models_dir / "coref.pt")
     saved = _checkpoint(output)["model_state_dict"]
 
-    loaded = InDocumentCoref.load_coref_model()
+    pipeline = HybridCorefPipeline.load()
 
-    state = loaded._model.state_dict()
+    assert pipeline.ranker is not None
+    state = pipeline.ranker.state_dict()
     assert set(state) == set(saved)
     for key, tensor in saved.items():
         assert torch.equal(state[key], tensor), key
-    assert loaded._model.embedding_dim == DIM
+    assert pipeline.ranker.embedding_dim == DIM
+    assert pipeline.ranker.feature_version == 2
+
+    with pytest.raises(ValueError):
+        InDocumentCoref.load_coref_model()
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -1077,6 +1098,7 @@ def _pairs(genders: Sequence[int], seed: int = 0) -> Any:
 
     gen = torch.Generator().manual_seed(seed)
     embs = torch.randn(len(genders), DIM, generator=gen)
+    heads = torch.randn(len(genders), DIM, generator=gen)
     m_idx: list[int] = []
     c_idx: list[int] = []
     routing: dict[int, list[int]] = {}
@@ -1092,6 +1114,10 @@ def _pairs(genders: Sequence[int], seed: int = 0) -> Any:
             "pos_idx": torch.full((len(idx),), 12, dtype=torch.long),
             "ner_idx": torch.full((len(idx),), 1, dtype=torch.long),
             "gender_idx": torch.tensor([genders[k] for k in idx], dtype=torch.long),
+            # Story 130: proper-noun determiner class, singular, and the head embedding.
+            "det_idx": torch.full((len(idx),), 1, dtype=torch.long),
+            "number_idx": torch.full((len(idx),), 1, dtype=torch.long),
+            "head_emb": heads[idx],
         }
 
     distances = torch.tensor([min(i - j, 9) for i, j in zip(m_idx, c_idx)], dtype=torch.long)
@@ -1128,11 +1154,13 @@ def _example(
 
 
 def _all_scores(model: Any, example: Any, k: int) -> torch.Tensor:
-    """Scores of the ``k``-th target, dummy first, computed straight from the ranker."""
+    """Scores of the ``k``-th target, computed straight from the ranker: the anaphor's own no-antecedent score (story
+    130: ``no_antecedent_scores`` of the mention batch, at the anaphor's first pair row) first, then its candidates."""
     pairs = example.pairs
     scores = model.batch_predict(pairs.mention_batch, pairs.candidate_batch, pairs.distances)
     indices = example.targets[k][0]
-    return torch.cat([model.dummy_score.view(1), scores[indices]])
+    no_antecedent = model.no_antecedent_scores(pairs.mention_batch)
+    return torch.cat([no_antecedent[indices[0]].view(1), scores[indices]])
 
 
 def _expected_loss(model: Any, example: Any, k: int) -> torch.Tensor:
@@ -1653,8 +1681,8 @@ def test_trainer_and_neural_pass_produce_identical_tensors_for_one_document(
     torch.manual_seed(0)
     ranker = FastCorefRanker(embedding_dim=DIM, hidden_dim=16, max_distance_bins=10)
     ranker.eval()
-    with torch.no_grad():
-        ranker.dummy_score.fill_(1e9)
+    # Story 130: the pass compares against each anaphor's own no-antecedent score; make it always win.
+    monkeypatch.setattr(ranker, "no_antecedent_scores", lambda m: torch.full((m["emb"].shape[0],), 1e9))
     real_predict = ranker.batch_predict
     calls: list[tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], torch.Tensor]] = []
 
@@ -1673,7 +1701,7 @@ def test_trainer_and_neural_pass_produce_identical_tensors_for_one_document(
     assert len(calls) == len(example.targets) == 2
     pairs = example.pairs
     for batch_index, trainer_batch in ((0, pairs.mention_batch), (1, pairs.candidate_batch)):
-        assert set(trainer_batch) == {"emb", "pos_idx", "ner_idx", "gender_idx"}
+        assert set(trainer_batch) == {"emb", "pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx", "head_emb"}
         for key, tensor in trainer_batch.items():
             passed = torch.cat([call[batch_index][key] for call in calls])
             assert passed.dtype == tensor.dtype, key
@@ -1760,3 +1788,124 @@ def test_metrics_json_for_the_standard_fixture_has_the_nominal_split(train: Call
     assert all(type(n) is int for counts in gold.values() for n in counts.values())
     assert gold["nominal"] == {"aligned": len(PAIRS), "dropped": 0}
     assert sum(counts["dropped"] for counts in gold.values()) == 0
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 130 AC4 / AC5: per-anaphor no-antecedent scores in the trainer, and the version-2 checkpoint
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _per_row(values: Sequence[float]) -> Callable[[dict[str, torch.Tensor]], torch.Tensor]:
+    """A ``no_antecedent_scores`` stand-in returning ``values`` (one per mention-batch row)."""
+
+    def scores(m_dict: dict[str, torch.Tensor]) -> torch.Tensor:
+        assert m_dict["emb"].shape[0] == len(values)
+        return torch.tensor(list(values))
+
+    return scores
+
+
+def test_mention_losses_put_each_anaphors_own_no_antecedent_score_first(monkeypatch: pytest.MonkeyPatch):
+    from lang3s.training.coref.train_coref_ranker import mention_losses
+
+    model = _no_dropout(_ranker())
+    # Mention 1 (Bob) has pair row 0 and gold dummy; mention 2 (Tom) has pair rows 1 and 2 and gold Bob.
+    example = _example(GENDERS, {1: [0], 2: [2]})
+    assert [t[0].tolist() for t in example.targets] == [[0], [1, 2]]
+    monkeypatch.setattr(model, "no_antecedent_scores", _per_row([3.0, -2.0, -2.0]))
+    with torch.no_grad():
+        scores = model.batch_predict(
+            example.pairs.mention_batch, example.pairs.candidate_batch, example.pairs.distances
+        )
+    expected = []
+    for own, (indices, gold, _) in zip((3.0, -2.0), example.targets):
+        all_scores = torch.cat([torch.tensor([own]), scores[indices]])
+        expected.append(-torch.logsumexp(torch.log_softmax(all_scores, dim=0)[gold], dim=0))
+
+    with torch.no_grad():
+        losses, masked = mention_losses(model, example)
+
+    assert masked == 0
+    assert len(losses) == 2
+    for got, want in zip(losses, expected):
+        assert torch.allclose(got, want, atol=1e-5)
+
+
+def test_mention_losses_do_not_use_the_global_dummy_score(monkeypatch: pytest.MonkeyPatch):
+    from lang3s.training.coref.train_coref_ranker import mention_losses
+
+    model = _no_dropout(_ranker())
+    example = _example(GENDERS, {1: [0], 2: [2]})
+    monkeypatch.setattr(model, "no_antecedent_scores", _per_row([1.0, 1.0, 1.0]))
+    with torch.no_grad():
+        before, _ = mention_losses(model, example)
+        if hasattr(model, "dummy_score"):
+            model.dummy_score.fill_(50.0)
+        after, _ = mention_losses(model, example)
+
+    for a, b in zip(before, after):
+        assert torch.equal(a, b)
+
+
+@pytest.mark.parametrize(("own", "accuracy"), [(1e6, 0.0), (-1e6, 1.0)])
+def test_evaluate_compares_candidates_with_each_anaphors_own_no_antecedent_score(
+    monkeypatch: pytest.MonkeyPatch, own: float, accuracy: float
+):
+    """Tom's gold is Bob (position 2): a huge own no-antecedent score always wins, a tiny one never does, whatever the
+    global ``dummy_score`` says."""
+    from lang3s.training.coref.train_coref_ranker import evaluate
+
+    model = _ranker()
+    example = _example(GENDERS, UNMASKED)
+    monkeypatch.setattr(model, "no_antecedent_scores", _per_row([own] * 3))
+    if hasattr(model, "dummy_score"):
+        with torch.no_grad():
+            model.dummy_score.fill_(-own)
+
+    metrics = evaluate(model, [example])
+
+    assert metrics["dev_accuracy"] == accuracy
+
+
+def test_count_masked_is_unaffected_by_the_no_antecedent_score(monkeypatch: pytest.MonkeyPatch):
+    from lang3s.training.coref.train_coref_ranker import count_masked
+
+    model = _ranker()
+    examples = [_example(GENDERS, FULLY_MASKED, seed=1), _example(GENDERS, UNMASKED, seed=2)]
+    monkeypatch.setattr(model, "no_antecedent_scores", _per_row([-1e6] * 3))
+
+    assert count_masked(model, examples) == 1
+
+
+def test_train_ranker_trains_the_per_anaphor_no_antecedent_scorer():
+    from lang3s.training.coref.train_coref_ranker import train_ranker
+
+    model = _no_dropout(_ranker())
+    examples = [_example(GENDERS, {1: [0], 2: [2]}, seed=i) for i in range(4)]
+    batch = examples[0].pairs.mention_batch
+    with torch.no_grad():
+        before = model.no_antecedent_scores(batch).clone()
+
+    train_ranker(model, examples, 3, random.Random(0))
+
+    model.eval()
+    with torch.no_grad():
+        after = model.no_antecedent_scores(batch)
+    assert after.shape == before.shape == (3,)
+    assert not torch.equal(after, before)
+
+
+def test_trainer_builds_a_version_2_ranker_that_hybrid_load_reads_back(train: Callable[..., Path], tmp_path: Path):
+    from lang3s.nlp.pipeline.coref import HybridCorefPipeline
+
+    output = train(tmp_path / "out" / "coref.pt")
+    checkpoint = _checkpoint(output)
+
+    pipeline = HybridCorefPipeline.load(path=output)
+
+    assert pipeline.ranker is not None
+    assert pipeline.ranker.feature_version == 2
+    loaded = pipeline.ranker.state_dict()
+    assert set(loaded) == set(checkpoint["model_state_dict"])
+    for key, tensor in checkpoint["model_state_dict"].items():
+        assert torch.equal(loaded[key], tensor), key

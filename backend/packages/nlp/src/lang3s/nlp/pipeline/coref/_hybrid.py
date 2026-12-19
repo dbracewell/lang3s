@@ -3,14 +3,15 @@
 ``HybridCorefPipeline.run`` extracts the document's mentions into one ``CorefState`` and runs the passes in precision
 order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``, run by ``run_sieve_stage``,
 which the ``FastCorefRanker`` trainer shares), the neural semantic pass (stage ``neural``, only with a ranker) and the
-cluster-aware Hobbs pronoun pass (stage ``hobbs``). ``load`` warns when the ranker checkpoint lacks ``"example_format"``
-(a legacy ranker trained on entity-only examples). One finalization then writes every multi-mention cluster to the
-document: the cluster's name span (``cluster_name``: a full proper name without padding or role titles, else the
-earliest nominal, else the earliest mention) gets an ``ENTITY`` annotation (reused when one has exactly that span,
-created otherwise), and every other member's entity annotation (created when missing) and every pronoun member's tokens
-get ``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of that name entity. Non-referring members (one-word relative or
-demonstrative pronouns and ``what``) stay in clustering but are never written: no entity is created, retyped or stamped
-over them and their tokens are not stamped. A cluster with no other member writes nothing.
+cluster-aware Hobbs pronoun pass (stage ``hobbs``). ``load`` builds the ranker version the checkpoint records
+(``"feature_version"``, 1 when absent, with its ``"meta_dim"``, 16 when absent) and warns when the checkpoint lacks
+``"example_format"`` (a legacy ranker trained on entity-only examples). One finalization then writes every multi-mention
+cluster to the document: the cluster's name span (``cluster_name``: a full proper name without padding or role titles,
+else the earliest nominal, else the earliest mention) gets an ``ENTITY`` annotation (reused when one has exactly that
+span, created otherwise), and every other member's entity annotation (created when missing) and every pronoun member's
+tokens get ``Metadata.COREF`` and ``Metadata.COREF_TEXT`` of that name entity. Non-referring members (one-word relative
+or demonstrative pronouns and ``what``) stay in clustering but are never written: no entity is created, retyped or
+stamped over them and their tokens are not stamped. A cluster with no other member writes nothing.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import threading
 from collections import Counter
 from collections.abc import Collection
+from pathlib import Path
 
 import torch
 
@@ -51,6 +53,8 @@ logger = get_logger(__name__)
 STAGES = ("sieve", "neural", "hobbs")
 # Type of a created canonical entity when no cluster member is an entity
 DEFAULT_ENTITY_TYPE = "MISC"
+# Metadata embedding width of a checkpoint that does not record ``meta_dim``
+DEFAULT_META_DIM = 16
 
 
 class HybridCorefPipeline:
@@ -78,17 +82,23 @@ class HybridCorefPipeline:
         )
 
     @classmethod
-    def load(cls, device: str = "cpu", stages: Collection[str] = STAGES) -> HybridCorefPipeline:
-        """Build a pipeline with the ranker from ``config.models_dir / "coref.pt"``.
+    def load(
+        cls, device: str = "cpu", stages: Collection[str] = STAGES, path: Path | None = None
+    ) -> HybridCorefPipeline:
+        """Build a pipeline with the ranker from ``path`` (default ``config.models_dir / "coref.pt"``).
+
+        The checkpoint's ``"feature_version"`` (1 when absent: a legacy ranker, loaded unchanged) and ``"meta_dim"``
+        (16 when absent) decide the ``FastCorefRanker`` that is built.
 
         Args:
             device: Device for the ranker.
             stages: The stages to run (see ``__init__``).
+            path: The ranker checkpoint; ``None`` reads ``config.models_dir / "coref.pt"``.
 
         Returns:
             The pipeline; without the checkpoint it logs a warning and runs only the deterministic stages.
         """
-        filepath = config.models_dir / "coref.pt"
+        filepath = config.models_dir / "coref.pt" if path is None else Path(path)
         if not filepath.exists():
             logger.warning("Coreference ranker %s not found; running the deterministic coref stages only", filepath)
             return cls(ranker=None, stages=stages)
@@ -96,8 +106,10 @@ class HybridCorefPipeline:
         ranker = FastCorefRanker(
             embedding_dim=checkpoint["embedding_dim"],
             hidden_dim=checkpoint["hidden_dim"],
+            meta_dim=checkpoint.get("meta_dim", DEFAULT_META_DIM),
             max_distance_bins=checkpoint["max_distance_bins"],
             device=device,
+            feature_version=checkpoint.get("feature_version", 1),
         )
         ranker.load_state_dict(checkpoint["model_state_dict"])
         ranker.eval()

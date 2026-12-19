@@ -1,4 +1,9 @@
-"""``coref-eval``: score the coreference stage profiles on a benchmark JSON or CoNLL-2012 dataset."""
+"""``coref-eval``: score the coreference stage profiles on a benchmark JSON or CoNLL-2012 dataset.
+
+Each repeatable ``--checkpoint NAME=PATH`` adds the profile ``hybrid:NAME`` (every stage) run with the ranker
+``HybridCorefPipeline.load(path=PATH)`` builds for that checkpoint (version 1 or 2), so rankers can be compared side by
+side, for example the story 129 and story 130 checkpoints.
+"""
 
 from __future__ import annotations
 
@@ -27,6 +32,28 @@ __all__ = ["coref_eval_cli"]
 
 HYBRID_PROFILE = "hybrid"
 RANKER_CHECKPOINT = "coref.pt"
+CHECKPOINT_PREFIX = "hybrid:"
+
+
+def _parse_checkpoints(values: Sequence[str]) -> dict[str, Path]:
+    """Map each ``NAME=PATH`` value to its existing checkpoint file, in option order.
+
+    Raises:
+        click.ClickException: If a value has no ``=``, an empty name or path, a duplicate name, or a missing file.
+    """
+    checkpoints: dict[str, Path] = {}
+    for value in values:
+        name, sep, raw_path = value.partition("=")
+        name = name.strip()
+        if not sep or not name or not raw_path:
+            raise click.ClickException(f"Invalid --checkpoint {value!r}: expected NAME=PATH")
+        if name in checkpoints:
+            raise click.ClickException(f"Duplicate --checkpoint name {name!r}")
+        path = Path(raw_path)
+        if not path.is_file():
+            raise click.ClickException(f"Checkpoint {name!r} not found: {path}")
+        checkpoints[name] = path
+    return checkpoints
 
 
 def _errors(
@@ -60,9 +87,17 @@ def _echo_errors(title: str, errors: list[ErrorCluster], top: int) -> None:
     type=click.Choice(list(PROFILES)),
     help="Stage profile to run (repeatable). Defaults to every profile.",
 )
+@click.option(
+    "--checkpoint",
+    "checkpoints",
+    multiple=True,
+    metavar="NAME=PATH",
+    help="Ranker checkpoint to run as profile 'hybrid:NAME' (repeatable).",
+)
 @click.option("--top", default=5, show_default=True, type=click.IntRange(min=0), help="Error clusters to list.")
-def coref_eval_cli(dataset: Path, profiles: tuple[str, ...], top: int) -> None:
+def coref_eval_cli(dataset: Path, profiles: tuple[str, ...], checkpoints: tuple[str, ...], top: int) -> None:
     """Print the CoNLL F1 table and the top false-merge and false-split clusters of each coreference profile."""
+    rankers = _parse_checkpoints(checkpoints)
     try:
         docs = load_dataset(dataset)
     except ValueError as error:
@@ -77,10 +112,14 @@ def coref_eval_cli(dataset: Path, profiles: tuple[str, ...], top: int) -> None:
         else:
             click.echo(f"Skipping profile '{HYBRID_PROFILE}': no {RANKER_CHECKPOINT} at {checkpoint}")
             names.remove(HYBRID_PROFILE)
-    if not names:
+    if not names and not rankers:
         raise click.ClickException("No profile to run.")
 
-    runs = run_profiles(docs, {name: PROFILES[name] for name in names}, ranker=ranker)
+    runs = run_profiles(docs, {name: PROFILES[name] for name in names}, ranker=ranker) if names else {}
+    for name, path in rankers.items():
+        checkpoint_ranker = HybridCorefPipeline.load(path=path).ranker
+        profile = f"{CHECKPOINT_PREFIX}{name}"
+        runs |= run_profiles(docs, {profile: PROFILES[HYBRID_PROFILE]}, ranker=checkpoint_ranker)
     report = ComparisonReport(profiles={name: run.evaluation for name, run in runs.items()})
     click.echo(report.format_table())
     click.echo()

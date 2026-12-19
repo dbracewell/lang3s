@@ -58,7 +58,8 @@ from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 Span = tuple[int, int]
 DIM = config.semantic_embedding_dimension
-RANKER_KEYS = {"emb", "pos_idx", "ner_idx", "gender_idx"}
+# Story 130: the batches also carry the determiner class, the number and the head token embedding.
+RANKER_KEYS = {"emb", "pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx", "head_emb"}
 NEURAL_EXAMPLES = "lang3s.nlp.pipeline.coref._neural_examples"
 
 
@@ -311,6 +312,15 @@ def _by_span(examples: Sequence[Any]) -> dict[Span, Any]:
     return {(e.anaphor.start, e.anaphor.end): e for e in examples}
 
 
+def _no_nominal_classes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Story 130: keep the bundled nominal classes (``corp`` may be listed) from classing the untagged ``Acme Corp``."""
+    try:
+        module = importlib.import_module("lang3s.nlp.pipeline.coref._nominal_classes")
+    except ModuleNotFoundError:
+        return
+    monkeypatch.setattr(module, "load_nominal_classes", lambda path=None: {})
+
+
 def _ranker_features(features: dict[str, Any]) -> dict[str, Any]:
     return {key: features[key] for key in RANKER_KEYS}
 
@@ -461,9 +471,10 @@ def test_candidate_cluster_embedding_is_the_mean_of_its_non_pronoun_members():
     assert torch.allclose(torch.as_tensor(giant.candidate_features[0]["emb"]).float(), expected)
 
 
-def test_candidate_cluster_ner_and_gender_fill_the_canonical_mentions_unknowns():
+def test_candidate_cluster_ner_and_gender_fill_the_canonical_mentions_unknowns(monkeypatch: pytest.MonkeyPatch):
     """``Acme Corp spoke . Acme smiled . The tech giant grew .``: the untagged ``Acme Corp`` is the canonical mention
     (longest proper noun) of the merged cluster, so its unknown NER and gender come from the ``Acme`` entity."""
+    _no_nominal_classes(monkeypatch)
     doc = _doc(_intrans(ACME_CORP_NO_ENTITY, "spoke"), _intrans(ACME, "smiled"), _intrans(THE_TECH_GIANT, "grew"))
     state = _state(doc)
     assert _spans(state) == [(0, 2), (4, 5), (7, 10)]
@@ -597,9 +608,11 @@ def test_batch_flattens_examples_into_cpu_candidate_pairs():
         assert batch["emb"].dtype == torch.float32
         assert batch["emb"].shape == (3, DIM)
         assert all(t.device.type == "cpu" for t in batch.values())
-        for key in ("pos_idx", "ner_idx", "gender_idx"):
+        for key in ("pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx"):
             assert batch[key].shape == (3,)
             assert not batch[key].dtype.is_floating_point
+        assert batch["head_emb"].dtype == torch.float32
+        assert batch["head_emb"].shape == (3, DIM)
     assert pairs.distances.dtype == torch.long
     assert pairs.distances.tolist() == [0, 1, 0]
 
@@ -645,6 +658,10 @@ class SpyRanker:
             ({k: v.clone() for k, v in m_dict.items()}, {k: v.clone() for k, v in c_dict.items()}, distances.clone())
         )
         return torch.zeros(distances.shape[0])
+
+    def no_antecedent_scores(self, m_dict: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Story 130: the pass compares against each anaphor's own no-antecedent score (here the dummy score)."""
+        return self.dummy_score.expand(m_dict["emb"].shape[0])
 
 
 def _assert_same_tensors(a: torch.Tensor, b: torch.Tensor) -> None:
@@ -790,7 +807,8 @@ def models_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 def _save_checkpoint(directory: Path, **extra: Any) -> dict[str, torch.Tensor]:
     torch.manual_seed(0)
-    model = FastCorefRanker(embedding_dim=8, hidden_dim=16, max_distance_bins=10)
+    # Story 130: a checkpoint without ``feature_version`` holds a legacy (version 1) ranker.
+    model = FastCorefRanker(embedding_dim=8, hidden_dim=16, max_distance_bins=10, feature_version=1)
     state = {k: v.detach().clone() for k, v in model.state_dict().items()}
     torch.save(
         {"embedding_dim": 8, "hidden_dim": 16, "max_distance_bins": 10, "model_state_dict": state, **extra},

@@ -7,7 +7,9 @@ Interface under test (approved design):
   the clusters of earlier non-pronoun mentions. Each candidate cluster is scored with cluster-enriched features (its
   canonical mention's features with the mean embedding of its members) through
   ``ranker.batch_predict(m_dict, c_dict, distances)`` and compared with ``ranker.dummy_score`` (shape ``[1]``). The
-  best candidate merges only when its score beats the dummy score and ``CorefState.can_merge`` allows it.
+  best candidate merges only when its score beats the dummy score and ``CorefState.can_merge`` allows it. Since story
+  130 the pass reads the anaphor's own ``ranker.no_antecedent_scores(m_dict)``; the fake ranker returns its dummy
+  score there, so these tests keep their meaning.
 - ``HybridCorefPipeline(ranker=None, stages=("sieve", "neural", "hobbs"))`` (``_hybrid.py``, exported from the
   package) with ``.stages`` and ``.run(document)``. On one shared ``CorefState`` it runs, in this fixed order:
   ``speaker_discourse_pass``, ``exact_string_match``, ``relaxed_exact_string_match``, ``appositive_match``,
@@ -425,6 +427,10 @@ class FakeRanker:
                 hit &= c[:, d] > 0
             scores = torch.where(hit, torch.tensor(self.link_score), scores)
         return scores
+
+    def no_antecedent_scores(self, m_dict: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Story 130: the pass compares against each anaphor's own no-antecedent score (here the dummy score)."""
+        return self.dummy_score.expand(m_dict["emb"].shape[0])
 
 
 def _ranker(*links: Link, **kwargs: Any) -> Any:
@@ -885,7 +891,8 @@ def test_ac4_present_checkpoint_loads_the_ranker_and_keeps_the_neural_stage(
     empty_models_dir: Path, caplog: pytest.LogCaptureFixture
 ):
     caplog.set_level(logging.DEBUG)
-    model = FastCorefRanker(embedding_dim=8, hidden_dim=16, max_distance_bins=10)
+    # Story 130: a checkpoint without ``feature_version`` holds a legacy (version 1) ranker.
+    model = FastCorefRanker(embedding_dim=8, hidden_dim=16, max_distance_bins=10, feature_version=1)
     empty_models_dir.mkdir(parents=True, exist_ok=True)
     torch.save(
         {

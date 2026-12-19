@@ -56,8 +56,15 @@ candidate clusters, their cluster-enriched features and distance buckets, exactl
 Gold mentions align to the sieve mentions by head token (the exact span is preferred, and each mention is used once),
 so non-entity noun phrases such as `the tech giant` align too. A candidate cluster is a gold antecedent when it holds a
 mention aligned to the anaphor's gold cluster. An anaphor with no gold antecedent among its candidates, including one
-that is no gold mention at all, is trained toward the dummy (no-antecedent) score. Retrain it whenever mention
+that is no gold mention at all, is trained toward the no-antecedent score. Retrain it whenever mention
 features change.
+
+The command trains the version-2 ranker. Besides the span embedding, POS, NER class, gender and distance, every
+mention carries its determiner class (proper, definite, demonstrative, possessive, indefinite, bare, or unknown), its
+grammatical number, and its head token's embedding, and a non-entity common-noun head listed in the bundled
+`nominal_classes.txt` (WordNet 3.0 first-sense classes) takes that class as its NER class. The scorer also sees the
+head-to-head embedding similarity. The no-antecedent score is computed per anaphor by a small scorer over the
+anaphor's own features instead of one global `dummy_score`, so `"the company"` and `"a company"` can differ.
 
 ## Sources and licenses
 
@@ -89,9 +96,12 @@ Options:
 - `--dev-fraction` (default 0.1), the fraction of whole documents held out for dev
 
 The command checks every input path before it loads any model. It writes `coref.pt` atomically with the keys that
-`HybridCorefPipeline.load` reads (`embedding_dim`, `hidden_dim`, `max_distance_bins`, `model_state_dict`) and
-`"example_format": "hybrid-v1"`. `HybridCorefPipeline.load` still loads a checkpoint without `example_format` but logs
-a warning that it was trained on legacy entity-only examples. Next to it, the command writes `coref.pt.metrics.json`,
+`HybridCorefPipeline.load` reads (`embedding_dim`, `hidden_dim`, `max_distance_bins`, `model_state_dict`),
+`"example_format": "hybrid-v1"`, `"feature_version": 2` and `"meta_dim": 16`. `HybridCorefPipeline.load` builds the
+ranker version the checkpoint records: a checkpoint without `feature_version` (story 129 and earlier) loads as the
+legacy version-1 ranker with its constant `dummy_score`, unchanged. The legacy `InDocumentCoref` engine loads only
+version-1 checkpoints and refuses a version-2 one with a warning. `HybridCorefPipeline.load` still loads a checkpoint
+without `example_format` but logs a warning that it was trained on legacy entity-only examples. Next to it, the command writes `coref.pt.metrics.json`,
 which records:
 - the seed and the input files
 - the dev antecedent accuracy, overall, per source, per `gender_idx`, and per anaphor kind (`dev_accuracy_by_kind`:
@@ -113,6 +123,15 @@ or is not a non-empty string.
 Two CPU runs with the same seed and data produce identical metrics. To use the new checkpoint, copy it to
 `<root_dir>/models/coref.pt`.
 
+To compare checkpoints, for example the story 129 and story 130 rankers, on the story 116 benchmark, pass each one to
+`coref-eval` as `--checkpoint NAME=PATH`. Each becomes the profile `hybrid:NAME`, reported in the CoNLL F1 table and
+per phenomenon (including `nominal_alias` and `precision_trap`):
+
+```
+pnpm uv run python -m lang3s.nlp coref-eval --dataset packages/nlp/tests/fixtures/coref_benchmark.json \
+    --profile sieve+hobbs --checkpoint 129=<models_dir>/coref-129.pt --checkpoint 130=<models_dir>/coref.pt
+```
+
 ## Feature cache
 
 Running every document through tokenization, embedding, the heavy tagger, and NER is the slow part of training, so the
@@ -124,8 +143,8 @@ command caches each document's training example and its gold mention counts per 
 
 A document is rebuilt when its entry key changes. The key covers the document id, source, text, and gold clusters,
 plus a feature fingerprint of:
-- the source and data files of `lang3s.nlp.pipeline.coref`, including the person and group noun lists and the bundled
-  `gender_data.json.gz`, which is the only gender data the lexicon reads
+- the source and data files of `lang3s.nlp.pipeline.coref`, including the person and group noun lists,
+  `nominal_classes.txt`, and the bundled `gender_data.json.gz`, which is the only gender data the lexicon reads
 - `lang3s.nlp.pipeline.core`, which back-fills the span embeddings
 - the source files of `lang3s.nlp.pipeline.heavy_tagger`
 - the spaCy model name and installed version
@@ -133,7 +152,8 @@ plus a feature fingerprint of:
 - the names, sizes, and modification times of the files under `<models_dir>/embedding` and `config.adapters_dir`
   (the heavy tagger weights)
 
-Each entry also records its format version, so entries in an older format are discarded and rebuilt.
+Each entry also records its format version (3 since the determiner, number and head-embedding features), so entries in
+an older format are discarded and rebuilt.
 
 Anything else that changes features, such as a different `lang3s.nlp` embedding or NER code path, is not detected:
 delete the cache directory or pass `--no-cache`. Entries are written atomically and read with
