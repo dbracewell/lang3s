@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: done
+approved_by: David Bracewell
+approved_hash: 0597eedf250fd2dbb2973c371c1c1cd3f9518330f9aa3cb51a1d62ddd6ab825a
 
 # 129-coref-ranker-hybrid-alignment Train FastCorefRanker on the examples the hybrid neural pass scores
 Depends on: 114-hybrid-coref-orchestrator, 128-coref-training-feature-cache
