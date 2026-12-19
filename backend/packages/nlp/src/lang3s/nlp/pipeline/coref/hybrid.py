@@ -93,12 +93,20 @@ class HybridCorefPipeline:
             path: The ranker checkpoint; ``None`` reads ``config.models_dir / "coref.pt"``.
 
         Returns:
-            The pipeline; without the checkpoint it logs a warning and runs only the deterministic stages.
+            The pipeline; without the checkpoint, or when its ``merge_threshold`` is ``None`` (no dev threshold reached
+            the target precision), it logs a warning and drops the ``neural`` stage, keeping the other stages.
         """
         filepath = config.models_dir / "coref.pt" if path is None else Path(path)
         ranker = load_ranker(filepath, device)
         if ranker is None:
             logger.warning("Coreference ranker %s not found; running the deterministic coref stages only", filepath)
+            return cls(ranker=None, stages=stages)
+        if ranker.merge_threshold is None:
+            logger.warning(
+                "Coreference ranker %s has a null merge_threshold (no dev threshold reached the target precision);"
+                " dropping the neural stage",
+                filepath,
+            )
             return cls(ranker=None, stages=stages)
         return cls(ranker=ranker, stages=stages)
 

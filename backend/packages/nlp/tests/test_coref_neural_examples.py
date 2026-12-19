@@ -20,6 +20,12 @@ re-exports nothing):
   every pass up through its module-level name in ``neural_examples``, and ``HybridCorefPipeline.run`` calls it.
 - ``HybridCorefPipeline.load`` warns about a checkpoint without ``"example_format"`` (legacy entity-only examples).
 
+Story 141 (AC4, AC5): ``FastCorefRanker.merge_threshold: float | None`` (default 0.0) is set by ``load_ranker`` from
+``checkpoint.get("merge_threshold", 0.0)`` (``None`` preserved). ``neural_semantic_pass`` merges only when
+``best_score - no_antecedent > ranker.merge_threshold`` and merges nothing when it is ``None``.
+``HybridCorefPipeline.load`` logs a warning and drops the ``neural`` stage when the loaded ranker's
+``merge_threshold`` is ``None``, keeping the other stages.
+
 Documents are hand-built (no spaCy model, no ``coref.pt``) with one-hot token embeddings, the gender lexicon is a tiny
 in-memory one, and rankers are fakes or a small in-memory ``FastCorefRanker``. Nothing is downloaded and no GPU is used.
 The names under test are imported inside each test, so their absence fails each test rather than collection.
@@ -1003,3 +1009,190 @@ def test_the_ambiguity_check_spans_the_whole_document_not_just_the_window():
 
     assert (16, 18) not in examples, "Coach Smith is ambiguous even though both Smiths are outside the window"
     assert examples[(12, 14)].roots == [1, 2], "other anaphors are still yielded"
+
+
+# ====================================================================================================================
+# Story 141 (AC4, AC5): the neural pass merges only past the checkpoint's merge_threshold
+# ====================================================================================================================
+
+
+class MarginRanker(SpyRanker):
+    """Every candidate scores ``margin`` against a no-antecedent score of 0, with the given ``merge_threshold``."""
+
+    def __init__(self, margin: float, merge_threshold: float | None) -> None:
+        super().__init__()
+        self.dummy_score = torch.tensor([0.0])
+        self.margin = margin
+        self.merge_threshold = merge_threshold
+
+    def batch_predict(self, m_dict, c_dict, distances):  # type: ignore[override]
+        super().batch_predict(m_dict, c_dict, distances)
+        return torch.full((distances.shape[0],), self.margin)
+
+
+def _merged_pairs(state: CorefState) -> int:
+    return sum(len(c.mentions) - 1 for c in state.clusters())
+
+
+def _giant_index(state: CorefState) -> int:
+    return next(m.index for m in state.mentions if (m.start, m.end) == (4, 7))
+
+
+@pytest.mark.parametrize(("margin", "threshold"), [(0.5, 1.0), (1.0, 1.0), (0.0, 0.0), (-0.5, 0.0)])
+def test_neural_pass_does_not_merge_at_or_below_the_merge_threshold(margin: float, threshold: float):
+    doc = _apple_tech_giant()
+    state = _state(doc)
+    ranker: Any = MarginRanker(margin, threshold)
+
+    neural_semantic_pass(state, doc, ranker)
+
+    assert ranker.calls, "precondition: the pass scored the anaphors"
+    assert _merged_pairs(state) == 0
+
+
+@pytest.mark.parametrize(("margin", "threshold"), [(1.5, 1.0), (0.01, 0.0), (0.5, -1.0)])
+def test_neural_pass_merges_above_the_merge_threshold(margin: float, threshold: float):
+    doc = _apple_tech_giant()
+    state = _state(doc)
+    ranker: Any = MarginRanker(margin, threshold)
+
+    neural_semantic_pass(state, doc, ranker)
+
+    assert _merged_pairs(state) > 0
+    assert state.find(_giant_index(state)) == 0
+
+
+def test_neural_pass_compares_the_margin_not_the_raw_score():
+    """A candidate scoring 1.5 against a no-antecedent score of 1.0 has margin 0.5: below a threshold of 1.0."""
+    doc = _apple_tech_giant()
+    state = _state(doc)
+    ranker: Any = MarginRanker(1.5, 1.0)
+    ranker.dummy_score = torch.tensor([1.0])
+
+    neural_semantic_pass(state, doc, ranker)
+
+    assert _merged_pairs(state) == 0
+
+
+def test_neural_pass_merges_nothing_when_the_merge_threshold_is_none():
+    doc = _apple_tech_giant()
+    state = _state(doc)
+    ranker: Any = MarginRanker(1e6, None)
+
+    neural_semantic_pass(state, doc, ranker)
+
+    assert _merged_pairs(state) == 0
+
+
+def test_a_new_ranker_has_merge_threshold_zero():
+    ranker = FastCorefRanker(embedding_dim=8, hidden_dim=16, max_distance_bins=10)
+
+    assert ranker.merge_threshold == 0.0
+
+
+def test_a_real_ranker_with_a_raised_merge_threshold_does_not_merge_its_positive_margins(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    torch.manual_seed(0)
+    ranker = FastCorefRanker(embedding_dim=DIM, hidden_dim=16, max_distance_bins=10).eval()
+    monkeypatch.setattr(ranker, "batch_predict", lambda m, c, d: torch.full((d.shape[0],), 2.0))
+    monkeypatch.setattr(ranker, "no_antecedent_scores", lambda m: torch.zeros(m["emb"].shape[0]))
+    doc = _apple_tech_giant()
+
+    ranker.merge_threshold = 3.0
+    blocked = _state(doc)
+    neural_semantic_pass(blocked, doc, ranker)
+    ranker.merge_threshold = 0.0
+    merged = _state(doc)
+    neural_semantic_pass(merged, doc, ranker)
+
+    assert _merged_pairs(blocked) == 0
+    assert _merged_pairs(merged) > 0
+
+
+# load_ranker reads merge_threshold ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("threshold", [0.75, 0.0, -0.25])
+def test_load_ranker_reads_the_checkpoints_merge_threshold(models_dir: Path, threshold: float):
+    from lang3s.nlp.pipeline.coref.ranker import load_ranker
+
+    _save_checkpoint(models_dir, example_format="hybrid-v1", merge_threshold=threshold)
+
+    ranker = load_ranker(models_dir / "coref.pt", "cpu")
+
+    assert ranker is not None
+    assert ranker.merge_threshold == pytest.approx(threshold)
+
+
+def test_load_ranker_keeps_a_null_merge_threshold(models_dir: Path):
+    from lang3s.nlp.pipeline.coref.ranker import load_ranker
+
+    _save_checkpoint(models_dir, example_format="hybrid-v1", merge_threshold=None)
+
+    ranker = load_ranker(models_dir / "coref.pt", "cpu")
+
+    assert ranker is not None
+    assert ranker.merge_threshold is None
+
+
+def test_load_ranker_uses_zero_for_a_checkpoint_without_merge_threshold(models_dir: Path):
+    from lang3s.nlp.pipeline.coref.ranker import load_ranker
+
+    _save_checkpoint(models_dir, example_format="hybrid-v1")
+
+    ranker = load_ranker(models_dir / "coref.pt", "cpu")
+
+    assert ranker is not None
+    assert ranker.merge_threshold == 0.0
+
+
+# HybridCorefPipeline.load drops the neural stage for a null merge_threshold -----------------------------------------
+
+
+def test_hybrid_load_drops_the_neural_stage_and_warns_for_a_null_merge_threshold(
+    models_dir: Path, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.DEBUG)
+    _save_checkpoint(models_dir, example_format="hybrid-v1", merge_threshold=None)
+
+    pipeline = HybridCorefPipeline.load()
+
+    assert "neural" not in pipeline.stages
+    assert pipeline.stages == ("sieve", "hobbs")
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings, [r.getMessage() for r in caplog.records]
+    assert any("neural" in r.getMessage().lower() or "merge_threshold" in r.getMessage() for r in warnings)
+
+
+def test_hybrid_load_with_a_null_merge_threshold_keeps_only_the_other_requested_stages(models_dir: Path):
+    _save_checkpoint(models_dir, example_format="hybrid-v1", merge_threshold=None)
+
+    pipeline = HybridCorefPipeline.load(stages=("sieve", "neural"))
+
+    assert pipeline.stages == ("sieve",)
+
+
+def test_hybrid_load_with_a_null_merge_threshold_never_runs_the_neural_pass(
+    models_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _save_checkpoint(models_dir, example_format="hybrid-v1", merge_threshold=None)
+    calls: list[Any] = []
+    monkeypatch.setattr(_hybrid, "neural_semantic_pass", lambda *args, **kwargs: calls.append(args))
+
+    HybridCorefPipeline.load().run(_apple_tech_giant())
+
+    assert calls == []
+
+
+@pytest.mark.parametrize("extra", [{"merge_threshold": 0.5}, {"merge_threshold": 0.0}, {}])
+def test_hybrid_load_keeps_the_neural_stage_for_a_numeric_or_missing_merge_threshold(
+    models_dir: Path, caplog: pytest.LogCaptureFixture, extra: dict[str, Any]
+):
+    caplog.set_level(logging.DEBUG)
+    _save_checkpoint(models_dir, example_format="hybrid-v1", **extra)
+
+    pipeline = HybridCorefPipeline.load()
+
+    assert pipeline.stages == ("sieve", "neural", "hobbs")
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]

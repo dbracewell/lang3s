@@ -60,6 +60,12 @@ def _parse_checkpoints(values: Sequence[str]) -> dict[str, Path]:
     return checkpoints
 
 
+def _note_missing_threshold(profile: str, ranker: object | None) -> None:
+    """Say that ``profile`` runs without its neural stage when its checkpoint loads no ranker (null threshold)."""
+    if ranker is None:
+        click.echo(f"Profile '{profile}': ranker has no merge threshold; neural stage not run")
+
+
 def _errors(
     find: Callable[[BenchmarkDocument, Document], list[ErrorCluster]],
     docs: Sequence[BenchmarkDocument],
@@ -121,6 +127,7 @@ def coref_eval_cli(
         checkpoint = config.models_dir / RANKER_CHECKPOINT
         if checkpoint.exists():
             ranker = HybridCorefPipeline.load().ranker
+            _note_missing_threshold(HYBRID_PROFILE, ranker)
         else:
             click.echo(f"Skipping profile '{HYBRID_PROFILE}': no {RANKER_CHECKPOINT} at {checkpoint}")
             names.remove(HYBRID_PROFILE)
@@ -136,6 +143,7 @@ def coref_eval_cli(
     for name, path in rankers.items():
         checkpoint_ranker = HybridCorefPipeline.load(path=path).ranker
         profile = f"{CHECKPOINT_PREFIX}{name}"
+        _note_missing_threshold(profile, checkpoint_ranker)
         runs |= run_profiles(docs, {profile: PROFILES[HYBRID_PROFILE]}, ranker=checkpoint_ranker)
     report = ComparisonReport(profiles={name: run.evaluation for name, run in runs.items()})
     click.echo(report.format_table())

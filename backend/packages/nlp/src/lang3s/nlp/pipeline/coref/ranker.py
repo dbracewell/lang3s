@@ -325,6 +325,8 @@ class FastCorefRanker(nn.Module):
         num_gender_tags = len(GENDER_ANIMACY_MAP) + 1
         self.device = device
         self.feature_version = feature_version
+        # The margin over the no-antecedent score a merge must beat; None means the ranker must never merge.
+        self.merge_threshold: float | None = 0.0
 
         self.embedding_dim = embedding_dim
         self.hidden_dim = hidden_dim
@@ -629,7 +631,8 @@ def load_ranker(path: Path | str, device: str = "cpu") -> FastCorefRanker | None
     The checkpoint's ``"feature_version"`` (1 when absent: a legacy ranker, loaded unchanged) and ``"meta_dim"`` (16
     when absent) decide the ranker that is built from ``"embedding_dim"``, ``"hidden_dim"``, ``"max_distance_bins"`` and
     ``"model_state_dict"``. A checkpoint without ``"example_format"`` (a legacy ranker trained on entity-only examples)
-    logs a warning.
+    logs a warning. The ranker's ``merge_threshold`` is the checkpoint's ``"merge_threshold"`` (0.0 when absent,
+    ``None`` kept: no dev threshold reached the target precision, so the ranker must not merge).
 
     Args:
         path: The checkpoint file.
@@ -652,6 +655,8 @@ def load_ranker(path: Path | str, device: str = "cpu") -> FastCorefRanker | None
     )
     ranker.load_state_dict(checkpoint["model_state_dict"])
     ranker.eval()
+    merge_threshold = checkpoint.get("merge_threshold", 0.0)
+    ranker.merge_threshold = None if merge_threshold is None else float(merge_threshold)
     if "example_format" not in checkpoint:
         logger.warning(
             "Coreference ranker %s has no example_format: it was trained on legacy entity-only examples, not the"
