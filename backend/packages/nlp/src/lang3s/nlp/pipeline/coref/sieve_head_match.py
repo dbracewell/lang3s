@@ -17,6 +17,7 @@ cluster clashes and i-within-i still block a merge; the strict pass also refuses
 An ambiguous surname is left unmerged: a bare surname or a title plus a surname (``Smith``, ``Coach Smith``) whose
 surname is shared by two or more earlier clusters, compatible with it, that name persons with different given names
 (``John Smith`` and ``Mary Smith``). A gendered honorific that rules out all but one of them (``Mrs. Smith``) resolves.
+The rule is the public ``ambiguous_surname``, which the hybrid neural pass's anaphor examples share.
 Every nominal of a cluster is indexed under the head words (or words, for the relaxed pass) of the cluster's eligible
 mentions, by sentence, so each anaphor walks only the earlier nominals of clusters that can match, in traversal order.
 """
@@ -38,6 +39,7 @@ from .sieve_mentions import SieveMention
 from .sieve_state import CorefState, MentionCluster
 
 __all__ = [
+    "ambiguous_surname",
     "language_person_titles",
     "modifiers_compatible",
     "proper_head_noun_match",
@@ -302,16 +304,35 @@ def _given_names(cluster: MentionCluster, surname: str, titles: frozenset[str]) 
     return frozenset(names)
 
 
-def _ambiguous_surname(
-    index: _CandidateIndex, state: CorefState, anaphor: SieveMention, titles: frozenset[str]
+def ambiguous_surname(
+    state: CorefState, anaphor: SieveMention, clusters: Iterable[MentionCluster] | None = None
 ) -> bool:
-    """True if ``anaphor`` is a surname shared by earlier compatible clusters with different given names."""
+    """True if ``anaphor`` is a surname shared by compatible candidate clusters naming different given names.
+
+    The anaphor must be a bare surname or a title plus a surname (``Smith``, ``Coach Smith``). It is ambiguous when two
+    or more of the candidate clusters that ``state.can_merge`` with it hold proper mentions headed by that surname with
+    different given names (``John Smith`` and ``Mary Smith``).
+
+    Args:
+        state: The shared cluster state.
+        anaphor: The mention looking for an antecedent.
+        clusters: The candidate clusters; ``None`` scans every cluster of ``state``, other than the anaphor's own, with
+            a mention before the anaphor.
+    """
+    titles = _person_titles(anaphor)
     if not _is_surname(anaphor, titles):
         return False
     surname = _head_word(anaphor)
+    if clusters is None:
+        own = state.find(anaphor.index)
+        clusters = [
+            cluster
+            for cluster in state.clusters()
+            if state.find(cluster.mentions[0].index) != own and any(m.index < anaphor.index for m in cluster.mentions)
+        ]
     given = {
         names
-        for cluster in index.candidates(anaphor, surname)
+        for cluster in clusters
         if state.can_merge(anaphor.index, cluster.mentions[0].index)
         and (names := _given_names(cluster, surname, titles))
     }
@@ -331,7 +352,7 @@ def _run(
             continue
         own = state.cluster_of(anaphor.index)
         titles = _person_titles(anaphor)
-        if _ambiguous_surname(index, state, anaphor, titles):
+        if ambiguous_surname(state, anaphor, index.candidates(anaphor, _head_word(anaphor))):
             continue
         for cluster in index.candidates(anaphor, _head_word(anaphor)):
             if matches(anaphor, own, cluster, index.features(cluster, titles)) and index.merge(

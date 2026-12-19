@@ -849,3 +849,157 @@ def test_load_of_a_hybrid_v1_checkpoint_does_not_warn(models_dir: Path, caplog: 
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert pipeline.stages == ("sieve", "neural", "hobbs")
     assert pipeline.ranker is not None
+
+
+# ====================================================================================================================
+# Story 140: an ambiguous surname is never an anaphor of the neural pass
+# ====================================================================================================================
+# ``iter_anaphor_examples`` skips an anaphor for which ``ambiguous_surname(state, anaphor)`` (from
+# ``sieve_head_match``, looked up through the module-level name ``neural_examples.ambiguous_surname``) is True, so the
+# neural pass never scores or merges it and the trainer never trains on it.
+
+JOHN_SMITH = [W("John", "PROPN", "PERSON"), W("Smith", "PROPN", "PERSON")]
+MARY_SMITH = [W("Mary", "PROPN", "PERSON"), W("Smith", "PROPN", "PERSON")]
+COACH_SMITH = [W("Coach", "PROPN", "PERSON"), W("Smith", "PROPN", "PERSON")]
+
+
+def _john_mary_coach() -> Document:
+    """``John Smith spoke . Mary Smith smiled . Coach Smith waved . Acme won . Acme grew .``
+
+    Mentions: John Smith (0, 2), Mary Smith (4, 6), Coach Smith (8, 10), Acme (12, 13), Acme (15, 16).
+    """
+    return _doc(
+        _intrans(JOHN_SMITH, "spoke"),
+        _intrans(MARY_SMITH, "smiled"),
+        _intrans(COACH_SMITH, "waved"),
+        _intrans(ACME, "won"),
+        _intrans(ACME, "grew"),
+    )
+
+
+def _john_coach() -> Document:
+    """``John Smith spoke . Coach Smith waved .``: mentions John Smith (0, 2) and Coach Smith (4, 6)."""
+    return _doc(_intrans(JOHN_SMITH, "spoke"), _intrans(COACH_SMITH, "waved"))
+
+
+class PrefersEveryCandidate(SpyRanker):
+    """Every candidate beats the no-antecedent score (0), so the pass merges every anaphor it is given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dummy_score = torch.tensor([0.0])
+
+    def batch_predict(self, m_dict, c_dict, distances):  # type: ignore[override]
+        super().batch_predict(m_dict, c_dict, distances)
+        return torch.ones(distances.shape[0])
+
+
+def test_an_ambiguous_surname_is_not_yielded_as_an_anaphor():
+    state = _state(_john_mary_coach())
+    assert _spans(state) == [(0, 2), (4, 6), (8, 10), (12, 13), (15, 16)], "precondition: the expected mentions"
+
+    examples = _by_span(_examples(state))
+
+    assert (8, 10) not in examples, "Coach Smith is ambiguous between John Smith and Mary Smith"
+    assert (15, 16) in examples, "other anaphors are still yielded"
+    assert examples[(15, 16)].roots[-1] == 3
+
+
+def test_a_surname_with_a_single_earlier_full_name_is_still_yielded():
+    """AC4: ``John Smith ... Coach Smith`` with no other Smith keeps Coach Smith as an anaphor of John's cluster."""
+    state = _state(_john_coach())
+    assert _spans(state) == [(0, 2), (4, 6)], "precondition: the expected mentions"
+
+    examples = _by_span(_examples(state))
+
+    assert (4, 6) in examples
+    assert examples[(4, 6)].roots == [0]
+
+
+def test_iter_anaphor_examples_calls_the_module_level_ambiguous_surname(monkeypatch: pytest.MonkeyPatch):
+    module = importlib.import_module(NEURAL_EXAMPLES)
+    calls: list[tuple[Any, ...]] = []
+
+    def always(*args: Any, **kwargs: Any) -> bool:
+        calls.append(args)
+        return True
+
+    monkeypatch.setattr(module, "ambiguous_surname", always)
+    state = _state(_apple_tech_giant())
+
+    assert _examples(state) == []
+    assert calls, "iter_anaphor_examples never consulted ambiguous_surname"
+    assert all(args[0] is state and isinstance(args[1], SieveMention) for args in calls)
+
+
+def test_neural_examples_uses_the_head_match_rule():
+    """AC1: one rule, shared with the head-match sieves."""
+    from lang3s.nlp.pipeline.coref.sieve_head_match import ambiguous_surname
+
+    module = importlib.import_module(NEURAL_EXAMPLES)
+
+    assert module.ambiguous_surname is ambiguous_surname
+
+
+def test_neural_pass_never_scores_or_merges_an_ambiguous_surname():
+    doc = _john_mary_coach()
+    state = _state(doc)
+    ranker: Any = PrefersEveryCandidate()
+
+    neural_semantic_pass(state, doc, ranker)
+
+    coach = next(m for m in state.mentions if (m.start, m.end) == (8, 10))
+    assert len(state.cluster_of(coach.index).mentions) == 1, "Coach Smith was merged despite the ambiguity"
+    scored = [m_dict["emb"][0] for m_dict, _, _ in ranker.calls]
+    coach_features = create_coref_mention(coach.annotation)
+    assert not any(torch.allclose(emb, coach_features["emb"].float()) for emb in scored)
+
+
+def test_neural_pass_still_merges_a_surname_with_a_single_earlier_full_name():
+    """AC4: ``John Smith spoke . Coach Smith waved .``: the neural pass joins Coach Smith to John Smith."""
+    doc = _john_coach()
+    state = _state(doc)
+    ranker: Any = PrefersEveryCandidate()
+
+    neural_semantic_pass(state, doc, ranker)
+
+    assert ranker.calls, "the neural pass scored nothing"
+    assert state.find(1) == state.find(0)
+
+
+THE_PLAYER = [W("The", "DET"), W("player")]
+
+
+def _smiths_outside_the_window(second: Sequence[W]) -> Document:
+    """``John Smith spoke . <second> smiled . The player won . The player grew . Coach Smith waved .``
+
+    Mentions: John Smith (0, 2), ``second`` (4, 6), The player (8, 10), The player (12, 14), Coach Smith (16, 18).
+    """
+    return _doc(
+        _intrans(JOHN_SMITH, "spoke"),
+        _intrans(second, "smiled"),
+        _intrans(THE_PLAYER, "won"),
+        _intrans(THE_PLAYER, "grew"),
+        _intrans(COACH_SMITH, "waved"),
+    )
+
+
+def test_the_ambiguity_check_spans_the_whole_document_not_just_the_window():
+    """Regression guard: John Smith and Mary Smith lie outside Coach Smith's ``max_antecedents=2`` window."""
+    from lang3s.nlp.pipeline.coref.sieve_head_match import ambiguous_surname
+
+    control = _state(_smiths_outside_the_window(THE_PLAYER))
+    assert _spans(control) == [(0, 2), (4, 6), (8, 10), (12, 14), (16, 18)], "precondition: the expected mentions"
+    control_examples = _by_span(_examples(control, max_antecedents=2))
+    assert control_examples[(16, 18)].roots == [2, 3], "control: with one earlier Smith, Coach Smith is yielded"
+
+    state = _state(_smiths_outside_the_window(MARY_SMITH))
+    assert _spans(state) == [(0, 2), (4, 6), (8, 10), (12, 14), (16, 18)], "precondition: the expected mentions"
+    coach = state.mentions[4]
+    window = [state.cluster_of(2), state.cluster_of(3)]
+    assert not ambiguous_surname(state, coach, window), "precondition: the window alone holds no Smith"
+
+    examples = _by_span(_examples(state, max_antecedents=2))
+
+    assert (16, 18) not in examples, "Coach Smith is ambiguous even though both Smiths are outside the window"
+    assert examples[(12, 14)].roots == [1, 2], "other anaphors are still yielded"

@@ -3,11 +3,13 @@
 ``iter_anaphor_examples`` is a lazy generator over a live ``CorefState``. An anaphor is a non-pronoun mention whose
 cluster is still a singleton when the generator reaches it. Its candidates are the clusters of the earlier non-pronoun
 mentions in its window of ``max_antecedents`` preceding mention positions, one per cluster root and ordered by root,
-excluding clusters that clash with it (``CorefState.can_merge``). A candidate cluster is described by cluster-enriched
-features: the ``create_coref_mention`` features of its canonical mention (including the canonical mention's
-``head_emb``), the mean embedding of its non-pronoun members, and the cluster's gender and NER filling unknown
-indices. Its distance bucket is the number of non-pronoun mentions strictly between the anaphor and the cluster's
-nearest preceding non-pronoun member, capped at the last bin.
+excluding clusters that clash with it (``CorefState.can_merge``). An anaphor that the head-match sieves'
+``ambiguous_surname`` rule finds ambiguous (``Coach Smith`` after ``John Smith`` and ``Mary Smith``) is skipped, so
+the neural pass never scores or merges it and the trainer never trains on it. A candidate cluster is described by
+cluster-enriched features: the ``create_coref_mention`` features of its canonical mention (including the canonical
+mention's ``head_emb``), the mean embedding of its non-pronoun members, and the cluster's gender and NER filling
+unknown indices. Its distance bucket is the number of non-pronoun mentions strictly between the anaphor and the
+cluster's nearest preceding non-pronoun member, capped at the last bin.
 
 ``batch_anaphor_examples`` flattens examples into the ``CandidatePairs`` tensors ``FastCorefRanker.batch_predict`` and
 ``FastCorefRanker.no_antecedent_scores`` read (``emb`` and ``head_emb`` as float32 rows, ``pos_idx``, ``ner_idx``,
@@ -27,7 +29,7 @@ import torch
 from lang3s.nlp.schema import Document, TextAnnotation
 
 from .ranker import GENDER_ANIMACY_MAP, RANKER_FEATURE_KEYS, CandidatePairs, create_coref_mention
-from .sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
+from .sieve_head_match import ambiguous_surname, proper_head_noun_match, relaxed_head_match, strict_head_match
 from .sieve_mentions import SieveMention
 from .sieve_passes import exact_string_match, relaxed_exact_string_match
 from .sieve_precise import (
@@ -163,7 +165,7 @@ def iter_anaphor_examples(
         if anaphor.is_pronoun or len(state.cluster_of(anaphor.index).mentions) > 1:
             continue
         candidates = _candidates(state, anaphor, max_antecedents)
-        if not candidates:
+        if not candidates or ambiguous_surname(state, anaphor):
             continue
         anaphor_features = features.of(anaphor)
         if anaphor_features is None:
