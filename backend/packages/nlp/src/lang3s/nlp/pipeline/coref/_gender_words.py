@@ -1,6 +1,6 @@
 """Gendered person words shared by Hobbs agreement checks and the ``GenderLexicon`` person-noun list.
 
-Kept in their own module so ``_gender_lexicon`` can read them without importing ``_hobbs``.
+Kept in their own module so ``_gender_lexicon`` can read them without importing ``hobbs``.
 """
 
 # Given names take their gender from GenderLexicon and are not listed here, except titles (mr, lord, count,
