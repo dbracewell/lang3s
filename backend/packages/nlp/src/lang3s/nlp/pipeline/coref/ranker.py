@@ -10,8 +10,15 @@ model (span embeddings, POS, NER, gender and distance, with one constant ``dummy
 checkpoints without ``feature_version`` load unchanged. ``feature_version=2`` (the default) also embeds the determiner
 class and number of both sides, adds the head-to-head embedding similarity to the scorer input, and computes each
 anaphor's own no-antecedent score with a small scorer over its features (``no_antecedent_scores``).
+
+``build_candidate_pairs`` flattens each mention's antecedent window (``candidate_start``) into ``CandidatePairs`` over
+the ``RANKER_FEATURE_KEYS``, and ``is_ranker_mention`` picks the mentions the legacy engine scores. ``load_ranker`` is
+the one reader of a ranker checkpoint (the keys ``lang3s.training.coref.train_coref_ranker`` writes).
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -19,11 +26,17 @@ import torch
 import torch.nn as nn
 
 from lang3s.core import config
+from lang3s.core.logger import get_logger
+from lang3s.nlp.language import get_language
 from lang3s.nlp.ontology import Ontology, get_ontology
-from lang3s.nlp.schema import Metadata, TextAnnotation
+from lang3s.nlp.schema import AnnotationTypes, Metadata, TextAnnotation
 
+from ._helper import should_perform_coref
+from ._hobbs import PRONOUN_FEATURES
 from ._mention_gender import lexicon_gender, title_gender
 from ._nominal_classes import nominal_class
+
+logger = get_logger(__name__)
 
 # Mapping of coarse Universal POS tags to dense feature indices.
 POS_MAP = {
@@ -95,6 +108,12 @@ GENDER_ANIMACY_MAP = {
     "Neut": 3,  # Inanimate (It, Orgs, Locations)
     "Plur": 4,  # Plural (They, Them)
 }
+
+# Feature keys every ranker version batches besides the span embedding (version 2 adds ``det_idx`` and ``number_idx``).
+RANKER_FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx")
+
+# Metadata embedding width of a checkpoint that does not record ``meta_dim``
+DEFAULT_META_DIM = 16
 
 
 def _core_tokens(annotation: TextAnnotation, head: TextAnnotation) -> list[TextAnnotation]:
@@ -356,7 +375,7 @@ class FastCorefRanker(nn.Module):
             "emb": torch.stack([torch.as_tensor(r["emb"]) for r in rows]).float().to(self.device),
             **{
                 key: torch.tensor([int(r[key]) for r in rows], dtype=torch.long, device=self.device)
-                for key in ("pos_idx", "ner_idx", "gender_idx")
+                for key in RANKER_FEATURE_KEYS
             },
         }
         if self.feature_version == 2:
@@ -499,3 +518,146 @@ class FastCorefRanker(nn.Module):
         candidate_scores = candidate_scores.masked_fill(invalid_pairs, MASK_SCORE)
 
         return candidate_scores
+
+
+def is_ranker_mention(entity: TextAnnotation, language_code: str) -> bool:
+    """Return whether an annotation is a mention the neural ranker scores.
+
+    Only entities with a coref-eligible ontology type qualify, and single-token pronoun entities (a ``PRON`` head, a
+    person pronoun of the language, or a ``PRONOUN_FEATURES`` word) are left to Hobbs' algorithm.
+
+    Args:
+        entity: The candidate annotation.
+        language_code: ISO language code of the document.
+    """
+    if entity.type_ != AnnotationTypes.ENTITY:
+        return False
+    language = get_language(language_code)
+    is_pronoun_entity = (entity.end - entity.start == 1) and (
+        entity.head.value == "PRON"
+        or language.is_person_pronoun(entity.content)
+        or entity.content.lower() in PRONOUN_FEATURES
+    )
+    return not is_pronoun_entity and should_perform_coref(entity)
+
+
+def candidate_start(mention: TextAnnotation, index: int, max_antecedents: int) -> int:
+    """Return the index of the first candidate antecedent for the mention at ``index``.
+
+    Token (pronoun) mentions look back half as far as other mentions.
+    """
+    if mention.type_ == AnnotationTypes.TOKEN:
+        return max(0, index - (max_antecedents // 2))
+    return max(0, index - max_antecedents)
+
+
+@dataclass(frozen=True)
+class CandidatePairs:
+    """Flattened mention-candidate pairs for ``FastCorefRanker.batch_predict``.
+
+    Attributes:
+        mention_batch: Anaphor features per pair (``emb`` and the ``RANKER_FEATURE_KEYS``; the hybrid neural pass's
+            batches also hold ``det_idx``, ``number_idx`` and ``head_emb``).
+        candidate_batch: Candidate antecedent features per pair, with the same keys.
+        distances: Distance bucket per pair, capped at the last bin.
+        routing: Mention index to the pair indices of its candidates, in candidate order.
+    """
+
+    mention_batch: dict[str, torch.Tensor]
+    candidate_batch: dict[str, torch.Tensor]
+    distances: torch.Tensor
+    routing: dict[int, list[int]]
+
+
+def build_candidate_pairs(
+    mentions: Sequence[TextAnnotation],
+    features: Sequence[dict[str, Any]],
+    *,
+    max_antecedents: int,
+    max_distance_bins: int,
+    device: str = "cpu",
+) -> CandidatePairs | None:
+    """Pair every mention with the candidates in its antecedent window (see ``candidate_start``).
+
+    Args:
+        mentions: Mentions sorted by ``(start, -end)``.
+        features: ``create_coref_mention`` features aligned with ``mentions``.
+        max_antecedents: Size of the antecedent window.
+        max_distance_bins: Number of distance buckets of the ranker.
+        device: Device for the returned tensors.
+
+    Returns:
+        The batched pairs, or ``None`` when there are no pairs.
+    """
+    m_embs: list[torch.Tensor] = []
+    c_embs: list[torch.Tensor] = []
+    m_meta: dict[str, list[int]] = {key: [] for key in RANKER_FEATURE_KEYS}
+    c_meta: dict[str, list[int]] = {key: [] for key in RANKER_FEATURE_KEYS}
+    dists: list[int] = []
+    routing: dict[int, list[int]] = {}
+
+    for i in range(1, len(mentions)):
+        m_feat = features[i]
+        for j in range(candidate_start(mentions[i], i, max_antecedents), i):
+            c_feat = features[j]
+            m_embs.append(m_feat["emb"])
+            c_embs.append(c_feat["emb"])
+            for key in RANKER_FEATURE_KEYS:
+                m_meta[key].append(m_feat[key])
+                c_meta[key].append(c_feat[key])
+            dists.append(min(i - j, max_distance_bins - 1))
+            routing.setdefault(i, []).append(len(dists) - 1)
+
+    if not dists:
+        return None
+
+    return CandidatePairs(
+        mention_batch={
+            "emb": torch.stack(m_embs).to(device=device, dtype=torch.float32),
+            **{key: torch.tensor(values, device=device) for key, values in m_meta.items()},
+        },
+        candidate_batch={
+            "emb": torch.stack(c_embs).to(device=device, dtype=torch.float32),
+            **{key: torch.tensor(values, device=device) for key, values in c_meta.items()},
+        },
+        distances=torch.tensor(dists, device=device),
+        routing=routing,
+    )
+
+
+def load_ranker(path: Path | str, device: str = "cpu") -> FastCorefRanker | None:
+    """Load a ``FastCorefRanker`` checkpoint in eval mode.
+
+    The checkpoint's ``"feature_version"`` (1 when absent: a legacy ranker, loaded unchanged) and ``"meta_dim"`` (16
+    when absent) decide the ranker that is built from ``"embedding_dim"``, ``"hidden_dim"``, ``"max_distance_bins"`` and
+    ``"model_state_dict"``. A checkpoint without ``"example_format"`` (a legacy ranker trained on entity-only examples)
+    logs a warning.
+
+    Args:
+        path: The checkpoint file.
+        device: Device for the ranker.
+
+    Returns:
+        The ranker, or ``None`` when ``path`` does not exist.
+    """
+    filepath = Path(path)
+    if not filepath.exists():
+        return None
+    checkpoint = torch.load(filepath, map_location=device, weights_only=True)
+    ranker = FastCorefRanker(
+        embedding_dim=checkpoint["embedding_dim"],
+        hidden_dim=checkpoint["hidden_dim"],
+        meta_dim=checkpoint.get("meta_dim", DEFAULT_META_DIM),
+        max_distance_bins=checkpoint["max_distance_bins"],
+        device=device,
+        feature_version=checkpoint.get("feature_version", 1),
+    )
+    ranker.load_state_dict(checkpoint["model_state_dict"])
+    ranker.eval()
+    if "example_format" not in checkpoint:
+        logger.warning(
+            "Coreference ranker %s has no example_format: it was trained on legacy entity-only examples, not the"
+            " hybrid neural pass's examples; retrain it with lang3s.training.coref.train_coref_ranker",
+            filepath,
+        )
+    return ranker

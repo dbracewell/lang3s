@@ -803,16 +803,74 @@ def test_training_writes_a_checkpoint_with_exactly_the_existing_keys(train: Call
 
 
 def test_checkpoint_state_dict_fits_a_fresh_ranker_and_was_trained(train: Callable[..., Path], tmp_path: Path):
-    from lang3s.nlp.pipeline.coref import FastCorefRanker
+    # Story 135 (AC4): the written checkpoint is read back with the shared ``load_ranker``.
+    from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker, load_ranker
 
-    checkpoint = _checkpoint(train(tmp_path / "out" / "coref.pt"))
-    ranker = FastCorefRanker(embedding_dim=DIM, hidden_dim=1024, meta_dim=16, max_distance_bins=10, feature_version=2)
-    fresh = {k: v.clone() for k, v in ranker.state_dict().items()}
+    output = train(tmp_path / "out" / "coref.pt")
+    checkpoint = _checkpoint(output)
+    torch.manual_seed(0)
+    fresh_ranker = FastCorefRanker(
+        embedding_dim=DIM, hidden_dim=1024, meta_dim=16, max_distance_bins=10, feature_version=2
+    )
+    fresh = {k: v.clone() for k, v in fresh_ranker.state_dict().items()}
 
-    ranker.load_state_dict(checkpoint["model_state_dict"])
+    ranker = load_ranker(output, "cpu")
 
-    assert set(checkpoint["model_state_dict"]) == set(fresh)
+    assert isinstance(ranker, FastCorefRanker)
+    assert ranker.training is False
+    assert ranker.feature_version == 2
+    assert ranker.embedding_dim == DIM
+    loaded = ranker.state_dict()
+    assert set(loaded) == set(checkpoint["model_state_dict"]) == set(fresh)
+    for key, tensor in checkpoint["model_state_dict"].items():
+        assert torch.equal(loaded[key], tensor), key
     assert any(not torch.equal(checkpoint["model_state_dict"][k], fresh[k]) for k in fresh if k.startswith("scorer"))
+
+
+def _fixed_batch(n: int, seed: int) -> dict[str, torch.Tensor]:
+    gen = torch.Generator().manual_seed(seed)
+    return {
+        "emb": torch.randn(n, DIM, generator=gen),
+        "head_emb": torch.randn(n, DIM, generator=gen),
+        "pos_idx": torch.tensor([12, 8, 11, 12][:n], dtype=torch.long),
+        "ner_idx": torch.tensor([1, 0, 0, 1][:n], dtype=torch.long),
+        "gender_idx": torch.tensor([2, 3, 0, 1][:n], dtype=torch.long),
+        "det_idx": torch.tensor([1, 2, 0, 1][:n], dtype=torch.long),
+        "number_idx": torch.tensor([1, 1, 2, 0][:n], dtype=torch.long),
+    }
+
+
+def test_load_ranker_scores_a_fixed_batch_like_the_in_memory_ranker_that_wrote_the_checkpoint(
+    train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Story 135 (AC4): ``load_ranker`` rebuilds the trained ranker exactly (small ranker, CPU, no download)."""
+    from lang3s.nlp.pipeline.coref.ranker import load_ranker
+
+    trainer = _trainer()
+    trained: list[Any] = []
+    real_train_ranker = trainer.train_ranker
+
+    def capture(model: Any, *args: Any, **kwargs: Any) -> Any:
+        trained.append(model)
+        return real_train_ranker(model, *args, **kwargs)
+
+    monkeypatch.setattr(trainer, "train_ranker", capture)
+    output = train(tmp_path / "out" / "coref.pt")
+    [in_memory] = trained
+    in_memory.eval()
+
+    loaded = load_ranker(output, "cpu")
+
+    assert loaded is not None
+    m, c = _fixed_batch(4, seed=11), _fixed_batch(4, seed=12)
+    distances = torch.tensor([0, 1, 3, 9], dtype=torch.long)
+    with torch.no_grad():
+        expected_pairs = in_memory.batch_predict(m, c, distances)
+        expected_none = in_memory.no_antecedent_scores(m)
+        pairs = loaded.batch_predict(m, c, distances)
+        none = loaded.no_antecedent_scores(m)
+    assert torch.equal(pairs, expected_pairs)
+    assert torch.equal(none, expected_none)
 
 
 def test_training_metrics_json_contents(train: Callable[..., Path], inputs: list[Path], tmp_path: Path):
@@ -1909,3 +1967,76 @@ def test_trainer_builds_a_version_2_ranker_that_hybrid_load_reads_back(train: Ca
     assert set(loaded) == set(checkpoint["model_state_dict"])
     for key, tensor in checkpoint["model_state_dict"].items():
         assert torch.equal(loaded[key], tensor), key
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 135 (AC4, AC5): training reads the ranker names from the public ``lang3s.nlp.pipeline.coref.ranker`` module,
+# and the trainer's docstring names ``load_ranker`` as the reader of its checkpoint keys
+# --------------------------------------------------------------------------------------------------------------------
+
+RANKER_MODULE = "lang3s.nlp.pipeline.coref.ranker"
+RANKER_NAMES = frozenset(
+    {
+        "FastCorefRanker",
+        "create_coref_mention",
+        "MASK_SCORE",
+        "GENDER_ANIMACY_MAP",
+        "is_ranker_mention",
+        "candidate_start",
+        "CandidatePairs",
+        "build_candidate_pairs",
+        "load_ranker",
+    }
+)
+
+
+def _imported_names(module_name: str) -> dict[str, set[str]]:
+    """Map each ``from <module> import ...`` source module of ``module_name``'s file to the names it imports."""
+    import ast
+    import importlib
+
+    source = Path(importlib.import_module(module_name).__file__ or "").read_text(encoding="utf-8")
+    imports: dict[str, set[str]] = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imports.setdefault(node.module, set()).update(alias.name for alias in node.names)
+    return imports
+
+
+@pytest.mark.parametrize(
+    ("module_name", "expected"),
+    [
+        ("lang3s.training.coref.train_coref_ranker", {"FastCorefRanker", "MASK_SCORE"}),
+        ("lang3s.training.coref.feature_cache", {"CandidatePairs"}),
+    ],
+)
+def test_training_imports_the_ranker_names_from_the_ranker_module(module_name: str, expected: set[str]):
+    imports = _imported_names(module_name)
+
+    assert expected <= imports.get(RANKER_MODULE, set())
+    elsewhere = {module: names & RANKER_NAMES for module, names in imports.items() if module != RANKER_MODULE}
+    assert {module: names for module, names in elsewhere.items() if names} == {}
+
+
+@pytest.mark.parametrize(
+    ("module_name", "names"),
+    [
+        ("lang3s.training.coref.train_coref_ranker", ("FastCorefRanker", "MASK_SCORE")),
+        ("lang3s.training.coref.feature_cache", ("CandidatePairs",)),
+    ],
+)
+def test_training_uses_the_ranker_module_objects(module_name: str, names: tuple[str, ...]):
+    import importlib
+
+    module = importlib.import_module(module_name)
+    ranker = importlib.import_module(RANKER_MODULE)
+
+    for name in names:
+        assert getattr(module, name) is getattr(ranker, name), name
+
+
+def test_trainer_docstring_names_load_ranker_as_the_checkpoint_reader():
+    doc = _trainer().__doc__ or ""
+
+    assert "load_ranker" in doc
+    assert "load_coref_model" not in doc

@@ -178,14 +178,15 @@ def test_ranking_helpers_are_exported_from_the_coref_package(name: str):
     assert name in coref.__all__
 
 
-def test_exported_helpers_are_the_indoc_coref_objects():
-    from lang3s.nlp.pipeline.coref import _indoc_coref
+def test_exported_helpers_are_the_ranker_objects():
+    # Story 135: the pair helpers moved from ``_indoc_coref`` to the public ``ranker`` module.
+    from lang3s.nlp.pipeline.coref import ranker
 
     coref = _coref()
-    assert coref.build_candidate_pairs is _indoc_coref.build_candidate_pairs
-    assert coref.is_ranker_mention is _indoc_coref.is_ranker_mention
-    assert coref.candidate_start is _indoc_coref.candidate_start
-    assert coref.CandidatePairs is _indoc_coref.CandidatePairs
+    assert coref.build_candidate_pairs is ranker.build_candidate_pairs
+    assert coref.is_ranker_mention is ranker.is_ranker_mention
+    assert coref.candidate_start is ranker.candidate_start
+    assert coref.CandidatePairs is ranker.CandidatePairs
 
 
 # --------------------------------------------------------------------------------------------------------------------

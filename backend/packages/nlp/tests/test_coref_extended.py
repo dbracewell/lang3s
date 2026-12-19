@@ -2,8 +2,8 @@ import numpy as np
 import torch
 
 from lang3s.nlp.language import get_language
-from lang3s.nlp.pipeline.coref._coref_ranker import POS_MAP, FastCorefRanker, create_coref_mention
 from lang3s.nlp.pipeline.coref._indoc_coref import _apply_nominal_sieve, _extract_entity_clusters
+from lang3s.nlp.pipeline.coref.ranker import POS_MAP, FastCorefRanker, create_coref_mention
 from lang3s.nlp.schema import AnnotationTypes, Document
 
 

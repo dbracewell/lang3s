@@ -28,7 +28,7 @@ import torch
 
 import lang3s.nlp.pipeline.coref as _coref_package
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref import CandidatePairs
+from lang3s.nlp.pipeline.coref.ranker import CandidatePairs
 from lang3s.training.coref.coref_corpora import CorefDocument
 
 __all__ = [

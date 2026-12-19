@@ -10,8 +10,7 @@ algorithm for pronoun resolution. It uses only the legacy version-1 ``FastCorefR
 
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection
 from typing import Any
 
 import torch
@@ -22,124 +21,19 @@ from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation, format_source
 
 from ..versioning import package_version
-from ._coref_ranker import (
+from ._hobbs import get_hobbs_coref_model
+from ._person_names import is_incompatible_person_pair
+from .ranker import (
     REVERSE_POS_MAP,
     FastCorefRanker,
+    build_candidate_pairs,
+    candidate_start,
     create_coref_mention,
+    is_ranker_mention,
+    load_ranker,
 )
-from ._helper import should_perform_coref
-from ._hobbs import PRONOUN_FEATURES, get_hobbs_coref_model
-from ._person_names import is_incompatible_person_pair
 
 logger = get_logger(__name__)
-
-
-def is_ranker_mention(entity: TextAnnotation, language_code: str) -> bool:
-    """Return whether an annotation is a mention the neural ranker scores.
-
-    Only entities with a coref-eligible ontology type qualify, and single-token pronoun entities (a ``PRON`` head, a
-    person pronoun of the language, or a ``PRONOUN_FEATURES`` word) are left to Hobbs' algorithm.
-
-    Args:
-        entity: The candidate annotation.
-        language_code: ISO language code of the document.
-    """
-    if entity.type_ != AnnotationTypes.ENTITY:
-        return False
-    language = get_language(language_code)
-    is_pronoun_entity = (entity.end - entity.start == 1) and (
-        entity.head.value == "PRON"
-        or language.is_person_pronoun(entity.content)
-        or entity.content.lower() in PRONOUN_FEATURES
-    )
-    return not is_pronoun_entity and should_perform_coref(entity)
-
-
-def candidate_start(mention: TextAnnotation, index: int, max_antecedents: int) -> int:
-    """Return the index of the first candidate antecedent for the mention at ``index``.
-
-    Token (pronoun) mentions look back half as far as other mentions.
-    """
-    if mention.type_ == AnnotationTypes.TOKEN:
-        return max(0, index - (max_antecedents // 2))
-    return max(0, index - max_antecedents)
-
-
-_RANKER_FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx")
-
-
-@dataclass(frozen=True)
-class CandidatePairs:
-    """Flattened mention-candidate pairs for ``FastCorefRanker.batch_predict``.
-
-    Attributes:
-        mention_batch: Anaphor features per pair (``emb``, ``pos_idx``, ``ner_idx``, ``gender_idx``; the hybrid neural
-            pass's batches also hold ``det_idx``, ``number_idx`` and ``head_emb``).
-        candidate_batch: Candidate antecedent features per pair, with the same keys.
-        distances: Distance bucket per pair, capped at the last bin.
-        routing: Mention index to the pair indices of its candidates, in candidate order.
-    """
-
-    mention_batch: dict[str, torch.Tensor]
-    candidate_batch: dict[str, torch.Tensor]
-    distances: torch.Tensor
-    routing: dict[int, list[int]]
-
-
-def build_candidate_pairs(
-    mentions: Sequence[TextAnnotation],
-    features: Sequence[dict[str, Any]],
-    *,
-    max_antecedents: int,
-    max_distance_bins: int,
-    device: str = "cpu",
-) -> CandidatePairs | None:
-    """Pair every mention with the candidates in its antecedent window (see ``candidate_start``).
-
-    Args:
-        mentions: Mentions sorted by ``(start, -end)``.
-        features: ``create_coref_mention`` features aligned with ``mentions``.
-        max_antecedents: Size of the antecedent window.
-        max_distance_bins: Number of distance buckets of the ranker.
-        device: Device for the returned tensors.
-
-    Returns:
-        The batched pairs, or ``None`` when there are no pairs.
-    """
-    m_embs: list[torch.Tensor] = []
-    c_embs: list[torch.Tensor] = []
-    m_meta: dict[str, list[int]] = {key: [] for key in _RANKER_FEATURE_KEYS}
-    c_meta: dict[str, list[int]] = {key: [] for key in _RANKER_FEATURE_KEYS}
-    dists: list[int] = []
-    routing: dict[int, list[int]] = {}
-
-    for i in range(1, len(mentions)):
-        m_feat = features[i]
-        for j in range(candidate_start(mentions[i], i, max_antecedents), i):
-            c_feat = features[j]
-            m_embs.append(m_feat["emb"])
-            c_embs.append(c_feat["emb"])
-            for key in _RANKER_FEATURE_KEYS:
-                m_meta[key].append(m_feat[key])
-                c_meta[key].append(c_feat[key])
-            dists.append(min(i - j, max_distance_bins - 1))
-            routing.setdefault(i, []).append(len(dists) - 1)
-
-    if not dists:
-        return None
-
-    return CandidatePairs(
-        mention_batch={
-            "emb": torch.stack(m_embs).to(device=device, dtype=torch.float32),
-            **{key: torch.tensor(values, device=device) for key, values in m_meta.items()},
-        },
-        candidate_batch={
-            "emb": torch.stack(c_embs).to(device=device, dtype=torch.float32),
-            **{key: torch.tensor(values, device=device) for key, values in c_meta.items()},
-        },
-        distances=torch.tensor(dists, device=device),
-        routing=routing,
-    )
 
 
 def _clusters_have_incompatible_persons(
@@ -417,29 +311,25 @@ class InDocumentCoref:
         1. A newer checkpoint is meant for ``HybridCorefPipeline``.
 
         Raises:
+            FileNotFoundError: If ``config.models_dir / "coref.pt"`` does not exist.
             ValueError: If the checkpoint's ``feature_version`` is not 1 (a warning is logged first).
         """
         filepath = config.models_dir / "coref.pt"
-        checkpoint = torch.load(filepath, map_location=device, weights_only=True)
-        feature_version = checkpoint.get("feature_version", 1)
-        if feature_version != 1:
+        ranker = load_ranker(filepath, device)
+        if ranker is None:
+            raise FileNotFoundError(f"Coreference ranker {filepath} not found")
+        if ranker.feature_version != 1:
             logger.warning(
                 "Coreference ranker %s has feature_version %s; InDocumentCoref only supports version 1 checkpoints,"
                 " use HybridCorefPipeline instead",
                 filepath,
-                feature_version,
+                ranker.feature_version,
             )
-            raise ValueError(f"InDocumentCoref cannot load a feature_version {feature_version} coreference ranker")
+            raise ValueError(
+                f"InDocumentCoref cannot load a feature_version {ranker.feature_version} coreference ranker"
+            )
         coref_ranker = cls(device=device)
-        coref_ranker._model = FastCorefRanker(
-            embedding_dim=checkpoint["embedding_dim"],
-            hidden_dim=checkpoint["hidden_dim"],
-            max_distance_bins=checkpoint["max_distance_bins"],
-            feature_version=1,
-        )
-        coref_ranker._model.load_state_dict(checkpoint["model_state_dict"])
-        coref_ranker._model.to(device)
-        coref_ranker._model.eval()
+        coref_ranker._model = ranker
         return coref_ranker
 
     def process_document_batched(self, language, mentions, features):
