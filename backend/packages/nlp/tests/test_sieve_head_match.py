@@ -889,3 +889,169 @@ def test_a_cluster_entirely_after_the_anaphor_is_never_a_candidate(sieve: Sieve,
 
     assert not _same(state, early, last)
     assert _snapshot(state) == before
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 140 AC1 / AC5: the ambiguous-surname rule is one public function the head-match sieves call
+# --------------------------------------------------------------------------------------------------------------------
+# ``ambiguous_surname(state, anaphor, clusters=None)``: True if ``anaphor`` is a bare surname or a title plus a surname
+# shared by two or more candidate clusters (``state.can_merge`` with the anaphor) that name persons with different
+# given names. ``clusters=None`` scans the clusters with a mention before the anaphor, other than its own.
+
+HEAD_MATCH = "lang3s.nlp.pipeline.coref.sieve_head_match"
+MARY_SMITH = [_propn("Mary", "PERSON"), _propn("Smith", "PERSON")]
+SMITH = [_propn("Smith", "PERSON")]
+COACH_SMITH = [_propn("Coach", "PERSON"), _propn("Smith", "PERSON")]
+
+
+def _ambiguous_surname() -> Callable[..., bool]:
+    """Imported per test, so its absence fails each new test rather than collecting this module."""
+    from lang3s.nlp.pipeline.coref.sieve_head_match import ambiguous_surname
+
+    return ambiguous_surname
+
+
+def _three(first: Sequence[W], second: Sequence[W], third: Sequence[W]) -> tuple[Document, Span, Span, Span]:
+    """``<first> spoke . <second> smiled . <third> waved .``: the document and the three noun phrase spans."""
+    a, b, c = len(first), len(second), len(third)
+    doc = _doc(_intrans(first, "spoke"), _intrans(second, "smiled"), _intrans(third, "waved"))
+    return doc, (0, a), (a + 2, a + 2 + b), (a + b + 4, a + b + 4 + c)
+
+
+def test_ambiguous_surname_is_public_in_the_head_match_module():
+    import importlib
+
+    module = importlib.import_module(HEAD_MATCH)
+
+    assert "ambiguous_surname" in module.__all__
+    assert callable(module.ambiguous_surname)
+
+
+@pytest.mark.parametrize("anaphor", [SMITH, COACH_SMITH], ids=["bare-surname", "title-surname"])
+def test_a_surname_shared_by_two_earlier_persons_with_different_given_names_is_ambiguous(anaphor: list[W]):
+    """``John Smith spoke . Mary Smith smiled . (Coach) Smith waved .``"""
+    doc, _, _, smith = _three(JOHN_SMITH, MARY_SMITH, anaphor)
+    state = _state(doc)
+
+    assert _ambiguous_surname()(state, _mention(state, smith)) is True
+
+
+@pytest.mark.parametrize("anaphor", [SMITH, COACH_SMITH], ids=["bare-surname", "title-surname"])
+def test_explicit_candidate_clusters_decide_the_ambiguity(anaphor: list[W]):
+    doc, john, mary, smith = _three(JOHN_SMITH, MARY_SMITH, anaphor)
+    state = _state(doc)
+    john_cluster = state.cluster_of(_mention(state, john).index)
+    mary_cluster = state.cluster_of(_mention(state, mary).index)
+    ambiguous_surname = _ambiguous_surname()
+
+    assert ambiguous_surname(state, _mention(state, smith), [john_cluster, mary_cluster]) is True
+    assert ambiguous_surname(state, _mention(state, smith), [mary_cluster]) is False
+    assert ambiguous_surname(state, _mention(state, smith), []) is False
+
+
+@pytest.mark.parametrize("anaphor", [SMITH, COACH_SMITH], ids=["bare-surname", "title-surname"])
+def test_a_surname_with_a_single_earlier_full_name_is_not_ambiguous(anaphor: list[W]):
+    """``John Smith spoke . (Coach) Smith smiled .``"""
+    state, _, smith = _pair(JOHN_SMITH, anaphor)
+
+    assert _ambiguous_surname()(state, _mention(state, smith)) is False
+
+
+def test_two_earlier_clusters_with_the_same_given_name_are_not_ambiguous():
+    """``John Smith spoke . John Smith smiled . Coach Smith waved .``: two (unmerged) clusters, one given name."""
+    doc, first, second, smith = _three(JOHN_SMITH, JOHN_SMITH, COACH_SMITH)
+    state = _state(doc)
+    assert not _same(state, first, second), "precondition: the two John Smith clusters are separate"
+
+    assert _ambiguous_surname()(state, _mention(state, smith)) is False
+
+
+def test_a_full_name_anaphor_is_never_ambiguous():
+    """``John Smith spoke . Mary Smith smiled . Jane Smith waved .``: ``Jane Smith`` is no bare surname."""
+    doc, _, _, jane = _three(JOHN_SMITH, MARY_SMITH, JANE_SMITH)
+    state = _state(doc)
+
+    assert _ambiguous_surname()(state, _mention(state, jane)) is False
+
+
+def test_a_cluster_that_cannot_merge_with_the_anaphor_does_not_count():
+    """``John Smith spoke . Mary Smith smiled . Coach Smith waved .`` with Mary Fem and Coach Smith Masc."""
+    doc, john, mary, smith = _three(JOHN_SMITH, MARY_SMITH, COACH_SMITH)
+    state = _with_attrs(doc, {mary: {"genders": {"Fem"}}, smith: {"genders": {"Masc"}}})
+    coach = _mention(state, smith)
+    assert not state.can_merge(coach.index, _mention(state, mary).index), "precondition: Mary clashes with Coach"
+    assert state.can_merge(coach.index, _mention(state, john).index), "precondition: John is compatible"
+    clusters = [state.cluster_of(_mention(state, span).index) for span in (john, mary)]
+    ambiguous_surname = _ambiguous_surname()
+
+    assert ambiguous_surname(state, coach) is False
+    assert ambiguous_surname(state, coach, clusters) is False
+
+
+def test_only_clusters_before_the_anaphor_count_by_default():
+    """``John Smith spoke . Smith smiled . Mary Smith waved .``: Mary Smith comes after the anaphor."""
+    doc, _, smith, _ = _three(JOHN_SMITH, SMITH, MARY_SMITH)
+    state = _state(doc)
+
+    assert _ambiguous_surname()(state, _mention(state, smith)) is False
+
+
+def test_the_anaphors_own_cluster_does_not_count_by_default():
+    """``Mary Smith spoke . John Smith smiled . Coach Smith waved .`` with Mary Smith premerged with Coach Smith.
+
+    The only other earlier cluster is John Smith's, so the surname is not ambiguous.
+    """
+    doc, mary, _, smith = _three(MARY_SMITH, JOHN_SMITH, COACH_SMITH)
+    state = _state(doc)
+    coach = _mention(state, smith)
+    assert state.merge(_mention(state, mary).index, coach.index), "precondition: Mary Smith and Coach Smith merge"
+
+    assert _ambiguous_surname()(state, coach) is False
+
+
+@pytest.mark.parametrize("sieve", ALL_SIEVES, ids=SIEVE_IDS)
+def test_head_match_sieves_leave_an_ambiguous_surname_unmerged(sieve: Sieve):
+    """Existing behaviour, kept: ``Coach Smith`` joins neither John Smith nor Mary Smith."""
+    doc, john, mary, smith = _three(JOHN_SMITH, MARY_SMITH, COACH_SMITH)
+    state = _state(doc)
+
+    sieve(state)
+
+    assert not _same(state, smith, john)
+    assert not _same(state, smith, mary)
+
+
+def test_head_match_sieves_call_the_module_level_ambiguous_surname(monkeypatch: pytest.MonkeyPatch):
+    """``Eliot Spitzer spoke . Mr. Spitzer smiled .`` normally merges; a rule that calls every anaphor ambiguous blocks
+    it, so the sieves look the rule up through the module-level name ``sieve_head_match.ambiguous_surname``."""
+    import importlib
+
+    module = importlib.import_module(HEAD_MATCH)
+    calls: list[tuple[Any, ...]] = []
+
+    def always(*args: Any, **kwargs: Any) -> bool:
+        calls.append(args)
+        return True
+
+    monkeypatch.setattr(module, "ambiguous_surname", always)
+    state, first, second = _pair(ELIOT_SPITZER, MR_SPITZER)
+
+    proper_head_noun_match(state)
+
+    assert not _same(state, first, second)
+    assert calls, "the sieve never consulted ambiguous_surname"
+    assert all(args[0] is state and isinstance(args[1], SieveMention) for args in calls)
+
+
+def test_head_match_sieves_merge_a_surname_the_rule_calls_unambiguous(monkeypatch: pytest.MonkeyPatch):
+    """With the rule patched to never fire, ``Coach Smith`` merges into an earlier Smith again."""
+    import importlib
+
+    module = importlib.import_module(HEAD_MATCH)
+    monkeypatch.setattr(module, "ambiguous_surname", lambda *args, **kwargs: False)
+    doc, john, mary, smith = _three(JOHN_SMITH, MARY_SMITH, COACH_SMITH)
+    state = _state(doc)
+
+    proper_head_noun_match(state)
+
+    assert _same(state, smith, john) or _same(state, smith, mary)
