@@ -1,12 +1,16 @@
-"""Train the in-document coreference ranker (``FastCorefRanker``) from coreference corpora.
+"""Train the coreference ranker (``FastCorefRanker``) on the examples the hybrid neural semantic pass scores.
 
 Reads OntoGUM ``.conll``, WikiCoref ``.v4_gold_conll`` and inline-tagged JSONL corpora (see ``coref_corpora``), splits
-them by document with ``--seed``, and runs every document through the same ``lang3s.nlp`` pipeline as inference (spaCy
-tokenization, embedding, NER). Gold mentions are aligned to the ranker-eligible NER entities by head token, and
-features and candidate pairs come from the inference ``create_coref_mention`` and ``build_candidate_pairs``, so
-training and inference features cannot drift. The checkpoint is written atomically with the keys
-``InDocumentCoref.load_coref_model`` reads, next to ``<output>.metrics.json`` with the dev antecedent accuracy.
-Each document's features are cached under ``--cache-dir`` (see ``feature_cache``) unless ``--no-cache`` is given::
+them by document with ``--seed``, and runs every document through the ``lang3s.nlp`` steps that run before coref at
+inference (spaCy tokenization, embedding, heavy tagger, NER). Each document's mentions come from
+``extract_sieve_mentions``, the ``sieve`` stage runs on a ``CorefState`` (``run_sieve_stage``), and the examples come
+from the shared ``iter_anaphor_examples`` and ``batch_anaphor_examples``, so training and inference examples cannot
+drift. Gold mentions align to the sieve mentions by head token, including non-entity noun phrases; a candidate cluster
+is a gold antecedent when it holds a mention of the anaphor's gold cluster, else the anaphor is trained toward the
+dummy. The checkpoint is written atomically with the keys ``HybridCorefPipeline.load`` reads and
+``"example_format": "hybrid-v1"``, next to ``<output>.metrics.json`` with the dev antecedent accuracy (overall, per
+source, gender and anaphor kind) and the aligned and dropped gold mentions per kind. Each document's features are
+cached under ``--cache-dir`` (see ``feature_cache``) unless ``--no-cache`` is given::
 
     python -m lang3s.training.coref.train_coref_ranker --input ontogum/conll --input wikicoref \\
         --input coref_data.jsonl --output models/coref.pt
@@ -23,6 +27,7 @@ import tempfile
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -33,15 +38,18 @@ from lang3s.core import config
 from lang3s.core.schema import File
 from lang3s.nlp.pipeline.coref import (
     MASK_SCORE,
+    CorefState,
     FastCorefRanker,
-    build_candidate_pairs,
-    candidate_start,
-    create_coref_mention,
-    is_ranker_mention,
+    SieveMention,
+    batch_anaphor_examples,
+    extract_sieve_mentions,
+    iter_anaphor_examples,
+    run_sieve_stage,
 )
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 from lang3s.training.coref.coref_corpora import CorefDocument, read_corpus
 from lang3s.training.coref.feature_cache import (
+    GOLD_KINDS,
     CachedDocument,
     FeatureCache,
     TrainingExample,
@@ -53,8 +61,11 @@ if TYPE_CHECKING:
     from lang3s.nlp.pipeline.typedefs import Pipeline
 
 __all__ = [
+    "EXAMPLE_FORMAT",
+    "GoldAlignment",
     "TrainingExample",
     "align_gold_mentions",
+    "build_document",
     "count_masked",
     "discover_inputs",
     "document_loss",
@@ -75,6 +86,8 @@ HIDDEN_DIM = 1024
 LEARNING_RATE = 1e-4
 MAX_GRAD_NORM = 5.0
 PIPELINE_BATCH_SIZE = 8
+EXAMPLE_FORMAT = "hybrid-v1"
+"""Checkpoint ``example_format``: trained on the hybrid neural pass's examples (``iter_anaphor_examples``)."""
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -140,13 +153,35 @@ def _span_head(tokens: Sequence[TextAnnotation]) -> TextAnnotation:
     return tokens[-1]
 
 
-def align_gold_mentions(coref_doc: CorefDocument, document: Document) -> tuple[list[tuple[TextAnnotation, int]], int]:
-    """Align gold mentions to the ranker-eligible entities of ``document`` by head token.
+@dataclass(frozen=True)
+class GoldAlignment:
+    """Gold mentions aligned to sieve mentions.
 
-    Each entity is used at most once; a gold mention whose head matches no unused eligible entity is dropped.
+    Attributes:
+        clusters: Sieve mention index to the gold cluster index of the gold mention aligned to it.
+        counts: Each of ``GOLD_KINDS`` to ``{"aligned": n, "dropped": n}``.
+    """
 
-    Returns:
-        ``(entity, cluster index)`` pairs sorted by ``(start, -end)``, and the number of dropped gold mentions.
+    clusters: dict[int, int]
+    counts: dict[str, dict[str, int]]
+
+
+def _mention_kind(mention: SieveMention) -> str:
+    """``entity`` for an entity mention (even a pronoun one), else ``pronoun`` or ``nominal``."""
+    if mention.is_entity:
+        return "entity"
+    return "pronoun" if mention.is_pronoun else "nominal"
+
+
+def align_gold_mentions(
+    coref_doc: CorefDocument, document: Document, mentions: Sequence[SieveMention]
+) -> GoldAlignment:
+    """Align gold mentions to the sieve ``mentions`` of ``document`` by head token.
+
+    Gold mentions are visited in ``(start, -end)`` order. Each takes the first unused mention with its head token,
+    preferring one with exactly its span, and each mention is used at most once. An aligned gold mention is counted
+    under its mention's kind (``entity``, then ``pronoun``, else ``nominal``); a dropped one is ``entity`` when its head
+    token lies inside a document entity, else ``pronoun`` when its head token is a ``PRON``, else ``nominal``.
     """
     gold = sorted(
         ((start, end, cluster) for cluster, spans in enumerate(coref_doc.clusters) for start, end in spans),
@@ -156,33 +191,33 @@ def align_gold_mentions(coref_doc: CorefDocument, document: Document) -> tuple[l
     tok_starts = [int(t.get(Metadata.START_CHAR)) for t in tokens]  # type: ignore[arg-type]
     tok_ends = [int(t.get(Metadata.END_CHAR, s)) for t, s in zip(tokens, tok_starts)]  # type: ignore[arg-type]
 
-    entities = sorted(
-        (e for e in document.text.entities if is_ranker_mention(e, document.language)),
-        key=lambda e: (e.start, -e.end),
-    )
-    by_head: dict[int, list[TextAnnotation]] = defaultdict(list)
-    for entity in entities:
-        by_head[entity.head.start].append(entity)
+    by_head: dict[int, list[SieveMention]] = defaultdict(list)
+    for mention in mentions:
+        if mention.head is not None:
+            by_head[mention.head.start].append(mention)
+    entity_tokens = {i for entity in document.text.entities for i in range(entity.start, entity.end)}
 
     to_target = _offset_map(coref_doc.text, document.text.content)
-    used: set[str] = set()
-    aligned: list[tuple[TextAnnotation, int]] = []
+    clusters: dict[int, int] = {}
+    counts = {kind: {"aligned": 0, "dropped": 0} for kind in GOLD_KINDS}
     for start, end, cluster in gold:
         char_start, char_end = to_target(start), to_target(end)
         first = bisect.bisect_right(tok_ends, char_start)
         run = [t for t, s in zip(tokens[first:], tok_starts[first:]) if s < char_end]
         if not run:
+            counts["nominal"]["dropped"] += 1
             continue
-        candidates = [e for e in by_head.get(_span_head(run).start, []) if e.id not in used]
+        head = _span_head(run)
+        candidates = [m for m in by_head.get(head.start, []) if m.index not in clusters]
         if not candidates:
+            kind = "entity" if head.start in entity_tokens else "pronoun" if head.value == "PRON" else "nominal"
+            counts[kind]["dropped"] += 1
             continue
-        exact = [e for e in candidates if e.start == run[0].start and e.end == run[-1].end]
-        entity = (exact or candidates)[0]
-        used.add(entity.id)
-        aligned.append((entity, cluster))
-
-    aligned.sort(key=lambda pair: (pair[0].start, -pair[0].end))
-    return aligned, len(gold) - len(aligned)
+        exact = [m for m in candidates if m.start == run[0].start and m.end == run[-1].end]
+        mention = (exact or candidates)[0]
+        clusters[mention.index] = cluster
+        counts[_mention_kind(mention)]["aligned"] += 1
+    return GoldAlignment(clusters=clusters, counts=counts)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -198,40 +233,47 @@ def _annotate(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> list[
     return annotated
 
 
-def _build_document(coref_doc: CorefDocument, document: Document) -> CachedDocument:
-    """One document's example (``None`` without candidate pairs) and its gold and dropped mention counts."""
-    aligned, dropped = align_gold_mentions(coref_doc, document)
+def build_document(coref_doc: CorefDocument, document: Document) -> CachedDocument:
+    """One annotated document's example (``None`` without anaphors) and its gold mention counts.
+
+    The sieve stage runs on the document's sieve mentions, then every anaphor the shared builder yields is trained
+    toward the candidate clusters that hold a mention aligned to its gold cluster, else toward the dummy (position 0).
+    """
+    state = CorefState(extract_sieve_mentions(document), language_code=document.language)
+    run_sieve_stage(state, document)
+    alignment = align_gold_mentions(coref_doc, document, state.mentions)
     total = sum(len(c) for c in coref_doc.clusters)
-    mentions = [entity for entity, _ in aligned]
-    clusters = [cluster for _, cluster in aligned]
-    features = [create_coref_mention(mention) for mention in mentions]
-    pairs = build_candidate_pairs(
-        mentions, features, max_antecedents=MAX_ANTECEDENTS, max_distance_bins=MAX_DISTANCE_BINS
-    )
-    if pairs is None:
-        return CachedDocument(example=None, gold_total=total, dropped=dropped)
+    dropped = sum(counts["dropped"] for counts in alignment.counts.values())
+    examples = list(iter_anaphor_examples(state, max_antecedents=MAX_ANTECEDENTS, max_distance_bins=MAX_DISTANCE_BINS))
+    if not examples:
+        return CachedDocument(example=None, gold_total=total, dropped=dropped, gold_counts=alignment.counts)
+    pairs = batch_anaphor_examples(examples)
     targets: list[tuple[torch.Tensor, torch.Tensor, set[int]]] = []
-    genders: list[int] = []
-    for i, indices in pairs.routing.items():
-        start = candidate_start(mentions[i], i, MAX_ANTECEDENTS)
-        gold = [1 + (j - start) for j in range(start, i) if clusters[j] == clusters[i]] or [0]
-        targets.append((torch.tensor(indices), torch.tensor(gold), set(gold)))
-        genders.append(int(features[i]["gender_idx"]))
-    example = TrainingExample(
+    for k, example in enumerate(examples):
+        cluster = alignment.clusters.get(example.anaphor.index)
+        gold = [
+            position + 1
+            for position, root in enumerate(example.roots)
+            if cluster is not None
+            and any(alignment.clusters.get(m.index) == cluster for m in state.cluster_of(root).mentions)
+        ] or [0]
+        targets.append((torch.tensor(pairs.routing[k]), torch.tensor(gold), set(gold)))
+    training_example = TrainingExample(
         source=coref_doc.source,
         pairs=pairs,
         targets=targets,
-        gender_idx=genders,
-        embedding_dim=int(features[0]["emb"].shape[-1]),
+        gender_idx=[int(example.anaphor_features["gender_idx"]) for example in examples],
+        embedding_dim=int(examples[0].anaphor_features["emb"].shape[-1]),
+        kinds=["entity" if example.anaphor.is_entity else "nominal" for example in examples],
     )
-    return CachedDocument(example=example, gold_total=total, dropped=dropped)
+    return CachedDocument(example=training_example, gold_total=total, dropped=dropped, gold_counts=alignment.counts)
 
 
 def _build_examples(pipeline: "Pipeline", documents: Sequence[CorefDocument]) -> list[CachedDocument]:
     """Run the documents through the pipeline and build each one's example and mention counts, in order."""
     if not documents:
         return []
-    return [_build_document(coref_doc, doc) for coref_doc, doc in zip(documents, _annotate(pipeline, documents))]
+    return [build_document(coref_doc, doc) for coref_doc, doc in zip(documents, _annotate(pipeline, documents))]
 
 
 def _document_features(
@@ -351,25 +393,38 @@ def _accuracy(counts: dict[str, list[int]]) -> dict[str, float]:
 
 
 def evaluate(model: FastCorefRanker, examples: Sequence[TrainingExample]) -> dict[str, Any]:
-    """Dev antecedent accuracy over mentions with at least one candidate: overall, per source and per gender_idx."""
+    """Dev antecedent accuracy over anaphors: overall, per source, per gender_idx and per anaphor kind."""
     correct = seen = 0
     by_source: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     by_gender: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    by_kind: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     model.eval()
     with torch.inference_mode():
         for example in examples:
-            for (all_scores, _, gold_set), gender in zip(_mention_scores(model, example), example.gender_idx):
+            scored = zip(_mention_scores(model, example), example.gender_idx, example.kinds)
+            for (all_scores, _, gold_set), gender, kind in scored:
                 hit = int(int(torch.argmax(all_scores).item()) in gold_set)
                 correct += hit
                 seen += 1
-                for counts in (by_source[example.source], by_gender[str(gender)]):
+                for counts in (by_source[example.source], by_gender[str(gender)], by_kind[kind]):
                     counts[0] += hit
                     counts[1] += 1
     return {
         "dev_accuracy": correct / seen if seen else 0.0,
         "dev_accuracy_by_source": _accuracy(by_source),
         "dev_accuracy_by_gender_idx": _accuracy(by_gender),
+        "dev_accuracy_by_kind": _accuracy(by_kind),
     }
+
+
+def _gold_mentions(entries: Sequence[CachedDocument]) -> dict[str, dict[str, int]]:
+    """The documents' aligned and dropped gold mentions per kind, summed."""
+    totals = {kind: {"aligned": 0, "dropped": 0} for kind in GOLD_KINDS}
+    for entry in entries:
+        for kind, counts in entry.gold_counts.items():
+            for key, n in counts.items():
+                totals[kind][key] += n
+    return totals
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -470,15 +525,19 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _default_pipeline() -> "Pipeline":
-    """Tokenization, embedding and NER, as at inference; imported here so models load only after validation."""
+    """Tokenization, embedding, heavy tagger and NER, the steps before coref at inference.
+
+    Imported here so models load only after the arguments are validated.
+    """
     from lang3s.nlp.pipeline.core import build_pipeline
+    from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
     from lang3s.nlp.pipeline.ner import ner_pipeline_step
 
-    return build_pipeline(steps=[ner_pipeline_step])
+    return build_pipeline(steps=[heavy_tagger_step, ner_pipeline_step])
 
 
 def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = None) -> int:
-    """Train the ranker; ``pipeline`` replaces the default tokenization, embedding and NER pipeline (for tests)."""
+    """Train the ranker; ``pipeline`` replaces the default annotation pipeline (for tests)."""
     parser = _parser()
     args = parser.parse_args(argv)
     for path in args.input:
@@ -503,13 +562,15 @@ def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = Non
         entries = _document_features([*train_docs, *dev_docs], get_pipeline, cache)
         train_examples = _examples(entries[: len(train_docs)])
         dev_examples = _examples(entries[len(train_docs) :])
+        gold_mentions = _gold_mentions(entries)
         logger.info(
-            "Dropped %d of %d gold mentions that align with no ranker mention",
+            "Dropped %d of %d gold mentions that align with no sieve mention",
             sum(entry.dropped for entry in entries),
             sum(entry.gold_total for entry in entries),
         )
+        logger.info("Gold mentions per kind: %s", json.dumps(gold_mentions, sort_keys=True))
         if not train_examples:
-            logger.error("No training document has two aligned mentions; nothing to train on")
+            logger.error("No training document has an anaphor with candidates; nothing to train on")
             return 1
 
         # Reseed so the model starts the same whether the features came from the cache or the pipeline.
@@ -525,13 +586,18 @@ def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = Non
         masked_train = count_masked(model, train_examples)
         masked_dev = count_masked(model, dev_examples)
         logger.info("Masked mentions (every gold antecedent hard-masked): %d train, %d dev", masked_train, masked_dev)
-        metrics |= {"masked_train_mentions": masked_train, "masked_dev_mentions": masked_dev}
+        metrics |= {
+            "masked_train_mentions": masked_train,
+            "masked_dev_mentions": masked_dev,
+            "gold_mentions": gold_mentions,
+        }
 
     checkpoint = {
         "embedding_dim": embedding_dim,
         "hidden_dim": HIDDEN_DIM,
         "max_distance_bins": MAX_DISTANCE_BINS,
         "model_state_dict": {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
+        "example_format": EXAMPLE_FORMAT,
     }
     report = {"seed": args.seed, "inputs": [str(p) for p in inputs], **metrics}
     metrics_path = _write_outputs(args.output, checkpoint, report)

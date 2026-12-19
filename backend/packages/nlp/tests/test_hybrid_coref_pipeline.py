@@ -14,8 +14,10 @@ Interface under test (approved design):
   ``predicate_nominative_match``, ``role_appositive_match``, ``acronym_match``, ``demonym_match``,
   ``strict_head_match``, ``proper_head_noun_match``, ``relaxed_head_match`` (stage ``sieve``),
   ``neural_semantic_pass`` (stage ``neural``, skipped without a ranker), ``hobbs_pronoun_pass`` (stage ``hobbs``),
-  then one finalization. **The stage-ordering tests assume ``_hybrid`` calls every pass through its module-level name**
-  (``monkeypatch.setattr(_hybrid, "exact_string_match", recorder)`` must intercept the call).
+  then one finalization. **The stage-ordering tests assume every pass is called through its module-level name**: since
+  story 129 the sieve stage runs through ``run_sieve_stage`` in ``_neural_examples`` (so
+  ``monkeypatch.setattr(_neural_examples, "exact_string_match", recorder)`` must intercept the call), while the neural
+  and Hobbs passes are looked up in ``_hybrid``.
 - ``HybridCorefPipeline.load(device="cpu", stages=...)`` reads ``config.models_dir / "coref.pt"``. Without it, it logs a
   warning and returns a ranker-less pipeline whose effective ``stages`` drop ``"neural"``.
 - ``_hybrid.get_hybrid_coref_pipeline()`` is a thread-safe singleton built by ``HybridCorefPipeline.load()``, cached
@@ -33,6 +35,7 @@ installed ``en_core_web_sm`` like ``test_hobbs_coref.py``. Nothing is downloaded
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata
 import inspect
 import logging
@@ -471,7 +474,12 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> list[Recorded]:
 
         return record
 
-    for name in ALL_ORDER:
+    # Story 129: the sieve stage runs through ``run_sieve_stage`` in ``_neural_examples``, which looks every sieve pass
+    # up by its module-level name there; the neural and Hobbs passes are still looked up in ``_hybrid``.
+    neural_examples = importlib.import_module("lang3s.nlp.pipeline.coref._neural_examples")
+    for name in SIEVE_ORDER:
+        monkeypatch.setattr(neural_examples, name, make(name))
+    for name in ("neural_semantic_pass", "hobbs_pronoun_pass"):
         monkeypatch.setattr(_hybrid, name, make(name))
     return calls
 
@@ -885,6 +893,8 @@ def test_ac4_present_checkpoint_loads_the_ranker_and_keeps_the_neural_stage(
             "hidden_dim": 16,
             "max_distance_bins": 10,
             "model_state_dict": model.state_dict(),
+            # Story 129: a checkpoint without ``example_format`` logs a legacy warning.
+            "example_format": "hybrid-v1",
         },
         empty_models_dir / "coref.pt",
     )

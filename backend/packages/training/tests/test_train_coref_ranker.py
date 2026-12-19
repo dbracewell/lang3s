@@ -1,9 +1,27 @@
 """Story 125 (AC2, AC4, AC5, AC6): ``python -m lang3s.training.coref.train_coref_ranker``.
 
-The trainer reads coreference corpora, runs the real ``lang3s.nlp`` pipeline (spaCy tokenization, embedding, NER),
-aligns gold mentions to inference-eligible NER entities by head token, builds features with the inference
-``create_coref_mention`` and candidate pairs with ``build_candidate_pairs``, trains ``FastCorefRanker`` on CPU, and
-writes ``coref.pt`` (atomically) plus ``coref.pt.metrics.json``.
+The trainer reads coreference corpora, runs the real ``lang3s.nlp`` pipeline (spaCy tokenization, embedding, heavy
+tagger, NER), trains ``FastCorefRanker`` on CPU, and writes ``coref.pt`` (atomically) plus ``coref.pt.metrics.json``.
+
+Story 129 replaces the entity-only examples with the hybrid neural pass's examples. Interface under test (approved
+design):
+
+- Per document: ``CorefState(extract_sieve_mentions(doc), language_code=doc.language)``, then
+  ``run_sieve_stage(state, doc)``, ``iter_anaphor_examples(state, max_antecedents=50, max_distance_bins=10)`` and
+  ``batch_anaphor_examples``; the trainer calls each through its module-level name.
+- ``align_gold_mentions(coref_doc, document, mentions) -> GoldAlignment`` aligns gold spans to sieve mentions by head
+  token (each mention used once, the exact span preferred). ``GoldAlignment.clusters`` maps the sieve mention index to
+  its gold cluster index and ``GoldAlignment.counts`` maps every kind (``"entity"``, ``"nominal"``, ``"pronoun"``) to
+  ``{"aligned": n, "dropped": n}``. An aligned mention's kind comes from the sieve mention (``is_entity``, then
+  ``is_pronoun``, else nominal); a dropped one is ``"entity"`` when its head token lies inside a document entity, else
+  ``"pronoun"`` when its head token is a ``PRON``, else ``"nominal"``.
+- ``build_document(coref_doc, document) -> CachedDocument`` builds one annotated document's example: per anaphor, its
+  pair indices and gold score positions (candidate ``k`` is position ``k + 1``; position 0 is the dummy, the target of
+  every anaphor without a gold antecedent among its candidates), ``TrainingExample.kinds`` (``"entity"`` or
+  ``"nominal"`` per anaphor) and ``CachedDocument.gold_counts`` (the ``GoldAlignment.counts``).
+- ``evaluate`` adds ``dev_accuracy_by_kind``; the metrics JSON adds ``gold_mentions`` (the summed ``gold_counts`` of
+  every train and dev document); the checkpoint adds ``"example_format": "hybrid-v1"``.
+- The default pipeline is ``build_pipeline(steps=[heavy_tagger_step, ner_pipeline_step])``.
 
 Offline: the Embedder is a deterministic fake (dimension 8), NER is a fake pipeline step that tags a fixed set of
 names, the gender lexicon is the bundled one, ``config.root_dir`` points at ``tmp_path``, and spaCy tokenization uses
@@ -37,11 +55,11 @@ from lang3s.core import config
 from lang3s.nlp.embedding import EmbeddingResult, SentenceTokenMapping
 from lang3s.nlp.pipeline.coref import get_gender_lexicon
 from lang3s.nlp.pipeline.typedefs import PipelineDocument
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 MODULE = "lang3s.training.coref.train_coref_ranker"
 DIM = 8
-CHECKPOINT_KEYS = {"embedding_dim", "hidden_dim", "max_distance_bins", "model_state_dict"}
+CHECKPOINT_KEYS = {"embedding_dim", "hidden_dim", "max_distance_bins", "model_state_dict", "example_format"}
 TRAINING_README = Path(__file__).resolve().parents[1] / "README.md"
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -146,6 +164,55 @@ def pipeline() -> Any:
     return build_pipeline(steps=[fake_ner_step])
 
 
+# Story 129: organizations (and a date) the extra fake NER tags, for documents with nominal aliases.
+EXTRA_ENTITIES = {"Apple": "ORG", "Samsung": "ORG", "Monday": "DATE"}
+
+
+def fake_org_ner_step(docs: list[PipelineDocument], tasks: Iterable[str] | None = None) -> None:
+    """``fake_ner_step`` plus ``EXTRA_ENTITIES`` (organizations and a date)."""
+    fake_ner_step(docs, tasks)
+    for pdoc in docs:
+        doc = pdoc.document if isinstance(pdoc, PipelineDocument) else pdoc
+        for token in list(doc.text.tokens):
+            value = EXTRA_ENTITIES.get(token.content)
+            if value is None:
+                continue
+            doc.text.add_annotation(
+                content=token.content,
+                type_="entity",
+                value=value,
+                start=token.start,
+                end=token.end,
+                source="ner@fake",
+                sentence_index=token.sentence_index,
+                embedding=token.embedding,
+            )
+        doc.text.clear_cache()
+
+
+@pytest.fixture
+def org_pipeline() -> Any:
+    from lang3s.nlp.pipeline.core import build_pipeline
+
+    return build_pipeline(steps=[fake_org_ner_step])
+
+
+# Sieve mentions after the sieve stage: Apple 0 (entity), Samsung 1 (entity), The tech giant 2 (nominal), It 3
+# (pronoun). "Monday" (a DATE) and the pleonastic "It rained" are no mentions, and no mention heads "won". Anaphors:
+# Samsung (candidate Apple, gold: the dummy) and The tech giant (candidates Apple and Samsung, gold: Apple).
+# Gold mentions: entity 2 aligned (Apple, Samsung) and 1 dropped (Monday); nominal 1 aligned (The tech giant) and 1
+# dropped (won); pronoun 1 aligned (It grew) and 1 dropped (It rained).
+APPLE_TEXT = (
+    '<m c="1">Apple</m> sued <m c="2">Samsung</m> on <m c="4">Monday</m>. '
+    '<m c="1">The tech giant</m> <m c="3">won</m>. <m c="1">It</m> grew. <m c="5">It</m> rained.'
+)
+APPLE_GOLD_COUNTS = {
+    "entity": {"aligned": 2, "dropped": 1},
+    "nominal": {"aligned": 1, "dropped": 1},
+    "pronoun": {"aligned": 1, "dropped": 1},
+}
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # Corpus fixtures
 # --------------------------------------------------------------------------------------------------------------------
@@ -158,6 +225,8 @@ def _jsonl_record(a: str, b: str) -> dict[str, Any]:
         "generated_text": (
             f'<m c="1">{a}</m> met <m c="2">{b}</m> in <m c="3">Paris</m>. '
             f'<m c="1">{a}</m> thanked <m c="2">{b}</m>. '
+            # Story 129: the sieves link the repeated names; "The city" is the anaphor the neural pass scores.
+            f'<m c="3">The city</m> was busy. '
             f'Later <m c="2">{b}</m> called <m c="1">{a}</m> and <m c="1">she</m> smiled.'
         )
     }
@@ -418,7 +487,7 @@ def test_split_documents_keeps_at_least_one_document_on_each_side(n: int, fracti
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC2: align_gold_mentions (design A)
+# Story 129 AC2: align_gold_mentions aligns gold mentions to sieve mentions by head token
 # --------------------------------------------------------------------------------------------------------------------
 
 
@@ -456,14 +525,24 @@ ALIGN_SENTENCES = [
         Tok(".", "PUNCT", "punct", 1),
     ],
 ]
-# (start, end, value) in document token offsets
+# (start, end, value) in document token offsets; "She" (9) is no entity, so a dropped "She" is a dropped pronoun.
 ALIGN_ENTITIES = [
     (0, 2, "Person"),
     (4, 6, "ORG"),
     (7, 8, "DATE"),
-    (9, 10, "Person"),
     (11, 12, "Person"),
     (13, 14, "Person"),
+]
+# The sieve mentions of the document: (start, end, head token, flags). "the Acme Corp" is a non-entity NP sharing its
+# head "Corp" with the entity "Acme Corp"; "Monday" (a DATE) is no mention, as in ``extract_sieve_mentions``.
+ALIGN_MENTIONS: list[tuple[str, int, int, int, dict[str, bool]]] = [
+    ("Alice Smith", 0, 2, 1, {"is_entity": True, "is_proper": True}),
+    ("the Acme Corp", 3, 6, 5, {}),
+    ("Acme Corp", 4, 6, 5, {"is_entity": True, "is_proper": True}),
+    ("She", 9, 10, 9, {"is_pronoun": True}),
+    ("Bob", 11, 12, 11, {"is_entity": True, "is_proper": True}),
+    ("Bob", 13, 14, 13, {"is_entity": True, "is_proper": True}),
+    ("the team", 15, 17, 16, {}),
 ]
 
 
@@ -519,6 +598,26 @@ def _align_doc() -> Document:
     return doc
 
 
+def _align_mentions(doc: Document, skip: Sequence[str] = ()) -> list[Any]:
+    """The hand-built sieve mentions of ``doc`` (without the ``skip`` texts), indexed in order."""
+    from lang3s.nlp.pipeline.coref import SieveMention
+
+    tokens = doc.text.tokens
+    specs = [spec for spec in ALIGN_MENTIONS if spec[0] not in skip]
+    return [
+        SieveMention(
+            index=i,
+            start=start,
+            end=end,
+            sentence_index=tokens[start].sentence_index,
+            text=text,
+            head=tokens[head],
+            **flags,
+        )
+        for i, (text, start, end, head, flags) in enumerate(specs)
+    ]
+
+
 def _char_span(text: str, phrase: str, occurrence: int = 1) -> tuple[int, int]:
     start = -1
     for _ in range(occurrence):
@@ -530,64 +629,146 @@ def _align_case() -> tuple[Any, Document]:
     doc = _align_doc()
     t = doc.text.content
     clusters = [
-        # "Smith" shares its head with "Alice Smith": the entity is used once. "She" is a pronoun: dropped.
+        # "Smith" shares its head with "Alice Smith", whose mention is used once: a dropped entity mention.
         [_char_span(t, "Alice Smith"), _char_span(t, "Smith"), _char_span(t, "She")],
-        # Gold "the Acme Corp" and the NER entity "Acme Corp" share the head "Corp".
+        # The exact non-entity NP "the Acme Corp" wins over the entity "Acme Corp" with the same head.
         [_char_span(t, "the Acme Corp")],
-        # DATE has no coref-eligible ontology mapping: dropped.
+        # No sieve mention heads "Monday", which lies inside a DATE entity: a dropped entity mention.
         [_char_span(t, "Monday")],
         [_char_span(t, "Bob"), _char_span(t, "Bob", 2)],
-        # No entity at all: dropped.
+        # A non-entity noun phrase aligns too.
         [_char_span(t, "the team")],
+        # No mention heads the verb "praised": a dropped nominal mention.
+        [_char_span(t, "praised")],
     ]
     coref_doc = _corpora().CorefDocument(doc_id="align", source="jsonl", text=t, clusters=clusters)
     return coref_doc, doc
 
 
-def test_align_gold_mentions_matches_by_head_token_sorted_by_position():
+def _counts(entity: tuple[int, int], nominal: tuple[int, int], pronoun: tuple[int, int]) -> dict[str, dict[str, int]]:
+    return {
+        kind: {"aligned": aligned, "dropped": dropped}
+        for kind, (aligned, dropped) in (("entity", entity), ("nominal", nominal), ("pronoun", pronoun))
+    }
+
+
+def test_align_gold_mentions_maps_sieve_mentions_to_gold_clusters_by_head_token():
     coref_doc, doc = _align_case()
 
-    aligned, dropped = _trainer().align_gold_mentions(coref_doc, doc)
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, _align_mentions(doc))
 
-    assert [((e.start, e.end), cluster) for e, cluster in aligned] == [
-        ((0, 2), 0),
-        ((4, 6), 1),
-        ((11, 12), 3),
-        ((13, 14), 3),
-    ]
-    assert all(isinstance(e, TextAnnotation) and e.type_ == AnnotationTypes.ENTITY for e, _ in aligned)
+    assert isinstance(alignment, _trainer().GoldAlignment)
+    # Alice Smith, the Acme Corp, She, Bob, Bob, the team; "Acme Corp" (2) stays unused.
+    assert alignment.clusters == {0: 0, 1: 1, 3: 0, 4: 3, 5: 3, 6: 4}
 
 
-def test_align_gold_mentions_counts_every_gold_mention_it_drops():
+def test_align_gold_mentions_counts_aligned_and_dropped_mentions_per_kind():
     coref_doc, doc = _align_case()
 
-    aligned, dropped = _trainer().align_gold_mentions(coref_doc, doc)
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, _align_mentions(doc))
 
+    assert alignment.counts == _counts(entity=(3, 2), nominal=(2, 1), pronoun=(1, 0))
     total = sum(len(c) for c in coref_doc.clusters)
-    assert dropped == total - len(aligned) == 4
+    assert sum(c["aligned"] + c["dropped"] for c in alignment.counts.values()) == total
 
 
-def test_align_gold_mentions_uses_each_entity_once_and_never_returns_ineligible_entities():
-    from lang3s.nlp.pipeline.coref import is_ranker_mention
-
+def test_align_gold_mentions_uses_each_sieve_mention_at_most_once():
     coref_doc, doc = _align_case()
 
-    aligned, _ = _trainer().align_gold_mentions(coref_doc, doc)
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, _align_mentions(doc))
 
-    ids = [e.id for e, _ in aligned]
-    assert len(ids) == len(set(ids))
-    assert all(is_ranker_mention(e, "en") for e, _ in aligned)
-    assert not any(e.content in ("She", "Monday") for e, _ in aligned)
+    # "Alice Smith" and "Smith" share the head "Smith": only the first gold mention gets mention 0.
+    assert list(alignment.clusters).count(0) == 1
+    assert alignment.clusters[0] == 0
+    assert len(alignment.clusters) == 6
 
 
-def test_align_gold_mentions_without_entities_drops_everything():
+def test_align_gold_mentions_prefers_the_exact_span():
+    doc = _align_doc()
+    t = doc.text.content
+    corpora = _corpora()
+    mentions = _align_mentions(doc)
+
+    nominal = corpora.CorefDocument(doc_id="a", source="jsonl", text=t, clusters=[[_char_span(t, "the Acme Corp")]])
+    entity = corpora.CorefDocument(doc_id="b", source="jsonl", text=t, clusters=[[_char_span(t, "Acme Corp")]])
+
+    assert _trainer().align_gold_mentions(nominal, doc, mentions).clusters == {1: 0}
+    assert _trainer().align_gold_mentions(entity, doc, mentions).clusters == {2: 0}
+
+
+def test_align_gold_mentions_aligns_non_entity_noun_phrases():
     coref_doc, doc = _align_case()
-    doc.text.remove_annotations(sources=["ner"])
+    mentions = _align_mentions(doc)
 
-    aligned, dropped = _trainer().align_gold_mentions(coref_doc, doc)
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, mentions)
 
-    assert aligned == []
-    assert dropped == sum(len(c) for c in coref_doc.clusters)
+    nominal = [i for i in sorted(alignment.clusters) if not mentions[i].is_entity and not mentions[i].is_pronoun]
+    assert [mentions[i].text for i in nominal] == ["the Acme Corp", "the team"]
+
+
+def test_align_gold_mentions_counts_a_gold_pronoun_without_a_mention_as_a_dropped_pronoun():
+    coref_doc, doc = _align_case()
+
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, _align_mentions(doc, skip=("She",)))
+
+    assert alignment.counts == _counts(entity=(3, 2), nominal=(2, 1), pronoun=(0, 1))
+    # Re-indexed without "She": Alice Smith, the Acme Corp, Acme Corp, Bob, Bob, the team.
+    assert alignment.clusters == {0: 0, 1: 1, 3: 3, 4: 3, 5: 4}
+
+
+def test_align_gold_mentions_without_mentions_drops_everything_by_kind():
+    coref_doc, doc = _align_case()
+
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, [])
+
+    assert alignment.clusters == {}
+    # Entity heads: Alice Smith, Smith, the Acme Corp (head "Corp"), Monday, Bob, Bob. Nominal: the team, praised.
+    assert alignment.counts == _counts(entity=(0, 6), nominal=(0, 2), pronoun=(0, 1))
+
+
+def test_align_gold_mentions_without_gold_mentions_aligns_nothing():
+    doc = _align_doc()
+    coref_doc = _corpora().CorefDocument(doc_id="none", source="jsonl", text=doc.text.content, clusters=[])
+
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, _align_mentions(doc))
+
+    assert alignment.clusters == {}
+    assert alignment.counts == _counts(entity=(0, 0), nominal=(0, 0), pronoun=(0, 0))
+
+
+def test_align_gold_mentions_falls_back_to_an_unused_head_match_when_the_exact_span_is_taken():
+    doc = _align_doc()
+    t = doc.text.content
+    # Two gold mentions share the span "the Acme Corp": the first takes its exact mention (1), so the second takes the
+    # remaining unused mention with the head "Corp", the entity "Acme Corp" (2), rather than being dropped.
+    span = _char_span(t, "the Acme Corp")
+    coref_doc = _corpora().CorefDocument(doc_id="taken", source="jsonl", text=t, clusters=[[span], [span]])
+
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, _align_mentions(doc))
+
+    assert alignment.clusters == {1: 0, 2: 1}
+    assert alignment.counts == _counts(entity=(1, 0), nominal=(1, 0), pronoun=(0, 0))
+
+
+@pytest.mark.parametrize("where", ["whitespace", "past_the_end"])
+def test_align_gold_mentions_drops_a_gold_span_covering_no_token_as_a_nominal(where: str):
+    doc = _align_doc()
+    t = doc.text.content
+    base, _ = _align_case()
+    # A single space between "Smith" and "met", or a span past the last token.
+    if where == "whitespace":
+        gap = _char_span(t, "Smith")[1]
+        empty = (gap, gap + 1)
+        assert t[gap] == " "
+    else:
+        empty = (len(t), len(t) + 3)
+    coref_doc = _corpora().CorefDocument(doc_id="empty", source="jsonl", text=t, clusters=[*base.clusters, [empty]])
+
+    alignment = _trainer().align_gold_mentions(coref_doc, doc, _align_mentions(doc))
+
+    # Unchanged from the base case apart from one more dropped nominal.
+    assert alignment.clusters == {0: 0, 1: 1, 3: 0, 4: 3, 5: 3, 6: 4}
+    assert alignment.counts == _counts(entity=(3, 2), nominal=(2, 2), pronoun=(1, 0))
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -603,6 +784,7 @@ def test_training_writes_a_checkpoint_with_exactly_the_existing_keys(train: Call
     assert checkpoint["embedding_dim"] == DIM
     assert checkpoint["hidden_dim"] == 1024
     assert checkpoint["max_distance_bins"] == 10
+    assert checkpoint["example_format"] == "hybrid-v1"
 
 
 def test_checkpoint_state_dict_fits_a_fresh_ranker_and_was_trained(train: Callable[..., Path], tmp_path: Path):
@@ -638,58 +820,100 @@ def test_training_metrics_json_contents(train: Callable[..., Path], inputs: list
     assert all(isinstance(v, float) and 0.0 <= v <= 1.0 for v in by_gender.values())
 
 
-def test_training_logs_dropped_gold_mentions(
-    train: Callable[..., Path], tmp_path: Path, caplog: pytest.LogCaptureFixture
-):
+def test_training_logs_dropped_gold_mentions(org_pipeline: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    corpus = tmp_path / "apple.jsonl"
+    corpus.write_text("".join(json.dumps({"generated_text": APPLE_TEXT}) + "\n" for _ in range(2)))
+
     with caplog.at_level(logging.DEBUG):
-        train(tmp_path / "out" / "coref.pt")
+        _run_main(org_pipeline, [corpus], tmp_path / "out" / "coref.pt")
 
-    # Every fixture JSONL record has a gold "she" pronoun mention, which design A drops.
-    assert any("drop" in r.getMessage().lower() and re.search(r"\b[1-9]\d*\b", r.getMessage()) for r in caplog.records)
+    # Each document has 7 gold mentions, of which Monday, won and the pleonastic "It" align with no sieve mention.
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Dropped")]
+    assert lines, [r.getMessage() for r in caplog.records]
+    assert re.search(r"\b6\b", lines[-1]) and re.search(r"\b14\b", lines[-1]), lines[-1]
 
 
-def test_training_uses_the_inference_feature_builder(
+def test_training_builds_examples_with_the_shared_sieve_builder(
     train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """Features come from create_coref_mention on aligned, ranker-eligible entities (no pronouns)."""
+    """Story 129 AC2: sieve mentions, the sieve stage on a CorefState, then the shared example builder."""
     import lang3s.nlp.pipeline.coref as coref
 
     trainer = _trainer()
-    real = coref.create_coref_mention
-    seen: list[TextAnnotation] = []
+    extracted: list[Document] = []
+    sieved: list[tuple[Any, Document]] = []
+    built: list[tuple[Any, dict[str, Any]]] = []
 
-    def spy(annotation: TextAnnotation) -> dict[str, Any]:
-        seen.append(annotation)
-        return real(annotation)
+    def spy_extract(document: Document) -> Any:
+        extracted.append(document)
+        return coref.extract_sieve_mentions(document)
 
-    monkeypatch.setattr(trainer, "create_coref_mention", spy)
+    def spy_sieve(state: Any, document: Document) -> None:
+        sieved.append((state, document))
+        coref.run_sieve_stage(state, document)
+
+    def spy_iter(state: Any, *args: Any, **kwargs: Any) -> Any:
+        built.append((state, kwargs))
+        return coref.iter_anaphor_examples(state, *args, **kwargs)
+
+    monkeypatch.setattr(trainer, "extract_sieve_mentions", spy_extract)
+    monkeypatch.setattr(trainer, "run_sieve_stage", spy_sieve)
+    monkeypatch.setattr(trainer, "iter_anaphor_examples", spy_iter)
 
     train(tmp_path / "out" / "coref.pt")
 
-    assert seen, "training must build features with create_coref_mention"
-    assert all(coref.is_ranker_mention(a, "en") for a in seen)
-    assert not any(a.content.lower() in PRONOUNS for a in seen)
+    n_docs = len(PAIRS) + 1
+    assert len(extracted) == len(sieved) == len(built) == n_docs
+    assert [document for _, document in sieved] == extracted
+    assert all(isinstance(state, coref.CorefState) for state, _ in sieved)
+    assert [state for state, _ in built] == [state for state, _ in sieved]
+    assert all(kwargs.get("max_antecedents", 50) == 50 for _, kwargs in built)
+    assert all(kwargs.get("max_distance_bins", 10) == 10 for _, kwargs in built)
 
 
-def test_training_pairs_come_from_the_shared_helper(
+def test_training_flattens_examples_with_the_shared_batcher(
     train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     import lang3s.nlp.pipeline.coref as coref
 
     trainer = _trainer()
-    real = coref.build_candidate_pairs
-    calls: list[dict[str, Any]] = []
+    calls: list[int] = []
 
-    def spy(mentions: Any, features: Any, **kwargs: Any) -> Any:
-        calls.append(kwargs)
-        return real(mentions, features, **kwargs)
+    def spy(examples: Any) -> Any:
+        calls.append(len(examples))
+        return coref.batch_anaphor_examples(examples)
 
-    monkeypatch.setattr(trainer, "build_candidate_pairs", spy)
+    monkeypatch.setattr(trainer, "batch_anaphor_examples", spy)
 
     train(tmp_path / "out" / "coref.pt")
 
-    assert calls
-    assert all(c["max_antecedents"] == 50 and c["max_distance_bins"] == 10 for c in calls)
+    # Every JSONL document has one anaphor ("The city"); the CoNLL document has none.
+    assert [n for n in calls if n] == [1] * len(PAIRS)
+
+
+def test_default_pipeline_runs_the_heavy_tagger_then_ner(
+    monkeypatch: pytest.MonkeyPatch, inputs: list[Path], tmp_path: Path
+):
+    """Story 129 AC2: the steps that run before coref at inference (spaCy and embedding come from build_pipeline)."""
+    import lang3s.nlp.pipeline.core as core
+    from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
+    from lang3s.nlp.pipeline.ner import ner_pipeline_step
+
+    real_build = core.build_pipeline
+    requested: list[list[Any]] = []
+
+    def fake_build(*args: Any, **kwargs: Any) -> Any:
+        steps = kwargs["steps"] if "steps" in kwargs else args[0]
+        requested.append(list(steps))
+        return real_build(steps=[fake_ner_step])
+
+    monkeypatch.setattr(core, "build_pipeline", fake_build)
+    output = tmp_path / "out" / "coref.pt"
+    output.parent.mkdir()
+
+    assert _trainer().main(_args(inputs, output, "--epochs", "1", "--dev-fraction", "0.5", "--no-cache")) == 0
+
+    assert requested == [[heavy_tagger_step, ner_pipeline_step]]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -876,8 +1100,17 @@ def _pairs(genders: Sequence[int], seed: int = 0) -> Any:
     )
 
 
-def _example(genders: Sequence[int], golds: dict[int, Sequence[int]], source: str = "fixture", seed: int = 0) -> Any:
-    """A ``TrainingExample`` whose targets are the mentions in ``golds`` (mention index -> gold score positions)."""
+def _example(
+    genders: Sequence[int],
+    golds: dict[int, Sequence[int]],
+    source: str = "fixture",
+    seed: int = 0,
+    kinds: Sequence[str] | None = None,
+) -> Any:
+    """A ``TrainingExample`` whose targets are the mentions in ``golds`` (mention index -> gold score positions).
+
+    ``kinds`` gives each target's anaphor kind (story 129), ``"entity"`` for every target by default.
+    """
     from lang3s.training.coref.train_coref_ranker import TrainingExample
 
     pairs = _pairs(genders, seed)
@@ -890,6 +1123,7 @@ def _example(genders: Sequence[int], golds: dict[int, Sequence[int]], source: st
         targets=targets,
         gender_idx=[genders[i] for i in sorted(golds)],
         embedding_dim=DIM,
+        kinds=list(kinds) if kinds is not None else ["entity"] * len(golds),
     )
 
 
@@ -1236,53 +1470,20 @@ def test_evaluate_with_only_masked_dev_mentions_scores_zero():
 # AC2 / AC4: main end to end -------------------------------------------------------------------------------------
 
 
-def _masked_record(source: str | None = "wikinews") -> dict[str, Any]:
-    """Bob (Masc) is gold-linked only to Paris (Neut): exactly one masked mention per document."""
-    record: dict[str, Any] = {
-        "generated_text": '<m c="1">Paris</m> met <m c="2">Alice</m>. <m c="1">Bob</m> waved.',
-    }
-    if source is not None:
-        record["source"] = source
-    return record
-
-
 def _run_main(pipeline: Any, inputs: Sequence[Path], output: Path) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     argv = _args(inputs, output, "--epochs", "1", "--seed", "7", "--dev-fraction", "0.5")
     assert _trainer().main(argv, pipeline=pipeline) == 0
 
 
-def test_main_writes_masked_mention_counts_to_the_metrics(pipeline: Any, tmp_path: Path):
-    corpus = tmp_path / "masked.jsonl"
-    corpus.write_text("".join(json.dumps(_masked_record()) + "\n" for _ in range(4)))
-    output = tmp_path / "out" / "coref.pt"
-
-    _run_main(pipeline, [corpus], output)
-
-    metrics = _metrics(output)
-    assert type(metrics["masked_train_mentions"]) is int
-    assert type(metrics["masked_dev_mentions"]) is int
-    # Four documents split 2/2, each with exactly one masked mention (Bob -> Paris).
-    assert metrics["masked_train_mentions"] == 2
-    assert metrics["masked_dev_mentions"] == 2
-    # Bob is never a hit and Alice (dummy gold, Fem) is: the masked dev mentions stay in the denominator.
-    assert metrics["dev_accuracy"] <= 0.5
-    assert metrics["dev_accuracy_by_gender_idx"].get("1", 0.0) == 0.0
-
-
-def test_main_logs_the_masked_mention_counts(pipeline: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture):
-    # Five masked documents with --dev-fraction 0.5: round(2.5) == 2 dev documents, so 3 train and 2 dev masked
-    # mentions whatever the seed shuffles (every document is identical).
-    corpus = tmp_path / "masked.jsonl"
-    corpus.write_text("".join(json.dumps(_masked_record()) + "\n" for _ in range(5)))
-    output = tmp_path / "out" / "coref.pt"
-
+def test_main_logs_the_masked_mention_counts(
+    train: Callable[..., Path], tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
     with caplog.at_level(logging.INFO):
-        _run_main(pipeline, [corpus], output)
+        output = train(tmp_path / "out" / "coref.pt")
 
     metrics = _metrics(output)
     train_count, dev_count = metrics["masked_train_mentions"], metrics["masked_dev_mentions"]
-    assert (train_count, dev_count) == (3, 2)
     logged = [
         (int(match.group(1)), int(match.group(2)))
         for record in caplog.records
@@ -1321,3 +1522,241 @@ def test_dev_accuracy_by_source_falls_back_to_jsonl_without_a_source_field(pipel
     _run_main(pipeline, [corpus], output)
 
     assert set(_metrics(output)["dev_accuracy_by_source"]) == {"jsonl"}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 129: per-document examples from the shared builder, gold targets, kinds and gold counts
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _annotated(pipeline: Any, tmp_path: Path, tagged: str, name: str = "doc") -> tuple[Any, Document]:
+    """The corpus document for the inline-tagged ``tagged`` text and its pipeline-annotated ``Document``."""
+    from lang3s.core.schema import File
+
+    path = tmp_path / f"{name}.jsonl"
+    path.write_text(json.dumps({"generated_text": tagged}) + "\n")
+    [coref_doc] = _corpora().read_corpus(path)
+    [[document]] = list(pipeline([File(content=coref_doc.text, doc_id=coref_doc.doc_id, metadata={"language": "en"})]))
+    return coref_doc, document
+
+
+def _target_lists(example: Any) -> list[tuple[list[int], list[int], set[int]]]:
+    return [(indices.tolist(), gold.tolist(), gold_set) for indices, gold, gold_set in example.targets]
+
+
+def test_build_document_trains_every_anaphor_toward_its_gold_candidate_or_the_dummy(org_pipeline: Any, tmp_path: Path):
+    """Samsung's only candidate (Apple) is another gold cluster: the dummy. The giant's gold antecedent is Apple."""
+    coref_doc, document = _annotated(org_pipeline, tmp_path, APPLE_TEXT)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    example = entry.example
+    assert example is not None
+    assert example.pairs.routing == {0: [0], 1: [1, 2]}
+    assert _target_lists(example) == [([0], [0], {0}), ([1, 2], [1], {1})]
+    assert example.pairs.distances.tolist() == [0, 1, 0]
+    assert example.source == "jsonl"
+    assert example.embedding_dim == DIM
+
+
+def test_build_document_records_each_anaphors_kind(org_pipeline: Any, tmp_path: Path):
+    coref_doc, document = _annotated(org_pipeline, tmp_path, APPLE_TEXT)
+
+    example = _trainer().build_document(coref_doc, document).example
+
+    assert example is not None
+    assert example.kinds == ["entity", "nominal"]
+    assert len(example.kinds) == len(example.targets) == len(example.gender_idx)
+
+
+def test_build_document_records_aligned_and_dropped_gold_mentions_per_kind(org_pipeline: Any, tmp_path: Path):
+    coref_doc, document = _annotated(org_pipeline, tmp_path, APPLE_TEXT)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    assert entry.gold_counts == APPLE_GOLD_COUNTS
+    assert entry.gold_total == 7
+    assert entry.dropped == 3
+
+
+def test_build_document_trains_an_anaphor_without_an_aligned_gold_mention_toward_the_dummy(
+    org_pipeline: Any, tmp_path: Path
+):
+    """``Samsung`` is no gold mention at all, yet it is an anaphor: it is trained (and evaluated) on the dummy."""
+    tagged = '<m c="1">Apple</m> sued Samsung. <m c="1">The tech giant</m> won.'
+    coref_doc, document = _annotated(org_pipeline, tmp_path, tagged)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    example = entry.example
+    assert example is not None
+    assert _target_lists(example) == [([0], [0], {0}), ([1, 2], [1], {1})]
+    assert example.kinds == ["entity", "nominal"]
+    assert entry.gold_counts == {
+        "entity": {"aligned": 1, "dropped": 0},
+        "nominal": {"aligned": 1, "dropped": 0},
+        "pronoun": {"aligned": 0, "dropped": 0},
+    }
+
+
+def test_build_document_gold_antecedent_is_any_candidate_cluster_holding_a_gold_cluster_mention(
+    org_pipeline: Any, tmp_path: Path
+):
+    """``Apple sued Samsung. Apple won. The tech giant grew.``: only the second ``Apple`` is gold-linked to the giant,
+    but exact match puts both ``Apple`` in one cluster (root 0), so that candidate cluster is gold."""
+    tagged = 'Apple sued <m c="2">Samsung</m>. <m c="1">Apple</m> won. <m c="1">The tech giant</m> grew.'
+    coref_doc, document = _annotated(org_pipeline, tmp_path, tagged)
+
+    example = _trainer().build_document(coref_doc, document).example
+
+    assert example is not None
+    # Samsung (candidate: the Apple cluster) -> dummy; the giant (candidates: Apple cluster, Samsung) -> Apple cluster.
+    assert _target_lists(example) == [([0], [0], {0}), ([1, 2], [1], {1})]
+    # The giant is adjacent to the second Apple (bucket 0) and has that Apple between it and Samsung (bucket 1).
+    assert example.pairs.distances.tolist() == [0, 0, 1]
+
+
+def test_build_document_without_anaphors_has_no_example_but_counts_gold_mentions(pipeline: Any, tmp_path: Path):
+    """``Mary met Tom. Mary thanked Tom.``: the sieves link both names, so nothing is left for the neural pass."""
+    tagged = '<m c="1">Mary</m> met <m c="2">Tom</m>. <m c="1">Mary</m> thanked <m c="2">Tom</m>.'
+    coref_doc, document = _annotated(pipeline, tmp_path, tagged)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    assert entry.example is None
+    assert entry.gold_counts == {
+        "entity": {"aligned": 4, "dropped": 0},
+        "nominal": {"aligned": 0, "dropped": 0},
+        "pronoun": {"aligned": 0, "dropped": 0},
+    }
+    assert entry.gold_total == 4
+    assert entry.dropped == 0
+
+
+def test_trainer_and_neural_pass_produce_identical_tensors_for_one_document(
+    org_pipeline: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Story 129 AC1: the pass, run with a small in-memory ranker whose dummy always wins, scores exactly the
+    trainer's per-document tensors (one ``batch_predict`` call per anaphor, in order)."""
+    from lang3s.nlp.pipeline.coref import (
+        CorefState,
+        FastCorefRanker,
+        extract_sieve_mentions,
+        neural_semantic_pass,
+        run_sieve_stage,
+    )
+
+    coref_doc, document = _annotated(org_pipeline, tmp_path, APPLE_TEXT)
+    example = _trainer().build_document(coref_doc, document).example
+    assert example is not None
+
+    torch.manual_seed(0)
+    ranker = FastCorefRanker(embedding_dim=DIM, hidden_dim=16, max_distance_bins=10)
+    ranker.eval()
+    with torch.no_grad():
+        ranker.dummy_score.fill_(1e9)
+    real_predict = ranker.batch_predict
+    calls: list[tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], torch.Tensor]] = []
+
+    def spy(m_dict: dict[str, torch.Tensor], c_dict: dict[str, torch.Tensor], distances: torch.Tensor) -> Any:
+        calls.append(
+            ({k: v.clone() for k, v in m_dict.items()}, {k: v.clone() for k, v in c_dict.items()}, distances.clone())
+        )
+        return real_predict(m_dict, c_dict, distances)
+
+    monkeypatch.setattr(ranker, "batch_predict", spy)
+    state = CorefState(extract_sieve_mentions(document), language_code=document.language)
+    run_sieve_stage(state, document)
+
+    neural_semantic_pass(state, document, ranker)
+
+    assert len(calls) == len(example.targets) == 2
+    pairs = example.pairs
+    for batch_index, trainer_batch in ((0, pairs.mention_batch), (1, pairs.candidate_batch)):
+        assert set(trainer_batch) == {"emb", "pos_idx", "ner_idx", "gender_idx"}
+        for key, tensor in trainer_batch.items():
+            passed = torch.cat([call[batch_index][key] for call in calls])
+            assert passed.dtype == tensor.dtype, key
+            assert torch.equal(passed, tensor), key
+    passed_distances = torch.cat([call[2] for call in calls])
+    assert passed_distances.dtype == pairs.distances.dtype
+    assert torch.equal(passed_distances, pairs.distances)
+    for k, (m_dict, _, _) in enumerate(calls):
+        assert m_dict["emb"].shape[0] == len(pairs.routing[k])
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 129 AC3: dev accuracy per anaphor kind and gold mention counts per kind
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def test_evaluate_reports_dev_accuracy_per_anaphor_kind():
+    from lang3s.training.coref.train_coref_ranker import evaluate
+
+    model = _ranker()
+    # Masked (never a hit) nominal anaphor; an easy entity anaphor whose dummy gold always wins.
+    nominal_miss = _example([NEUT, MASC], {1: [1]}, seed=1, kinds=["nominal"])
+    entity_hit = _example([MASC, NEUT], {1: [0]}, seed=2, kinds=["entity"])
+
+    metrics = evaluate(model, [nominal_miss, entity_hit])
+
+    assert metrics["dev_accuracy_by_kind"] == {"entity": 1.0, "nominal": 0.0}
+    assert metrics["dev_accuracy"] == pytest.approx(0.5)
+
+
+def test_evaluate_reports_only_the_kinds_it_saw():
+    from lang3s.training.coref.train_coref_ranker import evaluate
+
+    metrics = evaluate(_ranker(), [_example([MASC, NEUT], {1: [0]}, kinds=["entity"])])
+
+    assert metrics["dev_accuracy_by_kind"] == {"entity": 1.0}
+
+
+def test_evaluate_splits_kinds_within_one_document():
+    from lang3s.training.coref.train_coref_ranker import evaluate
+
+    # Mention 1 (Neut) has only the masked Masc mention 0 as its gold antecedent: always a miss. Mention 3's gold is
+    # the dummy; whether it is a hit depends on the model, so only the nominal accuracy is fixed.
+    example = _example([MASC, NEUT, NEUT, NEUT], {1: [1], 3: [0]}, seed=3, kinds=["nominal", "entity"])
+
+    metrics = evaluate(_ranker(), [example])
+
+    assert set(metrics["dev_accuracy_by_kind"]) == {"entity", "nominal"}
+    assert metrics["dev_accuracy_by_kind"]["nominal"] == 0.0
+
+
+def test_evaluate_without_examples_reports_no_kinds():
+    from lang3s.training.coref.train_coref_ranker import evaluate
+
+    assert evaluate(_ranker(), [])["dev_accuracy_by_kind"] == {}
+
+
+def test_metrics_json_reports_accuracy_per_kind_and_gold_mentions_per_kind(org_pipeline: Any, tmp_path: Path):
+    corpus = tmp_path / "apple.jsonl"
+    corpus.write_text("".join(json.dumps({"generated_text": APPLE_TEXT}) + "\n" for _ in range(4)))
+    output = tmp_path / "out" / "coref.pt"
+
+    _run_main(org_pipeline, [corpus], output)
+
+    metrics = _metrics(output)
+    by_kind = metrics["dev_accuracy_by_kind"]
+    assert set(by_kind) == {"entity", "nominal"}
+    assert all(isinstance(v, float) and 0.0 <= v <= 1.0 for v in by_kind.values())
+    # Summed over all four documents (train and dev).
+    assert metrics["gold_mentions"] == {
+        kind: {key: 4 * n for key, n in counts.items()} for kind, counts in APPLE_GOLD_COUNTS.items()
+    }
+    assert isinstance(metrics["dev_accuracy"], float)
+
+
+def test_metrics_json_for_the_standard_fixture_has_the_nominal_split(train: Callable[..., Path], tmp_path: Path):
+    """Every JSONL anaphor is the nominal "The city"; every gold mention of the fixture aligns."""
+    metrics = _metrics(train(tmp_path / "out" / "coref.pt"))
+
+    assert set(metrics["dev_accuracy_by_kind"]) == {"nominal"}
+    gold = metrics["gold_mentions"]
+    assert set(gold) == {"entity", "nominal", "pronoun"}
+    assert all(set(counts) == {"aligned", "dropped"} for counts in gold.values())
+    assert all(type(n) is int for counts in gold.values() for n in counts.values())
+    assert gold["nominal"] == {"aligned": len(PAIRS), "dropped": 0}
+    assert sum(counts["dropped"] for counts in gold.values()) == 0

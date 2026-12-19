@@ -46,10 +46,18 @@ long, written, rejected per reason, and total records).
 
 # Train the coreference ranker
 
-`lang3s.training.coref.train_coref_ranker` trains the in-document coreference ranker (`FastCorefRanker`). It runs every
-document through the same `lang3s.nlp` steps as inference (spaCy tokenization, embedding, NER), aligns the gold
-mentions to the ranker-eligible NER entities by head token, and builds features with the inference
-`create_coref_mention`. Retrain it whenever mention features change.
+`lang3s.training.coref.train_coref_ranker` trains the coreference ranker (`FastCorefRanker`) on the examples the
+hybrid pipeline's neural semantic pass scores. It runs every document through the `lang3s.nlp` steps that run before
+coref at inference (spaCy tokenization, embedding, heavy tagger, NER), extracts mentions with `extract_sieve_mentions`,
+and runs the `sieve` stage (the speaker pass and the deterministic sieves) on a `CorefState`. The shared builder
+`iter_anaphor_examples` then gives every anaphor (a non-pronoun mention whose cluster is still a singleton), its
+candidate clusters, their cluster-enriched features and distance buckets, exactly as the neural pass sees them.
+
+Gold mentions align to the sieve mentions by head token (the exact span is preferred, and each mention is used once),
+so non-entity noun phrases such as `the tech giant` align too. A candidate cluster is a gold antecedent when it holds a
+mention aligned to the anaphor's gold cluster. An anaphor with no gold antecedent among its candidates, including one
+that is no gold mention at all, is trained toward the dummy (no-antecedent) score. Retrain it whenever mention
+features change.
 
 ## Sources and licenses
 
@@ -81,10 +89,16 @@ Options:
 - `--dev-fraction` (default 0.1), the fraction of whole documents held out for dev
 
 The command checks every input path before it loads any model. It writes `coref.pt` atomically with the keys that
-`InDocumentCoref.load_coref_model` reads (`embedding_dim`, `hidden_dim`, `max_distance_bins`, `model_state_dict`). Next
-to it, it writes `coref.pt.metrics.json`, which records:
+`HybridCorefPipeline.load` reads (`embedding_dim`, `hidden_dim`, `max_distance_bins`, `model_state_dict`) and
+`"example_format": "hybrid-v1"`. `HybridCorefPipeline.load` still loads a checkpoint without `example_format` but logs
+a warning that it was trained on legacy entity-only examples. Next to it, the command writes `coref.pt.metrics.json`,
+which records:
 - the seed and the input files
-- the dev antecedent accuracy, overall, per source, and per `gender_idx`
+- the dev antecedent accuracy, overall, per source, per `gender_idx`, and per anaphor kind (`dev_accuracy_by_kind`:
+  `entity` or `nominal`, a non-entity noun phrase)
+- `gold_mentions`, the number of aligned and dropped gold mentions per kind (`entity`, `nominal`, `pronoun`) over the
+  train and dev documents. An aligned mention takes its kind from the sieve mention; a dropped one is `entity` when its
+  head token lies inside an entity, else `pronoun` when its head token is a pronoun, else `nominal`
 - `masked_train_mentions` and `masked_dev_mentions`, the number of mentions whose gold antecedents are all hard-masked
   by `FastCorefRanker` (for example a `Masc` anaphor whose only gold antecedent is `Neut`)
 
@@ -101,8 +115,8 @@ Two CPU runs with the same seed and data produce identical metrics. To use the n
 
 ## Feature cache
 
-Running every document through tokenization, embedding, and NER is the slow part of training, so the command caches
-each document's training example and its gold and dropped mention counts. A later run with different `--epochs` or
+Running every document through tokenization, embedding, the heavy tagger, and NER is the slow part of training, so the
+command caches each document's training example and its gold mention counts per kind. A later run with different `--epochs` or
 `--seed` loads them instead of calling the pipeline, and the log reports the cache hits and misses.
 
 - `--cache-dir PATH` sets the cache directory. The default is `<root_dir>/cache/coref_features` (`config.root_dir`).
@@ -112,9 +126,14 @@ A document is rebuilt when its entry key changes. The key covers the document id
 plus a feature fingerprint of:
 - the source and data files of `lang3s.nlp.pipeline.coref`, including the person and group noun lists and the bundled
   `gender_data.json.gz`, which is the only gender data the lexicon reads
+- `lang3s.nlp.pipeline.core`, which back-fills the span embeddings
+- the source files of `lang3s.nlp.pipeline.heavy_tagger`
 - the spaCy model name and installed version
 - `config.ner_model` (`NER_MODEL`)
-- the names, sizes, and modification times of the files under `<models_dir>/embedding`
+- the names, sizes, and modification times of the files under `<models_dir>/embedding` and `config.adapters_dir`
+  (the heavy tagger weights)
+
+Each entry also records its format version, so entries in an older format are discarded and rebuilt.
 
 Anything else that changes features, such as a different `lang3s.nlp` embedding or NER code path, is not detected:
 delete the cache directory or pass `--no-cache`. Entries are written atomically and read with

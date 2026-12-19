@@ -40,6 +40,7 @@ from ._indoc_coref import (
     candidate_start,
     is_ranker_mention,
 )
+from ._neural_examples import AnaphorExample, batch_anaphor_examples, iter_anaphor_examples, run_sieve_stage
 from ._pipeline_step import coref_pipeline_step
 from ._sieve_head_match import modifiers_compatible, proper_head_noun_match, relaxed_head_match, strict_head_match
 from ._sieve_mentions import SieveMention, extract_sieve_mentions
@@ -62,6 +63,7 @@ __all__ = [
     "PHENOMENA",
     "PROFILES",
     "TRAP_KINDS",
+    "AnaphorExample",
     "BenchmarkAlignmentError",
     "BenchmarkDocument",
     "CandidatePairs",
@@ -87,6 +89,7 @@ __all__ = [
     "align_char_span",
     "appositive_match",
     "b_cubed",
+    "batch_anaphor_examples",
     "build_candidate_pairs",
     "candidate_start",
     "ceaf_e",
@@ -105,6 +108,7 @@ __all__ = [
     "get_gender_lexicon",
     "hobbs_pronoun_pass",
     "is_ranker_mention",
+    "iter_anaphor_examples",
     "kuhn_munkres",
     "load_benchmark",
     "load_conll",
@@ -120,6 +124,7 @@ __all__ = [
     "relaxed_head_match",
     "role_appositive_match",
     "run_profiles",
+    "run_sieve_stage",
     "speaker_discourse_pass",
     "strict_head_match",
     "trap_violations",
