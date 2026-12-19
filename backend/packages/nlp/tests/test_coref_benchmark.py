@@ -591,6 +591,10 @@ class StubRanker:
         cosine = torch.nn.functional.cosine_similarity(m_dict["emb"], c_dict["emb"], dim=1)
         return torch.where(cosine > COSINE_THRESHOLD, torch.tensor(LINK_SCORE), torch.tensor(NO_LINK_SCORE))
 
+    def no_antecedent_scores(self, m_dict: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Story 130: the pass compares against each anaphor's own no-antecedent score (here the dummy score)."""
+        return self.dummy_score.expand(m_dict["emb"].shape[0])
+
 
 def _assign_alias_embeddings(doc: BenchmarkDocument, seed: int) -> None:
     """Tokens of each gold ``nominal_alias`` cluster's mentions share one vector; every other token gets its own.

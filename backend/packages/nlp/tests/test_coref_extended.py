@@ -142,21 +142,26 @@ def test_create_coref_mention_and_batch_predict_handles_float64_embeddings():
     assert m2["emb"].dtype == torch.float32
 
     ranker = FastCorefRanker(embedding_dim=16, hidden_dim=32, meta_dim=8, max_distance_bins=10, device="cpu")
+    # Story 130: the default (version 2) ranker also reads the determiner, number and head embedding.
+    assert m1["head_emb"].dtype == torch.float32
+    assert m2["head_emb"].dtype == torch.float32
+    keys = ("pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx")
     m_dict = {
         "emb": torch.stack([m2["emb"]]),
-        "pos_idx": torch.tensor([m2["pos_idx"]]),
-        "ner_idx": torch.tensor([m2["ner_idx"]]),
-        "gender_idx": torch.tensor([m2["gender_idx"]]),
+        "head_emb": torch.stack([m2["head_emb"]]),
+        **{key: torch.tensor([m2[key]]) for key in keys},
     }
     c_dict = {
         "emb": torch.stack([m1["emb"]]),
-        "pos_idx": torch.tensor([m1["pos_idx"]]),
-        "ner_idx": torch.tensor([m1["ner_idx"]]),
-        "gender_idx": torch.tensor([m1["gender_idx"]]),
+        "head_emb": torch.stack([m1["head_emb"]]),
+        **{key: torch.tensor([m1[key]]) for key in keys},
     }
     scores = ranker.batch_predict(m_dict, c_dict, torch.tensor([1]))
     assert scores.shape == (1,)
     assert scores.dtype == torch.float32
+    no_antecedent = ranker.no_antecedent_scores(m_dict)
+    assert no_antecedent.shape == (1,)
+    assert no_antecedent.dtype == torch.float32
 
 
 def test_nominal_sieve_blocks_non_overlapping_propn_persons():

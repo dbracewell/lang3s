@@ -10,7 +10,8 @@ under ``config.models_dir/embedding`` and ``config.adapters_dir`` (the heavy tag
 
 Entries hold only dicts, lists, ints, strings and tensors, are written atomically (temp file then ``os.replace``) and
 are read with ``torch.load(weights_only=True)``. An unreadable or wrong-shaped entry is logged, deleted, and reported
-as a miss.
+as a miss. Entries are version 3: the feature batches hold ``emb`` and ``head_emb`` and the ``pos_idx``, ``ner_idx``,
+``gender_idx``, ``det_idx`` and ``number_idx`` indices, so an entry of an older version is rebuilt.
 """
 
 import hashlib
@@ -56,7 +57,7 @@ HEAVY_TAGGER_DIR: Path = COREF_PACKAGE_DIR.parent / "heavy_tagger"
 """Directory of the ``lang3s.nlp.pipeline.heavy_tagger`` package, whose tags shape the sieve mentions."""
 
 _FINGERPRINT_SUFFIXES = (".py", ".txt", ".gz")
-_ENTRY_VERSION = 2
+_ENTRY_VERSION = 3
 _GOLD_COUNT_KEYS = frozenset({"aligned", "dropped"})
 
 ANAPHOR_KINDS = ("entity", "nominal")
@@ -64,7 +65,8 @@ ANAPHOR_KINDS = ("entity", "nominal")
 
 GOLD_KINDS = ("entity", "nominal", "pronoun")
 """Kinds of gold mentions counted as aligned or dropped."""
-_BATCH_KEYS = frozenset({"emb", "pos_idx", "ner_idx", "gender_idx"})
+_BATCH_KEYS = frozenset({"emb", "head_emb", "pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx"})
+_EMBEDDING_KEYS = ("emb", "head_emb")
 _INTEGER_DTYPES = frozenset({torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64})
 
 
@@ -227,14 +229,19 @@ def _index_vector(value: Any, what: str) -> torch.Tensor:
 
 
 def _batch(value: Any, embedding_dim: int, what: str) -> dict[str, torch.Tensor]:
-    """A feature batch: a 2-D float ``emb`` of width ``embedding_dim`` and 1-D index tensors with as many rows."""
+    """A feature batch: 2-D float ``emb`` and ``head_emb`` of width ``embedding_dim`` and 1-D index tensors, all with
+    as many rows."""
     _expect(isinstance(value, dict), f"{what} is not a dict")
     _expect(set(value) == _BATCH_KEYS, f"{what} has unexpected keys")
-    emb = _tensor(value["emb"], f"{what}.emb")
-    _expect(emb.dim() == 2 and emb.dtype.is_floating_point, f"{what}.emb is not a 2-D floating tensor")
-    _expect(emb.shape[1] == embedding_dim, f"{what}.emb width is not embedding_dim")
-    batch = {"emb": emb}
-    for key in sorted(_BATCH_KEYS - {"emb"}):
+    batch: dict[str, torch.Tensor] = {}
+    for key in _EMBEDDING_KEYS:
+        tensor = _tensor(value[key], f"{what}.{key}")
+        _expect(tensor.dim() == 2 and tensor.dtype.is_floating_point, f"{what}.{key} is not a 2-D floating tensor")
+        _expect(tensor.shape[1] == embedding_dim, f"{what}.{key} width is not embedding_dim")
+        batch[key] = tensor
+    emb = batch["emb"]
+    _expect(batch["head_emb"].shape[0] == emb.shape[0], f"{what}.head_emb rows do not match emb rows")
+    for key in sorted(_BATCH_KEYS - set(_EMBEDDING_KEYS)):
         tensor = _index_vector(value[key], f"{what}.{key}")
         _expect(tensor.shape[0] == emb.shape[0], f"{what}.{key} rows do not match emb rows")
         batch[key] = tensor

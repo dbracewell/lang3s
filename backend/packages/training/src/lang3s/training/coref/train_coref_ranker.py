@@ -7,10 +7,12 @@ inference (spaCy tokenization, embedding, heavy tagger, NER). Each document's me
 from the shared ``iter_anaphor_examples`` and ``batch_anaphor_examples``, so training and inference examples cannot
 drift. Gold mentions align to the sieve mentions by head token, including non-entity noun phrases; a candidate cluster
 is a gold antecedent when it holds a mention of the anaphor's gold cluster, else the anaphor is trained toward the
-dummy. The checkpoint is written atomically with the keys ``HybridCorefPipeline.load`` reads and
-``"example_format": "hybrid-v1"``, next to ``<output>.metrics.json`` with the dev antecedent accuracy (overall, per
-source, gender and anaphor kind) and the aligned and dropped gold mentions per kind. Each document's features are
-cached under ``--cache-dir`` (see ``feature_cache``) unless ``--no-cache`` is given::
+dummy. The model is the version-2 ranker (determiner, number and head-embedding features), and each anaphor's
+no-antecedent option is scored by its own ``no_antecedent_scores`` row instead of a global dummy score. The checkpoint
+is written atomically with the keys ``HybridCorefPipeline.load`` reads, ``"example_format": "hybrid-v1"``,
+``"feature_version": 2`` and ``"meta_dim"``, next to ``<output>.metrics.json`` with the dev antecedent accuracy
+(overall, per source, gender and anaphor kind) and the aligned and dropped gold mentions per kind. Each document's
+features are cached under ``--cache-dir`` (see ``feature_cache``) unless ``--no-cache`` is given::
 
     python -m lang3s.training.coref.train_coref_ranker --input ontogum/conll --input wikicoref \\
         --input coref_data.jsonl --output models/coref.pt
@@ -83,6 +85,8 @@ CORPUS_SUFFIXES = (".v4_gold_conll", ".conll", ".jsonl")
 MAX_ANTECEDENTS = 50
 MAX_DISTANCE_BINS = 10
 HIDDEN_DIM = 1024
+META_DIM = 16
+FEATURE_VERSION = 2
 LEARNING_RATE = 1e-4
 MAX_GRAD_NORM = 5.0
 PIPELINE_BATCH_SIZE = 8
@@ -308,18 +312,21 @@ def _examples(entries: Sequence[CachedDocument]) -> list[TrainingExample]:
 def _mention_scores(
     model: FastCorefRanker, example: TrainingExample
 ) -> Iterator[tuple[torch.Tensor, torch.Tensor, set[int]]]:
-    """Yield, per mention, its scores with the dummy score first, the gold positions, and the gold set."""
+    """Yield, per mention, its scores with its own no-antecedent score first, the gold positions, and the gold set.
+
+    The no-antecedent score is the ``no_antecedent_scores`` row of the anaphor's first pair.
+    """
     pairs = example.pairs
     scores = model.batch_predict(pairs.mention_batch, pairs.candidate_batch, pairs.distances)
-    dummy = model.dummy_score.view(1)
+    no_antecedent = model.no_antecedent_scores(pairs.mention_batch)
     for indices, gold, gold_set in example.targets:
-        yield torch.cat([dummy, scores[indices]]), gold, gold_set
+        yield torch.cat([no_antecedent[indices[0]].view(1), scores[indices]]), gold, gold_set
 
 
 def is_masked(all_scores: torch.Tensor, gold_set: set[int]) -> bool:
-    """Whether no model can rank a gold antecedent: the dummy is not gold and every gold score is hard-masked.
+    """Whether no model can rank a gold antecedent: no antecedent is not gold and every gold score is hard-masked.
 
-    ``all_scores`` has the dummy score at position 0, and ``gold_set`` holds the gold score positions.
+    ``all_scores`` has the no-antecedent score at position 0, and ``gold_set`` holds the gold score positions.
     """
     if 0 in gold_set:
         return False
@@ -579,7 +586,12 @@ def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = Non
         torch.manual_seed(args.seed)
         embedding_dim = train_examples[0].embedding_dim
         model = FastCorefRanker(
-            embedding_dim=embedding_dim, hidden_dim=HIDDEN_DIM, max_distance_bins=MAX_DISTANCE_BINS, device="cpu"
+            embedding_dim=embedding_dim,
+            hidden_dim=HIDDEN_DIM,
+            meta_dim=META_DIM,
+            max_distance_bins=MAX_DISTANCE_BINS,
+            device="cpu",
+            feature_version=FEATURE_VERSION,
         )
         train_ranker(model, train_examples, args.epochs, random.Random(args.seed))
         metrics = evaluate(model, dev_examples)
@@ -598,6 +610,8 @@ def main(argv: Sequence[str] | None = None, *, pipeline: "Pipeline | None" = Non
         "max_distance_bins": MAX_DISTANCE_BINS,
         "model_state_dict": {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
         "example_format": EXAMPLE_FORMAT,
+        "feature_version": FEATURE_VERSION,
+        "meta_dim": META_DIM,
     }
     report = {"seed": args.seed, "inputs": [str(p) for p in inputs], **metrics}
     metrics_path = _write_outputs(args.output, checkpoint, report)

@@ -24,6 +24,10 @@ def _batch(gender: list[int]) -> dict[str, torch.Tensor]:
         "pos_idx": torch.full((n,), 12, dtype=torch.long),
         "ner_idx": torch.full((n,), 1, dtype=torch.long),
         "gender_idx": torch.tensor(gender, dtype=torch.long),
+        # Story 130: the default (version 2) ranker also reads the determiner, number and head embedding.
+        "det_idx": torch.full((n,), 2, dtype=torch.long),
+        "number_idx": torch.full((n,), 1, dtype=torch.long),
+        "head_emb": torch.randn(n, DIM, generator=gen),
     }
 
 

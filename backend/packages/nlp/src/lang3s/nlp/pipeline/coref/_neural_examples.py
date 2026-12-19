@@ -4,13 +4,16 @@
 cluster is still a singleton when the generator reaches it. Its candidates are the clusters of the earlier non-pronoun
 mentions in its window of ``max_antecedents`` preceding mention positions, one per cluster root and ordered by root,
 excluding clusters that clash with it (``CorefState.can_merge``). A candidate cluster is described by cluster-enriched
-features: the ``create_coref_mention`` features of its canonical mention, the mean embedding of its non-pronoun
-members, and the cluster's gender and NER filling unknown indices. Its distance bucket is the number of non-pronoun
-mentions strictly between the anaphor and the cluster's nearest preceding non-pronoun member, capped at the last bin.
+features: the ``create_coref_mention`` features of its canonical mention (including the canonical mention's
+``head_emb``), the mean embedding of its non-pronoun members, and the cluster's gender and NER filling unknown
+indices. Its distance bucket is the number of non-pronoun mentions strictly between the anaphor and the cluster's
+nearest preceding non-pronoun member, capped at the last bin.
 
-``batch_anaphor_examples`` flattens examples into the ``CandidatePairs`` tensors ``FastCorefRanker.batch_predict``
-reads, and ``run_sieve_stage`` runs the speaker pass and the deterministic sieves (the pipeline's ``sieve`` stage), so
-the neural pass at inference and the trainer see the same state and score the same tensors.
+``batch_anaphor_examples`` flattens examples into the ``CandidatePairs`` tensors ``FastCorefRanker.batch_predict`` and
+``FastCorefRanker.no_antecedent_scores`` read (``emb`` and ``head_emb`` as float32 rows, ``pos_idx``, ``ner_idx``,
+``gender_idx``, ``det_idx`` and ``number_idx`` as long indices), and ``run_sieve_stage`` runs the speaker pass and the
+deterministic sieves (the pipeline's ``sieve`` stage), so the neural pass at inference and the trainer see the same
+state and score the same tensors.
 """
 
 from __future__ import annotations
@@ -40,8 +43,8 @@ from ._sieve_state import CorefState, MentionCluster
 
 __all__ = ["AnaphorExample", "batch_anaphor_examples", "iter_anaphor_examples", "run_sieve_stage"]
 
-# Feature keys ``FastCorefRanker.batch_predict`` reads besides ``emb``
-FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx")
+# Index feature keys ``FastCorefRanker.batch_predict`` reads (besides the ``emb`` and ``head_emb`` embeddings)
+FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx", "det_idx", "number_idx")
 
 
 @dataclass(frozen=True)
@@ -101,7 +104,8 @@ def _annotation(mention: SieveMention) -> TextAnnotation | None:
 
 
 def _cluster_features(cluster: MentionCluster, features: _Features) -> dict[str, Any] | None:
-    """Canonical-mention features with the members' mean embedding and cluster-level gender and NER indices."""
+    """Canonical-mention features (and head embedding) with the members' mean embedding and cluster-level gender and NER
+    indices."""
     members = [(m, f) for m in cluster.mentions if not m.is_pronoun and (f := features.of(m)) is not None]
     if not members:
         return None
@@ -186,6 +190,7 @@ def iter_anaphor_examples(
 def _batch(rows: Sequence[dict[str, Any]]) -> dict[str, torch.Tensor]:
     return {
         "emb": torch.stack([torch.as_tensor(r["emb"]) for r in rows]).to(dtype=torch.float32),
+        "head_emb": torch.stack([torch.as_tensor(r["head_emb"]) for r in rows]).to(dtype=torch.float32),
         **{key: torch.tensor([int(r[key]) for r in rows], dtype=torch.long) for key in FEATURE_KEYS},
     }
 
