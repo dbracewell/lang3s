@@ -92,9 +92,9 @@ Language-specific linguistic knowledge:
 - **`ner_pipeline_step`**: Standard pipeline execution step for English documents.
 
 ### 7. In-Document Coreference (`lang3s.nlp.pipeline.coref`)
-Two-stage hybrid coreference resolution system:
+Hybrid coreference resolution system (`HybridCorefPipeline`, run by `coref_pipeline_step`) whose passes share one cluster state, in precision order:
+- **Deterministic Sieves**: The speaker/discourse pass and the Stanford-style nominal sieves for exact and relaxed string match, appositives, predicate nominatives, acronyms, demonyms, and head noun match.
 - **Neural Antecedent Ranker (`FastCorefRanker`)**: Deep MLP scoring pairwise mention compatibility using semantic embeddings, POS tags, NER classes, gender/animacy agreement, and distance embeddings. Version 2 (the default, `feature_version` in the checkpoint) adds the determiner class, grammatical number, head-token embedding similarity, WordNet-derived nominal classes for non-entity nouns (`nominal_classes.txt`), and a per-anaphor no-antecedent scorer; checkpoints without `feature_version` load as the legacy version 1 with a constant `dummy_score`.
-- **Deterministic Sieve (`_apply_nominal_sieve`)**: Multi-pass rules for exact string match, acronyms, proper noun substrings, and head noun overlap.
 - **Hobbs' Syntactic Algorithm (`HobbsCoref`)**: Full implementation of Jerry Hobbs' (1978) constituent tree search algorithm for resolving pronouns (he/she/it/they/himself) using syntactic dominance, breadth-first traversal, binding theory constraints, and grammatical role salience.
 
 ### 8. Event Frame Extraction (`lang3s.nlp.pipeline.event`)

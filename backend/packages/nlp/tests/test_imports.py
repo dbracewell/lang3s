@@ -14,7 +14,7 @@ from pathlib import Path
 PKG = "nlp"
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "lang3s" / PKG
 # Sanity check on discovery: modules that must be found, including ones in folders without __init__.py.
-EXPECTED_MODULES = ["lang3s.nlp", "lang3s.nlp.training.iob", "lang3s.nlp.pipeline.coref._indoc_coref"]
+EXPECTED_MODULES = ["lang3s.nlp", "lang3s.nlp.training.iob", "lang3s.nlp.pipeline.coref.ranker"]
 
 # Imports each module named on stdin and prints a JSON map of module name -> error for every one that raised.
 _IMPORT_SCRIPT = """

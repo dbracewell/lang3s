@@ -32,7 +32,6 @@ from ._coref_eval import (
 )
 from ._gender_lexicon import GenderInfo, GenderLexicon, get_gender_lexicon
 from ._hybrid import HybridCorefPipeline
-from ._indoc_coref import InDocumentCoref
 from ._neural_examples import AnaphorExample, batch_anaphor_examples, iter_anaphor_examples, run_sieve_stage
 from ._nominal_classes import NOMINAL_CLASSES, load_nominal_classes, nominal_class, parse_nominal_classes
 from ._pipeline_step import coref_pipeline_step
@@ -88,7 +87,6 @@ __all__ = [
     "GoldCluster",
     "GoldDocument",
     "HybridCorefPipeline",
-    "InDocumentCoref",
     "MentionCluster",
     "ProfileRun",
     "Score",

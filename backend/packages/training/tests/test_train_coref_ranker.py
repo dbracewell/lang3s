@@ -991,14 +991,14 @@ def test_default_pipeline_runs_the_heavy_tagger_then_ner(
 
 # --------------------------------------------------------------------------------------------------------------------
 # AC4/AC5 (story 130): the trained version-2 checkpoint loads through HybridCorefPipeline.load() from the default
-# models_dir path, and InDocumentCoref.load_coref_model() refuses it
+# models_dir path
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_trained_checkpoint_round_trips_through_hybrid_load_and_is_refused_by_in_document_coref(
+def test_trained_checkpoint_round_trips_through_hybrid_load(
     train: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from lang3s.nlp.pipeline.coref import HybridCorefPipeline, InDocumentCoref
+    from lang3s.nlp.pipeline.coref import HybridCorefPipeline
 
     monkeypatch.setattr(config, "root_dir", tmp_path / "root")
     config.models_dir.mkdir(parents=True)
@@ -1014,9 +1014,6 @@ def test_trained_checkpoint_round_trips_through_hybrid_load_and_is_refused_by_in
         assert torch.equal(state[key], tensor), key
     assert pipeline.ranker.embedding_dim == DIM
     assert pipeline.ranker.feature_version == 2
-
-    with pytest.raises(ValueError):
-        InDocumentCoref.load_coref_model()
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -2039,4 +2036,4 @@ def test_trainer_docstring_names_load_ranker_as_the_checkpoint_reader():
     doc = _trainer().__doc__ or ""
 
     assert "load_ranker" in doc
-    assert "load_coref_model" not in doc
+    assert "InDocument" not in doc

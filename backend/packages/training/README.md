@@ -99,8 +99,7 @@ The command checks every input path before it loads any model. It writes `coref.
 `HybridCorefPipeline.load` reads (`embedding_dim`, `hidden_dim`, `max_distance_bins`, `model_state_dict`),
 `"example_format": "hybrid-v1"`, `"feature_version": 2` and `"meta_dim": 16`. `HybridCorefPipeline.load` builds the
 ranker version the checkpoint records: a checkpoint without `feature_version` (story 129 and earlier) loads as the
-legacy version-1 ranker with its constant `dummy_score`, unchanged. The legacy `InDocumentCoref` engine loads only
-version-1 checkpoints and refuses a version-2 one with a warning. `HybridCorefPipeline.load` still loads a checkpoint
+legacy version-1 ranker with its constant `dummy_score`, unchanged. `HybridCorefPipeline.load` still loads a checkpoint
 without `example_format` but logs a warning that it was trained on legacy entity-only examples. Next to it, the command writes `coref.pt.metrics.json`,
 which records:
 - the seed and the input files

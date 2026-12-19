@@ -4,15 +4,13 @@ Interface under test (approved design):
 
 - ``ranker`` (renamed from ``_coref_ranker``) defines ``FastCorefRanker``, ``create_coref_mention``, ``MASK_SCORE``,
   ``GENDER_ANIMACY_MAP``, the pair helpers ``is_ranker_mention``, ``candidate_start``, ``CandidatePairs`` and
-  ``build_candidate_pairs`` (moved out of ``_indoc_coref``), ``load_ranker`` and
+  ``build_candidate_pairs``, ``load_ranker`` and
   ``RANKER_FEATURE_KEYS = ("pos_idx", "ner_idx", "gender_idx")``. The package ``__init__`` keeps re-exporting them.
 - ``load_ranker(path, device="cpu") -> FastCorefRanker | None``: ``None`` for a missing path; otherwise a ranker in eval
   mode built from ``embedding_dim``, ``hidden_dim``, ``max_distance_bins`` and ``model_state_dict`` (with
   ``meta_dim``, default 16, and ``feature_version``, default 1), warning when the checkpoint has no
   ``example_format``.
-- ``HybridCorefPipeline.load`` and ``InDocumentCoref.load_coref_model`` load through ``load_ranker`` (looked up in
-  ``_hybrid`` and ``_indoc_coref``). ``load_coref_model`` raises ``FileNotFoundError`` when ``load_ranker`` returns
-  ``None`` and keeps raising ``ValueError`` for a ``feature_version`` other than 1.
+- ``HybridCorefPipeline.load`` loads through ``load_ranker`` (looked up in ``_hybrid``).
 - ``build_candidate_pairs``, ``FastCorefRanker._stack`` and ``_neural_examples.FEATURE_KEYS`` (which
   ``neural_semantic_pass`` batches with) use ``RANKER_FEATURE_KEYS``; no other literal copy of the three keys remains in
   the coref package.
@@ -169,15 +167,6 @@ def test_ac1_private_coref_ranker_module_no_longer_exists():
     assert not (COREF_DIR / "_coref_ranker.py").exists()
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("lang3s.nlp.pipeline.coref._coref_ranker")
-
-
-def test_ac1_indoc_coref_no_longer_defines_the_pair_helpers():
-    tree = ast.parse((COREF_DIR / "_indoc_coref.py").read_text(encoding="utf-8"))
-    defined = {
-        node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-    }
-
-    assert defined.isdisjoint(PAIR_HELPERS), sorted(defined & set(PAIR_HELPERS))
 
 
 def test_ac1_no_coref_module_imports_the_old_private_module():
@@ -362,72 +351,6 @@ def test_ac2_hybrid_load_without_a_checkpoint_warns_and_runs_only_deterministic_
     assert spy.calls == [(missing, "cpu")]
     assert pipeline.ranker is None
     assert pipeline.stages == ("sieve", "hobbs")
-    assert _warnings(caplog)
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# AC2: InDocumentCoref.load_coref_model goes through load_ranker
-# --------------------------------------------------------------------------------------------------------------------
-
-
-def test_ac2_load_coref_model_uses_the_ranker_load_ranker_built(monkeypatch: pytest.MonkeyPatch, models_dir: Path):
-    from lang3s.nlp.pipeline.coref import _indoc_coref
-
-    _ranker_module()
-    built = _small_ranker(1, seed=1)
-    spy = _Spy(result=built)
-    monkeypatch.setattr(_indoc_coref, "load_ranker", spy, raising=False)
-    _save(models_dir / "coref.pt", _small_ranker(1, seed=2))
-
-    loaded = _indoc_coref.InDocumentCoref.load_coref_model(device="cpu")
-
-    assert spy.calls == [(models_dir / "coref.pt", "cpu")]
-    assert loaded._model is built  # pyright: ignore[reportPrivateUsage]
-
-
-def test_ac2_load_coref_model_raises_file_not_found_when_load_ranker_returns_none(
-    monkeypatch: pytest.MonkeyPatch, models_dir: Path
-):
-    from lang3s.nlp.pipeline.coref import _indoc_coref
-
-    _ranker_module()
-    spy = _Spy(result=None)
-    monkeypatch.setattr(_indoc_coref, "load_ranker", spy, raising=False)
-    # A readable checkpoint is on disk, so only a load through load_ranker sees "missing".
-    _save(models_dir / "coref.pt", _small_ranker(1, seed=2))
-
-    with pytest.raises(FileNotFoundError):
-        _indoc_coref.InDocumentCoref.load_coref_model()
-
-    assert spy.calls == [(models_dir / "coref.pt", "cpu")]
-
-
-def test_ac2_load_coref_model_without_a_checkpoint_raises_file_not_found(models_dir: Path):
-    from lang3s.nlp.pipeline.coref import _indoc_coref
-
-    _ranker_module()
-    assert not (models_dir / "coref.pt").exists()
-
-    with pytest.raises(FileNotFoundError):
-        _indoc_coref.InDocumentCoref.load_coref_model()
-
-
-def test_ac2_load_coref_model_refuses_a_version_2_ranker_from_load_ranker(
-    monkeypatch: pytest.MonkeyPatch, models_dir: Path, caplog: pytest.LogCaptureFixture
-):
-    from lang3s.nlp.pipeline.coref import _indoc_coref
-
-    _ranker_module()
-    caplog.set_level(logging.DEBUG)
-    spy = _Spy(result=_small_ranker(2, seed=1))
-    monkeypatch.setattr(_indoc_coref, "load_ranker", spy, raising=False)
-    # The file on disk is a valid version-1 checkpoint: the refusal must come from the ranker load_ranker returned.
-    _save(models_dir / "coref.pt", _small_ranker(1, seed=2))
-
-    with pytest.raises(ValueError):
-        _indoc_coref.InDocumentCoref.load_coref_model()
-
-    assert spy.calls == [(models_dir / "coref.pt", "cpu")]
     assert _warnings(caplog)
 
 
