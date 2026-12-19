@@ -2,7 +2,7 @@
 
 Behaviour under test (approved design):
 
-- ``extract_mention_features`` (``_hobbs.py``) gives a possessive phrase "X's Y" the gender, number and animacy of its
+- ``extract_mention_features`` (``hobbs.py``) gives a possessive phrase "X's Y" the gender, number and animacy of its
   head "Y": the possessor's entity type (PERSON, ORG) no longer leaks into the phrase, so "Mr Kennedy's tour" is
   singular, inanimate, not collective and neither masculine nor feminine (AC3). The possessor "Mr Kennedy" keeps its
   title and is masculine, so "he" resolves to it (AC1).
@@ -511,3 +511,76 @@ def test_ac5_no_new_precision_trap_violations(
     assert violations == [], "precision-trap violations: " + "; ".join(
         f"{v.document} {v.kind} {list(v.mentions)}" for v in violations
     )
+
+
+# ====================================================================================================================
+# Story 137 (AC2 fix): a standalone possessive ("mine", "yours", "hers", "ours", "theirs") that heads no tree mention
+# gets its own one-token pronoun mention, numbered by the pronoun itself rather than by the possessed thing, and it
+# stays unclustered in narration that has no speech context.
+# ====================================================================================================================
+
+
+def _standalone_mention(text: str, word: str) -> SieveMention:
+    """The one-token pronoun mention of ``text`` for the standalone possessive ``word``."""
+    doc = _parse(text)
+    assert doc.text is not None
+    found = [m for m in extract_sieve_mentions(doc) if m.text == word]
+    assert len(found) == 1, f"expected one mention {word!r} in {text!r}, got {found}"
+    mention = found[0]
+    assert mention.end - mention.start == 1, mention
+    assert doc.text.tokens[mention.start].content == word
+    return mention
+
+
+@pytest.mark.parametrize(
+    ("text", "word", "number"),
+    [
+        ("The books are yours.", "yours", "Sing"),
+        ("The house is theirs.", "theirs", "Plur"),
+    ],
+    ids=["yours-with-plural-possessed", "theirs-with-singular-possessed"],
+)
+def test_story137_standalone_possessive_takes_its_number_from_the_pronoun(text: str, word: str, number: str):
+    mention = _standalone_mention(text, word)
+
+    assert mention.is_pronoun is True
+    assert mention.numbers == {number}, mention.numbers
+
+
+def _default_pipeline_doc(text: str) -> Document:
+    doc = _parse(text)
+    HybridCorefPipeline().run(doc)
+    return doc
+
+
+def _clusters_with(doc: Document, word: str) -> list[set[str]]:
+    """Predicted clusters (as surface-text sets) that hold a mention whose surface text is ``word``."""
+    clusters: list[set[str]] = []
+    for cluster in extract_predicted_clusters(doc):
+        spans: list[Span] = [key for key in cluster if isinstance(key, tuple)]  # pyright: ignore[reportUnknownVariableType]
+        surfaces = {_surface(doc, span) for span in spans}
+        if word in surfaces:
+            clusters.append(surfaces)
+    return clusters
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("The decision is mine.", ("mine",)),
+        ("The books are mine, and the pen is hers.", ("mine", "hers")),
+    ],
+    ids=["mine", "mine-and-hers"],
+)
+def test_story137_narrated_standalone_possessive_gets_a_mention_but_stays_unclustered(
+    text: str, words: tuple[str, ...]
+):
+    for word in words:
+        assert _standalone_mention(text, word).is_pronoun is True
+
+    doc = _default_pipeline_doc(text)
+    assert doc.text is not None
+    for word in words:
+        assert _clusters_with(doc, word) == [], (word, extract_predicted_clusters(doc))
+        token = next(tok for tok in doc.text.tokens if tok.content == word)
+        assert not token.get(Metadata.COREF), (word, token.get(Metadata.COREF))

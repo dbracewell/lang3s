@@ -15,7 +15,7 @@ import pytest
 
 from lang3s.core import config
 from lang3s.nlp.pipeline.coref import GenderInfo, GenderLexicon, _mention_gender
-from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MentionFeatures, check_agreement, extract_mention_features
+from lang3s.nlp.pipeline.coref.hobbs import FEMININE_WORDS, MentionFeatures, check_agreement, extract_mention_features
 from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, Text, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode
@@ -151,7 +151,7 @@ def _np(doc: Document, start: int, end: int, head: int, annotation: TextAnnotati
     )
 
 
-def _hobbs(doc: Document, start: int, end: int, head: int, *, entity: bool = False) -> MentionFeatures:
+def _hobbs_features(doc: Document, start: int, end: int, head: int, *, entity: bool = False) -> MentionFeatures:
     ann = _entity(doc, start, end) if entity else None
     return extract_mention_features(_np(doc, start, end, head, ann))
 
@@ -305,7 +305,7 @@ def test_hobbs_morph_gender_tag_beats_conflicting_lexicon(use_lexicon):
     use_lexicon(given_names={"priya": [100, 0, 0, 0]})
     doc = _person_name_doc("Priya", **{Metadata.GENDER: "Fem"})
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Fem"}
     assert feats.animacy == "animate"
@@ -315,7 +315,7 @@ def test_hobbs_title_beats_conflicting_lexicon(use_lexicon):
     use_lexicon(given_names={"okafor": [100, 0, 0, 0]})
     doc = _titled_name_doc("Mrs.", "Okafor")
 
-    feats = _hobbs(doc, 0, 2, 1, entity=True)
+    feats = _hobbs_features(doc, 0, 2, 1, entity=True)
 
     assert feats.gender == {"Fem"}
     assert feats.animacy == "animate"
@@ -325,7 +325,7 @@ def test_hobbs_masculine_title_beats_feminine_lexicon(use_lexicon):
     use_lexicon(given_names={"okafor": [0, 100, 0, 0]})
     doc = _titled_name_doc("Mr.", "Okafor")
 
-    assert _hobbs(doc, 0, 2, 1, entity=True).gender == {"Masc"}
+    assert _hobbs_features(doc, 0, 2, 1, entity=True).gender == {"Masc"}
 
 
 def test_hobbs_feminine_word_list_beats_conflicting_lexicon(use_lexicon):
@@ -333,7 +333,7 @@ def test_hobbs_feminine_word_list_beats_conflicting_lexicon(use_lexicon):
     use_lexicon(heads={"actress": [100, 0, 0, 0]}, person_nouns=("actress",))
     doc = _common_noun_doc("actress")
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
 
     assert feats.gender == {"Fem"}
     assert feats.animacy == "animate"
@@ -342,7 +342,7 @@ def test_hobbs_feminine_word_list_beats_conflicting_lexicon(use_lexicon):
 def test_hobbs_person_name_takes_lexicon_gender(standard_lexicon):
     doc = _person_name_doc("Priya")
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Fem"}
     assert feats.animacy == "animate"
@@ -358,7 +358,7 @@ def test_hobbs_person_name_from_ent_type_only_takes_lexicon_gender(standard_lexi
         ]
     )
 
-    feats = _hobbs(doc, 0, 1, 0)
+    feats = _hobbs_features(doc, 0, 1, 0)
 
     assert feats.gender == {"Masc"}
     assert feats.animacy == "animate"
@@ -367,7 +367,7 @@ def test_hobbs_person_name_from_ent_type_only_takes_lexicon_gender(standard_lexi
 def test_hobbs_person_common_noun_takes_lexicon_gender(standard_lexicon):
     doc = _common_noun_doc("surgeon")
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
 
     assert feats.gender == {"Fem"}
     assert feats.animacy == "animate"
@@ -385,7 +385,7 @@ def test_hobbs_common_noun_uses_compound_phrase_before_head(standard_lexicon):
         ]
     )
 
-    feats = _hobbs(doc, 0, 3, 2)
+    feats = _hobbs_features(doc, 0, 3, 2)
 
     assert feats.gender == {"Fem"}
     assert feats.animacy == "animate"
@@ -394,7 +394,7 @@ def test_hobbs_common_noun_uses_compound_phrase_before_head(standard_lexicon):
 def test_hobbs_non_person_noun_is_neuter_inanimate(standard_lexicon):
     doc = _common_noun_doc("injury")
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
 
     assert feats.gender == {"Neut"}
     assert feats.animacy == "inanimate"
@@ -412,7 +412,7 @@ def test_hobbs_organization_entity_ignores_given_names(use_lexicon):
         entities=[(0, 1, "ORG")],
     )
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Neut"}
     assert feats.animacy == "collective"
@@ -426,7 +426,7 @@ def test_hobbs_organization_entity_ignores_given_names(use_lexicon):
 def test_hobbs_unknown_person_name_keeps_ambiguous_animate(standard_lexicon):
     doc = _person_name_doc("Zzqx")
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Masc", "Fem"}
     assert feats.animacy == "animate"
@@ -436,7 +436,7 @@ def test_hobbs_unknown_person_name_keeps_ambiguous_animate(standard_lexicon):
 def test_hobbs_unknown_common_noun_keeps_neuter_inanimate(standard_lexicon):
     doc = _common_noun_doc("zzqxthing")
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
 
     assert feats.gender == {"Neut"}
     assert feats.animacy == "inanimate"
@@ -445,7 +445,7 @@ def test_hobbs_unknown_common_noun_keeps_neuter_inanimate(standard_lexicon):
 def test_hobbs_unknown_propn_without_entity_keeps_any(standard_lexicon):
     doc = _build([[Tok("Zzqx", "PROPN", "NNP", "nsubj", 1), Tok("left", "VERB", "VBD", "ROOT")]])
 
-    feats = _hobbs(doc, 0, 1, 0)
+    feats = _hobbs_features(doc, 0, 1, 0)
 
     assert feats.gender == {"Masc", "Fem", "Neut"}
     assert feats.animacy == "any"
@@ -455,14 +455,14 @@ def test_hobbs_below_min_count_entry_is_unknown(use_lexicon):
     use_lexicon(given_names={"priya": [0, 4, 0, 0]})
     doc = _person_name_doc("Priya")
 
-    assert _hobbs(doc, 0, 1, 0, entity=True).gender == {"Masc", "Fem"}
+    assert _hobbs_features(doc, 0, 1, 0, entity=True).gender == {"Masc", "Fem"}
 
 
 def test_hobbs_ambiguous_lexicon_name_stays_ambiguous(use_lexicon):
     use_lexicon(given_names={"taylor": [300, 100, 0, 0]})
     doc = _person_name_doc("Taylor")
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Masc", "Fem"}
     assert feats.animacy == "animate"
@@ -472,7 +472,7 @@ def test_hobbs_pronoun_features_unaffected_by_lexicon(use_lexicon):
     use_lexicon(given_names={"she": [100, 0, 0, 0]}, heads={"she": [100, 0, 0, 0]}, person_nouns=("she",))
     doc = _build([[Tok("She", "PRON", "PRP", "nsubj", 1), Tok("left", "VERB", "VBD", "ROOT")]])
 
-    feats = _hobbs(doc, 0, 1, 0)
+    feats = _hobbs_features(doc, 0, 1, 0)
 
     assert feats.is_pronoun
     assert feats.gender == {"Fem"}
@@ -605,7 +605,7 @@ def test_ranker_mrs_title_beats_masculine_lexicon(use_lexicon):
 def test_hobbs_bare_surname_after_full_name_takes_no_lexicon_gender(standard_lexicon):
     doc = _smith_doc(with_john_smith=True)
 
-    feats = _hobbs(doc, 4, 5, 4, entity=True)
+    feats = _hobbs_features(doc, 4, 5, 4, entity=True)
 
     assert feats.gender == {"Masc", "Fem"}
     assert feats.animacy == "animate"
@@ -614,20 +614,20 @@ def test_hobbs_bare_surname_after_full_name_takes_no_lexicon_gender(standard_lex
 def test_hobbs_bare_given_name_in_same_doc_takes_lexicon_gender(standard_lexicon):
     doc = _smith_doc(with_john_smith=True)
 
-    assert _hobbs(doc, 7, 8, 7, entity=True).gender == {"Fem"}
-    assert _hobbs(doc, 10, 11, 10, entity=True).gender == {"Fem"}
+    assert _hobbs_features(doc, 7, 8, 7, entity=True).gender == {"Fem"}
+    assert _hobbs_features(doc, 10, 11, 10, entity=True).gender == {"Fem"}
 
 
 def test_hobbs_full_name_takes_first_name_gender(standard_lexicon):
     doc = _smith_doc(with_john_smith=True)
 
-    assert _hobbs(doc, 0, 2, 1, entity=True).gender == {"Masc"}
+    assert _hobbs_features(doc, 0, 2, 1, entity=True).gender == {"Masc"}
 
 
 def test_hobbs_bare_surname_without_full_name_takes_lexicon_gender(standard_lexicon):
     doc = _smith_doc(with_john_smith=False)
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Masc"}
     assert feats.animacy == "animate"
@@ -675,7 +675,7 @@ def test_non_title_honorific_with_known_surname_takes_no_lexicon_gender(standard
         entities=[(0, 2, "PERSON"), (3, 5, "PERSON")],
     )
 
-    assert _hobbs(doc, 3, 5, 4, entity=True).gender == {"Masc", "Fem"}
+    assert _hobbs_features(doc, 3, 5, 4, entity=True).gender == {"Masc", "Fem"}
     assert _ranker_gender(_entity(doc, 3, 5)) == 0
 
 
@@ -687,7 +687,7 @@ def test_the_injury_never_masc_or_fem_even_when_listed_as_a_name(use_lexicon):
     )
     doc = _common_noun_doc("injury")
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
     assert not feats.gender & {"Masc", "Fem"}
     assert _ranker_gender(_noun_chunk(doc, 0, 2)) == NEUT
     assert _ranker_gender(doc.text.tokens[1]) == NEUT
@@ -989,7 +989,7 @@ def bundled_lexicon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GenderLe
 def test_story123_mrs_jordan_is_feminine_from_title(bundled_lexicon):
     doc = _titled_name_doc("Mrs.", "Jordan")
 
-    feats = _hobbs(doc, 0, 2, 1, entity=True)
+    feats = _hobbs_features(doc, 0, 2, 1, entity=True)
 
     assert feats.gender == {"Fem"}
     assert feats.animacy == "animate"
@@ -998,7 +998,7 @@ def test_story123_mrs_jordan_is_feminine_from_title(bundled_lexicon):
 def test_story123_bare_jordan_is_ambiguous_from_lexicon(bundled_lexicon):
     doc = _person_name_doc("Jordan")
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Masc", "Fem"}
     assert feats.animacy == "animate"
@@ -1028,7 +1028,7 @@ def test_story123_bare_jordan_gender_comes_from_bundled_lexicon_lookup(
     monkeypatch.setattr(_mention_gender, "get_gender_lexicon", lambda: spy)
     doc = _person_name_doc("Jordan")
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert [text for text, _ in spy.name_calls] == ["Jordan"]
     info = spy.name_calls[0][1]
@@ -1044,7 +1044,7 @@ def test_story123_the_mason_is_animate_from_bundled_lexicon(bundled_lexicon: Gen
     """``mason`` left the Hobbs word lists but is still a person noun, so ``the mason`` stays animate."""
     doc = _common_noun_doc(noun)
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
 
     assert feats.animacy == "animate"
     assert feats.gender != {"Neut"}
@@ -1056,7 +1056,7 @@ def test_story123_the_mason_is_animate_from_bundled_lexicon(bundled_lexicon: Gen
 def test_story123_common_given_names_keep_gender_from_bundled_lexicon(bundled_lexicon, name: str, expected: set[str]):
     doc = _person_name_doc(name)
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == expected
     assert feats.animacy == "animate"
@@ -1067,7 +1067,7 @@ def test_story123_given_names_are_not_hardcoded(name: str):
     """With the default empty lexicon, a given name has no gender of its own: it comes only from the lexicon."""
     doc = _person_name_doc(name)
 
-    feats = _hobbs(doc, 0, 1, 0, entity=True)
+    feats = _hobbs_features(doc, 0, 1, 0, entity=True)
 
     assert feats.gender == {"Masc", "Fem"}
     assert feats.animacy == "animate"
@@ -1095,14 +1095,14 @@ def _use_group_lexicon(monkeypatch: pytest.MonkeyPatch) -> GenderLexicon:
 
 def _pronoun(word: str) -> MentionFeatures:
     doc = _build([[Tok(word, "PRON", "PRP", "nsubj", 1), Tok("left", "VERB", "VBD", "ROOT")]])
-    return _hobbs(doc, 0, 1, 0)
+    return _hobbs_features(doc, 0, 1, 0)
 
 
 def test_story124_hobbs_group_noun_is_collective_any_number(monkeypatch: pytest.MonkeyPatch):
     _use_group_lexicon(monkeypatch)
     doc = _common_noun_doc("band")
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
 
     assert feats.animacy == "collective"
     assert feats.number == "any"
@@ -1113,7 +1113,7 @@ def test_story124_hobbs_group_noun_without_heads_entry_is_collective(monkeypatch
     _use_group_lexicon(monkeypatch)
     doc = _common_noun_doc("crew")
 
-    feats = _hobbs(doc, 0, 2, 1)
+    feats = _hobbs_features(doc, 0, 2, 1)
 
     assert feats.animacy == "collective"
     assert feats.number == "any"
@@ -1133,7 +1133,7 @@ def test_story124_hobbs_group_noun_with_gendered_compound_stays_collective(monke
         ]
     )
 
-    feats = _hobbs(doc, 0, 3, 2)
+    feats = _hobbs_features(doc, 0, 3, 2)
 
     assert feats.animacy == "collective"
     assert feats.number == "any"
@@ -1143,7 +1143,7 @@ def test_story124_hobbs_group_noun_with_gendered_compound_stays_collective(monke
 @pytest.mark.parametrize("pronoun", ["it", "they", "them", "its", "their"])
 def test_story124_it_and_they_both_agree_with_the_band(monkeypatch: pytest.MonkeyPatch, pronoun: str):
     _use_group_lexicon(monkeypatch)
-    band = _hobbs(_common_noun_doc("band"), 0, 2, 1)
+    band = _hobbs_features(_common_noun_doc("band"), 0, 2, 1)
 
     assert check_agreement(_pronoun(pronoun), band)
 
@@ -1151,14 +1151,14 @@ def test_story124_it_and_they_both_agree_with_the_band(monkeypatch: pytest.Monke
 @pytest.mark.parametrize("pronoun", ["he", "she"])
 def test_story124_gendered_animate_pronouns_do_not_agree_with_the_band(monkeypatch: pytest.MonkeyPatch, pronoun: str):
     _use_group_lexicon(monkeypatch)
-    band = _hobbs(_common_noun_doc("band"), 0, 2, 1)
+    band = _hobbs_features(_common_noun_doc("band"), 0, 2, 1)
 
     assert not check_agreement(_pronoun(pronoun), band)
 
 
 def test_story124_the_injury_stays_inanimate_singular(monkeypatch: pytest.MonkeyPatch):
     _use_group_lexicon(monkeypatch)
-    injury = _hobbs(_common_noun_doc("injury"), 0, 2, 1)
+    injury = _hobbs_features(_common_noun_doc("injury"), 0, 2, 1)
 
     assert injury.animacy == "inanimate"
     assert injury.number == "Sing"
@@ -1169,7 +1169,7 @@ def test_story124_the_injury_stays_inanimate_singular(monkeypatch: pytest.Monkey
 
 def test_story124_person_noun_is_not_collective(monkeypatch: pytest.MonkeyPatch):
     _use_group_lexicon(monkeypatch)
-    feats = _hobbs(_common_noun_doc("surgeon"), 0, 2, 1)
+    feats = _hobbs_features(_common_noun_doc("surgeon"), 0, 2, 1)
 
     assert feats.animacy == "animate"
     assert feats.gender == {"Fem"}
@@ -1184,7 +1184,7 @@ def test_story124_band_is_inanimate_when_not_a_group_noun(monkeypatch: pytest.Mo
     )
     monkeypatch.setattr(_mention_gender, "get_gender_lexicon", lambda: lex)
 
-    feats = _hobbs(_common_noun_doc("band"), 0, 2, 1)
+    feats = _hobbs_features(_common_noun_doc("band"), 0, 2, 1)
 
     assert feats.animacy == "inanimate"
     assert feats.number == "Sing"
@@ -1193,7 +1193,7 @@ def test_story124_band_is_inanimate_when_not_a_group_noun(monkeypatch: pytest.Mo
 
 @pytest.mark.parametrize("noun", ["band", "team", "crew", "family", "audience"])
 def test_story124_bundled_group_nouns_are_collective_in_hobbs(bundled_lexicon: GenderLexicon, noun: str):
-    feats = _hobbs(_common_noun_doc(noun), 0, 2, 1)
+    feats = _hobbs_features(_common_noun_doc(noun), 0, 2, 1)
 
     assert feats.animacy == "collective"
     assert feats.number == "any"
@@ -1202,7 +1202,7 @@ def test_story124_bundled_group_nouns_are_collective_in_hobbs(bundled_lexicon: G
 
 
 def test_story124_bundled_the_injury_stays_inanimate(bundled_lexicon: GenderLexicon):
-    feats = _hobbs(_common_noun_doc("injury"), 0, 2, 1)
+    feats = _hobbs_features(_common_noun_doc("injury"), 0, 2, 1)
 
     assert feats.animacy == "inanimate"
     assert feats.number == "Sing"

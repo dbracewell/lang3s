@@ -28,16 +28,16 @@ from lang3s.nlp.schema import Document, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode, build_constituent_tree
 
 from ._direct_speech import find_speech_contexts
-from ._hobbs import (
-    FIRST_PERSON_SINGULAR,
-    SECOND_PERSON_SINGULAR,
-    AgreementCheck,
-    HobbsCoref,
-    is_singular_pronoun,
-)
 from ._quotes import QuoteMap, quote_span_by_token
 from ._sieve_mentions import SieveMention
 from ._sieve_state import CorefState
+from .hobbs import (
+    FIRST_PERSON_SINGULAR,
+    SECOND_PERSON_SINGULAR,
+    AgreementCheck,
+    HobbsResolver,
+    is_singular_pronoun,
+)
 
 __all__ = ["hobbs_pronoun_pass", "speaker_discourse_pass"]
 
@@ -226,7 +226,7 @@ def hobbs_pronoun_pass(state: CorefState, document: Document) -> None:
     heads = _head_index(state)
     speech = _speech(state, document, heads)
     by_span = {(m.start, m.end): m for m in state.mentions}
-    hobbs = HobbsCoref()
+    hobbs = HobbsResolver()
 
     for tree_idx, tree in enumerate(trees):
         nodes = sorted((n for n in tree.iter_bfs() if n.label == "NP"), key=lambda n: (n.start, n.end))

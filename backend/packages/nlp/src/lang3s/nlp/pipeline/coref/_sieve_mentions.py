@@ -21,8 +21,8 @@ from lang3s.nlp.utils.constituent_tree import ConstituentNode, build_constituent
 
 from ._direct_speech import find_speech_contexts
 from ._helper import NO_COREF_ONTOLOGY_TYPES
-from ._hobbs import MentionFeatures, extract_mention_features
 from ._quotes import NON_COREF_ENT_TYPES
+from .hobbs import STANDALONE_POSSESSIVES, MentionFeatures, extract_mention_features, is_singular_pronoun
 
 __all__ = ["SieveMention", "extract_sieve_mentions", "span_head"]
 
@@ -217,11 +217,20 @@ def _participant_mention(index: int, token: TextAnnotation, sentence_index: int,
     )
 
 
+def _standalone_possessives(tokens: list[TextAnnotation], start: int, end: int) -> list[TextAnnotation]:
+    """Standalone possessive pronoun tokens in ``[start, end)``, skipping look-alikes (the verb or noun "mine").
+
+    The tagger may tag a predicative one ("The decision is mine") ADJ, so no tree NP holds it.
+    """
+    return [tokens[idx] for idx in range(start, end) if is_singular_pronoun(tokens, idx, STANDALONE_POSSESSIVES)]
+
+
 def extract_sieve_mentions(document: Document) -> list[SieveMention]:
     """Return the document's mentions in sentence order, then left-to-right breadth-first tree order.
 
-    A speech-context speaker or addressee that heads no mention (a transcript label the tree builds no NP for) follows
-    its sentence's tree mentions as a single-token proper mention.
+    A standalone possessive pronoun that heads no mention (a predicative "mine" the tree builds no NP for) follows its
+    sentence's tree mentions as a single-token pronoun mention. A speech-context speaker or addressee that heads no
+    mention (a transcript label the tree builds no NP for) follows them as a single-token proper mention.
     """
     if document.text is None:
         return []
@@ -253,6 +262,16 @@ def extract_sieve_mentions(document: Document) -> list[SieveMention]:
             seen.add(span)
             mentions.append(_mention(len(mentions), node, entity, feats))
         heads = {m.head.start for m in mentions if m.head is not None}
+        for token in _standalone_possessives(tokens, sentence.start, sentence.end):
+            span = (token.start, token.end)
+            if token.start in heads or span in seen:
+                continue
+            node = ConstituentNode(
+                label="NP", start=token.start, end=token.end, sentence_index=tree.sentence_index, head_token=token
+            )
+            seen.add(span)
+            heads.add(token.start)
+            mentions.append(_mention(len(mentions), node, None, extract_mention_features(node, language_code)))
         for token in participants:
             span = (token.start, token.end)
             if not (sentence.start <= token.start < sentence.end) or token.start in heads or span in seen:

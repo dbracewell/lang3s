@@ -400,7 +400,7 @@ def test_non_person_head_missing_or_rare_is_none(noun_lexicon: GenderLexicon):
 
 def test_default_person_nouns_include_hobbs_gendered_words():
     """AC5: with no explicit set, the bundled list plus Hobbs MASCULINE/FEMININE words are person nouns."""
-    from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MASCULINE_WORDS
+    from lang3s.nlp.pipeline.coref.hobbs import FEMININE_WORDS, MASCULINE_WORDS
 
     masc_word = sorted(MASCULINE_WORDS)[0]
     fem_word = sorted(FEMININE_WORDS)[0]
@@ -444,7 +444,7 @@ def test_story123_bundled_mason_is_an_animate_person_noun():
 @pytest.mark.parametrize(("head", "expected"), [("king", MASC), ("queen", FEM), ("widow", FEM)])
 def test_story123_retained_gendered_words_stay_animate_person_nouns(head: str, expected: frozenset[str]):
     """Gendered nouns and titles kept in the Hobbs lists are still person nouns in the default lexicon."""
-    from lang3s.nlp.pipeline.coref._hobbs import FEMININE_WORDS, MASCULINE_WORDS
+    from lang3s.nlp.pipeline.coref.hobbs import FEMININE_WORDS, MASCULINE_WORDS
 
     assert head in (MASCULINE_WORDS if expected == MASC else FEMININE_WORDS)
 
