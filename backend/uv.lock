@@ -638,6 +638,21 @@ wheels = [
 ]
 
 [[package]]
+name = "fastcoref"
+version = "2.1.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "datasets" },
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "spacy" },
+    { name = "torch" },
+    { name = "tqdm" },
+    { name = "transformers" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5c/35/d8e3906a6887e7dfbaf1d09fc9a7c16f117064eefc139ddacf7595b0db20/fastcoref-2.1.6.tar.gz", hash = "sha256:cf3bc2764cca1db06df8ff40e513d7f79d26f0c340d0e442bd66a85673610b9e", size = 27476, upload-time = "2023-05-26T14:45:28.579Z" }
+
+[[package]]
 name = "fastmcp-slim"
 version = "4.1.8"
 source = { registry = "https://pypi.org/simple" }
@@ -1238,10 +1253,16 @@ dependencies = [
     { name = "transformers" },
 ]
 
+[package.optional-dependencies]
+fastcoref = [
+    { name = "fastcoref" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.4.1" },
     { name = "datasets", specifier = ">=5.2.0" },
+    { name = "fastcoref", marker = "extra == 'fastcoref'", specifier = ">=2.1.6" },
     { name = "gliner", specifier = ">=0.2.26" },
     { name = "hnswlib", specifier = ">=0.8.0" },
     { name = "jsonlines", specifier = ">=4.0.0" },
@@ -1262,6 +1283,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.2" },
     { name = "transformers", specifier = ">=4.51.3" },
 ]
+provides-extras = ["fastcoref"]
 
 [[package]]
 name = "lang3s-repo"

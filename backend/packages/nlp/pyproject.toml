@@ -30,6 +30,9 @@ dependencies = [
   "pyyaml>=6.0.3",
 ]
 
+[project.optional-dependencies]
+fastcoref = ["fastcoref>=2.1.6"]
+
 [tool.uv.sources]
 lang3s-core = { workspace = true }
 lang3s-ml = { workspace = true }

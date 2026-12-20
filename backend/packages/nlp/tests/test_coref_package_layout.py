@@ -49,6 +49,7 @@ RUNTIME_MODULES = [
     "pipeline_step",
     "quotes",
     "ranker",
+    "sieve_fastcoref",
     "sieve_head_match",
     "sieve_mentions",
     "sieve_neural",
