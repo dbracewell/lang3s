@@ -474,7 +474,7 @@ export type IsolatedOntologyEntry = {
     /**
      * Mappings
      */
-    mappings?: Array<OntologyMapping>;
+    mappings?: Array<Lang3sNlpOntologyCoreOntologyMapping>;
     /**
      * Properties
      */
@@ -653,6 +653,20 @@ export type MetadataSource = 'document' | 'annotation' | 'sentence';
 export type NumpyArray = Array<number>;
 
 /**
+ * OntologyColorInformation
+ */
+export type OntologyColorInformation = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Color
+     */
+    color: string;
+};
+
+/**
  * OntologyConceptCreate
  *
  * Request body for creating a new ontology concept under an existing parent.
@@ -710,26 +724,6 @@ export type OntologyFrontEnd = {
     nodes: {
         [key: string]: IsolatedOntologyEntry;
     };
-};
-
-/**
- * OntologyMapping
- *
- * External tag or alias mapping associated with an ontology entry.
- *
- * Attributes:
- * id: Optional integer database identifier.
- * mapping: Lowercase string representation of the external tag (e.g. 'gpe', 'per').
- */
-export type OntologyMapping = {
-    /**
-     * Id
-     */
-    id?: number | null;
-    /**
-     * Mapping
-     */
-    mapping: string;
 };
 
 /**
@@ -911,6 +905,38 @@ export type TextAnnotation = {
     embedding?: NumpyArray;
 };
 
+/**
+ * OntologyMapping
+ *
+ * External tag or alias mapping associated with an ontology entry.
+ *
+ * Attributes:
+ * id: Optional integer database identifier.
+ * mapping: Lowercase string representation of the external tag (e.g. 'gpe', 'per').
+ */
+export type Lang3sNlpOntologyCoreOntologyMapping = {
+    /**
+     * Id
+     */
+    id?: number | null;
+    /**
+     * Mapping
+     */
+    mapping: string;
+};
+
+/**
+ * OntologyMapping
+ */
+export type Lang3sServicesDomainOntologySchemasOntologyMapping = {
+    /**
+     * Mapping
+     */
+    mapping: {
+        [key: string]: OntologyColorInformation;
+    };
+};
+
 export type OntologyNameExistsData = {
     body?: never;
     path: {
@@ -1001,6 +1027,47 @@ export type OntologyGetResponses = {
 };
 
 export type OntologyGetResponse = OntologyGetResponses[keyof OntologyGetResponses];
+
+export type OntologyGetMappingData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/ontology/mappings';
+};
+
+export type OntologyGetMappingErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * Not Found
+     */
+    404: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type OntologyGetMappingError = OntologyGetMappingErrors[keyof OntologyGetMappingErrors];
+
+export type OntologyGetMappingResponses = {
+    /**
+     * Successful Response
+     */
+    200: Lang3sServicesDomainOntologySchemasOntologyMapping;
+};
+
+export type OntologyGetMappingResponse = OntologyGetMappingResponses[keyof OntologyGetMappingResponses];
 
 export type OntologyCreateConceptData = {
     body: OntologyConceptCreate;
