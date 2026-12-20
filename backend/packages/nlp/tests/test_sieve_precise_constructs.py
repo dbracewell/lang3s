@@ -477,6 +477,41 @@ def _role_doc(modifiers: Sequence[str], name: Sequence[str], verb: str = "spoke"
     return _build([tokens], entities=[(len(modifiers), n, "PERSON")], noun_chunks=[(0, n)])
 
 
+def _role_state(
+    modifiers: Sequence[str],
+    name: Sequence[str],
+    *,
+    verb: str = "spoke",
+    overrides: dict[tuple[int, int], dict[str, Any]] | None = None,
+) -> CorefState:
+    """Build a ``CorefState`` for ``_role_doc`` with an explicit outer title+name mention.
+
+    Story 148 filters the untrimmed ``<role> <name>`` NP out of ``extract_sieve_mentions`` when a coreferent entity
+    covers its head, so these sieve-level unit tests inject the outer mention directly alongside the extracted name.
+    """
+    n = len(modifiers) + len(name)
+    doc = _role_doc(modifiers, name, verb=verb)
+    _LIVE_DOCUMENTS.append(doc)
+    extracted = extract_sieve_mentions(doc)
+    assert all((m.start, m.end) != (0, n) for m in extracted)
+    outer = SieveMention(
+        index=0,
+        start=0,
+        end=n,
+        sentence_index=0,
+        text=" ".join((*modifiers, *name)),
+        head=doc.text.tokens[n - 1],
+        is_proper=True,
+    )
+    mentions = [outer, *(dataclasses.replace(m, index=i) for i, m in enumerate(extracted, start=1))]
+    if overrides:
+        mentions = [
+            dataclasses.replace(m, **{k: frozenset(v) for k, v in overrides.get((m.start, m.end), {}).items()})
+            for m in mentions
+        ]
+    return CorefState(mentions)
+
+
 @pytest.mark.parametrize(
     ("modifiers", "name"),
     [
@@ -487,7 +522,7 @@ def _role_doc(modifiers: Sequence[str], name: Sequence[str], verb: str = "spoke"
 )
 def test_role_appositive_merges_a_title_modifier_with_its_proper_name(modifiers: list[str], name: list[str]):
     n = len(modifiers) + len(name)
-    state = _state(_role_doc(modifiers, name))
+    state = _role_state(modifiers, name)
 
     role_appositive_match(state)
 
@@ -504,7 +539,7 @@ def test_role_appositive_merges_a_title_modifier_with_its_proper_name(modifiers:
 )
 def test_role_appositive_blocks_an_inanimate_modifier(modifiers: list[str], name: list[str]):
     n = len(modifiers) + len(name)
-    state = _state(_role_doc(modifiers, name, verb="struck"))
+    state = _role_state(modifiers, name, verb="struck")
 
     role_appositive_match(state)
 
@@ -513,7 +548,7 @@ def test_role_appositive_blocks_an_inanimate_modifier(modifiers: list[str], name
 
 def test_role_appositive_blocks_a_gender_incompatible_title():
     """``Actress John Smith``: the lexicon marks ``actress`` feminine and ``John`` masculine."""
-    state = _state(_role_doc(["Actress"], ["John", "Smith"], verb="sang"))
+    state = _role_state(["Actress"], ["John", "Smith"], verb="sang")
 
     role_appositive_match(state)
 
@@ -901,18 +936,20 @@ def test_predicate_nominative_blocked_by_i_within_i_at_cluster_level():
 
 
 def test_role_appositive_blocked_by_an_injected_gender_clash():
-    state = _with_attrs(
-        _role_doc(["Prime", "Minister"], ["Boris", "Johnson"]),
-        {(0, 4): {"genders": {"Fem"}}, (2, 4): {"genders": {"Masc"}}},
+    state = _role_state(
+        ["Prime", "Minister"],
+        ["Boris", "Johnson"],
+        overrides={(0, 4): {"genders": {"Fem"}}, (2, 4): {"genders": {"Masc"}}},
     )
 
     _assert_blocked_and_unchanged(state, role_appositive_match, (0, 4), (2, 4))
 
 
 def test_role_appositive_blocked_by_an_injected_animacy_clash():
-    state = _with_attrs(
-        _role_doc(["CEO"], ["Tim", "Cook"]),
-        {(0, 3): {"animacies": {"inanimate"}}, (1, 3): {"animacies": {"animate"}}},
+    state = _role_state(
+        ["CEO"],
+        ["Tim", "Cook"],
+        overrides={(0, 3): {"animacies": {"inanimate"}}, (1, 3): {"animacies": {"animate"}}},
     )
 
     _assert_blocked_and_unchanged(state, role_appositive_match, (0, 3), (1, 3))

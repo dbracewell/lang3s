@@ -851,3 +851,68 @@ def test_ac5_end_to_end_with_spacy(monkeypatch: pytest.MonkeyPatch):
         assert ent[Metadata.COREF_TEXT] == "JOHN"
         assert ent.source == f"coref@{_installed_version()}"
     assert doc.text.sentences[1].text_with_coref() == "John opened John laptop."
+
+
+def test_story_148_pipeline_creates_no_coref_entity_for_coordinated_np():
+    person = {Metadata.ENT_TYPE: "PERSON"}
+    doc = _build(
+        [
+            [
+                Tok("Dennis", "PROPN", "NNP", "compound", 1, person),
+                Tok("Bergkamp", "PROPN", "NNP", "nsubj", 6, person),
+                Tok("and", "CCONJ", "CC", "cc", 1),
+                Tok("Jose", "PROPN", "NNP", "compound", 5, person),
+                Tok("Antonio", "PROPN", "NNP", "compound", 5, person),
+                Tok("Reyes", "PROPN", "NNP", "conj", 1, person),
+                Tok("scored", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 6),
+            ],
+            [
+                Tok("They", "PRON", "PRP", "nsubj", 1),
+                Tok("celebrated", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 1),
+            ],
+        ],
+        entities=[(0, 2, "PERSON"), (3, 6, "PERSON")],
+    )
+
+    HybridCorefPipeline().run(doc)
+
+    assert not any(
+        e.source.startswith("coref@") and (e.start, e.end) == (0, 6) for e in doc.text.entities
+    )
+    assert _the_entity_at(doc, (0, 2)).content == "Dennis Bergkamp"
+    assert _the_entity_at(doc, (3, 6)).content == "Jose Antonio Reyes"
+
+
+def test_story_148_pipeline_creates_no_coref_entity_for_broad_np_wrapping_entity():
+    person = {Metadata.ENT_TYPE: "PERSON"}
+    org = {Metadata.ENT_TYPE: "ORG"}
+    doc = _build(
+        [
+            [
+                Tok("Gunners", "PROPN", "NNP", "compound", 3, org),
+                Tok("boss", "NOUN", "NN", "compound", 3),
+                Tok("Arsene", "PROPN", "NNP", "compound", 3, person),
+                Tok("Wenger", "PROPN", "NNP", "nsubj", 4, person),
+                Tok("spoke", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 4),
+            ],
+            [
+                Tok("He", "PRON", "PRP", "nsubj", 1),
+                Tok("smiled", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 1),
+            ],
+        ],
+        entities=[(2, 4, "PERSON")],
+        noun_chunks=[(0, 4)],
+    )
+
+    HybridCorefPipeline().run(doc)
+
+    assert not any(
+        e.source.startswith("coref@") and (e.start, e.end) == (0, 4) for e in doc.text.entities
+    )
+    wenger = _the_entity_at(doc, (2, 4))
+    he = _the_entity_at(doc, (6, 7))
+    assert he[Metadata.COREF] == wenger.id

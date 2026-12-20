@@ -27,7 +27,7 @@ resolved by ``HybridCorefPipeline(stages={"sieve", "hobbs"})`` or unioned direct
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -354,9 +354,33 @@ def _mention(state: CorefState, span: Span) -> SieveMention:
     return matches[0]
 
 
-def _resolve(doc: Document, spans: Sequence[Span]) -> CorefState:
-    """Union the mentions at ``spans`` into one cluster and write it with ``_finalize``."""
-    state = CorefState(extract_sieve_mentions(doc), language_code="en")
+def _resolve(doc: Document, spans: Sequence[Span], *, extra_spans: Sequence[Span] = ()) -> CorefState:
+    """Union the mentions at ``spans`` into one cluster and write it with ``_finalize``.
+
+    Story 148 filters padded NPs out of ``extract_sieve_mentions`` when a coreferent entity covers their head, so
+    tests exercising ``cluster_name``/``_finalize`` with a padded member alongside its trimmed entity pass it in
+    ``extra_spans``.
+    """
+    extracted = extract_sieve_mentions(doc)
+    tokens = doc.text.tokens
+    synthetic: list[SieveMention] = []
+    for start, end in extra_spans:
+        assert all((m.start, m.end) != (start, end) for m in extracted), (
+            f"expected {(start, end)} to be filtered out by extract_sieve_mentions"
+        )
+        synthetic.append(
+            SieveMention(
+                index=0,
+                start=start,
+                end=end,
+                sentence_index=tokens[start].sentence_index,
+                text=" ".join(t.content for t in tokens[start:end]),
+                head=tokens[end - 1],
+                is_proper=True,
+            )
+        )
+    mentions = [replace(m, index=i) for i, m in enumerate((*synthetic, *extracted))]
+    state = CorefState(mentions, language_code="en")
     first = _mention(state, spans[0]).index
     for span in spans[1:]:
         assert state.merge(first, _mention(state, span).index), f"test setup: {span} cannot join {spans[0]}"
@@ -512,7 +536,7 @@ def test_ac2_existing_entity_over_the_name_span_is_reused():
     doc = _blair_doc(padded_entity=False)
     members: list[Span] = [(0, 4), (2, 4), (6, 8), (10, 12), (14, 15)]
 
-    _resolve(doc, members)
+    _resolve(doc, members, extra_spans=[(0, 4)])
 
     name = _cluster_name(doc, members)
     assert name.content == "Tony Blair", f"cluster named by {_describe(name)}"
@@ -684,7 +708,7 @@ def test_ac3_trimmed_name_is_used_when_an_existing_entity_covers_it_exactly(buil
     doc = build(trimmed_entity=True)
     members: list[Span] = [(0, 4), (2, 4), (6, 7)]
 
-    _resolve(doc, members)
+    _resolve(doc, members, extra_spans=[(0, 4)])
 
     name = _cluster_name(doc, members)
     assert (name.start, name.end) == (2, 4), f"cluster named by {_describe(name)}"

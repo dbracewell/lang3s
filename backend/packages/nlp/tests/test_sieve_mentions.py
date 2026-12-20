@@ -19,6 +19,7 @@ from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
 from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
 from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
+from lang3s.nlp.utils.constituent_tree import build_constituent_tree
 
 # --------------------------------------------------------------------------------------------------------------------
 # Hand-built documents
@@ -581,3 +582,215 @@ def test_speaker_label_mention_keeps_every_other_mention_once_and_indices_dense(
     spans = sorted((m.start, m.end) for m in mentions)
     assert spans == [(0, 1), (2, 4), (5, 6), (8, 9)]
     assert [m.index for m in mentions] == list(range(len(mentions)))
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 148: prefer coreferent entity mentions over coordinated and broad NPs
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _bergkamp_and_reyes_sentence() -> list[Tok]:
+    """``Dennis Bergkamp and Jose Antonio Reyes scored .`` (tokens 0-7): coordinated NP (0, 6)."""
+    return [
+        Tok("Dennis", "PROPN", "NNP", "compound", 1, PERSON),
+        Tok("Bergkamp", "PROPN", "NNP", "nsubj", 6, PERSON),
+        Tok("and", "CCONJ", "CC", "cc", 1),
+        Tok("Jose", "PROPN", "NNP", "compound", 5, PERSON),
+        Tok("Antonio", "PROPN", "NNP", "compound", 5, PERSON),
+        Tok("Reyes", "PROPN", "NNP", "conj", 1, PERSON),
+        Tok("scored", "VERB", "VBD", "ROOT"),
+        Tok(".", "PUNCT", ".", "punct", 6),
+    ]
+
+
+def _procter_and_gamble_sentence() -> list[Tok]:
+    """``Procter and Gamble grew .`` (tokens 0-4): coordinated NP (0, 3)."""
+    return [
+        Tok("Procter", "PROPN", "NNP", "nsubj", 3),
+        Tok("and", "CCONJ", "CC", "cc", 0),
+        Tok("Gamble", "PROPN", "NNP", "conj", 0),
+        Tok("grew", "VERB", "VBD", "ROOT"),
+        Tok(".", "PUNCT", ".", "punct", 3),
+    ]
+
+
+def _arsene_wenger_sentence() -> list[Tok]:
+    """``Gunners boss Arsene Wenger spoke .`` (tokens 0-5): broad NP (0, 4) headed by ``Wenger`` (3)."""
+    return [
+        Tok("Gunners", "PROPN", "NNP", "compound", 3, ORG),
+        Tok("boss", "NOUN", "NN", "compound", 3),
+        Tok("Arsene", "PROPN", "NNP", "compound", 3, PERSON),
+        Tok("Wenger", "PROPN", "NNP", "nsubj", 4, PERSON),
+        Tok("spoke", "VERB", "VBD", "ROOT"),
+        Tok(".", "PUNCT", ".", "punct", 4),
+    ]
+
+
+def test_coordinated_np_without_exact_entity_is_excluded_keeping_conjuncts():
+    doc = _build(
+        [_bergkamp_and_reyes_sentence()],
+        entities=[(0, 2, "PERSON"), (3, 6, "PERSON")],
+    )
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert _by_span(mentions, 0, 6) == []
+    assert _texts(mentions) == ["Dennis Bergkamp", "Jose Antonio Reyes"]
+
+
+def test_coordinated_np_with_exact_coreferent_entity_is_kept():
+    doc = _build(
+        [_procter_and_gamble_sentence()],
+        entities=[(0, 3, "ORG")],
+        noun_chunks=[(0, 1), (2, 3)],
+    )
+    tree = build_constituent_tree(doc.text.sentences[0])
+    assert tree is not None
+    assert any(n.label == "NP" and (n.start, n.end) == (0, 3) and n.is_coordinated for n in tree.iter_bfs())
+
+    mentions = extract_sieve_mentions(doc)
+
+    pg = _by_span(mentions, 0, 3)
+    assert len(pg) == 1
+    assert pg[0].text == "Procter and Gamble"
+    assert pg[0].is_entity is True
+    assert pg[0].ner_types == {"ORG"}
+
+
+def test_coordinated_np_with_exact_non_coreferent_entity_is_excluded():
+    doc = _build(
+        [
+            [
+                Tok("Monday", "PROPN", "NNP", "nsubj", 3),
+                Tok("and", "CCONJ", "CC", "cc", 0),
+                Tok("Tuesday", "PROPN", "NNP", "conj", 0),
+                Tok("passed", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 3),
+            ]
+        ],
+        entities=[(0, 3, "DATE")],
+        noun_chunks=[(0, 1), (2, 3)],
+    )
+    tree = build_constituent_tree(doc.text.sentences[0])
+    assert tree is not None
+    assert any(n.label == "NP" and (n.start, n.end) == (0, 3) and n.is_coordinated for n in tree.iter_bfs())
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert _by_span(mentions, 0, 3) == []
+
+
+def test_coordinated_np_with_non_entity_conjuncts_excludes_coordinated_span_keeping_conjuncts():
+    doc = _build(
+        [
+            [
+                Tok("The", "DET", "DT", "det", 1),
+                Tok("cat", "NOUN", "NN", "nsubj", 5),
+                Tok("and", "CCONJ", "CC", "cc", 1),
+                Tok("the", "DET", "DT", "det", 4),
+                Tok("dog", "NOUN", "NN", "conj", 1),
+                Tok("ran", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 5),
+            ]
+        ],
+        noun_chunks=[(0, 2), (3, 5)],
+    )
+    tree = build_constituent_tree(doc.text.sentences[0])
+    assert tree is not None
+    assert any(n.label == "NP" and (n.start, n.end) == (0, 5) and n.is_coordinated for n in tree.iter_bfs())
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert _by_span(mentions, 0, 5) == []
+    assert _texts(mentions) == ["The cat", "the dog"]
+
+
+def test_np_strictly_containing_head_covering_coreferent_entity_is_excluded():
+    doc = _build(
+        [_arsene_wenger_sentence()],
+        entities=[(2, 4, "PERSON")],
+        noun_chunks=[(0, 4)],
+    )
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert _by_span(mentions, 0, 4) == []
+    assert _texts(mentions) == ["Arsene Wenger"]
+    assert mentions[0].is_entity is True
+    assert mentions[0].ner_types == {"PERSON"}
+
+
+def test_np_with_exact_coreferent_entity_is_kept_even_with_inner_head_covering_entity():
+    doc = _build(
+        [_arsene_wenger_sentence()],
+        entities=[(0, 4, "PERSON"), (2, 4, "PERSON")],
+        noun_chunks=[(0, 4)],
+    )
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert len(_by_span(mentions, 0, 4)) == 1
+    assert len(_by_span(mentions, 2, 4)) == 1
+
+
+def test_np_containing_non_head_covering_entity_is_kept_alongside_entity():
+    doc = _build(
+        [
+            [
+                Tok("The", "DET", "DT", "det", 2),
+                Tok("Acme", "PROPN", "NNP", "compound", 2, ORG),
+                Tok("board", "NOUN", "NN", "nsubj", 3),
+                Tok("met", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 3),
+            ]
+        ],
+        entities=[(1, 2, "ORG")],
+        noun_chunks=[(0, 3)],
+    )
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert _texts(mentions) == ["The Acme board", "Acme"]
+
+
+def test_np_containing_possessive_pronoun_not_covering_head_is_kept():
+    doc = _build(
+        [
+            [
+                Tok("his", "PRON", "PRP$", "poss", 1),
+                Tok("sister", "NOUN", "NN", "nsubj", 2),
+                Tok("arrived", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 2),
+            ]
+        ],
+        entities=[(0, 1, "PERSON")],
+        noun_chunks=[(0, 2)],
+    )
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert _texts(mentions) == ["his sister", "his"]
+
+
+@pytest.mark.parametrize(
+    "entity_type",
+    ["DATE", "TIME", "CARDINAL", "MONEY", "ORDINAL", "QUANTITY", "PERCENT"],
+)
+def test_non_coreferent_entity_covering_head_does_not_exclude_enclosing_np(entity_type: str):
+    doc = _build(
+        [
+            [
+                Tok("Last", "ADJ", "JJ", "amod", 1),
+                Tok("period", "NOUN", "NN", "nsubj", 2),
+                Tok("ended", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 2),
+            ]
+        ],
+        entities=[(1, 2, entity_type)],
+        noun_chunks=[(0, 2)],
+    )
+
+    mentions = extract_sieve_mentions(doc)
+
+    assert _texts(mentions) == ["Last period"]
+    assert _by_span(mentions, 1, 2) == []
