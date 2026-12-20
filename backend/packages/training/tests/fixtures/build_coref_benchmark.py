@@ -5,7 +5,7 @@ regenerate; never hand-edit text or character offsets in the JSON.
 
 Usage (run from ``backend/``)::
 
-    pnpm uv python packages/nlp/tests/fixtures/build_coref_benchmark.py [--output PATH]
+    pnpm uv python packages/training/tests/fixtures/build_coref_benchmark.py [--output PATH]
 
 Without ``--output`` the script overwrites ``coref_benchmark.json`` next to this file.
 

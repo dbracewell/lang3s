@@ -26,11 +26,11 @@ import pytest
 import torch
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref.eval.benchmark import BenchmarkDocument, align_char_span, load_benchmark
-from lang3s.nlp.pipeline.coref.eval.coref_eval import extract_predicted_clusters
 from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import AnnotationTypes, Document
+from lang3s.training.coref.eval.benchmark import BenchmarkDocument, align_char_span, load_benchmark
+from lang3s.training.coref.eval.coref_eval import extract_predicted_clusters
 
 FIXTURE = Path(__file__).parent / "fixtures" / "coref_benchmark.json"
 DIM = config.semantic_embedding_dimension

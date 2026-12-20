@@ -819,8 +819,10 @@ def test_ac5_feature_fingerprint_changes_with_a_runtime_coref_module(coref_copy:
 @pytest.mark.parametrize("name", EVAL_COREF_MODULES)
 def test_ac5_feature_fingerprint_ignores_a_change_under_eval(coref_copy: Callable[[], Path], name: str):
     copy = coref_copy()
-    path = copy / "eval" / name
-    assert path.is_file(), f"story 138: eval module {name} must live in the coref eval/ subpackage"
+    eval_dir = copy / "eval"
+    eval_dir.mkdir(exist_ok=True)
+    path = eval_dir / name
+    path.write_text("# moved eval module\n")
     before = _cache().feature_fingerprint()
     path.write_bytes(path.read_bytes() + b"\n# benchmark change\n")
 
@@ -829,9 +831,11 @@ def test_ac5_feature_fingerprint_ignores_a_change_under_eval(coref_copy: Callabl
 
 def test_ac5_feature_fingerprint_ignores_a_new_module_under_eval(coref_copy: Callable[[], Path]):
     copy = coref_copy()
-    assert (copy / "eval").is_dir(), "story 138: the coref package must have an eval/ subpackage"
+    assert not (copy / "eval").exists(), "story 146: eval/ moved to lang3s-training"
+    eval_dir = copy / "eval"
+    eval_dir.mkdir()
     before = _cache().feature_fingerprint()
-    (copy / "eval" / "new_report.py").write_text("X = 1\n")
+    (eval_dir / "new_report.py").write_text("X = 1\n")
 
     assert _cache().feature_fingerprint() == before
 

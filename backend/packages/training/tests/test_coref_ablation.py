@@ -13,17 +13,17 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from lang3s.nlp import coref_benchmark
-from lang3s.nlp.pipeline.coref.eval.benchmark import BenchmarkDocument, ProfileRun, run_profiles
-from lang3s.nlp.pipeline.coref.eval.conll_metrics import CorefMetrics, Score
-from lang3s.nlp.pipeline.coref.eval.coref_eval import (
+from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, LINGMESS_MODEL, FastCorefBackend
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, Text
+from lang3s.training.coref import coref_benchmark
+from lang3s.training.coref.eval.benchmark import BenchmarkDocument, ProfileRun, run_profiles
+from lang3s.training.coref.eval.conll_metrics import CorefMetrics, Score
+from lang3s.training.coref.eval.coref_eval import (
     ComparisonReport,
     CorpusEvaluation,
     DocumentEvaluation,
     GoldCluster,
 )
-from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, LINGMESS_MODEL, FastCorefBackend
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, Text
 
 
 def _make_doc(name: str = "doc-1", words: list[str] | None = None) -> Document:
@@ -117,7 +117,7 @@ def test_run_profiles_records_timing_passes_backend_and_deep_copies(monkeypatch:
             assert document.text is not None
             document.text.metadata_json["mutated"] = "yes"
 
-    monkeypatch.setattr("lang3s.nlp.pipeline.coref.eval.benchmark.HybridCorefPipeline", FakePipeline)
+    monkeypatch.setattr("lang3s.training.coref.eval.benchmark.HybridCorefPipeline", FakePipeline)
 
     doc = _benchmark_doc()
     backend = FastCorefBackend(model=_FakeModel(), model_name=FCOREF_MODEL)

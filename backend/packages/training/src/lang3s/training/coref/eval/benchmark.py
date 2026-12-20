@@ -20,12 +20,12 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt
 
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
+from lang3s.nlp.pipeline.coref.sieve_fastcoref import FastCorefBackend
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata
 
-from ..hybrid import HybridCorefPipeline
-from ..ranker import FastCorefRanker
-from ..sieve_fastcoref import FastCorefBackend
 from .coref_eval import (
     PHENOMENA,
     CorpusEvaluation,

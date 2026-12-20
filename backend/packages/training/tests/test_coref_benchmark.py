@@ -1,6 +1,6 @@
 """Story 116: multi-genre real-world coreference benchmark and quality gates.
 
-Interface under test (approved design, ``lang3s.nlp.pipeline.coref.eval.benchmark``; the package root re-exports
+Interface under test (approved design, ``lang3s.training.coref.eval.benchmark``; the package root re-exports
 nothing):
 
 - ``GENRES = ("political_news", "business_ma", "narrative_dialogue", "technical", "precision_trap")`` and
@@ -41,8 +41,10 @@ import pytest
 import torch
 
 from lang3s.core import config
-from lang3s.nlp.pipeline.coref.eval import benchmark as _benchmark
-from lang3s.nlp.pipeline.coref.eval.benchmark import (
+from lang3s.nlp.pipeline.spacy import core_nlp
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
+from lang3s.training.coref.eval import benchmark as _benchmark
+from lang3s.training.coref.eval.benchmark import (
     GENRES,
     PROFILES,
     TRAP_KINDS,
@@ -54,14 +56,12 @@ from lang3s.nlp.pipeline.coref.eval.benchmark import (
     run_profiles,
     trap_violations,
 )
-from lang3s.nlp.pipeline.coref.eval.coref_eval import (
+from lang3s.training.coref.eval.coref_eval import (
     PHENOMENA,
     CorpusEvaluation,
     GoldDocument,
     extract_predicted_clusters,
 )
-from lang3s.nlp.pipeline.spacy import core_nlp
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 FIXTURE = Path(__file__).parent / "fixtures" / "coref_benchmark.json"
 DIM = config.semantic_embedding_dimension

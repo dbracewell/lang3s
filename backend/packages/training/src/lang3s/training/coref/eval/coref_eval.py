@@ -14,11 +14,11 @@ from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
+from lang3s.nlp.pipeline.coref.sieve_mentions import span_head
 from lang3s.nlp.schema import Document, Metadata
 
-from ..hybrid import HybridCorefPipeline
-from ..ranker import FastCorefRanker
-from ..sieve_mentions import span_head
 from .conll_metrics import CorefMetrics, Score, evaluate_partitions, micro_average
 
 __all__ = [

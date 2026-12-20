@@ -13,10 +13,10 @@ any) holds no earlier mention and no non-pronoun mention.
 
 import pytest
 
-from lang3s.nlp.pipeline.coref.eval.coref_eval import extract_predicted_clusters
 from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata, TextAnnotation
+from lang3s.training.coref.eval.coref_eval import extract_predicted_clusters
 
 BORIS = "BORIS JOHNSON"
 JOHNSON = "JOHNSON"

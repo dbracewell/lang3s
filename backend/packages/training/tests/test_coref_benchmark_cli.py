@@ -16,8 +16,8 @@ Interface under test (approved design):
   (a predicted mention outside every gold cluster counts as its own entity) or the number of predicted pieces a gold
   cluster is split into (a gold mention in no predicted cluster is its own piece). Both lists are sorted by
   ``entities`` descending, then mention count descending.
-- ``lang3s.nlp.coref_benchmark.coref_eval_cli`` (registered on the ``lang3s.nlp.__main__`` ``cli`` group as
-  ``coref-eval``) with ``--dataset PATH`` (required, must exist), ``--profile`` (repeatable choice of ``PROFILES``,
+- ``lang3s.training.coref.coref_benchmark.coref_eval_cli`` (registered on the ``lang3s.training.__main__`` ``cli`` group
+  as ``coref-eval``) with ``--dataset PATH`` (required, must exist), ``--profile`` (repeatable choice of ``PROFILES``,
   default all four) and ``--top N`` (default 5). It skips ``hybrid`` with a ``Skipping profile 'hybrid'`` line naming
   ``coref.pt`` when ``config.models_dir / "coref.pt"`` is missing, otherwise passes
   ``HybridCorefPipeline.load().ranker`` to ``run_profiles``. It prints ``ComparisonReport.format_table()``,
@@ -33,7 +33,8 @@ annotations with ``Metadata.COREF`` ids. No model download, no GPU, no real ``co
 Story 139: by default ``coref-eval`` annotates the loaded documents with the production pre-coref steps before it runs
 any profile, and ``--parse-only`` keeps the spaCy-only behavior. Every report starts with the line
 ``Annotation mode: production`` or ``Annotation mode: parse-only``. **Seam (the implementation must follow it):**
-``lang3s.nlp.coref_benchmark`` imports ``pre_coref_steps`` and ``annotate_parsed`` from ``lang3s.nlp.pipeline.core``
+``lang3s.training.coref.coref_benchmark`` imports ``pre_coref_steps`` and ``annotate_parsed`` from
+``lang3s.nlp.pipeline.core``
 as module-level names, and in production mode calls
 ``coref_benchmark.annotate_parsed(documents, coref_benchmark.pre_coref_steps())`` (``documents`` being the loaded
 ``BenchmarkDocument.document`` objects) after loading the dataset and before the first ``run_profiles`` call, which it
@@ -56,9 +57,12 @@ import torch
 from click.testing import CliRunner
 
 from lang3s.core import config
-from lang3s.nlp import coref_benchmark
-from lang3s.nlp.__main__ import cli
-from lang3s.nlp.pipeline.coref.eval.benchmark import (
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.spacy import core_nlp
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
+from lang3s.training.__main__ import cli
+from lang3s.training.coref import coref_benchmark
+from lang3s.training.coref.eval.benchmark import (
     BenchmarkDocument,
     ErrorCluster,
     TrapViolation,
@@ -68,10 +72,7 @@ from lang3s.nlp.pipeline.coref.eval.benchmark import (
     load_dataset,
     trap_violations,
 )
-from lang3s.nlp.pipeline.coref.eval.coref_eval import GoldCluster
-from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
-from lang3s.nlp.pipeline.spacy import core_nlp
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
+from lang3s.training.coref.eval.coref_eval import GoldCluster
 
 Span = tuple[int, int]
 
@@ -460,9 +461,31 @@ def _invoke(*args: str) -> Any:
     return CliRunner().invoke(coref_benchmark.coref_eval_cli, list(args))
 
 
-def test_ac3_cli_is_registered_on_the_nlp_cli_group():
+def test_ac3_cli_is_registered_on_the_training_cli_group():
     assert "coref-eval" in cli.commands
     assert cli.commands["coref-eval"] is coref_benchmark.coref_eval_cli
+
+
+def test_ac4_coref_eval_cli_keeps_exactly_its_options():
+    import click
+
+    command = cli.commands["coref-eval"]
+    options = {
+        param.name: (tuple(param.opts), param.multiple, param.required)
+        for param in command.params
+        if isinstance(param, click.Option)
+    }
+
+    assert options == {
+        "dataset": (("--dataset",), False, True),
+        "profiles": (("--profile",), True, False),
+        "checkpoints": (("--checkpoint",), True, False),
+        "neural_backends": (("--neural",), True, False),
+        "json_out": (("--json-out",), False, False),
+        "top": (("--top",), False, False),
+        "parse_only": (("--parse-only",), False, False),
+    }
+    assert [type(p) for p in command.params if not isinstance(p, click.Option)] == []
 
 
 def test_ac3_cli_help_lists_its_options():
@@ -1164,8 +1187,8 @@ def test_story139_ac3_parse_only_prints_the_same_tables_as_before(
     conll_file: Path, empty_models_dir: Path, forbid_annotation: None
 ):
     """The report after the mode line is exactly what the CLI printed before story 139 (rebuilt from its parts)."""
-    from lang3s.nlp.pipeline.coref.eval.benchmark import PROFILES, run_profiles
-    from lang3s.nlp.pipeline.coref.eval.coref_eval import ComparisonReport
+    from lang3s.training.coref.eval.benchmark import PROFILES, run_profiles
+    from lang3s.training.coref.eval.coref_eval import ComparisonReport
 
     result = _invoke(
         "--dataset", str(conll_file), "--parse-only", "--profile", "hobbs", "--profile", "sieve+hobbs", "--top", "2"
@@ -1247,7 +1270,7 @@ def test_story139_ac2_a_dataset_that_fails_to_load_runs_no_step(
 
 def test_story139_ac5_the_benchmark_gate_path_parses_with_spacy_only(forbid_annotation: None):
     """The story 116 gate (``load_benchmark`` then ``run_profiles``) never runs the pre-coref steps or embeds."""
-    from lang3s.nlp.pipeline.coref.eval.benchmark import PROFILES, load_benchmark, run_profiles
+    from lang3s.training.coref.eval.benchmark import PROFILES, load_benchmark, run_profiles
 
     docs = load_benchmark(BENCHMARK_FIXTURE)
     runs = run_profiles(docs, {"sieve+hobbs": PROFILES["sieve+hobbs"]})
