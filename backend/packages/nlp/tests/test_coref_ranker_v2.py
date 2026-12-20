@@ -759,7 +759,7 @@ def test_ac5_hybrid_load_builds_a_version_2_ranker_from_a_version_2_checkpoint(
     caplog.set_level(logging.DEBUG)
     saved = _save(models_dir / "coref.pt", _ranker(2, seed=4), feature_version=2, meta_dim=16)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert pipeline.ranker is not None
     assert cast(Any, pipeline.ranker).feature_version == 2
@@ -771,7 +771,7 @@ def test_ac5_hybrid_load_builds_a_version_2_ranker_from_a_version_2_checkpoint(
 def test_ac5_hybrid_load_uses_the_checkpoints_meta_dim(models_dir: Path):
     saved = _save(models_dir / "coref.pt", _ranker(2, seed=4, meta_dim=8), feature_version=2, meta_dim=8)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert pipeline.ranker is not None
     _assert_state(pipeline.ranker, saved)
@@ -783,7 +783,7 @@ def test_ac5_hybrid_load_of_a_version_2_checkpoint_scores_per_anaphor(models_dir
     _save(models_dir / "coref.pt", model, feature_version=2, meta_dim=16)
     batch = _batch(3, seed=1)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert pipeline.ranker is not None
     with torch.inference_mode():
@@ -801,7 +801,7 @@ def test_ac5_hybrid_load_of_a_legacy_checkpoint_builds_the_unchanged_version_1_r
         legacy.dummy_score.fill_(0.75)
     saved = _save(models_dir / "coref.pt", legacy)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert pipeline.ranker is not None
     assert cast(Any, pipeline.ranker).feature_version == 1
@@ -818,7 +818,7 @@ def test_ac5_hybrid_load_of_a_legacy_checkpoint_scores_legacy_batches_as_before(
     m, c = _batch(3, seed=1, legacy=True), _batch(3, seed=2, legacy=True)
     distances = torch.tensor([0, 1, 2])
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert pipeline.ranker is not None
     with torch.inference_mode():
@@ -828,7 +828,7 @@ def test_ac5_hybrid_load_of_a_legacy_checkpoint_scores_legacy_batches_as_before(
 def test_ac5_hybrid_load_of_an_explicit_version_1_checkpoint_builds_version_1(models_dir: Path):
     saved = _save(models_dir / "coref.pt", _ranker(1, seed=5), feature_version=1)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert pipeline.ranker is not None
     assert cast(Any, pipeline.ranker).feature_version == 1

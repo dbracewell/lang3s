@@ -13,7 +13,6 @@ from pathlib import Path
 
 import click
 
-from lang3s.core import config
 from lang3s.core.extra.itertools import batch_iterable
 from lang3s.nlp.pipeline.core import annotate_parsed, pre_coref_steps
 from lang3s.nlp.pipeline.coref.eval.benchmark import (
@@ -37,7 +36,6 @@ __all__ = ["coref_eval_cli"]
 
 BASELINE_PROFILE = "sieve+hobbs"
 HYBRID_PROFILE = "hybrid"
-RANKER_CHECKPOINT = "coref.pt"
 CHECKPOINT_PREFIX = "hybrid:"
 NEURAL_BACKENDS: dict[str, str | None] = {
     "f-coref": FCOREF_MODEL,
@@ -189,14 +187,14 @@ def coref_eval_cli(
 
     names = list(dict.fromkeys(profiles or PROFILES))
     ranker = None
+    neural_backend = None
     if HYBRID_PROFILE in names:
-        checkpoint = config.models_dir / RANKER_CHECKPOINT
-        if checkpoint.exists():
-            ranker = HybridCorefPipeline.load().ranker
-            _note_missing_threshold(HYBRID_PROFILE, ranker)
-        else:
-            click.echo(f"Skipping profile '{HYBRID_PROFILE}': no {RANKER_CHECKPOINT} at {checkpoint}")
-            names.remove(HYBRID_PROFILE)
+        try:
+            hybrid_pipeline = HybridCorefPipeline.load()
+        except ImportError as error:
+            raise click.ClickException(str(error)) from error
+        ranker = hybrid_pipeline.ranker
+        neural_backend = hybrid_pipeline.neural_backend
     if not names and not rankers and not selected_neural:
         raise click.ClickException("No profile to run.")
 
@@ -205,7 +203,11 @@ def coref_eval_cli(
         for batch in batch_iterable((doc.document for doc in docs), ANNOTATION_BATCH_SIZE):
             annotate_parsed(batch, steps)
 
-    runs = run_profiles(docs, {name: PROFILES[name] for name in names}, ranker=ranker) if names else {}
+    runs = (
+        run_profiles(docs, {name: PROFILES[name] for name in names}, ranker=ranker, neural_backend=neural_backend)
+        if names
+        else {}
+    )
     for name, path in rankers.items():
         checkpoint_ranker = HybridCorefPipeline.load(path=path).ranker
         profile = f"{CHECKPOINT_PREFIX}{name}"

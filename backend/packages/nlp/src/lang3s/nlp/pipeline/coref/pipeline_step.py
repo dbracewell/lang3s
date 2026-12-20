@@ -1,7 +1,8 @@
 """In-document coreference resolution pipeline step.
 
-Delegates every document to the shared ``HybridCorefPipeline``: the deterministic Stanford sieves, the neural semantic
-ranker (when ``coref.pt`` is available) and Cluster-Aware Hobbs run over one shared cluster state.
+Delegates every document to the shared ``HybridCorefPipeline``: the deterministic Stanford sieves, the neural
+coreference backend (``biu-nlp/f-coref`` by default, or an explicit ``coref.pt`` ranker) and Cluster-Aware Hobbs run
+over one shared cluster state.
 """
 
 from collections.abc import Iterable

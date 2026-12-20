@@ -323,19 +323,32 @@ def test_ac2_hybrid_load_returns_the_ranker_load_ranker_built(
     assert "neural" in pipeline.stages
 
 
-def test_ac2_hybrid_load_passes_the_default_models_dir_path_to_load_ranker(
+def test_ac2_hybrid_load_defaults_to_fcoref_instead_of_load_ranker(
     monkeypatch: pytest.MonkeyPatch, models_dir: Path
 ):
     from lang3s.nlp.pipeline.coref import hybrid as _hybrid
+    from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, FastCorefBackend
 
     _ranker_module()
     spy = _Spy(result=_small_ranker(2, seed=1))
+    backend_calls: list[tuple[str, str]] = []
+    fake_backend = FastCorefBackend(model=object(), model_name=FCOREF_MODEL)  # type: ignore[arg-type]
+
+    def fake_backend_load(
+        cls: type[FastCorefBackend], model_name: str = FCOREF_MODEL, device: str = "cpu"
+    ) -> FastCorefBackend:
+        backend_calls.append((model_name, device))
+        return fake_backend
+
     monkeypatch.setattr(_hybrid, "load_ranker", spy, raising=False)
+    monkeypatch.setattr(FastCorefBackend, "load", classmethod(fake_backend_load))
     _save(models_dir / "coref.pt", _small_ranker(2, seed=2), feature_version=2, meta_dim=16, example_format="hybrid-v1")
 
-    _hybrid.HybridCorefPipeline.load()
+    pipeline = _hybrid.HybridCorefPipeline.load()
 
-    assert spy.calls == [(models_dir / "coref.pt", "cpu")]
+    assert spy.calls == []
+    assert backend_calls == [(FCOREF_MODEL, "cpu")]
+    assert pipeline.neural_backend is fake_backend
 
 
 def test_ac2_hybrid_load_without_a_checkpoint_warns_and_runs_only_deterministic_stages(

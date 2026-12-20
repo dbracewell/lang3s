@@ -834,7 +834,7 @@ def test_load_of_a_checkpoint_without_example_format_warns_but_still_loads(
     caplog.set_level(logging.DEBUG)
     saved = _save_checkpoint(models_dir)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert _legacy_warnings(caplog), [r.getMessage() for r in caplog.records]
     assert pipeline.stages == ("sieve", "neural", "hobbs")
@@ -849,7 +849,7 @@ def test_load_of_a_hybrid_v1_checkpoint_does_not_warn(models_dir: Path, caplog: 
     caplog.set_level(logging.DEBUG)
     _save_checkpoint(models_dir, example_format="hybrid-v1")
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert _legacy_warnings(caplog) == []
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -1156,7 +1156,7 @@ def test_hybrid_load_drops_the_neural_stage_and_warns_for_a_null_merge_threshold
     caplog.set_level(logging.DEBUG)
     _save_checkpoint(models_dir, example_format="hybrid-v1", merge_threshold=None)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert "neural" not in pipeline.stages
     assert pipeline.stages == ("sieve", "hobbs")
@@ -1168,7 +1168,7 @@ def test_hybrid_load_drops_the_neural_stage_and_warns_for_a_null_merge_threshold
 def test_hybrid_load_with_a_null_merge_threshold_keeps_only_the_other_requested_stages(models_dir: Path):
     _save_checkpoint(models_dir, example_format="hybrid-v1", merge_threshold=None)
 
-    pipeline = HybridCorefPipeline.load(stages=("sieve", "neural"))
+    pipeline = HybridCorefPipeline.load(stages=("sieve", "neural"), path=models_dir / "coref.pt")
 
     assert pipeline.stages == ("sieve",)
 
@@ -1180,7 +1180,7 @@ def test_hybrid_load_with_a_null_merge_threshold_never_runs_the_neural_pass(
     calls: list[Any] = []
     monkeypatch.setattr(_hybrid, "neural_semantic_pass", lambda *args, **kwargs: calls.append(args))
 
-    HybridCorefPipeline.load().run(_apple_tech_giant())
+    HybridCorefPipeline.load(path=models_dir / "coref.pt").run(_apple_tech_giant())
 
     assert calls == []
 
@@ -1192,7 +1192,7 @@ def test_hybrid_load_keeps_the_neural_stage_for_a_numeric_or_missing_merge_thres
     caplog.set_level(logging.DEBUG)
     _save_checkpoint(models_dir, example_format="hybrid-v1", **extra)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=models_dir / "coref.pt")
 
     assert pipeline.stages == ("sieve", "neural", "hobbs")
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]

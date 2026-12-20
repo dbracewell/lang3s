@@ -1,8 +1,7 @@
 """Pluggable ``fastcoref`` backend adapter for the hybrid coreference pipeline's ``neural`` stage.
 
-Supports ``biu-nlp/f-coref`` (``FCoref``) and ``biu-nlp/lingmess-coref`` (``LingMessCoref``) via the optional
-``lang3s-nlp[fastcoref]`` dependency. Neither ``fastcoref`` nor ``torch`` is imported until
-``FastCorefBackend.load`` is called.
+Supports ``biu-nlp/f-coref`` (``FCoref``) and ``biu-nlp/lingmess-coref`` (``LingMessCoref``) via ``fastcoref``.
+Neither ``fastcoref`` nor ``torch`` is imported until ``FastCorefBackend.load`` is called.
 """
 
 from __future__ import annotations
@@ -104,11 +103,11 @@ class FastCorefBackend:
             supported = ", ".join(sorted(_MODEL_CLASSES))
             raise ValueError(f"Unsupported fastcoref model {model_name!r}; expected one of: {supported}")
         try:
-            fastcoref = importlib.import_module("fastcoref")
+            import fastcoref  # type: ignore[import-untyped]
         except ModuleNotFoundError as exc:
             raise ImportError(
-                "The 'fastcoref' package is required for the fastcoref neural coreference backend. "
-                "Install the optional extra 'lang3s-nlp[fastcoref]'."
+                "The 'fastcoref' package is a required dependency of 'lang3s-nlp' for the default neural coreference "
+                "backend. Re-install 'lang3s-nlp' to restore it."
             ) from exc
         _patch_fastcoref_for_transformers_v5(class_name)
         model_cls: Any = getattr(fastcoref, class_name)

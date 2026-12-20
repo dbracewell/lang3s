@@ -3,9 +3,11 @@
 ``HybridCorefPipeline.run`` extracts the document's mentions into one ``CorefState`` and runs the passes in precision
 order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``, run by ``run_sieve_stage``,
 which the ``FastCorefRanker`` trainer shares), the neural semantic pass (stage ``neural``, only with a ranker) and the
-cluster-aware Hobbs pronoun pass (stage ``hobbs``). ``load`` reads the ranker with ``ranker.load_ranker``, which builds
-the ranker version the checkpoint records (``"feature_version"``, 1 when absent, with its ``"meta_dim"``, 16 when
-absent) and warns when the checkpoint lacks ``"example_format"`` (a legacy ranker trained on entity-only examples). One
+cluster-aware Hobbs pronoun pass (stage ``hobbs``). ``load`` defaults to ``biu-nlp/f-coref`` via ``FastCorefBackend``
+when ``"neural"`` is in ``stages`` and no explicit ``path`` is passed, or loads the ranker checkpoint from ``path``
+with ``ranker.load_ranker``, which builds the ranker version the checkpoint records (``"feature_version"``, 1 when
+absent, with its ``"meta_dim"``, 16 when absent) and warns when the checkpoint lacks ``"example_format"`` (a legacy
+ranker trained on entity-only examples). One
 finalization then writes every multi-mention cluster to the document: the cluster's name span (``cluster_name``: a full
 proper name without padding or role titles, else the earliest nominal, else the earliest mention) gets an ``ENTITY``
 annotation (reused when one has exactly that span, created otherwise), and every other member's entity annotation
@@ -22,7 +24,6 @@ from collections import Counter
 from collections.abc import Collection
 from pathlib import Path
 
-from lang3s.core import config
 from lang3s.core.logger import get_logger
 from lang3s.nlp.schema import (
     AnnotationTypes,
@@ -38,7 +39,7 @@ from ..versioning import package_version
 from .cluster_naming import ClusterName, cluster_name
 from .neural_examples import run_sieve_stage
 from .ranker import FastCorefRanker, load_ranker
-from .sieve_fastcoref import FastCorefBackend, fastcoref_neural_pass
+from .sieve_fastcoref import FCOREF_MODEL, FastCorefBackend, fastcoref_neural_pass
 from .sieve_head_match import language_person_titles
 from .sieve_mentions import extract_sieve_mentions
 from .sieve_neural import neural_semantic_pass
@@ -100,28 +101,36 @@ class HybridCorefPipeline:
         *,
         fastcoref_model: str | None = None,
     ) -> HybridCorefPipeline:
-        """Build a pipeline with the ranker from ``path`` (default ``config.models_dir / "coref.pt"``) or a
-        ``fastcoref`` backend.
+        """Build a pipeline with a ``fastcoref`` backend (default ``biu-nlp/f-coref``) or an explicit ranker checkpoint.
 
-        When ``fastcoref_model`` is supplied (for example ``"biu-nlp/f-coref"`` or ``"biu-nlp/lingmess-coref"``),
-        it is loaded lazily with ``FastCorefBackend.load``. Otherwise the ranker is read with ``load_ranker``:
+        When ``"neural"`` is omitted from ``stages``, no neural model is loaded. When ``fastcoref_model`` is supplied
+        (for example ``"biu-nlp/f-coref"`` or ``"biu-nlp/lingmess-coref"``), it is loaded lazily with
+        ``FastCorefBackend.load``. When an explicit ``path`` is supplied, the ranker is read with ``load_ranker``:
         the checkpoint's ``"feature_version"`` (1 when absent: a legacy ranker, loaded unchanged) and ``"meta_dim"``
-        (16 when absent) decide the ``FastCorefRanker`` that is built.
+        (16 when absent) decide the ``FastCorefRanker`` that is built. Otherwise ``biu-nlp/f-coref`` is loaded via
+        ``FastCorefBackend.load``.
 
         Args:
             device: Device for the ranker or ``fastcoref`` model.
             stages: The stages to run (see ``__init__``).
-            path: The ranker checkpoint; ``None`` reads ``config.models_dir / "coref.pt"``.
-            fastcoref_model: Optional ``fastcoref`` model name to use instead of ``FastCorefRanker``.
+            path: Optional ranker checkpoint; when ``None`` and ``fastcoref_model`` is ``None``, defaults to
+                ``biu-nlp/f-coref``.
+            fastcoref_model: Optional ``fastcoref`` model name to load instead of the default ``biu-nlp/f-coref``.
 
         Returns:
-            The pipeline; without the checkpoint, or when its ``merge_threshold`` is ``None`` (no dev threshold reached
-            the target precision), it logs a warning and drops the ``neural`` stage, keeping the other stages.
+            The pipeline; when loading an explicit checkpoint that is missing or has a ``None`` ``merge_threshold``
+            (no dev threshold reached the target precision), it logs a warning and drops the ``neural`` stage, keeping
+            the other stages.
         """
+        if "neural" not in stages:
+            return cls(ranker=None, stages=stages)
         if fastcoref_model is not None:
             backend = FastCorefBackend.load(model_name=fastcoref_model, device=device)
             return cls(neural_backend=backend, stages=stages)
-        filepath = config.models_dir / "coref.pt" if path is None else Path(path)
+        if path is None:
+            backend = FastCorefBackend.load(model_name=FCOREF_MODEL, device=device)
+            return cls(neural_backend=backend, stages=stages)
+        filepath = Path(path)
         ranker = load_ranker(filepath, device)
         if ranker is None:
             logger.warning("Coreference ranker %s not found; running the deterministic coref stages only", filepath)

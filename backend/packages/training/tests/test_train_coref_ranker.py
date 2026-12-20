@@ -1061,7 +1061,7 @@ def test_trained_checkpoint_round_trips_through_hybrid_load(
     output = train(config.models_dir / "coref.pt")
     saved = _checkpoint(output)["model_state_dict"]
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=output)
 
     assert pipeline.ranker is not None
     state = pipeline.ranker.state_dict()
