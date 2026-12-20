@@ -434,9 +434,25 @@ def no_pre_coref_models(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 @pytest.fixture
 def empty_models_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Point ``config.root_dir`` at an empty directory so ``config.models_dir / "coref.pt"`` is missing."""
+    """Point ``config.root_dir`` at an empty directory and stub ``FastCorefBackend.load`` (no downloads)."""
     monkeypatch.setattr(config, "root_dir", tmp_path / "root")
     assert not (config.models_dir / "coref.pt").exists()
+
+    class _FakePred:
+        def get_clusters(self, as_strings: bool = True) -> list[list[tuple[int, int]]]:
+            return []
+
+    class _FakeModel:
+        def predict(self, texts: list[list[str]], is_split_into_words: bool = False) -> list[_FakePred]:
+            return [_FakePred()]
+
+    from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, FastCorefBackend
+
+    monkeypatch.setattr(
+        FastCorefBackend,
+        "load",
+        classmethod(lambda cls, model_name=FCOREF_MODEL, device="cpu": FastCorefBackend(_FakeModel(), model_name)),
+    )
     return config.models_dir
 
 
@@ -495,13 +511,12 @@ def test_ac3_cli_requires_an_existing_dataset(tmp_path: Path):
     assert _invoke("--dataset", str(tmp_path / "missing.json")).exit_code != 0
 
 
-def test_ac3_cli_skips_hybrid_without_coref_pt(conll_file: Path, empty_models_dir: Path):
+def test_ac3_cli_runs_hybrid_with_fcoref_without_coref_pt(conll_file: Path, empty_models_dir: Path):
     result = _invoke("--dataset", str(conll_file), "--profile", "hybrid", "--profile", "hobbs")
 
     assert result.exit_code == 0, result.output
-    skip = [line for line in result.output.splitlines() if "Skipping profile 'hybrid'" in line]
-    assert skip and "coref.pt" in skip[0]
-    assert not any(line.startswith("hybrid ") for line in result.output.splitlines())
+    assert "Skipping profile 'hybrid'" not in result.output
+    assert any(line.startswith("hybrid ") for line in result.output.splitlines())
     assert any(line.startswith("hobbs ") for line in result.output.splitlines())
 
 
@@ -510,9 +525,9 @@ def test_ac3_cli_runs_every_profile_by_default(conll_file: Path, empty_models_di
 
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
-    for profile in ("hobbs", "sieve", "sieve+hobbs"):
+    for profile in ("hobbs", "sieve", "sieve+hobbs", "hybrid"):
         assert any(line.startswith(f"{profile} ") for line in lines), profile
-    assert "Skipping profile 'hybrid'" in result.output
+    assert "Skipping profile 'hybrid'" not in result.output
 
 
 class StubRanker:
@@ -782,9 +797,9 @@ def test_ac6_cli_with_checkpoints_and_no_profile_runs_the_default_profiles_too(
 
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
-    for profile in ("hobbs", "sieve", "sieve+hobbs", "hybrid:130"):
+    for profile in ("hobbs", "sieve", "sieve+hobbs", "hybrid", "hybrid:130"):
         assert any(line.startswith(f"{profile} ") for line in lines), profile
-    assert "Skipping profile 'hybrid'" in result.output
+    assert "Skipping profile 'hybrid'" not in result.output
 
 
 @pytest.mark.parametrize(
@@ -887,7 +902,7 @@ def test_cli_notes_a_checkpoint_profile_without_a_merge_threshold(
     assert "Skipping profile" not in result.output
 
 
-def test_cli_notes_the_default_hybrid_profile_without_a_merge_threshold(
+def test_cli_runs_the_default_hybrid_profile_without_a_threshold_notice_even_with_coref_pt(
     conll_file: Path, empty_models_dir: Path, rankerless_load: list[Any]
 ):
     empty_models_dir.mkdir(parents=True, exist_ok=True)
@@ -896,9 +911,9 @@ def test_cli_notes_the_default_hybrid_profile_without_a_merge_threshold(
     result = _invoke("--dataset", str(conll_file), "--profile", "hybrid")
 
     assert result.exit_code == 0, result.output
-    assert rankerless_load, "the CLI did not load the ranker through HybridCorefPipeline.load()"
+    assert rankerless_load, "the CLI did not call HybridCorefPipeline.load()"
     lines = result.output.splitlines()
-    assert NO_THRESHOLD_NOTICE.format(profile="hybrid") in lines, result.output
+    assert "ranker has no merge threshold" not in result.output
     assert any(line.startswith("hybrid ") for line in lines), "the profile still runs"
     assert "Skipping profile" not in result.output
 
@@ -920,15 +935,15 @@ def test_cli_prints_no_threshold_notice_for_a_checkpoint_with_a_ranker(
     assert "ranker has no merge threshold" not in result.output
 
 
-def test_cli_missing_default_coref_pt_still_skips_without_the_threshold_notice(
+def test_cli_missing_default_coref_pt_runs_hybrid_without_the_threshold_notice(
     conll_file: Path, empty_models_dir: Path, rankerless_load: list[Any]
 ):
     result = _invoke("--dataset", str(conll_file), "--profile", "hybrid", "--profile", "hobbs")
 
     assert result.exit_code == 0, result.output
-    assert rankerless_load == []
-    assert "Skipping profile 'hybrid'" in result.output
+    assert "Skipping profile 'hybrid'" not in result.output
     assert "ranker has no merge threshold" not in result.output
+    assert any(line.startswith("hybrid ") for line in result.output.splitlines())
 
 
 # ====================================================================================================================
@@ -1130,7 +1145,7 @@ def test_story139_ac2_default_report_starts_with_the_production_mode_line(
     lines = result.output.splitlines()
     assert lines[0] == PRODUCTION_LINE, result.output
     assert PARSE_ONLY_LINE not in result.output
-    assert any("Skipping profile 'hybrid'" in line for line in lines[1:])
+    assert not any("Skipping profile 'hybrid'" in line for line in lines[1:])
 
 
 def test_story139_ac3_parse_only_runs_no_pre_coref_step_and_says_so(
@@ -1241,10 +1256,10 @@ def test_story139_ac5_the_benchmark_gate_path_parses_with_spacy_only(forbid_anno
     assert set(runs) == {"sieve+hobbs"}
 
 
-def test_story139_ac2_no_profile_to_run_fails_before_any_pre_coref_annotation(
+def test_story139_ac2_missing_backend_fails_before_any_pre_coref_annotation(
     monkeypatch: pytest.MonkeyPatch, conll_file: Path, empty_models_dir: Path
 ):
-    """``--profile hybrid`` without ``coref.pt`` leaves nothing to run: fail fast, without loading the step models."""
+    """When loading the default neural backend fails, fail fast without loading the pre-coref step models."""
     calls: list[str] = []
 
     def record(name: str) -> Any:
@@ -1254,16 +1269,22 @@ def test_story139_ac2_no_profile_to_run_fails_before_any_pre_coref_annotation(
 
         return call
 
+    def fail_load(cls: Any, model_name: str = "biu-nlp/f-coref", device: str = "cpu") -> Any:
+        raise ImportError("fastcoref missing")
+
     monkeypatch.setattr(coref_benchmark, "pre_coref_steps", record("pre_coref_steps"), raising=False)
     monkeypatch.setattr(coref_benchmark, "annotate_parsed", record("annotate_parsed"), raising=False)
+    from lang3s.nlp.pipeline.coref.sieve_fastcoref import FastCorefBackend
+
+    monkeypatch.setattr(FastCorefBackend, "load", classmethod(fail_load))
 
     result = _invoke("--dataset", str(conll_file), "--profile", "hybrid")
 
     assert result.exit_code != 0
     assert isinstance(result.exception, SystemExit)
-    assert "No profile to run." in result.output
+    assert "fastcoref missing" in result.output
     assert "Traceback" not in result.output
-    assert calls == [], "no pre-coref step may run when there is no profile to run"
+    assert calls == [], "no pre-coref step may run when loading the default backend fails"
 
 
 def test_story139_ac2_production_mode_annotates_in_batches_of_at_most_the_production_batch_size(

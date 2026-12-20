@@ -851,7 +851,7 @@ def test_ac4_missing_checkpoint_logs_a_warning_and_drops_the_neural_stage(
 ):
     caplog.set_level(logging.DEBUG)
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=empty_models_dir / "coref.pt")
 
     assert _coref_warnings(caplog), "loading without coref.pt must log a warning"
     assert pipeline.stages == ("sieve", "hobbs")
@@ -859,7 +859,7 @@ def test_ac4_missing_checkpoint_logs_a_warning_and_drops_the_neural_stage(
 
 def test_ac4_missing_checkpoint_pipeline_still_resolves_coreference(empty_models_dir: Path):
     doc = _john_smith_smith_he()
-    HybridCorefPipeline.load().run(doc)
+    HybridCorefPipeline.load(path=empty_models_dir / "coref.pt").run(doc)
 
     john_smith = _the_entity_at(doc, (0, 2))
     assert _the_entity_at(doc, (4, 5))[Metadata.COREF] == john_smith.id
@@ -867,14 +867,14 @@ def test_ac4_missing_checkpoint_pipeline_still_resolves_coreference(empty_models
 
 
 def test_ac4_missing_checkpoint_with_explicit_stages_keeps_only_the_deterministic_ones(empty_models_dir: Path):
-    assert HybridCorefPipeline.load(stages=("neural", "hobbs")).stages == ("hobbs",)
+    assert HybridCorefPipeline.load(stages=("neural", "hobbs"), path=empty_models_dir / "coref.pt").stages == ("hobbs",)
 
 
 def test_ac4_missing_checkpoint_with_only_the_neural_stage_runs_nothing_but_does_not_crash(
     empty_models_dir: Path, caplog: pytest.LogCaptureFixture
 ):
     caplog.set_level(logging.DEBUG)
-    pipeline = HybridCorefPipeline.load(stages=("neural",))
+    pipeline = HybridCorefPipeline.load(stages=("neural",), path=empty_models_dir / "coref.pt")
     doc = _john_smith_smith_he()
 
     pipeline.run(doc)
@@ -891,6 +891,7 @@ def test_ac4_present_checkpoint_loads_the_ranker_and_keeps_the_neural_stage(
     # Story 130: a checkpoint without ``feature_version`` holds a legacy (version 1) ranker.
     model = FastCorefRanker(embedding_dim=8, hidden_dim=16, max_distance_bins=10, feature_version=1)
     empty_models_dir.mkdir(parents=True, exist_ok=True)
+    checkpoint = empty_models_dir / "coref.pt"
     torch.save(
         {
             "embedding_dim": 8,
@@ -900,10 +901,10 @@ def test_ac4_present_checkpoint_loads_the_ranker_and_keeps_the_neural_stage(
             # Story 129: a checkpoint without ``example_format`` logs a legacy warning.
             "example_format": "hybrid-v1",
         },
-        empty_models_dir / "coref.pt",
+        checkpoint,
     )
 
-    pipeline = HybridCorefPipeline.load()
+    pipeline = HybridCorefPipeline.load(path=checkpoint)
 
     assert pipeline.stages == ("sieve", "neural", "hobbs")
     assert not _coref_warnings(caplog)
@@ -913,6 +914,11 @@ def test_ac4_present_checkpoint_loads_the_ranker_and_keeps_the_neural_stage(
 def fresh_singleton(monkeypatch: pytest.MonkeyPatch, empty_models_dir: Path) -> None:
     """Reset the cached hybrid pipeline (assumed module global ``_hybrid._hybrid_pipeline``)."""
     monkeypatch.setattr(_hybrid, "_hybrid_pipeline", None)
+    monkeypatch.setattr(
+        _hybrid.FastCorefBackend,
+        "load",
+        classmethod(lambda cls, model_name="biu-nlp/f-coref", device="cpu": None),
+    )
 
 
 def test_ac4_shared_pipeline_is_built_once_and_cached(fresh_singleton: None):
@@ -1066,7 +1072,7 @@ def test_ac5_text_caches_are_cleared():
 
 
 def test_ac5_finalization_runs_even_with_no_passes(empty_models_dir: Path):
-    pipeline = HybridCorefPipeline.load(stages=("neural",))
+    pipeline = HybridCorefPipeline.load(stages=("neural",), path=empty_models_dir / "coref.pt")
     doc = _doc(_intrans(THE_BANK, "spoke"), _intrans(THE_BANK, "smiled"))
 
     pipeline.run(doc)

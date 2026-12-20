@@ -1232,6 +1232,7 @@ source = { editable = "packages/nlp" }
 dependencies = [
     { name = "click" },
     { name = "datasets" },
+    { name = "fastcoref" },
     { name = "gliner" },
     { name = "hnswlib" },
     { name = "jsonlines" },
@@ -1253,16 +1254,11 @@ dependencies = [
     { name = "transformers" },
 ]
 
-[package.optional-dependencies]
-fastcoref = [
-    { name = "fastcoref" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.4.1" },
     { name = "datasets", specifier = ">=5.2.0" },
-    { name = "fastcoref", marker = "extra == 'fastcoref'", specifier = ">=2.1.6" },
+    { name = "fastcoref", specifier = ">=2.1.6" },
     { name = "gliner", specifier = ">=0.2.26" },
     { name = "hnswlib", specifier = ">=0.8.0" },
     { name = "jsonlines", specifier = ">=4.0.0" },
@@ -1283,7 +1279,6 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.2" },
     { name = "transformers", specifier = ">=4.51.3" },
 ]
-provides-extras = ["fastcoref"]
 
 [[package]]
 name = "lang3s-repo"

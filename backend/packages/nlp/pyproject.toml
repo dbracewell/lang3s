@@ -28,10 +28,8 @@ dependencies = [
   "msgpack>=1.2.4",
   "datasets>=5.2.0",
   "pyyaml>=6.0.3",
+  "fastcoref>=2.1.6",
 ]
-
-[project.optional-dependencies]
-fastcoref = ["fastcoref>=2.1.6"]
 
 [tool.uv.sources]
 lang3s-core = { workspace = true }
