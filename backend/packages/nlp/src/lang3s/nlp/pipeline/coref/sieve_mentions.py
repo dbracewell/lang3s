@@ -2,7 +2,9 @@
 
 Walks every sentence's constituent tree in left-to-right, breadth-first order and emits ordered ``SieveMention``
 records for ``NP`` nodes (which include pronouns) and entity annotations. Entities that do not match a tree node follow
-the smallest ``NP`` that contains them. Non-coreferent entity types (dates, cardinals, money, ...), pleonastic ``it``,
+the smallest ``NP`` that contains them. Coordinated ``NP`` nodes without an exact matching coreferent entity are
+dropped (their conjuncts stay), as are ``NP`` nodes without an exact match that strictly contain a coreferent entity
+covering the ``NP``'s head token. Non-coreferent entity types (dates, cardinals, money, ...), pleonastic ``it``,
 existential ``there`` (tag ``EX`` or dependency ``expl``) and duplicate spans are dropped. One-word relative pronouns,
 demonstratives and ``what`` stay mentions for clustering but are flagged ``is_non_referring``: they name nothing, so the
 coref step writes no entity or stamp over them. Each mention carries the gender, number, animacy, person and NER
@@ -12,6 +14,7 @@ attributes that ``MentionCluster`` accumulates when sieves merge clusters. An em
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from lang3s.nlp.language import get_language
@@ -87,6 +90,20 @@ def _is_non_coref_entity(entity: TextAnnotation) -> bool:
         return True
     concept = get_ontology().get_ontology_concept_for_mapping(entity.mapping)
     return concept is not None and concept != "ALL" and concept in NO_COREF_ONTOLOGY_TYPES
+
+
+def _has_head_covering_entity(node: ConstituentNode, coref_entities: Sequence[TextAnnotation]) -> bool:
+    """True when ``node`` strictly contains a coreferent entity whose span covers ``node.head_token``."""
+    head = node.head_token
+    if head is None:
+        return False
+    return any(
+        node.start <= e.start
+        and e.end <= node.end
+        and (e.start, e.end) != (node.start, node.end)
+        and e.start <= head.start < e.end
+        for e in coref_entities
+    )
 
 
 def _entity_node(entity: TextAnnotation, tokens: list[TextAnnotation], sentence_index: int) -> ConstituentNode | None:
@@ -248,11 +265,19 @@ def extract_sieve_mentions(document: Document) -> list[SieveMention]:
             for e in sentence.entities
             if sentence.start <= e.start < e.end <= sentence.end and e.type_ == AnnotationTypes.ENTITY
         ]
+        coref_entities = [e for e in entities if not _is_non_coref_entity(e)]
         for node, entity in _ordered_candidates(tree, entities, tokens):
             span = (node.start, node.end)
             if span in seen:
                 continue
             if (entity is not None and _is_non_coref_entity(entity)) or _is_existential(node, tokens):
+                seen.add(span)
+                continue
+            if (
+                node.label == "NP"
+                and entity is None
+                and (node.is_coordinated or _has_head_covering_entity(node, coref_entities))
+            ):
                 seen.add(span)
                 continue
             feats = _features(node, entity, language_code)

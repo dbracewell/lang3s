@@ -184,10 +184,14 @@ def test_possessive_pronouns_and_multi_sentence():
 
 
 def test_coordinated_np_plural_agreement():
-    doc = _coref_doc("John and Mary went to their house. They loved it.")
-    _assert_in_cluster_with(doc, "their", "JOHN AND MARY")
-    _assert_in_cluster_with(doc, "They", "JOHN AND MARY")
-    _assert_in_cluster_with(doc, "it", "THEIR HOUSE")
+    plural_doc = _coref_doc("The students went to their house. They loved it.")
+    _assert_in_cluster_with(plural_doc, "their", "THE STUDENTS")
+    _assert_in_cluster_with(plural_doc, "They", "THE STUDENTS")
+    _assert_in_cluster_with(plural_doc, "it", "THEIR HOUSE")
+
+    coord_doc = _coref_doc("John and Mary went to their house. They loved it.")
+    assert not any(e.content.upper() == "JOHN AND MARY" for e in coord_doc.text.entities)
+    _assert_in_cluster_with(coord_doc, "it", "THEIR HOUSE")
 
 
 def test_binding_theory_condition_a_and_b():
