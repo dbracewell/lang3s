@@ -73,6 +73,8 @@ CHECKPOINT_KEYS = {
     # Story 130
     "feature_version",
     "meta_dim",
+    # Story 141: the dev-calibrated margin a merge must beat (``None`` when no threshold reaches the target precision)
+    "merge_threshold",
 }
 TRAINING_README = Path(__file__).resolve().parents[1] / "README.md"
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -2072,3 +2074,450 @@ def test_trainer_docstring_names_load_ranker_as_the_checkpoint_reader():
 
     assert "load_ranker" in doc
     assert "InDocument" not in doc
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 141 (AC1, AC2, AC3, AC5): link metrics, the dev-calibrated merge threshold and the best-link-F1 epoch
+# --------------------------------------------------------------------------------------------------------------------
+# Interface under test (approved design):
+#
+# - ``link_records(model, examples) -> list[LinkRecord]`` (public, in ``train_coref_ranker``) builds one
+#   ``lang3s.training.coref.link_metrics.LinkRecord`` per anaphor, in order, from ``_mention_scores`` and
+#   ``example.kinds``: ``margin`` is the best candidate score minus the anaphor's own no-antecedent score (the best
+#   candidate is the argmax over the candidates, excluding position 0), ``best_is_gold`` is whether the best candidate's
+#   position is in the gold set, and ``has_gold_candidate`` is whether the gold set is more than ``{0}``.
+# - ``--target-precision`` (float in (0, 1], default 0.8; anything else is rejected by argparse).
+# - After each epoch the trainer calls the module-level ``link_records`` on the dev examples, chooses the threshold with
+#   ``choose_threshold``, computes link F1 at it (``None`` when the threshold is ``None``) and snapshots the model
+#   state. The epoch with the highest link F1 is saved (ties: the earliest). If no epoch has a threshold, the last
+#   epoch is saved, ``merge_threshold`` is ``None`` and the reported link metrics are computed at threshold 0.0.
+# - ``.metrics.json`` adds ``link_metrics`` (``link_metrics(...)`` at the saved epoch's threshold, or 0.0),
+#   ``epochs`` (``[{"epoch": n, "threshold": t | None, "link_f1": f | None}, ...]``), ``saved_epoch``,
+#   ``merge_threshold`` and ``target_precision``; the checkpoint adds ``merge_threshold``.
+#
+# The best-epoch tests replace ``train_coref_ranker.link_records`` with a fake that scripts each epoch's records. The
+# fake recognises the model state it is called with, so a recomputation for an already-seen state (for example after
+# restoring the best epoch) returns that epoch's records again rather than counting as a new epoch.
+
+LINK_RATE_KEYS = {
+    "anaphors",
+    "no_antecedent_share",
+    "no_antecedent_accuracy",
+    "link_precision",
+    "link_recall",
+    "link_f1",
+}
+
+
+def _link_module() -> Any:
+    import lang3s.training.coref.link_metrics as link_metrics
+
+    return link_metrics
+
+
+def _rec(margin: float, best_is_gold: bool, has_gold_candidate: bool, kind: str = "entity") -> Any:
+    return _link_module().LinkRecord(
+        margin=margin, best_is_gold=best_is_gold, has_gold_candidate=has_gold_candidate, kind=kind
+    )
+
+
+def _fixed_scores(values: Sequence[float]) -> Callable[..., torch.Tensor]:
+    """A ``batch_predict`` stand-in returning ``values`` (one per pair row)."""
+
+    def scores(m_dict: dict[str, torch.Tensor], c_dict: dict[str, torch.Tensor], distances: torch.Tensor) -> Any:
+        assert distances.shape[0] == len(values)
+        return torch.tensor(list(values))
+
+    return scores
+
+
+# AC1: link_records -------------------------------------------------------------------------------------------------
+
+
+def test_link_records_builds_one_record_per_anaphor_from_the_scores(monkeypatch: pytest.MonkeyPatch):
+    """Mention 1 (nominal, gold: no antecedent) has one candidate scored 0.1 against its own 0.5; mention 2 (entity,
+    gold: Bob at position 2) has candidates -0.3 and 2.0 against its own -0.25."""
+    trainer = _trainer()
+    model = _ranker()
+    example = _example(GENDERS, {1: [0], 2: [2]}, kinds=["nominal", "entity"])
+    monkeypatch.setattr(model, "batch_predict", _fixed_scores([0.1, -0.3, 2.0]))
+    monkeypatch.setattr(model, "no_antecedent_scores", _per_row([0.5, -0.25, -0.25]))
+
+    records = trainer.link_records(model, [example])
+
+    assert len(records) == 2
+    first, second = records
+    assert first.margin == pytest.approx(-0.4)
+    assert (first.best_is_gold, first.has_gold_candidate, first.kind) == (False, False, "nominal")
+    assert second.margin == pytest.approx(2.25)
+    assert (second.best_is_gold, second.has_gold_candidate, second.kind) == (True, True, "entity")
+    assert all(isinstance(record, _link_module().LinkRecord) for record in records)
+
+
+def test_link_records_marks_a_best_candidate_outside_the_gold_set(monkeypatch: pytest.MonkeyPatch):
+    """Tom's gold is Paris (position 1), but Bob (position 2) scores best."""
+    trainer = _trainer()
+    model = _ranker()
+    example = _example(GENDERS, {2: [1]})
+    monkeypatch.setattr(model, "batch_predict", _fixed_scores([0.0, -1.0, 3.0]))
+    monkeypatch.setattr(model, "no_antecedent_scores", _per_row([0.0, 1.0, 1.0]))
+
+    [record] = trainer.link_records(model, [example])
+
+    assert record.margin == pytest.approx(2.0)
+    assert record.best_is_gold is False
+    assert record.has_gold_candidate is True
+
+
+def test_link_records_keeps_document_and_anaphor_order():
+    trainer = _trainer()
+    model = _ranker()
+    first = _example(GENDERS, {1: [0], 2: [2]}, seed=1, kinds=["nominal", "entity"])
+    second = _example([MASC, NEUT], {1: [1]}, seed=2, kinds=["nominal"])
+
+    records = trainer.link_records(model, [first, second])
+
+    assert [r.kind for r in records] == ["nominal", "entity", "nominal"]
+    assert [r.has_gold_candidate for r in records] == [False, True, True]
+    assert trainer.link_records(model, []) == []
+
+
+def test_link_records_margin_is_the_best_candidate_minus_the_own_no_antecedent_score():
+    """With the real small ranker, each margin matches the scores computed straight from the ranker."""
+    trainer = _trainer()
+    model = _ranker()
+    example = _example([MASC, MASC, MASC, MASC], {2: [1, 2], 3: [0]}, seed=4)
+
+    records = trainer.link_records(model, [example])
+
+    with torch.no_grad():
+        for k, record in enumerate(records):
+            all_scores = _all_scores(model, example, k)
+            best = int(torch.argmax(all_scores[1:]).item()) + 1
+            assert record.margin == pytest.approx(float(all_scores[best] - all_scores[0]), abs=1e-5)
+            assert record.best_is_gold == (best in example.targets[k][2])
+
+
+# AC2: --target-precision ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["0", "-0.5", "1.5", "abc"])
+def test_target_precision_outside_zero_to_one_is_rejected(
+    value: str, inputs: list[Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    with pytest.raises(SystemExit) as exc:
+        _trainer().main(_args(inputs, tmp_path / "coref.pt", "--target-precision", value))
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "--target-precision" in err
+    assert "unrecognized arguments" not in err
+    assert not (tmp_path / "coref.pt").exists()
+
+
+def test_target_precision_defaults_to_0_8_and_is_recorded(train: Callable[..., Path], tmp_path: Path):
+    output = train(tmp_path / "out" / "coref.pt")
+
+    assert _metrics(output)["target_precision"] == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("value", [0.5, 1.0])
+def test_target_precision_is_read_from_the_flag(train: Callable[..., Path], tmp_path: Path, value: float):
+    output = train(tmp_path / "out" / "coref.pt", "--target-precision", str(value))
+
+    assert _metrics(output)["target_precision"] == pytest.approx(value)
+
+
+def test_help_lists_the_target_precision_flag(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit):
+        _trainer().main(["--help"])
+    assert "--target-precision" in capsys.readouterr().out
+
+
+# AC1 / AC2 / AC3: the real run's metrics and checkpoint -------------------------------------------------------------
+
+
+def test_metrics_json_reports_link_metrics_epochs_and_the_saved_epoch(train: Callable[..., Path], tmp_path: Path):
+    output = train(tmp_path / "out" / "coref.pt")
+
+    metrics = _metrics(output)
+    checkpoint = _checkpoint(output)
+    link = metrics["link_metrics"]
+    assert set(link) == LINK_RATE_KEYS | {"by_kind"}
+    assert set(link["by_kind"]) <= {"entity", "nominal"}
+    assert link["by_kind"], "the dev anaphors were split by kind"
+    for kind_metrics in link["by_kind"].values():
+        assert set(kind_metrics) == LINK_RATE_KEYS
+    assert [entry["epoch"] for entry in metrics["epochs"]] == [1, 2]
+    assert all(set(entry) == {"epoch", "threshold", "link_f1"} for entry in metrics["epochs"])
+    assert metrics["saved_epoch"] in (1, 2)
+    assert "merge_threshold" in metrics
+    assert checkpoint["merge_threshold"] == metrics["merge_threshold"]
+    saved = metrics["epochs"][metrics["saved_epoch"] - 1]
+    assert saved["threshold"] == metrics["merge_threshold"]
+    # Existing keys stay.
+    assert {"dev_accuracy", "dev_accuracy_by_kind", "gold_mentions", "masked_dev_mentions"} <= set(metrics)
+
+
+def test_the_trainer_evaluates_link_records_on_dev_once_per_epoch_at_least(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    trainer = _trainer()
+    calls: list[int] = []
+    real = trainer.link_records
+
+    def spy(model: Any, examples: Any) -> Any:
+        calls.append(len(examples))
+        return real(model, examples)
+
+    monkeypatch.setattr(trainer, "link_records", spy)
+    output = tmp_path / "out" / "coref.pt"
+    argv = _args(inputs, output, "--epochs", "3", "--seed", "7", "--dev-fraction", "0.5")
+
+    assert trainer.main(argv, pipeline=pipeline) == 0
+
+    assert len(calls) >= 3
+    assert all(n > 0 for n in calls), "the dev examples are evaluated"
+    assert len(_metrics(output)["epochs"]) == 3
+
+
+class _ScriptedLinkRecords:
+    """A ``link_records`` stand-in returning ``script[k]`` for the ``k``-th distinct model state it sees.
+
+    It snapshots each distinct state, so the test can compare the saved checkpoint with the state after each epoch.
+    """
+
+    def __init__(self, script: Sequence[Sequence[Any]]) -> None:
+        self.script = [list(records) for records in script]
+        self.states: list[dict[str, torch.Tensor]] = []
+
+    def _index(self, state: dict[str, torch.Tensor]) -> int:
+        for i, seen in enumerate(self.states):
+            if set(seen) == set(state) and all(torch.equal(seen[k], state[k]) for k in seen):
+                return i
+        self.states.append(state)
+        return len(self.states) - 1
+
+    def __call__(self, model: Any, examples: Any) -> list[Any]:
+        state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        index = self._index(state)
+        assert index < len(self.script), "more distinct model states than scripted epochs"
+        return list(self.script[index])
+
+
+def _train_scripted(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: Sequence[Sequence[Any]]
+) -> tuple[Path, _ScriptedLinkRecords]:
+    trainer = _trainer()
+    fake = _ScriptedLinkRecords(script)
+    monkeypatch.setattr(trainer, "link_records", fake)
+    output = tmp_path / "out" / "coref.pt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    argv = _args(inputs, output, "--epochs", str(len(script)), "--seed", "7", "--dev-fraction", "0.5")
+    assert trainer.main(argv, pipeline=pipeline) == 0
+    return output, fake
+
+
+def _assert_state_equals(saved: dict[str, torch.Tensor], expected: dict[str, torch.Tensor]) -> None:
+    assert set(saved) == set(expected)
+    for key, tensor in expected.items():
+        assert torch.equal(saved[key], tensor), key
+
+
+# Epoch 1: every link is wrong (no threshold). Epoch 2: threshold 0.0, link F1 2/3. Epoch 3: threshold 1.0, F1 0.4.
+EPOCH_1 = [(1.0, False, True, "entity"), (0.5, False, False, "nominal"), (-1.0, True, True, "nominal")]
+EPOCH_2 = [
+    (1.0, True, True, "entity"),
+    (1.0, True, True, "nominal"),
+    (-1.0, False, True, "entity"),
+    (-1.0, False, True),
+]
+EPOCH_3 = [(2.0, True, True, "entity"), (1.0, False, True, "nominal"), (-1.0, False, True), (-1.0, False, True)]
+
+
+def _records(rows: Sequence[tuple[Any, ...]]) -> list[Any]:
+    return [_rec(*row) for row in rows]
+
+
+def test_the_epoch_with_the_best_link_f1_is_saved(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    script = [_records(EPOCH_1), _records(EPOCH_2), _records(EPOCH_3)]
+
+    output, fake = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, script)
+
+    metrics = _metrics(output)
+    checkpoint = _checkpoint(output)
+    assert len(fake.states) == 3, "one distinct model state per epoch"
+    assert metrics["saved_epoch"] == 2
+    _assert_state_equals(checkpoint["model_state_dict"], fake.states[1])
+    assert any(not torch.equal(fake.states[1][k], fake.states[2][k]) for k in fake.states[1]), "epoch 3 trained on"
+    assert checkpoint["merge_threshold"] == 0.0
+    assert metrics["merge_threshold"] == 0.0
+
+
+def test_metrics_json_records_each_epochs_threshold_and_link_f1(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    script = [_records(EPOCH_1), _records(EPOCH_2), _records(EPOCH_3)]
+
+    output, _ = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, script)
+
+    epochs = _metrics(output)["epochs"]
+    assert [entry["epoch"] for entry in epochs] == [1, 2, 3]
+    assert epochs[0]["threshold"] is None
+    assert epochs[0]["link_f1"] is None
+    assert epochs[1]["threshold"] == pytest.approx(0.0)
+    assert epochs[1]["link_f1"] == pytest.approx(2 / 3)
+    assert epochs[2]["threshold"] == pytest.approx(1.0)
+    assert epochs[2]["link_f1"] == pytest.approx(0.4)
+
+
+def test_metrics_json_link_metrics_are_the_saved_epochs_at_its_threshold(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    script = [_records(EPOCH_1), _records(EPOCH_2), _records(EPOCH_3)]
+
+    output, _ = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, script)
+
+    reported = _metrics(output)["link_metrics"]
+    assert reported == _link_module().link_metrics(_records(EPOCH_2), 0.0)
+    assert reported["anaphors"] == 4
+    assert reported["link_f1"] == pytest.approx(2 / 3)
+    assert reported["by_kind"]["nominal"]["link_precision"] == pytest.approx(1.0)
+    assert reported["by_kind"]["entity"]["link_recall"] == pytest.approx(1 / 3)
+
+
+def test_the_threshold_follows_the_target_precision(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Epoch 3 at target 0.5: threshold 0.0 links two of four (precision 0.5), so it is chosen with link F1 1/3."""
+    trainer = _trainer()
+    fake = _ScriptedLinkRecords([_records(EPOCH_3)])
+    monkeypatch.setattr(trainer, "link_records", fake)
+    output = tmp_path / "out" / "coref.pt"
+    argv = _args(inputs, output, "--epochs", "1", "--seed", "7", "--dev-fraction", "0.5", "--target-precision", "0.5")
+
+    assert trainer.main(argv, pipeline=pipeline) == 0
+
+    metrics = _metrics(output)
+    assert metrics["epochs"] == [{"epoch": 1, "threshold": 0.0, "link_f1": pytest.approx(1 / 3)}]
+    assert metrics["merge_threshold"] == 0.0
+    assert _checkpoint(output)["merge_threshold"] == 0.0
+
+
+def test_a_tie_in_link_f1_saves_the_earliest_epoch(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    script = [_records(EPOCH_2), _records(EPOCH_2)]
+
+    output, fake = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, script)
+
+    assert _metrics(output)["saved_epoch"] == 1
+    _assert_state_equals(_checkpoint(output)["model_state_dict"], fake.states[0])
+
+
+def test_without_any_threshold_the_last_epoch_is_saved_with_a_null_merge_threshold(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    script = [_records(EPOCH_1), _records(EPOCH_1)]
+
+    output, fake = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, script)
+
+    metrics = _metrics(output)
+    checkpoint = _checkpoint(output)
+    assert metrics["saved_epoch"] == 2
+    _assert_state_equals(checkpoint["model_state_dict"], fake.states[-1])
+    assert "merge_threshold" in checkpoint
+    assert checkpoint["merge_threshold"] is None
+    assert metrics["merge_threshold"] is None
+    assert metrics["epochs"] == [
+        {"epoch": 1, "threshold": None, "link_f1": None},
+        {"epoch": 2, "threshold": None, "link_f1": None},
+    ]
+    # Reported at threshold 0.0: the links at 1.0 and 0.5 are both wrong.
+    assert metrics["link_metrics"] == _link_module().link_metrics(_records(EPOCH_1), 0.0)
+    assert metrics["link_metrics"]["link_precision"] == 0.0
+
+
+def test_a_null_merge_threshold_checkpoint_drops_the_neural_stage_on_hybrid_load(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """AC3 / AC4 end to end: the trainer's ``null`` threshold reaches ``HybridCorefPipeline.load``."""
+    from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+
+    output, _ = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, [_records(EPOCH_1)])
+
+    loaded = HybridCorefPipeline.load(path=output)
+
+    assert "neural" not in loaded.stages
+
+
+def test_a_calibrated_checkpoint_loads_its_merge_threshold_into_the_ranker(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from lang3s.nlp.pipeline.coref.ranker import load_ranker
+
+    output, _ = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, [_records(EPOCH_3)])
+
+    ranker = load_ranker(output, "cpu")
+
+    assert ranker is not None
+    assert ranker.merge_threshold == pytest.approx(1.0)
+
+
+# Story 141 Phase 5 edge cases -----------------------------------------------------------------------------------------
+# Interface under test:
+#
+# - A thresholded epoch followed by a threshold-less epoch keeps the thresholded one: ``saved_epoch``, the checkpoint
+#   weights, ``merge_threshold`` and the reported ``link_metrics`` all come from epoch 1; ``epochs`` still records
+#   epoch 2 with a ``None`` threshold and link F1.
+# - When the split leaves no dev examples, ``main`` logs a WARNING on the ``train_coref_ranker`` logger that names the
+#   dev split and says there are no dev examples (or that the merge threshold cannot be calibrated), still trains and
+#   writes its outputs (exit 0), and records ``merge_threshold`` as ``None``.
+
+
+def test_a_thresholded_epoch_beats_a_later_epoch_without_a_threshold(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    script = [_records(EPOCH_2), _records(EPOCH_1)]
+
+    output, fake = _train_scripted(pipeline, inputs, tmp_path, monkeypatch, script)
+
+    metrics = _metrics(output)
+    checkpoint = _checkpoint(output)
+    assert len(fake.states) == 2, "one distinct model state per epoch"
+    assert metrics["saved_epoch"] == 1
+    assert metrics["merge_threshold"] == 0.0
+    assert checkpoint["merge_threshold"] == 0.0
+    _assert_state_equals(checkpoint["model_state_dict"], fake.states[0])
+    assert any(not torch.equal(fake.states[0][k], fake.states[1][k]) for k in fake.states[0]), "epoch 2 trained on"
+    assert metrics["link_metrics"] == _link_module().link_metrics(_records(EPOCH_2), 0.0)
+    assert metrics["epochs"] == [
+        {"epoch": 1, "threshold": 0.0, "link_f1": pytest.approx(2 / 3)},
+        {"epoch": 2, "threshold": None, "link_f1": None},
+    ]
+
+
+def test_without_dev_examples_the_trainer_warns_and_writes_a_null_merge_threshold(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    trainer = _trainer()
+    monkeypatch.setattr(trainer, "split_documents", lambda documents, fraction, seed: (list(documents), []))
+    output = tmp_path / "out" / "coref.pt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    argv = _args(inputs, output, "--epochs", "1", "--seed", "7", "--dev-fraction", "0.5")
+
+    with caplog.at_level(logging.INFO, logger=MODULE):
+        assert trainer.main(argv, pipeline=pipeline) == 0
+
+    warnings = [
+        record.getMessage().lower()
+        for record in caplog.records
+        if record.name == MODULE and record.levelno == logging.WARNING
+    ]
+    assert any("dev" in message and ("no dev" in message or "calibrat" in message) for message in warnings), [
+        (r.levelname, r.getMessage()) for r in caplog.records
+    ]
+    assert output.exists()
+    assert _metrics(output)["merge_threshold"] is None
+    assert _checkpoint(output)["merge_threshold"] is None

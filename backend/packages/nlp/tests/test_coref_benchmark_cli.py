@@ -846,6 +846,92 @@ def test_ac6_cli_without_checkpoints_runs_no_checkpoint_profile(conll_file: Path
 
 
 # ====================================================================================================================
+# Story 141: a checkpoint whose ``merge_threshold`` is null loads without a ranker (``HybridCorefPipeline.load``
+# returns ``cls(ranker=None, ...)``). ``coref-eval`` then prints, for that profile, exactly
+# ``Profile 'hybrid:NAME': ranker has no merge threshold; neural stage not run`` (``--checkpoint NAME=PATH``) or
+# ``Profile 'hybrid': ranker has no merge threshold; neural stage not run`` (the default ``coref.pt``), and still runs
+# the profile, which appears in the tables. A missing default ``coref.pt`` keeps the ``Skipping profile 'hybrid'`` line.
+# ====================================================================================================================
+
+NO_THRESHOLD_NOTICE = "Profile '{profile}': ranker has no merge threshold; neural stage not run"
+
+
+@pytest.fixture
+def rankerless_load(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """``HybridCorefPipeline.load`` returning a pipeline without a ranker, as for a null-threshold checkpoint."""
+    loads: list[Any] = []
+
+    def fake_load(cls: type[HybridCorefPipeline], *args: Any, **kwargs: Any) -> HybridCorefPipeline:
+        loads.append(kwargs.get("path"))
+        return HybridCorefPipeline(ranker=None)
+
+    monkeypatch.setattr(coref_benchmark.HybridCorefPipeline, "load", classmethod(fake_load))
+    return loads
+
+
+def test_cli_notes_a_checkpoint_profile_without_a_merge_threshold(
+    conll_file: Path, empty_models_dir: Path, tmp_path: Path, rankerless_load: list[Any]
+):
+    checkpoint = tmp_path / "ckpt" / "coref-141.pt"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"a null-threshold checkpoint")
+
+    result = _invoke("--dataset", str(conll_file), "--profile", "hobbs", "--checkpoint", f"141={checkpoint}")
+
+    assert result.exit_code == 0, result.output
+    assert rankerless_load == [checkpoint]
+    lines = result.output.splitlines()
+    assert NO_THRESHOLD_NOTICE.format(profile="hybrid:141") in lines, result.output
+    assert not any("ranker has no merge threshold" in line and "hybrid:141" not in line for line in lines)
+    assert any(line.startswith("hybrid:141 ") for line in lines), "the profile still runs"
+    assert "Skipping profile" not in result.output
+
+
+def test_cli_notes_the_default_hybrid_profile_without_a_merge_threshold(
+    conll_file: Path, empty_models_dir: Path, rankerless_load: list[Any]
+):
+    empty_models_dir.mkdir(parents=True, exist_ok=True)
+    (empty_models_dir / "coref.pt").write_bytes(b"a null-threshold checkpoint")
+
+    result = _invoke("--dataset", str(conll_file), "--profile", "hybrid")
+
+    assert result.exit_code == 0, result.output
+    assert rankerless_load, "the CLI did not load the ranker through HybridCorefPipeline.load()"
+    lines = result.output.splitlines()
+    assert NO_THRESHOLD_NOTICE.format(profile="hybrid") in lines, result.output
+    assert any(line.startswith("hybrid ") for line in lines), "the profile still runs"
+    assert "Skipping profile" not in result.output
+
+
+def test_cli_prints_no_threshold_notice_for_a_checkpoint_with_a_ranker(
+    monkeypatch: pytest.MonkeyPatch, conll_file: Path, empty_models_dir: Path
+):
+    empty_models_dir.mkdir(parents=True, exist_ok=True)
+    (empty_models_dir / "coref.pt").write_bytes(b"not a real checkpoint")
+
+    def fake_load(cls: type[HybridCorefPipeline], *args: Any, **kwargs: Any) -> HybridCorefPipeline:
+        return HybridCorefPipeline(ranker=cast(Any, StubRanker()))
+
+    monkeypatch.setattr(coref_benchmark.HybridCorefPipeline, "load", classmethod(fake_load))
+
+    result = _invoke("--dataset", str(conll_file), "--profile", "hybrid")
+
+    assert result.exit_code == 0, result.output
+    assert "ranker has no merge threshold" not in result.output
+
+
+def test_cli_missing_default_coref_pt_still_skips_without_the_threshold_notice(
+    conll_file: Path, empty_models_dir: Path, rankerless_load: list[Any]
+):
+    result = _invoke("--dataset", str(conll_file), "--profile", "hybrid", "--profile", "hobbs")
+
+    assert result.exit_code == 0, result.output
+    assert rankerless_load == []
+    assert "Skipping profile 'hybrid'" in result.output
+    assert "ranker has no merge threshold" not in result.output
+
+
+# ====================================================================================================================
 # Story 139: coref-eval annotates the benchmark with the production pre-coref steps (AC2, AC3, AC4, AC5)
 # ====================================================================================================================
 
