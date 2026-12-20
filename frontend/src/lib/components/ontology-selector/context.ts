@@ -1,7 +1,7 @@
 import type {
 	IsolatedOntologyEntry,
+	Lang3sNlpOntologyCoreOntologyMapping,
 	OntologyFrontEnd,
-	OntologyMapping,
 	OntologyProperty,
 } from "#lib/clients/core/types.gen.ts";
 import { getContext, setContext } from "svelte";
@@ -14,7 +14,7 @@ export type SectionItem = {
 	description: string;
 	color: string;
 	parent_id?: number;
-	mappings?: Array<OntologyMapping>;
+	mappings?: Array<Lang3sNlpOntologyCoreOntologyMapping>;
 	properties?: {
 		[p: string]: OntologyProperty;
 	};

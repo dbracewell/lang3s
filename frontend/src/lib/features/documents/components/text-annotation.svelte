@@ -97,7 +97,6 @@
 	);
 	const isEventAttr = $derived(isEventive(annotation.value));
 	const shortType = $derived(annotation.value.split(".").slice(-1)[0]);
-	console.log(annotation.content, shortType, annotation.color);
 	const searchHref = $derived(
 		"/search?" +
 			formatURLSearchParams({
