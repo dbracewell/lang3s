@@ -200,12 +200,30 @@ class ComparisonReport:
 
     profiles: dict[str, CorpusEvaluation] = field(default_factory=dict)
 
-    def format_table(self) -> str:
-        """One row per profile: MUC, B3 and CEAF-e precision/recall/F1 and the CoNLL F1, as percentages."""
+    def format_table(
+        self,
+        *,
+        baseline: str | None = None,
+        trap_counts: Mapping[str, int] | None = None,
+        timings: Mapping[str, float] | None = None,
+    ) -> str:
+        """One row per profile: MUC, B3 and CEAF-e precision/recall/F1 and the CoNLL F1, as percentages.
+
+        When ``baseline`` is present in ``self.profiles``, adds a ``Delta`` column in percentage points relative to
+        ``baseline``. When ``trap_counts`` or ``timings`` are provided, adds ``Traps`` and ``Time (s)`` columns.
+        """
+        show_delta = baseline is not None and baseline in self.profiles
+        baseline_f1 = self.profiles[baseline].metrics.conll_f1 if show_delta and baseline is not None else 0.0
         header = ["Profile"]
         for metric in ("MUC", "B3", "CEAF-e"):
             header += [f"{metric} P", f"{metric} R", f"{metric} F1"]
         header.append("CoNLL F1")
+        if show_delta:
+            header.append("Delta")
+        if trap_counts is not None:
+            header.append("Traps")
+        if timings is not None:
+            header.append("Time (s)")
         rows = [header]
         for name, evaluation in self.profiles.items():
             metrics = evaluation.metrics
@@ -214,6 +232,13 @@ class ComparisonReport:
             for score in scores:
                 row += [_percent(score.precision), _percent(score.recall), _percent(score.f1)]
             row.append(_percent(metrics.conll_f1))
+            if show_delta:
+                delta = 100 * (metrics.conll_f1 - baseline_f1)
+                row.append(f"{delta:+.2f}")
+            if trap_counts is not None:
+                row.append(str(trap_counts.get(name, 0)))
+            if timings is not None:
+                row.append(f"{timings.get(name, 0.0):.2f}")
             rows.append(row)
         return _render(rows)
 

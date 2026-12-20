@@ -30,6 +30,44 @@ _MODEL_CLASSES: dict[str, str] = {
     FCOREF_MODEL: "FCoref",
     LINGMESS_MODEL: "LingMessCoref",
 }
+_MODEL_CLASS_MODULES: dict[str, tuple[str, str]] = {
+    "FCoref": ("fastcoref.coref_models.modeling_fcoref", "FCorefModel"),
+    "LingMessCoref": ("fastcoref.coref_models.modeling_lingmess", "LingMessModel"),
+}
+
+
+def _patch_fastcoref_for_transformers_v5(class_name: str) -> None:
+    """Apply minimal compatibility shims for ``fastcoref`` models under ``transformers>=5``.
+
+    1. ``FCorefModel`` and ``LingMessModel`` call ``init_weights()`` instead of ``post_init()``,
+       leaving ``all_tied_weights_keys`` unset when ``from_pretrained`` finalizes loading.
+    2. ``LingMessModel`` builds a ``LongformerModel`` via ``AutoModel.from_config(config)``;
+       under ``transformers>=5`` SDPA is the default, which ``LongformerModel`` does not support,
+       so default ``config._attn_implementation`` to ``"eager"`` when unset.
+    """
+    target = _MODEL_CLASS_MODULES.get(class_name)
+    if target is None:
+        return
+    module_name, model_attr = target
+    try:
+        mod = importlib.import_module(module_name)
+    except ModuleNotFoundError:
+        return
+    model_cls = getattr(mod, model_attr, None)
+    if model_cls is None:
+        return
+    if not hasattr(model_cls, "all_tied_weights_keys"):
+        model_cls.all_tied_weights_keys = {}
+    if class_name == "LingMessCoref" and not getattr(model_cls, "_lang3s_eager_attn_patched", False):
+        orig_init = model_cls.__init__
+
+        def _patched_init(self: Any, config: Any, *args: Any, **kwargs: Any) -> None:
+            if getattr(config, "_attn_implementation", None) is None:
+                config._attn_implementation = "eager"
+            orig_init(self, config, *args, **kwargs)
+
+        model_cls.__init__ = _patched_init
+        model_cls._lang3s_eager_attn_patched = True
 
 
 class _FastCorefPrediction(Protocol):
@@ -72,6 +110,7 @@ class FastCorefBackend:
                 "The 'fastcoref' package is required for the fastcoref neural coreference backend. "
                 "Install the optional extra 'lang3s-nlp[fastcoref]'."
             ) from exc
+        _patch_fastcoref_for_transformers_v5(class_name)
         model_cls: Any = getattr(fastcoref, class_name)
         model: _FastCorefModel = model_cls(model_name_or_path=model_name, device=device)
         return cls(model=model, model_name=model_name)
