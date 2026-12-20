@@ -12,8 +12,10 @@ from lang3s.services.common.db import sync_db_session
 from lang3s.services.common.exceptions import ConflictException, NotFoundException
 from lang3s.services.domain.ontology.models import AnnotationOntologyMappingModel, OntologyModel
 from lang3s.services.domain.ontology.schemas import (
+    OntologyColorInformation,
     OntologyConceptCreate,
     OntologyConceptUpdate,
+    OntologyMapping,
     OntologyNodeMapping,
 )
 
@@ -85,6 +87,29 @@ class OntologyRepository:
         stmt = select(OntologyModel.name).where(OntologyModel.name == name)
         r = await self.session.scalar(stmt)
         return r is not None
+
+    async def get_mappings(self) -> OntologyMapping:
+        stmt = (
+            select(
+                AnnotationOntologyMappingModel.mapping,
+                OntologyModel.path,
+                OntologyModel.color,
+            )
+            .join(OntologyModel, AnnotationOntologyMappingModel.ontology_id == OntologyModel.id)
+            .distinct()
+        )
+        result = await self.session.execute(stmt)
+
+        mapping: dict[str, OntologyColorInformation] = {}
+        for annotation_id, name, color in result.all():
+            if annotation_id is None:
+                continue
+            mapping[str(annotation_id)] = OntologyColorInformation(
+                name=str(name),
+                color=color,
+            )
+
+        return OntologyMapping(mapping=mapping)
 
     async def create_concept(self, data: OntologyConceptCreate) -> IsolatedOntologyEntry:
         parent = await self.session.get(OntologyModel, data.parent_id, with_for_update=True)

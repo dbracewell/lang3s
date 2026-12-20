@@ -44,6 +44,11 @@ def _parse_node(
     color = data.get("color") or hashed_select(name, COLOR_NAMES)
 
     raw_mappings = data.get("mappings", [])
+
+    parent_path_split = parent_path.split(".")
+    if len(parent_path_split) > 1:
+        raw_mappings.append(f"{parent_path_split[1].lower()}:{name.lower()}")
+
     mappings = [OntologyMapping(mapping=m.strip()) for m in raw_mappings if isinstance(m, str) and m.strip()]
 
     properties: dict[str, OntologyProperty] = {}

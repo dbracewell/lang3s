@@ -607,13 +607,13 @@ def test_c2_each_rows_parent_is_the_row_of_its_json_parent():
             assert conn.node_by_id(row["parent_id"])["name"] == parent.name, node.name
 
 
-def test_c2_norp_children_with_empty_mappings_get_no_mapping_rows():
-    """criterion 2: the NORP children whose JSON mappings are [""] get no mapping rows; NORP keeps its own."""
+def test_c2_norp_children_get_derived_mappings_and_no_blank_mappings():
+    """criterion 2: the NORP children whose JSON mappings are [""] get derived entity:<name> rows, never blank ones."""
     conn, _, _ = _seeded_json()
     pairs = conn.mapping_pairs()
     for name in ("Nationality", "Religious_Group", "Political_Group"):
         conn.node(name)  # the node itself is still inserted
-        assert [m for n, m in pairs if n == name] == [], name
+        assert [m for n, m in pairs if n == name] == [f"entity:{name.lower()}"], name
     assert [m for n, m in pairs if n == "NORP"] == ["entity:norp"]
     assert all(m.strip() for _, m in pairs), "an empty mapping was inserted"
 
@@ -720,13 +720,16 @@ def test_c3_reseeding_the_json_ontology_restores_only_what_was_removed():
 
     result = _seed().seed_ontology(conn, json_ontology_provider())
 
-    assert result == _seed().SeedResult(nodes_inserted=1, mappings_inserted=1)
+    assert result == _seed().SeedResult(nodes_inserted=1, mappings_inserted=2)
     assert conn.node("Person")["description"] == "edited"
     assert conn.node("Person")["color"] == "ORANGE"
     restored = conn.node("Nationality")
     assert restored["parent_id"] == conn.node("NORP")["id"]
     assert str(restored["path"]) == f"{conn.node('NORP')['path']}.Nationality"
     assert (person["id"], removed_mapping["mapping"]) in {
+        (m["ontology_id"], m["mapping"]) for m in conn.tables[MAPPINGS]
+    }
+    assert (restored["id"], "entity:nationality") in {
         (m["ontology_id"], m["mapping"]) for m in conn.tables[MAPPINGS]
     }
     assert set(conn.kinds()) <= {"select", "insert"}, conn.statements

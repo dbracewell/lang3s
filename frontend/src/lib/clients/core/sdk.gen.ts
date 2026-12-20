@@ -4,8 +4,8 @@ import * as z from 'zod';
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AnalyticsQueryData, AnalyticsQueryErrors, AnalyticsQueryResponses, AnalyticsRebuildData, AnalyticsRebuildErrors, AnalyticsRebuildResponses, DocumentsDeleteAllData, DocumentsDeleteAllErrors, DocumentsDeleteAllResponses, DocumentsGetAllData, DocumentsGetAllErrors, DocumentsGetAllResponses, DocumentsGetOneData, DocumentsGetOneErrors, DocumentsGetOneResponses, DocumentsReannotateData, DocumentsReannotateErrors, DocumentsReannotateResponses, EntityCountsData, EntityCountsErrors, EntityCountsResponses, JobsAnnotateData, JobsAnnotateErrors, JobsAnnotateResponses, JobsCreateJobData, JobsCreateJobErrors, JobsCreateJobResponses, JobsDeleteJobData, JobsDeleteJobErrors, JobsDeleteJobResponses, JobsGetJobData, JobsGetJobErrors, JobsGetJobResponses, JobsGetRunningCountData, JobsGetRunningCountErrors, JobsGetRunningCountResponses, JobsListJobsData, JobsListJobsErrors, JobsListJobsResponses, JobsUpdateJobData, JobsUpdateJobErrors, JobsUpdateJobResponses, MetadataCreateData, MetadataCreateErrors, MetadataCreateResponses, MetadataDeleteData, MetadataDeleteErrors, MetadataDeleteResponses, MetadataGetBySourceData, MetadataGetBySourceErrors, MetadataGetBySourceResponses, MetadataProbeData, MetadataProbeErrors, MetadataProbeResponses, MetadataUpdateData, MetadataUpdateErrors, MetadataUpdateResponses, OntologyCreateConceptData, OntologyCreateConceptErrors, OntologyCreateConceptResponses, OntologyDeleteConceptData, OntologyDeleteConceptErrors, OntologyDeleteConceptResponses, OntologyGetData, OntologyGetErrors, OntologyGetResponses, OntologyNameExistsData, OntologyNameExistsErrors, OntologyNameExistsResponses, OntologyUpdateConceptData, OntologyUpdateConceptErrors, OntologyUpdateConceptResponses } from './types.gen';
-import { zAnalyticsQueryQuery, zAnalyticsQueryResponse, zAnalyticsRebuildResponse, zDocumentsDeleteAllResponse2, zDocumentsGetAllQuery, zDocumentsGetAllResponse, zDocumentsGetOnePath, zDocumentsGetOneResponse, zDocumentsReannotateBody, zDocumentsReannotateResponse, zEntityCountsQuery, zEntityCountsResponse, zJobsAnnotateBody, zJobsAnnotateResponse, zJobsCreateJobBody, zJobsCreateJobResponse, zJobsDeleteJobPath, zJobsDeleteJobResponse, zJobsGetJobPath, zJobsGetJobResponse, zJobsGetRunningCountPath, zJobsGetRunningCountResponse, zJobsListJobsQuery, zJobsListJobsResponse, zJobsUpdateJobBody, zJobsUpdateJobResponse, zMetadataCreateBody, zMetadataCreateResponse, zMetadataDeletePath, zMetadataDeleteResponse, zMetadataGetBySourceResponse, zMetadataProbeResponse, zMetadataUpdateBody, zMetadataUpdatePath, zMetadataUpdateResponse, zOntologyCreateConceptBody, zOntologyCreateConceptResponse, zOntologyDeleteConceptPath, zOntologyDeleteConceptResponse, zOntologyGetResponse, zOntologyNameExistsPath, zOntologyNameExistsResponse, zOntologyUpdateConceptBody, zOntologyUpdateConceptPath, zOntologyUpdateConceptResponse } from './zod.gen';
+import type { AnalyticsQueryData, AnalyticsQueryErrors, AnalyticsQueryResponses, AnalyticsRebuildData, AnalyticsRebuildErrors, AnalyticsRebuildResponses, DocumentsDeleteAllData, DocumentsDeleteAllErrors, DocumentsDeleteAllResponses, DocumentsGetAllData, DocumentsGetAllErrors, DocumentsGetAllResponses, DocumentsGetOneData, DocumentsGetOneErrors, DocumentsGetOneResponses, DocumentsReannotateData, DocumentsReannotateErrors, DocumentsReannotateResponses, EntityCountsData, EntityCountsErrors, EntityCountsResponses, JobsAnnotateData, JobsAnnotateErrors, JobsAnnotateResponses, JobsCreateJobData, JobsCreateJobErrors, JobsCreateJobResponses, JobsDeleteJobData, JobsDeleteJobErrors, JobsDeleteJobResponses, JobsGetJobData, JobsGetJobErrors, JobsGetJobResponses, JobsGetRunningCountData, JobsGetRunningCountErrors, JobsGetRunningCountResponses, JobsListJobsData, JobsListJobsErrors, JobsListJobsResponses, JobsUpdateJobData, JobsUpdateJobErrors, JobsUpdateJobResponses, MetadataCreateData, MetadataCreateErrors, MetadataCreateResponses, MetadataDeleteData, MetadataDeleteErrors, MetadataDeleteResponses, MetadataGetBySourceData, MetadataGetBySourceErrors, MetadataGetBySourceResponses, MetadataProbeData, MetadataProbeErrors, MetadataProbeResponses, MetadataUpdateData, MetadataUpdateErrors, MetadataUpdateResponses, OntologyCreateConceptData, OntologyCreateConceptErrors, OntologyCreateConceptResponses, OntologyDeleteConceptData, OntologyDeleteConceptErrors, OntologyDeleteConceptResponses, OntologyGetData, OntologyGetErrors, OntologyGetMappingData, OntologyGetMappingErrors, OntologyGetMappingResponses, OntologyGetResponses, OntologyNameExistsData, OntologyNameExistsErrors, OntologyNameExistsResponses, OntologyUpdateConceptData, OntologyUpdateConceptErrors, OntologyUpdateConceptResponses } from './types.gen';
+import { zAnalyticsQueryQuery, zAnalyticsQueryResponse, zAnalyticsRebuildResponse, zDocumentsDeleteAllResponse2, zDocumentsGetAllQuery, zDocumentsGetAllResponse, zDocumentsGetOnePath, zDocumentsGetOneResponse, zDocumentsReannotateBody, zDocumentsReannotateResponse, zEntityCountsQuery, zEntityCountsResponse, zJobsAnnotateBody, zJobsAnnotateResponse, zJobsCreateJobBody, zJobsCreateJobResponse, zJobsDeleteJobPath, zJobsDeleteJobResponse, zJobsGetJobPath, zJobsGetJobResponse, zJobsGetRunningCountPath, zJobsGetRunningCountResponse, zJobsListJobsQuery, zJobsListJobsResponse, zJobsUpdateJobBody, zJobsUpdateJobResponse, zMetadataCreateBody, zMetadataCreateResponse, zMetadataDeletePath, zMetadataDeleteResponse, zMetadataGetBySourceResponse, zMetadataProbeResponse, zMetadataUpdateBody, zMetadataUpdatePath, zMetadataUpdateResponse, zOntologyCreateConceptBody, zOntologyCreateConceptResponse, zOntologyDeleteConceptPath, zOntologyDeleteConceptResponse, zOntologyGetMappingResponse, zOntologyGetResponse, zOntologyNameExistsPath, zOntologyNameExistsResponse, zOntologyUpdateConceptBody, zOntologyUpdateConceptPath, zOntologyUpdateConceptResponse } from './zod.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -109,6 +109,25 @@ export class ApiClient extends HeyApiClient {
             responseValidator: async (data) => await zOntologyGetResponse.parseAsync(data),
             security: [{ scheme: 'bearer', type: 'http' }],
             url: '/ontology',
+            ...options
+        });
+    }
+    
+    /**
+     * Get Mappings
+     *
+     * Get the ontology mappings.
+     */
+    public ontologyGetMapping<ThrowOnError extends boolean = false>(options?: Options<OntologyGetMappingData, ThrowOnError>): RequestResult<OntologyGetMappingResponses, OntologyGetMappingErrors, ThrowOnError> {
+        return (options?.client ?? this.client).get<OntologyGetMappingResponses, OntologyGetMappingErrors, ThrowOnError>({
+            requestValidator: async (data) => await z.object({
+                body: z.never().optional(),
+                path: z.never().optional(),
+                query: z.never().optional()
+            }).parseAsync(data),
+            responseValidator: async (data) => await zOntologyGetMappingResponse.parseAsync(data),
+            security: [{ scheme: 'bearer', type: 'http' }],
+            url: '/ontology/mappings',
             ...options
         });
     }
@@ -353,7 +372,7 @@ export class ApiClient extends HeyApiClient {
     /**
      * Delete All Documents
      *
-     * Delete every document with its texts, annotations, topics and analytics data.
+     * Delete every document with its texts, annotations, topics and analytics data, and reset the topic model.
      */
     public documentsDeleteAll<ThrowOnError extends boolean = false>(options?: Options<DocumentsDeleteAllData, ThrowOnError>): RequestResult<DocumentsDeleteAllResponses, DocumentsDeleteAllErrors, ThrowOnError> {
         return (options?.client ?? this.client).delete<DocumentsDeleteAllResponses, DocumentsDeleteAllErrors, ThrowOnError>({

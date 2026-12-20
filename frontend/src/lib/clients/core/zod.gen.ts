@@ -339,6 +339,14 @@ export const zGlobalMetadataUpdate = z.object({
 export const zNumpyArray = z.array(z.number());
 
 /**
+ * OntologyColorInformation
+ */
+export const zOntologyColorInformation = z.object({
+    name: z.string(),
+    color: z.string()
+});
+
+/**
  * OntologyConceptCreate
  *
  * Request body for creating a new ontology concept under an existing parent.
@@ -347,20 +355,6 @@ export const zOntologyConceptCreate = z.object({
     parent_id: z.int(),
     name: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/),
     description: z.string().max(2000).optional().default('')
-});
-
-/**
- * OntologyMapping
- *
- * External tag or alias mapping associated with an ontology entry.
- *
- * Attributes:
- * id: Optional integer database identifier.
- * mapping: Lowercase string representation of the external tag (e.g. 'gpe', 'per').
- */
-export const zOntologyMapping = z.object({
-    id: z.int().nullish(),
-    mapping: z.string()
 });
 
 /**
@@ -404,32 +398,6 @@ export const zOntologyProperty = z.object({
 });
 
 /**
- * IsolatedOntologyEntry
- *
- * Flat representation of an ontology node decoupled from parent/child tree links.
- *
- * Attributes:
- * id: Optional unique integer node ID.
- * name: Short node name (e.g. 'Person', 'Corporation').
- * path: Dotted Ltree path representing hierarchy (e.g. 'ALL.Entity.Person').
- * description: Textual explanation of the concept.
- * color: Categorical palette color name for visualization.
- * parent_id: Optional ID of the parent node.
- * mappings: Associated external tag mappings.
- * properties: Attached semantic properties.
- */
-export const zIsolatedOntologyEntry = z.object({
-    id: z.int().nullish(),
-    name: z.string(),
-    path: z.string(),
-    description: z.string(),
-    color: z.string().optional().default(''),
-    parent_id: z.int().nullish(),
-    mappings: z.array(zOntologyMapping).optional(),
-    properties: z.record(z.string(), zOntologyProperty).optional()
-});
-
-/**
  * OntologyConceptUpdate
  *
  * Request body for updating a concept. Only the supplied fields are changed.
@@ -440,14 +408,6 @@ export const zOntologyConceptUpdate = z.object({
     color: z.string().optional(),
     properties: z.record(z.string(), zOntologyProperty).optional(),
     mapping: z.array(z.string()).max(64).optional()
-});
-
-/**
- * OntologyFrontEnd
- */
-export const zOntologyFrontEnd = z.object({
-    paths: z.array(z.string()),
-    nodes: z.record(z.string(), zIsolatedOntologyEntry)
 });
 
 export const zQueryCategory = z.enum([
@@ -547,6 +507,61 @@ export const zDocument = z.object({
     metadata_json: z.record(z.string(), z.unknown()).optional()
 });
 
+/**
+ * OntologyMapping
+ *
+ * External tag or alias mapping associated with an ontology entry.
+ *
+ * Attributes:
+ * id: Optional integer database identifier.
+ * mapping: Lowercase string representation of the external tag (e.g. 'gpe', 'per').
+ */
+export const zLang3sNlpOntologyCoreOntologyMapping = z.object({
+    id: z.int().nullish(),
+    mapping: z.string()
+});
+
+/**
+ * IsolatedOntologyEntry
+ *
+ * Flat representation of an ontology node decoupled from parent/child tree links.
+ *
+ * Attributes:
+ * id: Optional unique integer node ID.
+ * name: Short node name (e.g. 'Person', 'Corporation').
+ * path: Dotted Ltree path representing hierarchy (e.g. 'ALL.Entity.Person').
+ * description: Textual explanation of the concept.
+ * color: Categorical palette color name for visualization.
+ * parent_id: Optional ID of the parent node.
+ * mappings: Associated external tag mappings.
+ * properties: Attached semantic properties.
+ */
+export const zIsolatedOntologyEntry = z.object({
+    id: z.int().nullish(),
+    name: z.string(),
+    path: z.string(),
+    description: z.string(),
+    color: z.string().optional().default(''),
+    parent_id: z.int().nullish(),
+    mappings: z.array(zLang3sNlpOntologyCoreOntologyMapping).optional(),
+    properties: z.record(z.string(), zOntologyProperty).optional()
+});
+
+/**
+ * OntologyFrontEnd
+ */
+export const zOntologyFrontEnd = z.object({
+    paths: z.array(z.string()),
+    nodes: z.record(z.string(), zIsolatedOntologyEntry)
+});
+
+/**
+ * OntologyMapping
+ */
+export const zLang3sServicesDomainOntologySchemasOntologyMapping = z.object({
+    mapping: z.record(z.string(), zOntologyColorInformation)
+});
+
 export const zOntologyNameExistsPath = z.object({
     name: z.string()
 });
@@ -560,6 +575,11 @@ export const zOntologyNameExistsResponse = zOntologyNameExists;
  * Successful Response
  */
 export const zOntologyGetResponse = zOntologyFrontEnd;
+
+/**
+ * Successful Response
+ */
+export const zOntologyGetMappingResponse = zLang3sServicesDomainOntologySchemasOntologyMapping;
 
 export const zOntologyCreateConceptBody = zOntologyConceptCreate;
 

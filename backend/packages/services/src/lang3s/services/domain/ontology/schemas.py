@@ -33,6 +33,15 @@ class OntologyFrontEnd(BaseModel):
     nodes: dict[str, IsolatedOntologyEntry]
 
 
+class OntologyColorInformation(BaseModel):
+    name: str
+    color: str
+
+
+class OntologyMapping(BaseModel):
+    mapping: dict[str, OntologyColorInformation]
+
+
 class OntologyConceptCreate(BaseModel):
     """Request body for creating a new ontology concept under an existing parent."""
 
