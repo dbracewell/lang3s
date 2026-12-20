@@ -941,10 +941,15 @@ def test_training_builds_examples_with_the_shared_sieve_builder(
     train(tmp_path / "out" / "coref.pt")
 
     n_docs = len(PAIRS) + 1
-    assert len(extracted) == len(sieved) == len(built) == n_docs
+    assert len(extracted) == len(sieved) == n_docs
     assert [document for _, document in sieved] == extracted
     assert all(isinstance(state, CorefState) for state, _ in sieved)
-    assert [state for state, _ in built] == [state for state, _ in sieved]
+    # Story 142 AC1: the shared builder also runs once per document on a pre-sieve state (never sieved).
+    built_states = [state for state, _ in built]
+    assert len(built) == 2 * n_docs
+    sieved_states = [state for state, _ in sieved]
+    assert all(sum(state is s for s in built_states) == 1 for state in sieved_states)
+    assert all(isinstance(state, CorefState) for state in built_states)
     assert all(kwargs.get("max_antecedents", 50) == 50 for _, kwargs in built)
     assert all(kwargs.get("max_distance_bins", 10) == 10 for _, kwargs in built)
 
@@ -955,18 +960,30 @@ def test_training_flattens_examples_with_the_shared_batcher(
     from lang3s.nlp.pipeline.coref.neural_examples import batch_anaphor_examples
 
     trainer = _trainer()
-    calls: list[int] = []
+    batched: list[Any] = []
+    entries: list[Any] = []
+    real_build = trainer.build_document
 
     def spy(examples: Any) -> Any:
-        calls.append(len(examples))
-        return batch_anaphor_examples(examples)
+        pairs = batch_anaphor_examples(examples)
+        batched.append(pairs)
+        return pairs
+
+    def spy_build(coref_doc: Any, document: Document) -> Any:
+        entry = real_build(coref_doc, document)
+        entries.append(entry)
+        return entry
 
     monkeypatch.setattr(trainer, "batch_anaphor_examples", spy)
+    monkeypatch.setattr(trainer, "build_document", spy_build)
 
     train(tmp_path / "out" / "coref.pt")
 
-    # Every JSONL document has one anaphor ("The city"); the CoNLL document has none.
-    assert [n for n in calls if n] == [1] * len(PAIRS)
+    # Every JSONL document has one post-sieve anaphor ("The city"); the CoNLL document has none.
+    assert [len(e.example.targets) for e in entries if e.example is not None] == [1] * len(PAIRS)
+    # Story 142: post-sieve and pre-sieve examples are both flattened by the shared batcher.
+    examples = [e.example for e in entries] + [e.pre_sieve_example for e in entries]
+    assert all(any(ex.pairs is pairs for pairs in batched) for ex in examples if ex is not None)
 
 
 def test_default_pipeline_runs_the_heavy_tagger_then_ner(
@@ -2521,3 +2538,494 @@ def test_without_dev_examples_the_trainer_warns_and_writes_a_null_merge_threshol
     assert output.exists()
     assert _metrics(output)["merge_threshold"] is None
     assert _checkpoint(output)["merge_threshold"] is None
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 142 (AC1-AC4, AC6): train on every nominal anaphor (pre-sieve and post-sieve), with a tunable class weight
+# --------------------------------------------------------------------------------------------------------------------
+# Interface under test (approved design):
+#
+# - ``CachedDocument`` gains ``pre_sieve_example: TrainingExample | None`` (after ``example``, which stays the
+#   post-sieve example).
+# - ``build_document(coref_doc, document)`` builds ``example`` from the post-sieve state (``run_sieve_stage``, as
+#   before) and ``pre_sieve_example`` from a fresh ``CorefState`` over the same mentions with no sieve run (every
+#   mention its own cluster). Both go through the module-level ``iter_anaphor_examples`` (same ``max_antecedents`` and
+#   ``max_distance_bins``) and ``batch_anaphor_examples``; gold targets are computed the same way (candidate clusters
+#   holding a mention aligned to the anaphor's gold cluster, else position 0).
+# - ``train_ranker`` receives the post-sieve and pre-sieve examples of the training documents as separate entries.
+#   Dev evaluation (``link_records``, ``evaluate``, the epoch selection and threshold calibration) sees only the
+#   post-sieve dev ``example``s. ``masked_train_mentions`` counts over both kinds of training example.
+# - ``mention_losses(model, example, no_antecedent_weight=1.0)``, ``document_loss(..., no_antecedent_weight=1.0)`` and
+#   ``train_ranker(..., no_antecedent_weight=1.0)``: ``W`` multiplies each mention loss whose gold set is ``{0}``.
+# - ``--no-antecedent-weight W`` (float > 0, default 1.0) is forwarded to ``train_ranker``; ``.metrics.json`` adds
+#   ``no_antecedent_weight`` and ``training_anaphors``:
+#   ``{"pre_sieve": {"anaphors": n, "with_gold_antecedent": m}, "post_sieve": {...}}`` over the training examples
+#   (a gold antecedent is a gold set other than ``{0}``).
+
+# Apple 0 (entity), Samsung 1 (entity), Apple 2 (entity), The tech giant 3 (nominal). Exact string match merges the two
+# Apple mentions, so post-sieve the second Apple is no anaphor; pre-sieve it is, with the first Apple as gold.
+REPEAT_TEXT = '<m c="1">Apple</m> sued <m c="2">Samsung</m>. <m c="1">Apple</m> won. <m c="1">The tech giant</m> grew.'
+
+
+def _singletons(state: Any) -> bool:
+    return all(len(cluster.mentions) == 1 for cluster in state.clusters())
+
+
+@dataclass
+class _BuiltCall:
+    state: Any
+    kwargs: dict[str, Any]
+    singletons: bool
+    examples: list[Any]
+
+
+def _spy_builder(monkeypatch: pytest.MonkeyPatch) -> list[_BuiltCall]:
+    """Replace the trainer's ``iter_anaphor_examples`` with a spy that records each call and the examples it yields."""
+    from lang3s.nlp.pipeline.coref.neural_examples import iter_anaphor_examples
+
+    calls: list[_BuiltCall] = []
+
+    def spy(state: Any, *args: Any, **kwargs: Any) -> Iterator[Any]:
+        singletons = _singletons(state)
+        examples = list(iter_anaphor_examples(state, *args, **kwargs))
+        calls.append(_BuiltCall(state=state, kwargs=kwargs, singletons=singletons, examples=examples))
+        return iter(examples)
+
+    monkeypatch.setattr(_trainer(), "iter_anaphor_examples", spy)
+    return calls
+
+
+def _pre_and_post(calls: Sequence[_BuiltCall]) -> tuple[_BuiltCall, _BuiltCall]:
+    assert len(calls) == 2, "one pre-sieve and one post-sieve call per document"
+    pre = [call for call in calls if call.singletons]
+    post = [call for call in calls if not call.singletons]
+    assert len(pre) == 1 and len(post) == 1, [call.singletons for call in calls]
+    return pre[0], post[0]
+
+
+def _with_gold(example: Any) -> int:
+    return sum(1 for _, _, gold_set in example.targets if gold_set != {0})
+
+
+# AC1: build_document builds a pre-sieve and a post-sieve example ---------------------------------------------------
+
+
+def test_build_document_runs_the_shared_builder_on_a_pre_sieve_and_a_post_sieve_state(
+    org_pipeline: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from lang3s.nlp.pipeline.coref.neural_examples import run_sieve_stage
+    from lang3s.nlp.pipeline.coref.sieve_state import CorefState
+
+    trainer = _trainer()
+    coref_doc, document = _annotated(org_pipeline, tmp_path, REPEAT_TEXT)
+    calls = _spy_builder(monkeypatch)
+    sieved: list[Any] = []
+
+    def spy_sieve(state: Any, doc: Document) -> None:
+        sieved.append(state)
+        run_sieve_stage(state, doc)
+
+    monkeypatch.setattr(trainer, "run_sieve_stage", spy_sieve)
+
+    trainer.build_document(coref_doc, document)
+
+    pre, post = _pre_and_post(calls)
+    assert isinstance(pre.state, CorefState) and isinstance(post.state, CorefState)
+    assert pre.state is not post.state
+    assert sieved == [post.state], "only the post-sieve state runs the sieves"
+    assert [(m.start, m.end, m.text) for m in pre.state.mentions] == [
+        (m.start, m.end, m.text) for m in post.state.mentions
+    ]
+    assert len(pre.state.clusters()) == len(pre.state.mentions)
+    for call in (pre, post):
+        assert call.kwargs.get("max_antecedents", 50) == 50
+        assert call.kwargs.get("max_distance_bins", 10) == 10
+
+
+def test_build_document_keeps_the_post_sieve_example_unchanged(org_pipeline: Any, tmp_path: Path):
+    """The post-sieve example is the one the neural pass scores, exactly as before story 142."""
+    coref_doc, document = _annotated(org_pipeline, tmp_path, REPEAT_TEXT)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    assert entry.example is not None
+    assert _target_lists(entry.example) == [([0], [0], {0}), ([1, 2], [1], {1})]
+    assert entry.example.kinds == ["entity", "nominal"]
+
+
+def test_a_mention_the_sieves_merged_is_a_pre_sieve_anaphor_with_a_gold_antecedent(
+    org_pipeline: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """AC6: the second Apple is merged by exact string match, so it is no post-sieve anaphor; pre-sieve it is one, and
+    its gold antecedent is the first Apple."""
+    coref_doc, document = _annotated(org_pipeline, tmp_path, REPEAT_TEXT)
+    calls = _spy_builder(monkeypatch)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    pre, post = _pre_and_post(calls)
+    apples = [m.index for m in pre.state.mentions if m.text == "Apple"]
+    assert len(apples) == 2
+    first_apple, second_apple = apples
+    assert second_apple not in [ex.anaphor.index for ex in post.examples]
+    pre_anaphors = [ex.anaphor.index for ex in pre.examples]
+    assert second_apple in pre_anaphors
+
+    example = entry.pre_sieve_example
+    assert example is not None
+    assert len(example.targets) == len(pre.examples) == len(example.kinds) == len(example.gender_idx)
+    k = pre_anaphors.index(second_apple)
+    roots = pre.examples[k].roots
+    assert first_apple in roots
+    _, gold, gold_set = example.targets[k]
+    assert gold_set == {roots.index(first_apple) + 1}
+    assert gold.tolist() == [roots.index(first_apple) + 1]
+    assert example.kinds[k] == "entity"
+
+
+def test_pre_sieve_gold_targets_are_built_like_post_sieve_ones(
+    org_pipeline: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Pre-sieve: Samsung has no gold candidate (dummy); the giant's gold candidates are both Apple mentions."""
+    coref_doc, document = _annotated(org_pipeline, tmp_path, REPEAT_TEXT)
+    calls = _spy_builder(monkeypatch)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    pre, _ = _pre_and_post(calls)
+    example = entry.pre_sieve_example
+    assert example is not None
+    by_text = {ex.anaphor.text: (k, ex) for k, ex in enumerate(pre.examples)}
+    apples = {m.index for m in pre.state.mentions if m.text == "Apple"}
+
+    k, samsung = by_text["Samsung"]
+    assert example.targets[k][2] == {0}
+    k, giant = by_text["The tech giant"]
+    assert example.targets[k][2] == {position + 1 for position, root in enumerate(giant.roots) if root in apples}
+    assert len(example.targets[k][2]) == 2
+    assert example.kinds[k] == "nominal"
+    assert example.source == "jsonl"
+    assert example.embedding_dim == DIM
+    for k, (indices, _, _) in enumerate(example.targets):
+        assert indices.tolist() == example.pairs.routing[k]
+
+
+def test_a_document_the_sieves_fully_resolve_still_has_a_pre_sieve_example(pipeline: Any, tmp_path: Path):
+    """``Mary met Tom. Mary thanked Tom.``: nothing is left post-sieve, but the repeated names are pre-sieve anaphors
+    linked to their first mention."""
+    tagged = '<m c="1">Mary</m> met <m c="2">Tom</m>. <m c="1">Mary</m> thanked <m c="2">Tom</m>.'
+    coref_doc, document = _annotated(pipeline, tmp_path, tagged)
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    assert entry.example is None
+    assert entry.pre_sieve_example is not None
+    assert _with_gold(entry.pre_sieve_example) >= 1
+    assert entry.gold_total == 4
+
+
+def test_a_document_without_candidates_has_neither_example(pipeline: Any, tmp_path: Path):
+    coref_doc, document = _annotated(pipeline, tmp_path, '<m c="1">Mary</m> smiled.')
+
+    entry = _trainer().build_document(coref_doc, document)
+
+    assert entry.example is None
+    assert entry.pre_sieve_example is None
+
+
+# AC3 / AC6: the no-antecedent weight scales only the no-antecedent losses -----------------------------------------
+
+# Mentions 0, 1, 2 are all Masc (nothing masked). Mention 1's gold is no antecedent; mention 2's gold is mention 1.
+WEIGHT_GENDERS = [MASC, MASC, MASC]
+WEIGHT_GOLDS = {1: [0], 2: [2]}
+
+
+@pytest.mark.parametrize("weight", [3.0, 0.5])
+def test_no_antecedent_weight_scales_only_the_no_antecedent_losses(weight: float):
+    from lang3s.training.coref.train_coref_ranker import mention_losses
+
+    model = _no_dropout(_ranker())
+    example = _example(WEIGHT_GENDERS, WEIGHT_GOLDS, kinds=["nominal", "entity"])
+
+    base, base_masked = mention_losses(model, example, no_antecedent_weight=1.0)
+    weighted, masked = mention_losses(model, example, no_antecedent_weight=weight)
+
+    assert base_masked == masked == 0
+    assert len(base) == len(weighted) == 2
+    assert float(base[0]) > 0.0
+    assert torch.allclose(weighted[0], weight * base[0])
+    assert torch.allclose(weighted[1], base[1])
+    assert torch.allclose(base[0], _expected_loss(model, example, 0))
+    assert torch.allclose(base[1], _expected_loss(model, example, 1))
+
+
+def test_no_antecedent_weight_defaults_to_one():
+    from lang3s.training.coref.train_coref_ranker import mention_losses
+
+    model = _no_dropout(_ranker())
+    example = _example(WEIGHT_GENDERS, WEIGHT_GOLDS)
+
+    default, _ = mention_losses(model, example)
+    explicit, _ = mention_losses(model, example, no_antecedent_weight=1.0)
+
+    assert len(default) == len(explicit) == 2
+    for a, b in zip(default, explicit):
+        assert torch.allclose(a, b)
+
+
+def test_no_antecedent_weight_leaves_masked_mentions_excluded():
+    from lang3s.training.coref.train_coref_ranker import mention_losses
+
+    model = _no_dropout(_ranker())
+    # Bob (1) -> Paris only: masked. Tom (2): no antecedent.
+    example = _example(GENDERS, {**FULLY_MASKED, 2: [0]})
+
+    base, base_masked = mention_losses(model, example)
+    weighted, masked = mention_losses(model, example, no_antecedent_weight=2.0)
+
+    assert base_masked == masked == 1
+    assert len(base) == len(weighted) == 1
+    assert torch.allclose(weighted[0], 2.0 * base[0])
+
+
+def test_document_loss_is_the_mean_of_the_weighted_mention_losses():
+    from lang3s.training.coref.train_coref_ranker import document_loss
+
+    model = _no_dropout(_ranker())
+    example = _example(WEIGHT_GENDERS, WEIGHT_GOLDS)
+    no_antecedent = _expected_loss(model, example, 0)
+    linked = _expected_loss(model, example, 1)
+
+    loss = document_loss(model, example, no_antecedent_weight=3.0)
+    default = document_loss(model, example)
+
+    assert loss is not None and default is not None
+    assert torch.allclose(loss, (3.0 * no_antecedent + linked) / 2)
+    assert torch.allclose(default, (no_antecedent + linked) / 2)
+
+
+def _spy_mention_losses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    trainer = _trainer()
+    real = trainer.mention_losses
+    weights: list[float] = []
+
+    def spy(model: Any, example: Any, *args: Any, **kwargs: Any) -> Any:
+        weights.append(kwargs.get("no_antecedent_weight", args[0] if args else 1.0))
+        return real(model, example, *args, **kwargs)
+
+    monkeypatch.setattr(trainer, "mention_losses", spy)
+    return weights
+
+
+def test_train_ranker_forwards_the_no_antecedent_weight(monkeypatch: pytest.MonkeyPatch):
+    trainer = _trainer()
+    weights = _spy_mention_losses(monkeypatch)
+    examples = [_example(WEIGHT_GENDERS, WEIGHT_GOLDS, seed=1), _example(WEIGHT_GENDERS, UNMASKED, seed=2)]
+
+    trainer.train_ranker(_ranker(), examples, 2, random.Random(0), no_antecedent_weight=2.5)
+
+    assert len(weights) == 4
+    assert all(w == pytest.approx(2.5) for w in weights)
+
+
+def test_train_ranker_uses_weight_one_by_default(monkeypatch: pytest.MonkeyPatch):
+    trainer = _trainer()
+    weights = _spy_mention_losses(monkeypatch)
+
+    trainer.train_ranker(_ranker(), [_example(WEIGHT_GENDERS, WEIGHT_GOLDS)], 1, random.Random(0))
+
+    assert weights == [pytest.approx(1.0)]
+
+
+def test_the_no_antecedent_weight_changes_the_training_step():
+    """With W != 1 the same document moves the weights differently than with W = 1."""
+    trainer = _trainer()
+    example = _example(WEIGHT_GENDERS, WEIGHT_GOLDS)
+    one = _no_dropout(_ranker())
+    five = _no_dropout(_ranker())
+
+    trainer.train_ranker(one, [example], 1, random.Random(0), no_antecedent_weight=1.0)
+    trainer.train_ranker(five, [example], 1, random.Random(0), no_antecedent_weight=5.0)
+
+    assert any(not torch.equal(a, b) for a, b in zip(one.state_dict().values(), five.state_dict().values()))
+
+
+# AC3: --no-antecedent-weight ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc"])
+def test_no_antecedent_weight_must_be_a_positive_number(
+    value: str, inputs: list[Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    with pytest.raises(SystemExit) as exc:
+        _trainer().main(_args(inputs, tmp_path / "coref.pt", "--no-antecedent-weight", value))
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "--no-antecedent-weight" in err
+    assert "unrecognized arguments" not in err
+    assert not (tmp_path / "coref.pt").exists()
+
+
+def test_help_lists_the_no_antecedent_weight_flag(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit):
+        _trainer().main(["--help"])
+    assert "--no-antecedent-weight" in capsys.readouterr().out
+
+
+def test_no_antecedent_weight_defaults_to_one_and_is_recorded(train: Callable[..., Path], tmp_path: Path):
+    output = train(tmp_path / "out" / "coref.pt", "--no-cache")
+
+    assert _metrics(output)["no_antecedent_weight"] == pytest.approx(1.0)
+
+
+# AC1-AC4 end to end: what main trains on, evaluates on and reports -------------------------------------------------
+
+
+@dataclass
+class _Run:
+    output: Path
+    entries: dict[str, Any]
+    train_ids: list[str]
+    dev_ids: list[str]
+    train_ranker_calls: list[tuple[list[Any], dict[str, Any]]]
+    link_calls: list[list[Any]]
+    evaluate_calls: list[list[Any]]
+    count_masked_calls: list[list[Any]]
+
+    def train_examples(self, field: str) -> list[Any]:
+        return [ex for doc_id in self.train_ids if (ex := getattr(self.entries[doc_id], field)) is not None]
+
+    def dev_examples(self, field: str) -> list[Any]:
+        return [ex for doc_id in self.dev_ids if (ex := getattr(self.entries[doc_id], field)) is not None]
+
+
+def _spied_run(
+    pipeline: Any, inputs: Sequence[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> _Run:
+    trainer = _trainer()
+    run = _Run(tmp_path / "out" / "coref.pt", {}, [], [], [], [], [], [])
+    real_split, real_build = trainer.split_documents, trainer.build_document
+    real_train, real_link = trainer.train_ranker, trainer.link_records
+    real_evaluate, real_count = trainer.evaluate, trainer.count_masked
+
+    def spy_split(documents: Any, fraction: float, seed: int) -> Any:
+        train_docs, dev_docs = real_split(documents, fraction, seed)
+        run.train_ids[:] = [doc.doc_id for doc in train_docs]
+        run.dev_ids[:] = [doc.doc_id for doc in dev_docs]
+        return train_docs, dev_docs
+
+    def spy_build(coref_doc: Any, document: Document) -> Any:
+        entry = real_build(coref_doc, document)
+        run.entries[coref_doc.doc_id] = entry
+        return entry
+
+    def spy_train(model: Any, examples: Any, *args: Any, **kwargs: Any) -> Any:
+        run.train_ranker_calls.append((list(examples), dict(kwargs)))
+        return real_train(model, examples, *args, **kwargs)
+
+    def spy_link(model: Any, examples: Any) -> Any:
+        run.link_calls.append(list(examples))
+        return real_link(model, examples)
+
+    def spy_evaluate(model: Any, examples: Any) -> Any:
+        run.evaluate_calls.append(list(examples))
+        return real_evaluate(model, examples)
+
+    def spy_count(model: Any, examples: Any) -> Any:
+        run.count_masked_calls.append(list(examples))
+        return real_count(model, examples)
+
+    for name, spy in (
+        ("split_documents", spy_split),
+        ("build_document", spy_build),
+        ("train_ranker", spy_train),
+        ("link_records", spy_link),
+        ("evaluate", spy_evaluate),
+        ("count_masked", spy_count),
+    ):
+        monkeypatch.setattr(trainer, name, spy)
+    run.output.parent.mkdir(parents=True, exist_ok=True)
+    argv = _args(inputs, run.output, "--epochs", "2", "--seed", "7", "--dev-fraction", "0.5", "--no-cache", *extra)
+    assert trainer.main(argv, pipeline=pipeline) == 0
+    assert set(run.entries) == set(run.train_ids) | set(run.dev_ids)
+    return run
+
+
+def _ids(examples: Iterable[Any]) -> list[int]:
+    return sorted(id(example) for example in examples)
+
+
+def test_main_trains_on_pre_sieve_and_post_sieve_training_examples(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    run = _spied_run(pipeline, inputs, tmp_path, monkeypatch)
+
+    assert len(run.train_ranker_calls) == 1
+    examples, _ = run.train_ranker_calls[0]
+    pre, post = run.train_examples("pre_sieve_example"), run.train_examples("example")
+    assert pre, "the fixture's training documents have pre-sieve anaphors"
+    assert _ids(examples) == _ids([*post, *pre])
+    assert not set(_ids(examples)) & set(_ids([*run.dev_examples("example"), *run.dev_examples("pre_sieve_example")]))
+
+
+def test_dev_metrics_and_epoch_selection_ignore_pre_sieve_examples(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """AC2 / AC6: link_records (threshold calibration and best epoch) and evaluate see only post-sieve dev examples."""
+    run = _spied_run(pipeline, inputs, tmp_path, monkeypatch)
+
+    dev_post = run.dev_examples("example")
+    dev_pre = run.dev_examples("pre_sieve_example")
+    assert dev_pre and dev_post, "the fixture's dev documents have both kinds of example"
+    assert len(run.link_calls) >= 2
+    for examples in run.link_calls:
+        assert _ids(examples) == _ids(dev_post)
+    assert len(run.evaluate_calls) == 1
+    assert _ids(run.evaluate_calls[0]) == _ids(dev_post)
+    for examples in run.count_masked_calls:
+        assert not set(_ids(examples)) & set(_ids(dev_pre))
+    assert _metrics(run.output)["link_metrics"]["anaphors"] == sum(len(ex.targets) for ex in dev_post)
+
+
+def test_masked_train_mentions_count_both_kinds_of_training_example(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    run = _spied_run(pipeline, inputs, tmp_path, monkeypatch)
+
+    train_all = _ids([*run.train_examples("example"), *run.train_examples("pre_sieve_example")])
+    assert any(_ids(examples) == train_all for examples in run.count_masked_calls)
+    assert any(_ids(examples) == _ids(run.dev_examples("example")) for examples in run.count_masked_calls)
+
+
+def test_main_forwards_the_no_antecedent_weight_and_records_it(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    run = _spied_run(pipeline, inputs, tmp_path, monkeypatch, "--no-antecedent-weight", "2.5")
+
+    [(_, kwargs)] = run.train_ranker_calls
+    assert kwargs.get("no_antecedent_weight") == pytest.approx(2.5)
+    assert _metrics(run.output)["no_antecedent_weight"] == pytest.approx(2.5)
+
+
+def _anaphor_counts(examples: Sequence[Any]) -> dict[str, int]:
+    return {
+        "anaphors": sum(len(example.targets) for example in examples),
+        "with_gold_antecedent": sum(_with_gold(example) for example in examples),
+    }
+
+
+def test_metrics_json_reports_training_anaphors_for_pre_and_post_sieve_examples(
+    pipeline: Any, inputs: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """AC4: counted over the training examples only; a gold antecedent is a gold set other than ``{0}``."""
+    run = _spied_run(pipeline, inputs, tmp_path, monkeypatch)
+
+    reported = _metrics(run.output)["training_anaphors"]
+    expected = {
+        "pre_sieve": _anaphor_counts(run.train_examples("pre_sieve_example")),
+        "post_sieve": _anaphor_counts(run.train_examples("example")),
+    }
+    assert reported == expected
+    # The sieves resolve the repeated names, so far more pre-sieve anaphors have a gold antecedent.
+    assert reported["pre_sieve"]["with_gold_antecedent"] > reported["post_sieve"]["with_gold_antecedent"]
+    assert reported["pre_sieve"]["anaphors"] > reported["post_sieve"]["anaphors"]
