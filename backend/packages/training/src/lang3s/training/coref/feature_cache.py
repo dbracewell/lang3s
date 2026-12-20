@@ -1,17 +1,18 @@
 """On-disk cache of coreference ranker training features, so retraining skips the annotation pipeline run.
 
-Each document's ``TrainingExample`` (or ``None`` when it has no anaphor with candidates), its gold and dropped mention
-counts and its per-kind gold mention counts are stored as ``<key>.pt`` under the cache directory. The key
-(``cache_key``) hashes the document id, source, text and clusters together with the feature fingerprint
-(``feature_fingerprint``): the ``lang3s.nlp.pipeline.coref`` source and data files (including the bundled
-``gender_data.json.gz``), ``lang3s.nlp.pipeline.core`` (the span-embedding back-fill), the heavy tagger's source
-files, the spaCy model name and version, ``config.ner_model``, and the names, sizes and modification times of the files
-under ``config.models_dir/embedding`` and ``config.adapters_dir`` (the heavy tagger weights).
+Each document's post-sieve and pre-sieve ``TrainingExample`` (each ``None`` when it has no anaphor with candidates), its
+gold and dropped mention counts and its per-kind gold mention counts are stored as ``<key>.pt`` under the cache
+directory. The key (``cache_key``) hashes the document id, source, text and clusters together with the feature
+fingerprint (``feature_fingerprint``): the ``lang3s.nlp.pipeline.coref`` source and data files (including the bundled
+``gender_data.json.gz``), ``lang3s.nlp.pipeline.core`` (the span-embedding back-fill), the heavy tagger's source files,
+the spaCy model name and version, ``config.ner_model``, and the names, sizes and modification times of the files under
+``config.models_dir/embedding`` and ``config.adapters_dir`` (the heavy tagger weights).
 
 Entries hold only dicts, lists, ints, strings and tensors, are written atomically (temp file then ``os.replace``) and
 are read with ``torch.load(weights_only=True)``. An unreadable or wrong-shaped entry is logged, deleted, and reported
-as a miss. Entries are version 3: the feature batches hold ``emb`` and ``head_emb`` and the ``pos_idx``, ``ner_idx``,
-``gender_idx``, ``det_idx`` and ``number_idx`` indices, so an entry of an older version is rebuilt.
+as a miss. Entries are version 4: they hold the post-sieve ``example`` and the ``pre_sieve_example``, and the feature
+batches hold ``emb`` and ``head_emb`` and the ``pos_idx``, ``ner_idx``, ``gender_idx``, ``det_idx`` and ``number_idx``
+indices, so an entry of an older version is rebuilt.
 """
 
 import hashlib
@@ -57,7 +58,8 @@ HEAVY_TAGGER_DIR: Path = COREF_PACKAGE_DIR.parent / "heavy_tagger"
 """Directory of the ``lang3s.nlp.pipeline.heavy_tagger`` package, whose tags shape the sieve mentions."""
 
 _FINGERPRINT_SUFFIXES = (".py", ".txt", ".gz")
-_ENTRY_VERSION = 3
+_ENTRY_VERSION = 4
+_ENTRY_KEYS = frozenset({"version", "gold_total", "dropped", "gold_counts", "example", "pre_sieve_example"})
 _GOLD_COUNT_KEYS = frozenset({"aligned", "dropped"})
 
 ANAPHOR_KINDS = ("entity", "nominal")
@@ -84,12 +86,15 @@ class TrainingExample:
 
 @dataclass
 class CachedDocument:
-    """A document's training example (``None`` without anaphors) and its gold mention counts.
+    """A document's post-sieve and pre-sieve training examples (each ``None`` without anaphors) and gold mention counts.
 
-    ``gold_counts`` maps each of ``GOLD_KINDS`` to ``{"aligned": n, "dropped": n}``.
+    ``example`` is built from the post-sieve state (what the neural pass scores), ``pre_sieve_example`` from a state in
+    which every mention is its own cluster. ``gold_counts`` maps each of ``GOLD_KINDS`` to
+    ``{"aligned": n, "dropped": n}``.
     """
 
     example: TrainingExample | None
+    pre_sieve_example: TrainingExample | None
     gold_total: int
     dropped: int
     gold_counts: dict[str, dict[str, int]]
@@ -173,30 +178,31 @@ class _CorruptEntry(ValueError):
     pass
 
 
+def _encode_example(example: TrainingExample | None) -> dict[str, Any] | None:
+    if example is None:
+        return None
+    pairs = example.pairs
+    return {
+        "source": example.source,
+        "embedding_dim": int(example.embedding_dim),
+        "gender_idx": [int(g) for g in example.gender_idx],
+        "kinds": list(example.kinds),
+        "mention_batch": dict(pairs.mention_batch),
+        "candidate_batch": dict(pairs.candidate_batch),
+        "distances": pairs.distances,
+        "routing": [[int(i), [int(j) for j in indices]] for i, indices in pairs.routing.items()],
+        "targets": [[indices, gold, sorted(int(g) for g in gold_set)] for indices, gold, gold_set in example.targets],
+    }
+
+
 def _encode(entry: CachedDocument) -> dict[str, Any]:
-    example = entry.example
-    encoded: dict[str, Any] | None = None
-    if example is not None:
-        pairs = example.pairs
-        encoded = {
-            "source": example.source,
-            "embedding_dim": int(example.embedding_dim),
-            "gender_idx": [int(g) for g in example.gender_idx],
-            "kinds": list(example.kinds),
-            "mention_batch": dict(pairs.mention_batch),
-            "candidate_batch": dict(pairs.candidate_batch),
-            "distances": pairs.distances,
-            "routing": [[int(i), [int(j) for j in indices]] for i, indices in pairs.routing.items()],
-            "targets": [
-                [indices, gold, sorted(int(g) for g in gold_set)] for indices, gold, gold_set in example.targets
-            ],
-        }
     return {
         "version": _ENTRY_VERSION,
         "gold_total": int(entry.gold_total),
         "dropped": int(entry.dropped),
         "gold_counts": {kind: {key: int(n) for key, n in counts.items()} for kind, counts in entry.gold_counts.items()},
-        "example": encoded,
+        "example": _encode_example(entry.example),
+        "pre_sieve_example": _encode_example(entry.pre_sieve_example),
     }
 
 
@@ -331,15 +337,17 @@ def _decode_gold_counts(value: Any) -> dict[str, dict[str, int]]:
 def _decode(value: Any) -> CachedDocument:
     _expect(isinstance(value, dict), "entry is not a dict")
     _expect(value.get("version") == _ENTRY_VERSION, "entry has an unknown version")
-    _expect(set(value) == {"version", "gold_total", "dropped", "gold_counts", "example"}, "entry has unexpected keys")
+    _expect(set(value) == _ENTRY_KEYS, "entry has unexpected keys")
     gold_total = _int(value["gold_total"], "gold_total")
     dropped = _int(value["dropped"], "dropped")
     _expect(gold_total >= 0, "gold_total is negative")
     _expect(0 <= dropped <= gold_total, "dropped is outside [0, gold_total]")
     gold_counts = _decode_gold_counts(value["gold_counts"])
     example = value["example"]
+    pre_sieve_example = value["pre_sieve_example"]
     return CachedDocument(
         example=None if example is None else _decode_example(example),
+        pre_sieve_example=None if pre_sieve_example is None else _decode_example(pre_sieve_example),
         gold_total=gold_total,
         dropped=dropped,
         gold_counts=gold_counts,

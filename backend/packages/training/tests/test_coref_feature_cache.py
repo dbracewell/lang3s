@@ -17,6 +17,11 @@ Story 130 (AC5): the feature batches also hold ``det_idx`` and ``number_idx`` (1
 ``head_emb`` (a 2-D floating tensor of width ``embedding_dim``, as many rows as ``emb``), and the entry version is 3:
 version-2 entries (story 129 batches without these keys) are discarded and rebuilt.
 
+Story 142 (AC1, AC5): ``CachedDocument`` gains ``pre_sieve_example`` (the document's pre-sieve ``TrainingExample``,
+``None`` without pre-sieve anaphors), stored next to ``example`` (the post-sieve example), and the entry version is 4:
+version-3 entries (post-sieve examples only) are discarded and rebuilt. Existing round-trip tests construct
+``CachedDocument`` with ``pre_sieve_example=None``, and the version assertions read 4.
+
 Offline, like ``test_train_coref_ranker``: the embedder is a deterministic fake, NER is a fake pipeline step, spaCy
 tokenization uses the locked ``en_core_web_sm`` dependency, and ``config.root_dir`` points under ``tmp_path``. The
 modules under test are imported inside each test, so a missing module fails each test rather than collection.
@@ -1130,7 +1135,12 @@ def test_store_then_load_round_trips_a_training_example(cache_dir: Path):
     example = _example()
 
     cache = fc.FeatureCache(cache_dir)
-    cache.store("k1", fc.CachedDocument(example=example, gold_total=9, dropped=2, gold_counts=_gold_counts(9, 2)))
+    cache.store(
+        "k1",
+        fc.CachedDocument(
+            example=example, pre_sieve_example=None, gold_total=9, dropped=2, gold_counts=_gold_counts(9, 2)
+        ),
+    )
     loaded = cache.load("k1")
 
     assert isinstance(loaded, fc.CachedDocument)
@@ -1163,10 +1173,17 @@ def test_store_then_load_round_trips_a_document_without_an_example(cache_dir: Pa
     fc = _cache()
     cache = fc.FeatureCache(cache_dir)
 
-    cache.store("empty", fc.CachedDocument(example=None, gold_total=3, dropped=3, gold_counts=_gold_counts(3, 3)))
+    cache.store(
+        "empty",
+        fc.CachedDocument(
+            example=None, pre_sieve_example=None, gold_total=3, dropped=3, gold_counts=_gold_counts(3, 3)
+        ),
+    )
     loaded = cache.load("empty")
 
-    assert loaded == fc.CachedDocument(example=None, gold_total=3, dropped=3, gold_counts=_gold_counts(3, 3))
+    assert loaded == fc.CachedDocument(
+        example=None, pre_sieve_example=None, gold_total=3, dropped=3, gold_counts=_gold_counts(3, 3)
+    )
 
 
 def test_store_then_load_round_trips_per_kind_gold_counts(cache_dir: Path):
@@ -1179,7 +1196,7 @@ def test_store_then_load_round_trips_per_kind_gold_counts(cache_dir: Path):
     }
 
     fc.FeatureCache(cache_dir).store(
-        "k", fc.CachedDocument(example=_example(), gold_total=15, dropped=4, gold_counts=counts)
+        "k", fc.CachedDocument(example=_example(), pre_sieve_example=None, gold_total=15, dropped=4, gold_counts=counts)
     )
     loaded = fc.FeatureCache(cache_dir).load("k")
 
@@ -1189,15 +1206,18 @@ def test_store_then_load_round_trips_per_kind_gold_counts(cache_dir: Path):
     assert loaded.example.kinds == ["nominal", "entity", "nominal"]
 
 
-def test_stored_entries_have_version_3(cache_dir: Path):
+def test_stored_entries_have_version_4(cache_dir: Path):
     fc = _cache()
     fc.FeatureCache(cache_dir).store(
-        "k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0))
+        "k",
+        fc.CachedDocument(
+            example=_example(), pre_sieve_example=None, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)
+        ),
     )
 
     payload = torch.load(cache_dir / "k.pt", map_location="cpu", weights_only=True)
 
-    assert payload["version"] == 3
+    assert payload["version"] == 4
 
 
 def _to_version_1(payload: dict[str, Any]) -> None:
@@ -1222,7 +1242,10 @@ def test_store_then_load_round_trips_the_story_130_features(cache_dir: Path):
     example = _example()
 
     fc.FeatureCache(cache_dir).store(
-        "k", fc.CachedDocument(example=example, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0))
+        "k",
+        fc.CachedDocument(
+            example=example, pre_sieve_example=None, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)
+        ),
     )
     loaded = fc.FeatureCache(cache_dir).load("k")
 
@@ -1280,7 +1303,7 @@ def test_run_rebuilds_every_version_2_entry(
 
     assert set(spy.doc_ids) == ALL_DOC_IDS
     assert _cache_counts(caplog) == (0, N_DOCS)
-    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 3 for p in _entries(cache_dir))
+    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 4 for p in _entries(cache_dir))
 
 
 def test_load_discards_an_entry_in_the_old_format(cache_dir: Path, caplog: pytest.LogCaptureFixture):
@@ -1327,7 +1350,7 @@ def test_run_rebuilds_every_entry_in_the_old_format(
 
     assert set(spy.doc_ids) == ALL_DOC_IDS
     assert _cache_counts(caplog) == (0, N_DOCS)
-    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 3 for p in _entries(cache_dir))
+    assert all(torch.load(p, map_location="cpu", weights_only=True)["version"] == 4 for p in _entries(cache_dir))
 
 
 def test_load_of_a_missing_key_is_a_miss(cache_dir: Path):
@@ -1337,7 +1360,10 @@ def test_load_of_a_missing_key_is_a_miss(cache_dir: Path):
 def test_stored_entry_is_plain_data_loadable_with_weights_only(cache_dir: Path):
     fc = _cache()
     fc.FeatureCache(cache_dir).store(
-        "k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0))
+        "k",
+        fc.CachedDocument(
+            example=_example(), pre_sieve_example=None, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)
+        ),
     )
 
     torch.load(cache_dir / "k.pt", map_location="cpu", weights_only=True)
@@ -1353,7 +1379,10 @@ def test_store_creates_the_directory(tmp_path: Path):
     directory = tmp_path / "a" / "b" / "cache"
 
     fc.FeatureCache(directory).store(
-        "k", fc.CachedDocument(example=None, gold_total=0, dropped=0, gold_counts=_gold_counts(0, 0))
+        "k",
+        fc.CachedDocument(
+            example=None, pre_sieve_example=None, gold_total=0, dropped=0, gold_counts=_gold_counts(0, 0)
+        ),
     )
 
     assert (directory / "k.pt").is_file()
@@ -1372,7 +1401,10 @@ def test_store_writes_a_same_directory_temp_file_then_replaces(monkeypatch: pyte
     monkeypatch.setattr(os, "replace", spy)
 
     fc.FeatureCache(cache_dir).store(
-        "k", fc.CachedDocument(example=_example(), gold_total=4, dropped=1, gold_counts=_gold_counts(4, 1))
+        "k",
+        fc.CachedDocument(
+            example=_example(), pre_sieve_example=None, gold_total=4, dropped=1, gold_counts=_gold_counts(4, 1)
+        ),
     )
 
     assert len(calls) == 1
@@ -1397,7 +1429,10 @@ def test_failed_store_leaves_no_temp_file(monkeypatch: pytest.MonkeyPatch, cache
 
     try:
         fc.FeatureCache(cache_dir).store(
-            "k", fc.CachedDocument(example=None, gold_total=0, dropped=0, gold_counts=_gold_counts(0, 0))
+            "k",
+            fc.CachedDocument(
+                example=None, pre_sieve_example=None, gold_total=0, dropped=0, gold_counts=_gold_counts(0, 0)
+            ),
         )
     except RuntimeError:
         pass
@@ -1409,7 +1444,12 @@ def test_failed_store_leaves_no_temp_file(monkeypatch: pytest.MonkeyPatch, cache
 def test_load_uses_weights_only(monkeypatch: pytest.MonkeyPatch, cache_dir: Path):
     fc = _cache()
     cache = fc.FeatureCache(cache_dir)
-    cache.store("k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)))
+    cache.store(
+        "k",
+        fc.CachedDocument(
+            example=_example(), pre_sieve_example=None, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)
+        ),
+    )
     calls: list[dict[str, Any]] = []
     real_load = torch.load
 
@@ -1460,7 +1500,12 @@ def test_load_discards_an_unreadable_entry(kind: str, cache_dir: Path, caplog: p
     fc = _cache()
     caplog.set_level(logging.INFO)
     cache = fc.FeatureCache(cache_dir)
-    cache.store("k", fc.CachedDocument(example=_example(), gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)))
+    cache.store(
+        "k",
+        fc.CachedDocument(
+            example=_example(), pre_sieve_example=None, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)
+        ),
+    )
     _write_corrupt(cache_dir / "k.pt", kind)
 
     assert cache.load("k") is None
@@ -1502,7 +1547,10 @@ def test_run_rebuilds_a_corrupt_entry(
 def _store_valid(cache_dir: Path, key: str = "k") -> Path:
     fc = _cache()
     fc.FeatureCache(cache_dir).store(
-        key, fc.CachedDocument(example=_example(), gold_total=9, dropped=2, gold_counts=_gold_counts(9, 2))
+        key,
+        fc.CachedDocument(
+            example=_example(), pre_sieve_example=None, gold_total=9, dropped=2, gold_counts=_gold_counts(9, 2)
+        ),
     )
     return cache_dir / f"{key}.pt"
 
@@ -1981,3 +2029,225 @@ def test_training_readme_lists_what_invalidates_the_cache(terms: tuple[str, ...]
     text = _cache_sections(TRAINING_README.read_text(encoding="utf-8"))
 
     assert any(term in text for term in terms), terms
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 142 (AC1, AC5): entries hold the pre-sieve example too, and are version 4
+# --------------------------------------------------------------------------------------------------------------------
+# Interface under test (approved design): ``CachedDocument(example, pre_sieve_example, gold_total, dropped,
+# gold_counts)``; ``example`` is the post-sieve example and ``pre_sieve_example`` the pre-sieve one (either may be
+# ``None``). The encoded entry is version 4; a version-3 entry (no pre-sieve example) is discarded and rebuilt, and a
+# malformed pre-sieve example is rejected like a malformed post-sieve one.
+
+
+def _pre_sieve_example() -> Any:
+    """A training example distinguishable from ``_example()`` by its source and kinds."""
+    example = _example()
+    example.source = "ontogum"
+    example.kinds = ["entity", "entity", "nominal"]
+    return example
+
+
+def _assert_same_example(got: Any, want: Any) -> None:
+    assert got is not None
+    assert got.source == want.source
+    assert got.kinds == want.kinds
+    assert got.embedding_dim == want.embedding_dim
+    assert got.gender_idx == want.gender_idx
+    assert got.pairs.routing == want.pairs.routing
+    _assert_same_batch(want.pairs.mention_batch, got.pairs.mention_batch)
+    _assert_same_batch(want.pairs.candidate_batch, got.pairs.candidate_batch)
+    assert torch.equal(got.pairs.distances, want.pairs.distances)
+    assert len(got.targets) == len(want.targets)
+    for (want_idx, want_gold, want_set), (idx, gold, gold_set) in zip(want.targets, got.targets):
+        assert torch.equal(idx, want_idx)
+        assert torch.equal(gold, want_gold)
+        assert gold_set == want_set
+
+
+def test_cached_document_has_a_pre_sieve_example_after_the_post_sieve_example():
+    from dataclasses import fields
+
+    names = [field.name for field in fields(_cache().CachedDocument)]
+
+    assert names[:2] == ["example", "pre_sieve_example"]
+    assert set(names) == {"example", "pre_sieve_example", "gold_total", "dropped", "gold_counts"}
+
+
+def test_store_then_load_round_trips_both_examples(cache_dir: Path):
+    fc = _cache()
+    post, pre = _example(), _pre_sieve_example()
+
+    fc.FeatureCache(cache_dir).store(
+        "k",
+        fc.CachedDocument(example=post, pre_sieve_example=pre, gold_total=9, dropped=2, gold_counts=_gold_counts(9, 2)),
+    )
+    loaded = fc.FeatureCache(cache_dir).load("k")
+
+    assert loaded is not None
+    _assert_same_example(loaded.example, post)
+    _assert_same_example(loaded.pre_sieve_example, pre)
+    assert loaded.gold_total == 9 and loaded.dropped == 2
+
+
+def test_store_then_load_round_trips_a_pre_sieve_example_without_a_post_sieve_example(cache_dir: Path):
+    """A document the sieves fully resolve has pre-sieve anaphors only."""
+    fc = _cache()
+    pre = _pre_sieve_example()
+
+    fc.FeatureCache(cache_dir).store(
+        "k",
+        fc.CachedDocument(example=None, pre_sieve_example=pre, gold_total=4, dropped=0, gold_counts=_gold_counts(4, 0)),
+    )
+    loaded = fc.FeatureCache(cache_dir).load("k")
+
+    assert loaded is not None
+    assert loaded.example is None
+    _assert_same_example(loaded.pre_sieve_example, pre)
+
+
+def test_store_then_load_round_trips_a_post_sieve_example_without_a_pre_sieve_example(cache_dir: Path):
+    fc = _cache()
+    post = _example()
+
+    fc.FeatureCache(cache_dir).store(
+        "k",
+        fc.CachedDocument(
+            example=post, pre_sieve_example=None, gold_total=1, dropped=0, gold_counts=_gold_counts(1, 0)
+        ),
+    )
+    loaded = fc.FeatureCache(cache_dir).load("k")
+
+    assert loaded is not None
+    assert loaded.pre_sieve_example is None
+    _assert_same_example(loaded.example, post)
+
+
+def _store_with_pre_sieve(cache_dir: Path, key: str = "k") -> Path:
+    fc = _cache()
+    fc.FeatureCache(cache_dir).store(
+        key,
+        fc.CachedDocument(
+            example=_example(),
+            pre_sieve_example=_pre_sieve_example(),
+            gold_total=9,
+            dropped=2,
+            gold_counts=_gold_counts(9, 2),
+        ),
+    )
+    return cache_dir / f"{key}.pt"
+
+
+def _to_version_3(payload: dict[str, Any]) -> None:
+    """Rewrite a stored entry in the story 141 format: version 3, post-sieve example only."""
+    payload["version"] = 3
+    payload.pop("pre_sieve_example", None)
+
+
+def test_load_discards_a_version_3_entry(cache_dir: Path, caplog: pytest.LogCaptureFixture):
+    """AC5: a cached post-sieve-only entry is never reused."""
+    fc = _cache()
+    caplog.set_level(logging.INFO)
+    path = _store_with_pre_sieve(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    _to_version_3(payload)
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+    assert _discard_logged(caplog)
+
+
+def test_load_discards_a_version_3_entry_even_with_a_pre_sieve_example(cache_dir: Path):
+    fc = _cache()
+    path = _store_with_pre_sieve(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    payload["version"] = 3
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+
+
+def test_load_discards_a_version_4_entry_without_the_pre_sieve_example_key(cache_dir: Path):
+    fc = _cache()
+    path = _store_with_pre_sieve(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    assert payload["version"] == 4
+    payload.pop("pre_sieve_example")
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+
+
+def _pre_emb_1d(p: dict[str, Any]) -> None:
+    p["pre_sieve_example"]["mention_batch"]["emb"] = p["pre_sieve_example"]["mention_batch"]["emb"][:, 0].contiguous()
+
+
+def _pre_kind_unknown(p: dict[str, Any]) -> None:
+    p["pre_sieve_example"]["kinds"][0] = "pronoun"
+
+
+def _pre_target_out_of_range(p: dict[str, Any]) -> None:
+    target = list(p["pre_sieve_example"]["targets"][0])
+    target[0] = torch.tensor([int(p["pre_sieve_example"]["distances"].shape[0])])
+    p["pre_sieve_example"]["targets"][0] = target
+
+
+def _pre_not_a_dict(p: dict[str, Any]) -> None:
+    p["pre_sieve_example"] = [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [_pre_emb_1d, _pre_kind_unknown, _pre_target_out_of_range, _pre_not_a_dict],
+    ids=["emb-1d", "kind-unknown", "target-out-of-range", "not-a-dict"],
+)
+def test_load_discards_an_entry_with_a_malformed_pre_sieve_example(
+    mutate: Callable[[dict[str, Any]], None], cache_dir: Path, caplog: pytest.LogCaptureFixture
+):
+    fc = _cache()
+    caplog.set_level(logging.INFO)
+    path = _store_with_pre_sieve(cache_dir)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    assert payload["pre_sieve_example"] is not None
+    mutate(payload)
+    torch.save(payload, path)
+
+    assert fc.FeatureCache(cache_dir).load("k") is None
+    assert not path.exists()
+    assert _discard_logged(caplog)
+
+
+def test_run_caches_pre_sieve_examples(warm: Callable[[], None], cache_dir: Path):
+    warm()
+
+    loaded = [_cache().FeatureCache(cache_dir).load(path.stem) for path in _entries(cache_dir)]
+
+    assert all(entry is not None for entry in loaded)
+    assert any(entry is not None and entry.pre_sieve_example is not None for entry in loaded)
+
+
+def test_run_rebuilds_every_version_3_entry(
+    warm: Callable[[], None],
+    pipeline: Any,
+    inputs: list[Path],
+    cache_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    warm()
+    for path in _entries(cache_dir):
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+        _to_version_3(payload)
+        torch.save(payload, path)
+
+    spy = _rerun(pipeline, inputs, cache_dir, tmp_path, caplog)
+
+    assert set(spy.doc_ids) == ALL_DOC_IDS
+    assert _cache_counts(caplog) == (0, N_DOCS)
+    payloads = [torch.load(p, map_location="cpu", weights_only=True) for p in _entries(cache_dir)]
+    assert all(payload["version"] == 4 for payload in payloads)
+    assert any(payload.get("pre_sieve_example") is not None for payload in payloads)
+    assert _metrics(tmp_path / "rerun" / "coref.pt") == _metrics(tmp_path / "warm" / "coref.pt")
