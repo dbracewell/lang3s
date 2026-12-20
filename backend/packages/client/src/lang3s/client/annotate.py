@@ -17,7 +17,7 @@ def main(
     limit: int = -1,
 ):
     print(input_path, file_format, parameters)
-    api_host = os.getenv("LANG3S_API_HOST")
+    api_host = os.getenv("LANG3S_API_HOST", "http://localhost:8003")
     api_key = os.getenv("LANG3S_API_KEY")
 
     if not api_host:

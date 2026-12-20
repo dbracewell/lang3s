@@ -9,7 +9,7 @@ from lang3s.services.common.permissions import Permissions
 from lang3s.services.common.security import AuthenticatedUserDep
 
 from .repository import OntologyRepository
-from .schemas import OntologyConceptCreate, OntologyConceptUpdate, OntologyFrontEnd, OntologyNameExists
+from .schemas import OntologyConceptCreate, OntologyConceptUpdate, OntologyFrontEnd, OntologyMapping, OntologyNameExists
 
 
 def get_ontology_repository(session: DBSessionDep):
@@ -89,6 +89,27 @@ async def get_ontology(
         paths=list(ontology.path_to_node.keys()),
         nodes={o.path: IsolatedOntologyEntry(**o.model_dump(exclude={"children"})) for o in ontology.nodes},
     )
+
+
+@ontology_router.get(
+    "/mappings",
+    response_model=OntologyMapping,
+    operation_id="ontologyGetMapping",
+    responses={
+        200: {"model": OntologyMapping},
+        401: {"model": ErrorDetail},
+        400: {"model": ErrorDetail},
+        404: {"model": ErrorDetail},
+    },
+)
+async def get_mappings(
+    repository: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> OntologyMapping:
+    """
+    Get the ontology mappings.
+    """
+    return await repository.get_mappings()
 
 
 @ontology_router.post(
