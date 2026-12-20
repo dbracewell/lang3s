@@ -4,13 +4,13 @@ Run ``python -m lang3s.training.coref.build_wikinews_coref --output PATH [--samp
 [--max-chars C]``. Articles come from a pinned revision of a Wikinews dump on the Hugging Face Hub and are selected with
 the seeded title hash of ``build_wiki_bio_corpus``. Each article is annotated through ``lang3s.ml.agent.get_agent``.
 Each article's text is first normalized with ``lang3s.core.normalizers.normalize_text`` (the same normalization the
-lang3s.nlp plain-text parser, and so the ranker pipeline, applies), and that normalized text is the article text
+lang3s.nlp plain-text parser applies), and that normalized text is the article text
 everywhere: the ``--max-chars`` check, the prompt and the validation. Stored records therefore have no paragraph breaks.
 An annotation is kept only when stripping the markup reproduces the normalized article exactly, the tags are balanced
 and do not overlap, and no cluster joins a ``PERSON`` with an ``ORG`` or ``GPE``. Rejected annotations go to
 ``PATH.rejected.jsonl``. Each article is appended and fsynced as one line, so a rerun resumes where the last run
 stopped. ``PATH.meta.json`` records the source, dump date, license (Wikinews text is CC BY 2.5), seed and counts. The
-output feeds ``train_coref_ranker --input``.
+output is JSONL in the inline ``<m c="CLUSTER">...</m>`` format.
 """
 
 import argparse

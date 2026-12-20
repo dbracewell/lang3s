@@ -41,16 +41,13 @@ RUNTIME_MODULES = [
     "hobbs",
     "hybrid",
     "mention_gender",
-    "neural_examples",
     "nominal_classes",
     "person_names",
     "pipeline_step",
     "quotes",
-    "ranker",
     "sieve_fastcoref",
     "sieve_head_match",
     "sieve_mentions",
-    "sieve_neural",
     "sieve_passes",
     "sieve_precise",
     "sieve_pronouns",
@@ -110,8 +107,8 @@ def test_ac1_importing_the_coref_package_loads_neither_torch_nor_the_spacy_pipel
 
 
 def test_ac1_positive_control_the_check_sees_torch(tmp_path: Path):
-    # Guards the check above against passing vacuously for torch: the ranker module does load it.
-    loaded = _loaded_modules(f"{COREF_PACKAGE}.ranker", WATCHED, tmp_path)
+    # Guards the check above against passing vacuously for torch.
+    loaded = _loaded_modules("torch", WATCHED, tmp_path)
 
     assert "torch" in loaded
 
@@ -138,7 +135,7 @@ def test_ac2_the_scan_sees_the_coref_package():
     files = _python_files(COREF_DIR)
 
     assert COREF_DIR / "__init__.py" in files
-    assert COREF_DIR / "ranker.py" in files
+    assert COREF_DIR / "hybrid.py" in files
 
 
 def test_ac2_no_coref_module_starts_with_an_underscore_except_init():
@@ -270,8 +267,7 @@ CALLERS = [MAIN_PY, ANNOTATION_PY, COREF_BENCHMARK_PY]
 def test_ac3_the_caller_scan_sees_the_callers():
     for path in CALLERS:
         assert path.is_file(), path
-    assert TRAINING_COREF_DIR / "train_coref_ranker.py" in _training_coref_files()
-    assert TRAINING_COREF_DIR / "feature_cache.py" in _training_coref_files()
+    assert COREF_BENCHMARK_PY in _training_coref_files()
 
 
 @pytest.mark.parametrize("path", CALLERS, ids=lambda p: p.name)
@@ -324,10 +320,10 @@ def test_ac3_nlp_src_has_no_eval_or_training_imports():
     ("source", "expected"),
     [
         ("from lang3s.nlp.pipeline.coref import coref_pipeline_step\n", ["probe.py:1 coref_pipeline_step"]),
-        ("from lang3s.nlp.pipeline.coref import ranker, HybridCorefPipeline\n", ["probe.py:1 HybridCorefPipeline"]),
+        ("from lang3s.nlp.pipeline.coref import hybrid, HybridCorefPipeline\n", ["probe.py:1 HybridCorefPipeline"]),
         ("from lang3s.nlp.pipeline.coref import _hybrid\n", ["probe.py:1 _hybrid"]),
-        ("from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker\n", []),
-        ("from lang3s.nlp.pipeline.coref import ranker\n", []),
+        ("from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline\n", []),
+        ("from lang3s.nlp.pipeline.coref import hybrid\n", []),
         ("import lang3s.nlp.pipeline.coref as _coref_package\n", []),
     ],
 )
@@ -350,7 +346,7 @@ def test_ac3_the_source_scan_sees_every_package():
 
     assert MAIN_PY in files
     assert ANNOTATION_PY in files
-    assert TRAINING_COREF_DIR / "feature_cache.py" in files
+    assert COREF_BENCHMARK_PY in files
 
 
 def test_ac3_no_source_file_references_a_private_coref_module_path():

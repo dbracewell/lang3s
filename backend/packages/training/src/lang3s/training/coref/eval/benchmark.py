@@ -21,7 +21,6 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt
 
 from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
-from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
 from lang3s.nlp.pipeline.coref.sieve_fastcoref import FastCorefBackend
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata
@@ -408,7 +407,6 @@ def run_profiles(
     docs: Iterable[BenchmarkDocument],
     profiles: Mapping[str, Collection[str]],
     *,
-    ranker: FastCorefRanker | None = None,
     neural_backend: FastCorefBackend | None = None,
 ) -> dict[str, ProfileRun]:
     """Run ``HybridCorefPipeline`` with each stage profile on deep copies of ``docs`` and evaluate the copies.
@@ -416,7 +414,6 @@ def run_profiles(
     Args:
         docs: The gold documents; they are never modified.
         profiles: Profile name to the pipeline stages it runs.
-        ranker: The neural ranker passed to every pipeline.
         neural_backend: Optional pluggable ``FastCorefBackend`` passed to every pipeline.
 
     Returns:
@@ -426,10 +423,7 @@ def run_profiles(
     runs: dict[str, ProfileRun] = {}
     for name, stages in profiles.items():
         started = time.perf_counter()
-        if neural_backend is None:
-            pipeline = HybridCorefPipeline(ranker=ranker, stages=stages)
-        else:
-            pipeline = HybridCorefPipeline(ranker=ranker, stages=stages, neural_backend=neural_backend)
+        pipeline = HybridCorefPipeline(stages=stages, neural_backend=neural_backend)
         copies: list[Document] = []
         for doc in docs:
             copy = doc.document.model_copy(deep=True)

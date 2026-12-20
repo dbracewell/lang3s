@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
-from lang3s.nlp.pipeline.coref.ranker import FastCorefRanker
+from lang3s.nlp.pipeline.coref.sieve_fastcoref import FastCorefBackend
 from lang3s.nlp.pipeline.coref.sieve_mentions import span_head
 from lang3s.nlp.schema import Document, Metadata
 
@@ -264,7 +264,7 @@ def compare_profiles(
     gold_docs: Iterable[GoldDocument],
     profiles: Mapping[str, Collection[str]],
     *,
-    ranker: FastCorefRanker | None = None,
+    neural_backend: FastCorefBackend | None = None,
     match: MatchMode = "exact",
 ) -> ComparisonReport:
     """Run ``HybridCorefPipeline`` with each named stage profile on copies of ``gold_docs`` and evaluate them.
@@ -272,7 +272,7 @@ def compare_profiles(
     Args:
         gold_docs: The gold documents; they are never modified.
         profiles: Profile name to the pipeline stages it runs (a subset of ``("sieve", "neural", "hobbs")``).
-        ranker: The neural ranker passed to every pipeline.
+        neural_backend: Optional ``FastCorefBackend`` passed to every pipeline.
         match: The mention match mode.
 
     Returns:
@@ -281,7 +281,7 @@ def compare_profiles(
     gold_docs = list(gold_docs)
     results: dict[str, CorpusEvaluation] = {}
     for name, stages in profiles.items():
-        pipeline = HybridCorefPipeline(ranker=ranker, stages=stages)
+        pipeline = HybridCorefPipeline(stages=stages, neural_backend=neural_backend)
         copies: list[GoldDocument] = []
         for gold_doc in gold_docs:
             document = gold_doc.document.model_copy(deep=True)

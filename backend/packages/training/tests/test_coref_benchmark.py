@@ -36,13 +36,11 @@ from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-import numpy as np
 import pytest
-import torch
 
 from lang3s.core import config
 from lang3s.nlp.pipeline.spacy import core_nlp
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
+from lang3s.nlp.schema import Document, Metadata
 from lang3s.training.coref.eval import benchmark as _benchmark
 from lang3s.training.coref.eval.benchmark import (
     GENRES,
@@ -502,27 +500,27 @@ def test_run_profiles_leaves_the_input_documents_unmodified(
     assert all(e.get(Metadata.COREF) is None for doc in benchmark for e in doc.document.text.entities)
 
 
-def test_run_profiles_builds_each_pipeline_with_its_stages_and_the_ranker(
+def test_run_profiles_builds_each_pipeline_with_its_stages_and_the_backend(
     monkeypatch: pytest.MonkeyPatch, benchmark: list[BenchmarkDocument]
 ):
     built: list[tuple[Any, frozenset[str]]] = []
     ran: list[Document] = []
 
     class FakePipeline:
-        def __init__(self, ranker: Any = None, stages: Collection[str] = ()) -> None:
-            built.append((ranker, frozenset(stages)))
+        def __init__(self, stages: Collection[str] = (), *, neural_backend: Any = None) -> None:
+            built.append((neural_backend, frozenset(stages)))
 
         def run(self, document: Document) -> None:
             ran.append(document)
 
     monkeypatch.setattr(_benchmark, "HybridCorefPipeline", FakePipeline)
-    ranker = object()
+    backend = object()
     docs = benchmark[:2]
 
-    runs = run_profiles(docs, {"a": {"hobbs"}, "b": {"sieve", "neural", "hobbs"}}, ranker=ranker)
+    runs = run_profiles(docs, {"a": {"hobbs"}, "b": {"sieve", "neural", "hobbs"}}, neural_backend=cast(Any, backend))
 
     assert list(runs) == ["a", "b"]
-    assert built == [(ranker, frozenset({"hobbs"})), (ranker, frozenset({"sieve", "neural", "hobbs"}))]
+    assert built == [(backend, frozenset({"hobbs"})), (backend, frozenset({"sieve", "neural", "hobbs"}))]
     assert len(ran) == 4
     assert all(d is not doc.document for d in ran for doc in docs)
     assert all(x is y for x, y in zip(runs["a"].documents, ran[:2], strict=True))
@@ -570,68 +568,41 @@ def test_ac5_sieve_hobbs_merges_no_precision_trap(
 # AC6: the neural stage links lexically dissimilar aliases and improves recall without trap regressions
 # ====================================================================================================================
 
-LINK_SCORE = 5.0
-NO_LINK_SCORE = -5.0
-COSINE_THRESHOLD = 0.9
+class _FakePrediction:
+    def __init__(self, clusters: list[list[Span]]) -> None:
+        self._clusters = clusters
+
+    def get_clusters(self, as_strings: bool = True) -> list[list[Span]]:
+        return self._clusters
 
 
-class StubRanker:
-    """Deterministic ``FastCorefRanker`` stand-in: a high score when the embeddings' cosine exceeds the threshold."""
+class StubFastCorefModel:
+    """Deterministic ``fastcoref`` stand-in returning each document's gold ``nominal_alias`` clusters."""
 
-    def __init__(self) -> None:
-        self.dummy_score = torch.tensor([0.0])
-        self.max_distance_bins = 10
-        self.device = "cpu"
+    def __init__(self, docs: Sequence[BenchmarkDocument]) -> None:
+        self._by_words = {
+            tuple(t.content for t in doc.document.text.tokens): [
+                list(cluster.spans) for cluster in doc.clusters if "nominal_alias" in cluster.phenomena
+            ]
+            for doc in docs
+        }
         self.calls = 0
 
-    def eval(self) -> StubRanker:
-        return self
-
-    def batch_predict(
-        self, m_dict: dict[str, torch.Tensor], c_dict: dict[str, torch.Tensor], distances: torch.Tensor
-    ) -> torch.Tensor:
+    def predict(self, texts: list[list[str]], is_split_into_words: bool = False) -> list[_FakePrediction]:
         self.calls += 1
-        cosine = torch.nn.functional.cosine_similarity(m_dict["emb"], c_dict["emb"], dim=1)
-        return torch.where(cosine > COSINE_THRESHOLD, torch.tensor(LINK_SCORE), torch.tensor(NO_LINK_SCORE))
-
-    def no_antecedent_scores(self, m_dict: dict[str, torch.Tensor]) -> torch.Tensor:
-        """Story 130: the pass compares against each anaphor's own no-antecedent score (here the dummy score)."""
-        return self.dummy_score.expand(m_dict["emb"].shape[0])
-
-
-def _assign_alias_embeddings(doc: BenchmarkDocument, seed: int) -> None:
-    """Tokens of each gold ``nominal_alias`` cluster's mentions share one vector; every other token gets its own.
-
-    Span annotations (noun chunks, entities) get the mean of their tokens' vectors, as the production embedding
-    back-fill does.
-    """
-    rng = np.random.default_rng(seed)
-    tokens = doc.document.text.tokens
-    shared: dict[int, np.ndarray] = {}
-    for cluster in doc.clusters:
-        if "nominal_alias" not in cluster.phenomena:
-            continue
-        vector = rng.standard_normal(DIM).astype(np.float32)
-        for start, end in cluster.spans:
-            for index in range(start, end):
-                shared.setdefault(index, vector)
-    for token in tokens:
-        token.embedding = shared.get(token.start, rng.standard_normal(DIM).astype(np.float32))
-    for annotation in doc.document.text.annotations:
-        if annotation.type_ in (AnnotationTypes.TOKEN, AnnotationTypes.SENTENCE):
-            continue
-        annotation.embedding = np.mean([t.embedding for t in tokens[annotation.start : annotation.end]], axis=0)
+        return [_FakePrediction(self._by_words.get(tuple(words), [])) for words in texts]
 
 
 @pytest.fixture(scope="module")
-def neural_runs() -> tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubRanker]:
-    """A freshly loaded benchmark with alias embeddings, run with ``sieve+hobbs`` and ``hybrid`` (stub ranker)."""
+def neural_runs() -> tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubFastCorefModel]:
+    """A freshly loaded benchmark run with ``sieve+hobbs`` and ``hybrid`` (stub ``fastcoref`` backend)."""
+    from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, FastCorefBackend
+
     docs = load_benchmark(FIXTURE)
-    for seed, doc in enumerate(docs):
-        _assign_alias_embeddings(doc, seed)
-    ranker = StubRanker()
+    model = StubFastCorefModel(docs)
+    backend = FastCorefBackend(model=model, model_name=FCOREF_MODEL)
     profiles = {"sieve+hobbs": PROFILES["sieve+hobbs"], "hybrid": PROFILES["hybrid"]}
-    return docs, run_profiles(docs, profiles, ranker=cast(Any, ranker)), ranker
+    return docs, run_profiles(docs, profiles, neural_backend=backend), model
 
 
 def _apple_alias(docs: Sequence[BenchmarkDocument]) -> tuple[int, Span, Span]:
@@ -654,7 +625,7 @@ def test_ac6_benchmark_has_the_apple_tech_giant_alias(benchmark: list[BenchmarkD
 
 
 def test_ac6_sieve_hobbs_alone_does_not_link_the_tech_giant_to_apple(
-    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubRanker],
+    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubFastCorefModel],
 ):
     docs, runs, _ = neural_runs
     index, apple, giant = _apple_alias(docs)
@@ -665,19 +636,19 @@ def test_ac6_sieve_hobbs_alone_does_not_link_the_tech_giant_to_apple(
 
 
 def test_ac6_hybrid_links_apple_with_the_tech_giant(
-    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubRanker],
+    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubFastCorefModel],
 ):
-    docs, runs, ranker = neural_runs
+    docs, runs, model = neural_runs
     index, apple, giant = _apple_alias(docs)
 
     predicted = extract_predicted_clusters(runs["hybrid"].documents[index])
 
-    assert ranker.calls > 0
+    assert model.calls > 0
     assert any(apple in cluster and giant in cluster for cluster in predicted), [sorted(c) for c in predicted]
 
 
 def test_ac6_hybrid_improves_recall_over_sieve_hobbs(
-    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubRanker],
+    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubFastCorefModel],
 ):
     _, runs, _ = neural_runs
     hybrid = runs["hybrid"].evaluation.metrics
@@ -689,7 +660,7 @@ def test_ac6_hybrid_improves_recall_over_sieve_hobbs(
 
 
 def test_ac6_hybrid_adds_no_precision_trap_violation(
-    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubRanker],
+    neural_runs: tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubFastCorefModel],
 ):
     docs, runs, _ = neural_runs
 

@@ -1,9 +1,4 @@
-"""``coref-eval``: score the coreference stage profiles on a benchmark JSON or CoNLL-2012 dataset.
-
-Each repeatable ``--checkpoint NAME=PATH`` adds the profile ``hybrid:NAME`` (every stage) run with the ranker
-``HybridCorefPipeline.load(path=PATH)`` builds for that checkpoint (version 1 or 2), so rankers can be compared side by
-side, for example the story 129 and story 130 checkpoints.
-"""
+"""``coref-eval``: score the coreference stage profiles on a benchmark JSON or CoNLL-2012 dataset."""
 
 from __future__ import annotations
 
@@ -36,7 +31,7 @@ __all__ = ["coref_eval_cli"]
 
 BASELINE_PROFILE = "sieve+hobbs"
 HYBRID_PROFILE = "hybrid"
-CHECKPOINT_PREFIX = "hybrid:"
+PROFILE_PREFIX = "hybrid:"
 NEURAL_BACKENDS: dict[str, str | None] = {
     "f-coref": FCOREF_MODEL,
     "lingmess": LINGMESS_MODEL,
@@ -44,33 +39,6 @@ NEURAL_BACKENDS: dict[str, str | None] = {
 }
 # Matches production's batch size.
 ANNOTATION_BATCH_SIZE = 100
-
-
-def _parse_checkpoints(values: Sequence[str]) -> dict[str, Path]:
-    """Map each ``NAME=PATH`` value to its existing checkpoint file, in option order.
-
-    Raises:
-        click.ClickException: If a value has no ``=``, an empty name or path, a duplicate name, or a missing file.
-    """
-    checkpoints: dict[str, Path] = {}
-    for value in values:
-        name, sep, raw_path = value.partition("=")
-        name = name.strip()
-        if not sep or not name or not raw_path:
-            raise click.ClickException(f"Invalid --checkpoint {value!r}: expected NAME=PATH")
-        if name in checkpoints:
-            raise click.ClickException(f"Duplicate --checkpoint name {name!r}")
-        path = Path(raw_path)
-        if not path.is_file():
-            raise click.ClickException(f"Checkpoint {name!r} not found: {path}")
-        checkpoints[name] = path
-    return checkpoints
-
-
-def _note_missing_threshold(profile: str, ranker: object | None) -> None:
-    """Say that ``profile`` runs without its neural stage when its checkpoint loads no ranker (null threshold)."""
-    if ranker is None:
-        click.echo(f"Profile '{profile}': ranker has no merge threshold; neural stage not run")
 
 
 def _errors(
@@ -141,13 +109,6 @@ def _build_json_report(
     help="Stage profile to run (repeatable). Defaults to every profile.",
 )
 @click.option(
-    "--checkpoint",
-    "checkpoints",
-    multiple=True,
-    metavar="NAME=PATH",
-    help="Ranker checkpoint to run as profile 'hybrid:NAME' (repeatable).",
-)
-@click.option(
     "--neural",
     "neural_backends",
     multiple=True,
@@ -170,7 +131,6 @@ def _build_json_report(
 def coref_eval_cli(
     dataset: Path,
     profiles: tuple[str, ...],
-    checkpoints: tuple[str, ...],
     neural_backends: tuple[str, ...],
     json_out: Path | None,
     top: int,
@@ -178,7 +138,6 @@ def coref_eval_cli(
 ) -> None:
     """Print the CoNLL F1 table and the top false-merge and false-split clusters of each coreference profile."""
     click.echo(f"Annotation mode: {'parse-only' if parse_only else 'production'}")
-    rankers = _parse_checkpoints(checkpoints)
     selected_neural = [name for name in dict.fromkeys(neural_backends) if NEURAL_BACKENDS[name] is not None]
     try:
         docs = load_dataset(dataset)
@@ -186,16 +145,14 @@ def coref_eval_cli(
         raise click.ClickException(f"Cannot load dataset {dataset.name}: {error}") from error
 
     names = list(dict.fromkeys(profiles or PROFILES))
-    ranker = None
     neural_backend = None
     if HYBRID_PROFILE in names:
         try:
             hybrid_pipeline = HybridCorefPipeline.load()
         except ImportError as error:
             raise click.ClickException(str(error)) from error
-        ranker = hybrid_pipeline.ranker
         neural_backend = hybrid_pipeline.neural_backend
-    if not names and not rankers and not selected_neural:
+    if not names and not selected_neural:
         raise click.ClickException("No profile to run.")
 
     if not parse_only:
@@ -204,15 +161,10 @@ def coref_eval_cli(
             annotate_parsed(batch, steps)
 
     runs = (
-        run_profiles(docs, {name: PROFILES[name] for name in names}, ranker=ranker, neural_backend=neural_backend)
+        run_profiles(docs, {name: PROFILES[name] for name in names}, neural_backend=neural_backend)
         if names
         else {}
     )
-    for name, path in rankers.items():
-        checkpoint_ranker = HybridCorefPipeline.load(path=path).ranker
-        profile = f"{CHECKPOINT_PREFIX}{name}"
-        _note_missing_threshold(profile, checkpoint_ranker)
-        runs |= run_profiles(docs, {profile: PROFILES[HYBRID_PROFILE]}, ranker=checkpoint_ranker)
     for backend_name in selected_neural:
         model_name = NEURAL_BACKENDS[backend_name]
         assert model_name is not None
@@ -220,7 +172,7 @@ def coref_eval_cli(
             backend = FastCorefBackend.load(model_name=model_name)
         except ImportError as error:
             raise click.ClickException(str(error)) from error
-        profile = f"{CHECKPOINT_PREFIX}{backend_name}"
+        profile = f"{PROFILE_PREFIX}{backend_name}"
         runs |= run_profiles(docs, {profile: PROFILES[HYBRID_PROFILE]}, neural_backend=backend)
 
     trap_counts = {

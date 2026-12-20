@@ -522,14 +522,6 @@ def test_hybrid_pipeline_drops_neural_when_stage_excluded() -> None:
     assert pipeline.stages == ("sieve", "hobbs")
 
 
-def test_hybrid_pipeline_rejects_both_ranker_and_neural_backend() -> None:
-    fake_model = _FakeFastCorefModel(clusters=[])
-    backend = FastCorefBackend(model=fake_model, model_name=FCOREF_MODEL)
-
-    with pytest.raises(ValueError, match="ranker"):
-        HybridCorefPipeline(ranker=object(), neural_backend=backend)  # type: ignore[arg-type]
-
-
 def test_hybrid_pipeline_load_with_fastcoref_model_uses_backend_loader(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_model = _FakeFastCorefModel(clusters=[])
     expected_backend = FastCorefBackend(model=fake_model, model_name=LINGMESS_MODEL)
@@ -552,54 +544,17 @@ def test_hybrid_pipeline_load_defaults_to_fcoref_backend(monkeypatch: pytest.Mon
     fake_model = _FakeFastCorefModel(clusters=[])
     expected_backend = FastCorefBackend(model=fake_model, model_name=FCOREF_MODEL)
     calls: list[tuple[str, str]] = []
-    ranker_calls: list[object] = []
 
     def fake_load(cls: type[FastCorefBackend], model_name: str = FCOREF_MODEL, device: str = "cpu") -> FastCorefBackend:
         calls.append((model_name, device))
         return expected_backend
 
     monkeypatch.setattr(FastCorefBackend, "load", classmethod(fake_load))
-    monkeypatch.setattr(
-        "lang3s.nlp.pipeline.coref.hybrid.load_ranker",
-        lambda *args, **kwargs: ranker_calls.append((args, kwargs)),
-    )
 
     pipeline = HybridCorefPipeline.load(device="cpu")
 
     assert calls == [(FCOREF_MODEL, "cpu")]
-    assert ranker_calls == []
     assert pipeline.neural_backend is expected_backend
-    assert pipeline.ranker is None
-    assert pipeline.stages == ("sieve", "neural", "hobbs")
-
-
-def test_hybrid_pipeline_load_with_explicit_path_loads_ranker_instead_of_fcoref(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    backend_calls: list[tuple[str, str]] = []
-    ranker_calls: list[tuple[Path, str]] = []
-    fake_ranker = types.SimpleNamespace(merge_threshold=0.5)
-    checkpoint = tmp_path / "custom-coref.pt"
-
-    def fake_backend_load(
-        cls: type[FastCorefBackend], model_name: str = FCOREF_MODEL, device: str = "cpu"
-    ) -> FastCorefBackend:
-        backend_calls.append((model_name, device))
-        return FastCorefBackend(model=_FakeFastCorefModel(clusters=[]), model_name=model_name)
-
-    def fake_load_ranker(filepath: Path, device: str) -> Any:
-        ranker_calls.append((filepath, device))
-        return fake_ranker
-
-    monkeypatch.setattr(FastCorefBackend, "load", classmethod(fake_backend_load))
-    monkeypatch.setattr("lang3s.nlp.pipeline.coref.hybrid.load_ranker", fake_load_ranker)
-
-    pipeline = HybridCorefPipeline.load(device="cuda:0", path=checkpoint)
-
-    assert backend_calls == []
-    assert ranker_calls == [(checkpoint, "cuda:0")]
-    assert pipeline.ranker is fake_ranker
-    assert pipeline.neural_backend is None
     assert pipeline.stages == ("sieve", "neural", "hobbs")
 
 
@@ -607,7 +562,6 @@ def test_hybrid_pipeline_load_skips_neural_load_when_neural_stage_omitted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     backend_calls: list[tuple[str, str]] = []
-    ranker_calls: list[object] = []
 
     def fake_backend_load(
         cls: type[FastCorefBackend], model_name: str = FCOREF_MODEL, device: str = "cpu"
@@ -616,17 +570,11 @@ def test_hybrid_pipeline_load_skips_neural_load_when_neural_stage_omitted(
         return FastCorefBackend(model=_FakeFastCorefModel(clusters=[]), model_name=model_name)
 
     monkeypatch.setattr(FastCorefBackend, "load", classmethod(fake_backend_load))
-    monkeypatch.setattr(
-        "lang3s.nlp.pipeline.coref.hybrid.load_ranker",
-        lambda *args, **kwargs: ranker_calls.append((args, kwargs)),
-    )
 
     pipeline = HybridCorefPipeline.load(stages=("sieve", "hobbs"))
 
     assert backend_calls == []
-    assert ranker_calls == []
     assert pipeline.neural_backend is None
-    assert pipeline.ranker is None
     assert pipeline.stages == ("sieve", "hobbs")
 
 

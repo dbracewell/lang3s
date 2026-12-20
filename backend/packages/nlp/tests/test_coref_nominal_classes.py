@@ -79,13 +79,6 @@ def test_lookup_names_are_exported_from_the_package(name: str):
     assert hasattr(_module(), name)
 
 
-def test_nominal_classes_match_the_ner_map_labels():
-    from lang3s.nlp.pipeline.coref.nominal_classes import NOMINAL_CLASSES
-    from lang3s.nlp.pipeline.coref.ranker import NER_MAP
-
-    assert set(NOMINAL_CLASSES) == set(NER_MAP)
-
-
 # ====================================================================================================================
 # parse_nominal_classes and nominal_class with an in-memory list
 # ====================================================================================================================
@@ -328,9 +321,8 @@ def test_notice_mentions_the_bundled_file():
 
 
 def test_runtime_modules_do_not_import_nltk_or_wordnet():
-    for name in ("nominal_classes.py", "ranker.py"):
-        source = (COREF_DIR / name).read_text(encoding="utf-8")
-        assert not re.search(r"^\s*(import|from)\s+(nltk|wordnet)\b", source, re.MULTILINE), name
+    source = (COREF_DIR / "nominal_classes.py").read_text(encoding="utf-8")
+    assert not re.search(r"^\s*(import|from)\s+(nltk|wordnet)\b", source, re.MULTILINE), "nominal_classes.py"
 
 
 def test_looking_up_a_nominal_class_never_loads_nltk():

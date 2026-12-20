@@ -1,4 +1,4 @@
-"""Person-name compatibility checks shared by the neural ranker's sieve and the deterministic sieve coref.
+"""Person-name compatibility checks used by the deterministic coreference sieves.
 
 Two ``Person`` mentions such as ``John Smith`` and ``Mary Jones`` cannot corefer when their non-title name words do
 not overlap. Titles and honorifics (``Mr.``, ``President``) are ignored, so ``Mr. Smith`` stays compatible with

@@ -106,12 +106,11 @@ def test_run_profiles_records_timing_passes_backend_and_deep_copies(monkeypatch:
     class FakePipeline:
         def __init__(
             self,
-            ranker: Any = None,
             stages: Collection[str] = (),
             *,
             neural_backend: FastCorefBackend | None = None,
         ) -> None:
-            created.append({"ranker": ranker, "stages": set(stages), "neural_backend": neural_backend})
+            created.append({"stages": set(stages), "neural_backend": neural_backend})
 
         def run(self, document: Document) -> None:
             assert document.text is not None
@@ -130,7 +129,6 @@ def test_run_profiles_records_timing_passes_backend_and_deep_copies(monkeypatch:
 
     assert created == [
         {
-            "ranker": None,
             "stages": {"sieve", "neural", "hobbs"},
             "neural_backend": backend,
         }
@@ -223,7 +221,6 @@ def _stub_cli(
         in_docs: Iterable[BenchmarkDocument],
         profiles: Mapping[str, Collection[str]],
         *,
-        ranker: Any = None,
         neural_backend: FastCorefBackend | None = None,
     ) -> dict[str, ProfileRun]:
         doc_list = list(in_docs)
@@ -233,7 +230,6 @@ def _stub_cli(
                 {
                     "name": name,
                     "stages": set(stages),
-                    "ranker": ranker,
                     "neural_backend": neural_backend,
                 }
             )
@@ -256,8 +252,6 @@ def test_cli_runs_ablation_matrix_and_writes_json_out(
 ) -> None:
     dataset = tmp_path / "bench.json"
     dataset.write_text("{}", encoding="utf-8")
-    checkpoint = tmp_path / "ranker.pt"
-    checkpoint.write_bytes(b"fake")
     json_out = tmp_path / "reports" / "ablation.json"
 
     docs = [_benchmark_doc()]
@@ -266,7 +260,6 @@ def test_cli_runs_ablation_matrix_and_writes_json_out(
         docs,
         scores_by_profile={
             "sieve+hobbs": (0.50, 0.50, 0.50, 0.10),
-            "hybrid:v2": (0.55, 0.55, 0.55, 0.40),
             "hybrid:f-coref": (0.65, 0.65, 0.65, 1.25),
             "hybrid:lingmess": (0.70, 0.70, 0.70, 2.50),
         },
@@ -283,12 +276,6 @@ def test_cli_runs_ablation_matrix_and_writes_json_out(
     )
 
     loaded_models: list[str] = []
-    fake_ranker = object()
-    monkeypatch.setattr(
-        coref_benchmark.HybridCorefPipeline,
-        "load",
-        classmethod(lambda cls, path=None, **kwargs: type("P", (), {"ranker": fake_ranker})()),
-    )
 
     def fake_backend_load(
         cls: type[FastCorefBackend], model_name: str = FCOREF_MODEL, device: str = "cpu"
@@ -306,8 +293,6 @@ def test_cli_runs_ablation_matrix_and_writes_json_out(
             str(dataset),
             "--profile",
             "sieve+hobbs",
-            "--checkpoint",
-            f"v2={checkpoint}",
             "--neural",
             "f-coref",
             "--neural",
@@ -322,7 +307,7 @@ def test_cli_runs_ablation_matrix_and_writes_json_out(
 
     assert result.exit_code == 0, result.output
     assert loaded_models == [FCOREF_MODEL, LINGMESS_MODEL]
-    assert [c["name"] for c in calls] == ["sieve+hobbs", "hybrid:v2", "hybrid:f-coref", "hybrid:lingmess"]
+    assert [c["name"] for c in calls] == ["sieve+hobbs", "hybrid:f-coref", "hybrid:lingmess"]
     assert "Delta" in result.output
     assert "Traps" in result.output
     assert "Time (s)" in result.output
@@ -334,7 +319,7 @@ def test_cli_runs_ablation_matrix_and_writes_json_out(
     payload = json.loads(json_out.read_text(encoding="utf-8"))
     assert payload["baseline"] == "sieve+hobbs"
     profiles = payload["profiles"]
-    assert list(profiles.keys()) == ["sieve+hobbs", "hybrid:v2", "hybrid:f-coref", "hybrid:lingmess"]
+    assert list(profiles.keys()) == ["sieve+hobbs", "hybrid:f-coref", "hybrid:lingmess"]
     assert profiles["sieve+hobbs"]["delta_conll_f1"] == pytest.approx(0.0)
     assert profiles["hybrid:f-coref"]["delta_conll_f1"] == pytest.approx(0.15)
     assert profiles["hybrid:lingmess"]["elapsed_seconds"] == pytest.approx(2.50)

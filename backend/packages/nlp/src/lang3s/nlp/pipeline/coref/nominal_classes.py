@@ -1,4 +1,4 @@
-"""Nominal semantic classes: common-noun lemmas mapped to the coreference ranker's NER classes.
+"""Nominal semantic classes: common-noun lemmas mapped to coreference NER classes.
 
 The bundled ``nominal_classes.txt`` (next to ``group_nouns.txt``) lists ``lemma<TAB>class`` lines derived offline from
 WordNet 3.0 by the first noun sense's hypernym closure (its header records the anchor synsets and the regeneration

@@ -1,13 +1,10 @@
-"""Hybrid coreference pipeline: Stanford sieves, the neural semantic ranker and Cluster-Aware Hobbs on one state.
+"""Hybrid coreference pipeline: Stanford sieves, ``fastcoref`` neural pass and Cluster-Aware Hobbs on one state.
 
 ``HybridCorefPipeline.run`` extracts the document's mentions into one ``CorefState`` and runs the passes in precision
-order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``, run by ``run_sieve_stage``,
-which the ``FastCorefRanker`` trainer shares), the neural semantic pass (stage ``neural``, only with a ranker) and the
-cluster-aware Hobbs pronoun pass (stage ``hobbs``). ``load`` defaults to ``biu-nlp/f-coref`` via ``FastCorefBackend``
-when ``"neural"`` is in ``stages`` and no explicit ``path`` is passed, or loads the ranker checkpoint from ``path``
-with ``ranker.load_ranker``, which builds the ranker version the checkpoint records (``"feature_version"``, 1 when
-absent, with its ``"meta_dim"``, 16 when absent) and warns when the checkpoint lacks ``"example_format"`` (a legacy
-ranker trained on entity-only examples). One
+order: the speaker/discourse pass and the deterministic nominal sieves (stage ``sieve``, run by ``run_sieve_stage``),
+the ``fastcoref`` neural pass (stage ``neural``, only with a ``neural_backend``) and the cluster-aware Hobbs pronoun
+pass (stage ``hobbs``). ``load`` defaults to ``biu-nlp/f-coref`` via ``FastCorefBackend`` when ``"neural"`` is in
+``stages``. One
 finalization then writes every multi-mention cluster to the document: the cluster's name span (``cluster_name``: a full
 proper name without padding or role titles, else the earliest nominal, else the earliest mention) gets an ``ENTITY``
 annotation (reused when one has exactly that span, created otherwise), and every other member's entity annotation
@@ -22,7 +19,6 @@ from __future__ import annotations
 import threading
 from collections import Counter
 from collections.abc import Collection
-from pathlib import Path
 
 from lang3s.core.logger import get_logger
 from lang3s.nlp.schema import (
@@ -37,12 +33,10 @@ from lang3s.nlp.schema import (
 
 from ..versioning import package_version
 from .cluster_naming import ClusterName, cluster_name
-from .neural_examples import run_sieve_stage
-from .ranker import FastCorefRanker, load_ranker
 from .sieve_fastcoref import FCOREF_MODEL, FastCorefBackend, fastcoref_neural_pass
 from .sieve_head_match import language_person_titles
 from .sieve_mentions import extract_sieve_mentions
-from .sieve_neural import neural_semantic_pass
+from .sieve_passes import run_sieve_stage
 from .sieve_pronouns import hobbs_pronoun_pass
 from .sieve_state import CorefState, MentionCluster
 
@@ -61,21 +55,19 @@ class HybridCorefPipeline:
 
     def __init__(
         self,
-        ranker: FastCorefRanker | None = None,
         stages: Collection[str] = STAGES,
         *,
         neural_backend: FastCorefBackend | None = None,
     ) -> None:
-        """Validate the stages and keep the ranker or pluggable neural backend.
+        """Validate the stages and keep the pluggable neural backend.
 
         Args:
-            ranker: The neural pairwise ranker; without one (or ``neural_backend``) the ``neural`` stage is dropped.
             stages: A non-empty subset of ``("sieve", "neural", "hobbs")``; they always run in that order.
-            neural_backend: Optional ``FastCorefBackend`` adapter to run in the ``neural`` stage instead of ``ranker``.
+            neural_backend: Optional ``FastCorefBackend`` adapter to run in the ``neural`` stage; without one the
+                ``neural`` stage is dropped.
 
         Raises:
-            ValueError: If ``stages`` is empty, names an unknown stage, or both ``ranker`` and ``neural_backend`` are
-                set.
+            ValueError: If ``stages`` is empty or names an unknown stage.
         """
         requested = set(stages)
         if not requested:
@@ -83,11 +75,8 @@ class HybridCorefPipeline:
         unknown = requested.difference(STAGES)
         if unknown:
             raise ValueError(f"Unknown coreference stages: {sorted(unknown)}")
-        if ranker is not None and neural_backend is not None:
-            raise ValueError("Pass either ranker or neural_backend, not both")
-        self.ranker = ranker
         self.neural_backend = neural_backend
-        has_neural = ranker is not None or neural_backend is not None
+        has_neural = neural_backend is not None
         self.stages: tuple[str, ...] = tuple(
             s for s in STAGES if s in requested and (s != "neural" or has_neural)
         )
@@ -97,52 +86,28 @@ class HybridCorefPipeline:
         cls,
         device: str = "cpu",
         stages: Collection[str] = STAGES,
-        path: Path | None = None,
         *,
         fastcoref_model: str | None = None,
     ) -> HybridCorefPipeline:
-        """Build a pipeline with a ``fastcoref`` backend (default ``biu-nlp/f-coref``) or an explicit ranker checkpoint.
+        """Build a pipeline with a ``fastcoref`` backend (default ``biu-nlp/f-coref``).
 
         When ``"neural"`` is omitted from ``stages``, no neural model is loaded. When ``fastcoref_model`` is supplied
         (for example ``"biu-nlp/f-coref"`` or ``"biu-nlp/lingmess-coref"``), it is loaded lazily with
-        ``FastCorefBackend.load``. When an explicit ``path`` is supplied, the ranker is read with ``load_ranker``:
-        the checkpoint's ``"feature_version"`` (1 when absent: a legacy ranker, loaded unchanged) and ``"meta_dim"``
-        (16 when absent) decide the ``FastCorefRanker`` that is built. Otherwise ``biu-nlp/f-coref`` is loaded via
-        ``FastCorefBackend.load``.
+        ``FastCorefBackend.load``. Otherwise ``biu-nlp/f-coref`` is loaded via ``FastCorefBackend.load``.
 
         Args:
-            device: Device for the ranker or ``fastcoref`` model.
+            device: Device for the ``fastcoref`` model.
             stages: The stages to run (see ``__init__``).
-            path: Optional ranker checkpoint; when ``None`` and ``fastcoref_model`` is ``None``, defaults to
-                ``biu-nlp/f-coref``.
             fastcoref_model: Optional ``fastcoref`` model name to load instead of the default ``biu-nlp/f-coref``.
 
         Returns:
-            The pipeline; when loading an explicit checkpoint that is missing or has a ``None`` ``merge_threshold``
-            (no dev threshold reached the target precision), it logs a warning and drops the ``neural`` stage, keeping
-            the other stages.
+            The configured ``HybridCorefPipeline``.
         """
         if "neural" not in stages:
-            return cls(ranker=None, stages=stages)
-        if fastcoref_model is not None:
-            backend = FastCorefBackend.load(model_name=fastcoref_model, device=device)
-            return cls(neural_backend=backend, stages=stages)
-        if path is None:
-            backend = FastCorefBackend.load(model_name=FCOREF_MODEL, device=device)
-            return cls(neural_backend=backend, stages=stages)
-        filepath = Path(path)
-        ranker = load_ranker(filepath, device)
-        if ranker is None:
-            logger.warning("Coreference ranker %s not found; running the deterministic coref stages only", filepath)
-            return cls(ranker=None, stages=stages)
-        if ranker.merge_threshold is None:
-            logger.warning(
-                "Coreference ranker %s has a null merge_threshold (no dev threshold reached the target precision);"
-                " dropping the neural stage",
-                filepath,
-            )
-            return cls(ranker=None, stages=stages)
-        return cls(ranker=ranker, stages=stages)
+            return cls(stages=stages)
+        model_name = fastcoref_model if fastcoref_model is not None else FCOREF_MODEL
+        backend = FastCorefBackend.load(model_name=model_name, device=device)
+        return cls(neural_backend=backend, stages=stages)
 
     def run(self, document: Document) -> None:
         """Resolve coreference in ``document`` and annotate its clusters."""
@@ -151,11 +116,8 @@ class HybridCorefPipeline:
         state = CorefState(extract_sieve_mentions(document), language_code=document.language)
         if "sieve" in self.stages:
             run_sieve_stage(state, document)
-        if "neural" in self.stages:
-            if self.neural_backend is not None:
-                fastcoref_neural_pass(state, document, self.neural_backend)
-            elif self.ranker is not None:
-                neural_semantic_pass(state, document, self.ranker)
+        if "neural" in self.stages and self.neural_backend is not None:
+            fastcoref_neural_pass(state, document, self.neural_backend)
         if "hobbs" in self.stages:
             hobbs_pronoun_pass(state, document)
         _finalize(state, document.text)
