@@ -41,13 +41,6 @@ from lang3s.nlp.pipeline.coref.cluster_naming import (  # pyright: ignore[report
     cluster_name,
     proper_name_span,
 )
-from lang3s.nlp.pipeline.coref.eval.benchmark import (
-    PROFILES,
-    BenchmarkDocument,
-    ProfileRun,
-    load_benchmark,
-    run_profiles,
-)
 from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
 from lang3s.nlp.pipeline.coref.hybrid import (
     HybridCorefPipeline,
@@ -56,6 +49,13 @@ from lang3s.nlp.pipeline.coref.hybrid import (
 from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
 from lang3s.nlp.pipeline.coref.sieve_state import CorefState, MentionCluster
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation
+from lang3s.training.coref.eval.benchmark import (
+    PROFILES,
+    BenchmarkDocument,
+    ProfileRun,
+    load_benchmark,
+    run_profiles,
+)
 
 Span = tuple[int, int]
 DIM = config.semantic_embedding_dimension

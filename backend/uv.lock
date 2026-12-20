@@ -1345,6 +1345,7 @@ name = "lang3s-training"
 version = "0.1.0"
 source = { editable = "packages/training" }
 dependencies = [
+    { name = "click" },
     { name = "datasets" },
     { name = "lang3s-core" },
     { name = "lang3s-ml" },
@@ -1358,6 +1359,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "click", specifier = ">=8.4.1" },
     { name = "datasets", specifier = ">=5.2.0" },
     { name = "lang3s-core", editable = "packages/core" },
     { name = "lang3s-ml", editable = "packages/ml" },

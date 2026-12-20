@@ -31,18 +31,18 @@ import pytest
 from lang3s.core import config
 from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
 from lang3s.nlp.pipeline.coref.cluster_naming import cluster_name  # pyright: ignore[reportPrivateUsage]
-from lang3s.nlp.pipeline.coref.eval.benchmark import (
+from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline, _entity_type, _finalize  # pyright: ignore[reportPrivateUsage]
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState, MentionCluster
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation, source_component
+from lang3s.training.coref.eval.benchmark import (
     PROFILES,
     BenchmarkDocument,
     ProfileRun,
     load_benchmark,
     run_profiles,
 )
-from lang3s.nlp.pipeline.coref.gender_lexicon import GenderLexicon
-from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline, _entity_type, _finalize  # pyright: ignore[reportPrivateUsage]
-from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
-from lang3s.nlp.pipeline.coref.sieve_state import CorefState, MentionCluster
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, TextAnnotation, source_component
 
 Span = tuple[int, int]
 DIM = config.semantic_embedding_dimension

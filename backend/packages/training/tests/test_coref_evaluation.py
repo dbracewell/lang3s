@@ -1,6 +1,6 @@
 """Story 115: reading predicted clusters from ``Metadata.COREF`` and per-phenomenon / per-profile coref evaluation.
 
-Interface under test (approved design, ``lang3s.nlp.pipeline.coref.eval.coref_eval``; the package root re-exports
+Interface under test (approved design, ``lang3s.training.coref.eval.coref_eval``; the package root re-exports
 nothing):
 
 - ``PHENOMENA = ("pronominal", "nominal_alias", "appositive_prednom", "acronym_demonym", "quoted_speech",
@@ -38,10 +38,11 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref.eval import conll_metrics as _conll_metrics
-from lang3s.nlp.pipeline.coref.eval import coref_eval as _coref_eval
-from lang3s.nlp.pipeline.coref.eval.conll_metrics import CorefMetrics, Score, micro_average
-from lang3s.nlp.pipeline.coref.eval.coref_eval import (
+from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
+from lang3s.training.coref.eval import conll_metrics as _conll_metrics
+from lang3s.training.coref.eval import coref_eval as _coref_eval
+from lang3s.training.coref.eval.conll_metrics import CorefMetrics, Score, micro_average
+from lang3s.training.coref.eval.coref_eval import (
     PHENOMENA,
     ComparisonReport,
     CorpusEvaluation,
@@ -54,7 +55,6 @@ from lang3s.nlp.pipeline.coref.eval.coref_eval import (
     extract_predicted_clusters,
     mention_key,
 )
-from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
 Span = tuple[int, int]
 

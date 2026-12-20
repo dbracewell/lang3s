@@ -15,7 +15,10 @@ import click
 
 from lang3s.core.extra.itertools import batch_iterable
 from lang3s.nlp.pipeline.core import annotate_parsed, pre_coref_steps
-from lang3s.nlp.pipeline.coref.eval.benchmark import (
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, LINGMESS_MODEL, FastCorefBackend
+from lang3s.nlp.schema import Document
+from lang3s.training.coref.eval.benchmark import (
     PROFILES,
     BenchmarkDocument,
     ErrorCluster,
@@ -26,11 +29,8 @@ from lang3s.nlp.pipeline.coref.eval.benchmark import (
     run_profiles,
     trap_violations,
 )
-from lang3s.nlp.pipeline.coref.eval.conll_metrics import CorefMetrics, Score
-from lang3s.nlp.pipeline.coref.eval.coref_eval import ComparisonReport
-from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
-from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, LINGMESS_MODEL, FastCorefBackend
-from lang3s.nlp.schema import Document
+from lang3s.training.coref.eval.conll_metrics import CorefMetrics, Score
+from lang3s.training.coref.eval.coref_eval import ComparisonReport
 
 __all__ = ["coref_eval_cli"]
 

@@ -1,6 +1,6 @@
 """Story 115: pure-Python MUC, B3, CEAF-e and CoNLL F1 coreference metrics.
 
-Interface under test (approved design, ``lang3s.nlp.pipeline.coref.eval.conll_metrics``, standard library only; the
+Interface under test (approved design, ``lang3s.training.coref.eval.conll_metrics``, standard library only; the
 ``lang3s.nlp.pipeline.coref`` package re-exports nothing):
 
 - ``Score`` - frozen dataclass with float fields ``precision_num``, ``precision_den``, ``recall_num``, ``recall_den``
@@ -25,7 +25,7 @@ import itertools
 
 import pytest
 
-from lang3s.nlp.pipeline.coref.eval.conll_metrics import (
+from lang3s.training.coref.eval.conll_metrics import (
     CorefMetrics,
     Score,
     b_cubed,

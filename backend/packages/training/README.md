@@ -124,10 +124,11 @@ Two CPU runs with the same seed and data produce identical metrics. To use the n
 
 To compare checkpoints, for example the story 129 and story 130 rankers, on the story 116 benchmark, pass each one to
 `coref-eval` as `--checkpoint NAME=PATH`. Each becomes the profile `hybrid:NAME`, reported in the CoNLL F1 table and
-per phenomenon (including `nominal_alias` and `precision_trap`):
+per phenomenon (including `nominal_alias` and `precision_trap`). The benchmark, CoNLL metrics, and corpus evaluation
+code live in `lang3s.training.coref.eval`:
 
 ```
-pnpm uv run python -m lang3s.nlp coref-eval --dataset packages/nlp/tests/fixtures/coref_benchmark.json \
+pnpm uv run python -m lang3s.training coref-eval --dataset packages/training/tests/fixtures/coref_benchmark.json \
     --profile sieve+hobbs --checkpoint 129=<models_dir>/coref-129.pt --checkpoint 130=<models_dir>/coref.pt
 ```
 

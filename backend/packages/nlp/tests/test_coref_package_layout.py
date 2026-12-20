@@ -1,16 +1,15 @@
-"""Story 138: the coref package follows the heavy-package convention and keeps its evaluation tooling in ``eval/``.
+"""Story 138 / Story 146: the coref package follows the heavy-package convention and keeps eval tooling in training.
 
 - AC1: in a fresh interpreter, ``import lang3s.nlp.pipeline.coref`` loads neither ``torch`` nor
-  ``lang3s.nlp.pipeline.spacy``. Positive controls show the same check does see them
-  (``ranker`` loads ``torch``; ``eval.benchmark`` loads the spaCy pipeline).
+  ``lang3s.nlp.pipeline.spacy``. Positive controls show the same check does see them.
 - AC2: no module in the coref package starts with an underscore except ``__init__.py``; every runtime module sits
-  directly in the package folder, and the three evaluation modules live in ``eval/``.
-- AC3: ``coref/__init__.py`` and ``coref/eval/__init__.py`` hold at most a docstring (no imports, no ``__all__``).
-  ``lang3s.nlp.main``, ``lang3s.services.apps.annotation``, ``lang3s.nlp.coref_benchmark`` and
-  ``lang3s.training.coref`` import names from the public modules, never from the package root, and no source file
-  imports a ``lang3s.nlp.pipeline.coref._<module>`` path.
-- AC4: ``lang3s.nlp.pipeline.coref.eval.benchmark`` / ``.conll_metrics`` / ``.coref_eval`` import and define the
-  evaluation names; the ``coref-eval`` command keeps exactly its options.
+  directly in the package folder, and the ``eval/`` subpackage and ``coref_benchmark.py`` live in ``lang3s-training``.
+- AC3: ``coref/__init__.py`` holds at most a docstring (no imports, no ``__all__``).
+  ``lang3s.nlp.main``, ``lang3s.services.apps.annotation``, and ``lang3s.training.coref`` import names from the
+  public modules, never from the package root, and no source file imports a
+  ``lang3s.nlp.pipeline.coref._<module>`` path.
+- AC4 (Story 146): ``lang3s.nlp`` contains no imports of ``lang3s.training``, ``coref_benchmark``, or
+  ``pipeline.coref.eval``, and ``lang3s.nlp.__main__`` no longer exposes ``coref-eval``.
 
 The import checks run in a subprocess (``ROOT_DIR`` pointing at a missing directory, a working directory without
 ``.env``) so modules already imported by pytest can't hide a leak. The source checks parse files with ``ast``.
@@ -24,7 +23,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
@@ -62,9 +60,9 @@ EVAL_MODULES = ["benchmark", "conll_metrics", "coref_eval"]
 DATA_FILES = ["gender_data.json.gz", "group_nouns.txt", "nominal_classes.txt", "person_nouns.txt", "NOTICE"]
 
 MAIN_PY = NLP_SRC / "main.py"
-COREF_BENCHMARK_PY = NLP_SRC / "coref_benchmark.py"
 ANNOTATION_PY = PACKAGES_DIR / "services" / "src" / "lang3s" / "services" / "apps" / "annotation.py"
 TRAINING_COREF_DIR = PACKAGES_DIR / "training" / "src" / "lang3s" / "training" / "coref"
+COREF_BENCHMARK_PY = TRAINING_COREF_DIR / "coref_benchmark.py"
 
 
 # ====================================================================================================================
@@ -120,8 +118,8 @@ def test_ac1_positive_control_the_check_sees_torch(tmp_path: Path):
 
 def test_ac1_positive_control_the_check_sees_the_spacy_pipeline(tmp_path: Path):
     # Guards the check above against passing vacuously for the spaCy pipeline: no runtime coref module loads it, but
-    # the evaluation benchmark does (it builds the core pipeline).
-    loaded = _loaded_modules(f"{COREF_PACKAGE}.eval.benchmark", WATCHED, tmp_path)
+    # lang3s.nlp.pipeline.spacy itself does.
+    loaded = _loaded_modules("lang3s.nlp.pipeline.spacy", WATCHED, tmp_path)
 
     assert "lang3s.nlp.pipeline.spacy" in loaded
 
@@ -158,26 +156,15 @@ def test_ac2_runtime_module_sits_directly_in_the_package_folder(name: str):
     assert (COREF_DIR / f"{name}.py").is_file(), f"{name}.py is missing from {COREF_DIR}"
 
 
-def test_ac2_eval_is_a_subpackage_with_an_init():
-    assert EVAL_DIR.is_dir(), f"{EVAL_DIR} does not exist"
-    assert (EVAL_DIR / "__init__.py").is_file()
-
-
-@pytest.mark.parametrize("name", EVAL_MODULES)
-def test_ac2_eval_module_lives_in_the_eval_subpackage(name: str):
-    assert (EVAL_DIR / f"{name}.py").is_file(), f"eval/{name}.py is missing"
+def test_ac2_eval_subpackage_was_moved_out_of_nlp():
+    assert not EVAL_DIR.exists(), f"{EVAL_DIR} should have moved to lang3s-training"
+    assert not (NLP_SRC / "coref_benchmark.py").exists()
 
 
 @pytest.mark.parametrize("name", EVAL_MODULES)
 def test_ac2_eval_module_is_not_at_the_package_top_level(name: str):
     assert not (COREF_DIR / f"{name}.py").exists()
     assert not (COREF_DIR / f"_{name}.py").exists()
-
-
-def test_ac2_eval_holds_only_the_evaluation_modules():
-    names = sorted(p.stem for p in EVAL_DIR.glob("*.py"))
-
-    assert names == sorted(["__init__", *EVAL_MODULES])
 
 
 def test_ac2_top_level_modules_are_exactly_the_runtime_modules():
@@ -204,7 +191,7 @@ def _parse(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
-@pytest.mark.parametrize("init", [COREF_DIR / "__init__.py", EVAL_DIR / "__init__.py"], ids=["coref", "eval"])
+@pytest.mark.parametrize("init", [COREF_DIR / "__init__.py"], ids=["coref"])
 def test_ac3_package_init_has_no_imports(init: Path):
     assert init.is_file(), f"{init.relative_to(PACKAGES_DIR)} does not exist"
     imports = [f"line {n.lineno}" for n in ast.walk(_parse(init)) if isinstance(n, (ast.Import, ast.ImportFrom))]
@@ -212,7 +199,7 @@ def test_ac3_package_init_has_no_imports(init: Path):
     assert imports == [], f"{init.relative_to(PACKAGES_DIR)} still imports at {imports}"
 
 
-@pytest.mark.parametrize("init", [COREF_DIR / "__init__.py", EVAL_DIR / "__init__.py"], ids=["coref", "eval"])
+@pytest.mark.parametrize("init", [COREF_DIR / "__init__.py"], ids=["coref"])
 def test_ac3_package_init_holds_at_most_a_docstring(init: Path):
     assert init.is_file(), f"{init.relative_to(PACKAGES_DIR)} does not exist"
     other = [f"line {s.lineno}: {type(s).__name__}" for s in _parse(init).body if not _is_docstring(s)]
@@ -220,7 +207,7 @@ def test_ac3_package_init_holds_at_most_a_docstring(init: Path):
     assert other == [], f"{init.relative_to(PACKAGES_DIR)} should hold at most a docstring, found {other}"
 
 
-@pytest.mark.parametrize("module", [COREF_PACKAGE, f"{COREF_PACKAGE}.eval"])
+@pytest.mark.parametrize("module", [COREF_PACKAGE])
 def test_ac3_package_defines_no_all_at_runtime(module: str):
     package = importlib.import_module(module)
 
@@ -317,10 +304,20 @@ def test_ac3_training_coref_imports_from_public_coref_modules():
     assert private == [], f"lang3s.training.coref imports private coref modules: {private}"
 
 
-def test_ac3_coref_benchmark_imports_the_evaluation_code_from_eval():
-    modules = _coref_module_imports(COREF_BENCHMARK_PY)
-
-    assert any(m.startswith(f"{COREF_PACKAGE}.eval.") for m in modules), modules
+def test_ac3_nlp_src_has_no_eval_or_training_imports():
+    forbidden = ("lang3s.training", "coref_benchmark", "pipeline.coref.eval")
+    offenders: list[str] = []
+    for path in _python_files(NLP_SRC):
+        tree = _parse(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if any(token in alias.name for token in forbidden):
+                        offenders.append(f"{path.relative_to(NLP_SRC)}:{node.lineno}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if any(token in node.module for token in forbidden):
+                    offenders.append(f"{path.relative_to(NLP_SRC)}:{node.lineno}: from {node.module}")
+    assert offenders == [], f"lang3s.nlp imports forbidden training/eval modules: {offenders}"
 
 
 @pytest.mark.parametrize(
@@ -379,110 +376,11 @@ def test_ac3_no_coref_module_imports_a_private_sibling():
 
 
 # ====================================================================================================================
-# AC4: the evaluation code lives in lang3s.nlp.pipeline.coref.eval
+# AC4 (Story 146): evaluation tooling and CLI moved out of lang3s.nlp
 # ====================================================================================================================
 
-EVAL_NAMES = {
-    "benchmark": [
-        "GENRES",
-        "PROFILES",
-        "TRAP_KINDS",
-        "BenchmarkAlignmentError",
-        "BenchmarkDocument",
-        "ErrorCluster",
-        "ProfileRun",
-        "TrapViolation",
-        "align_char_span",
-        "false_merges",
-        "false_splits",
-        "load_benchmark",
-        "load_conll",
-        "load_dataset",
-        "run_profiles",
-        "trap_violations",
-    ],
-    "conll_metrics": [
-        "CorefMetrics",
-        "Score",
-        "b_cubed",
-        "ceaf_e",
-        "evaluate_partitions",
-        "kuhn_munkres",
-        "micro_average",
-        "muc",
-    ],
-    "coref_eval": [
-        "PHENOMENA",
-        "ComparisonReport",
-        "CorpusEvaluation",
-        "DocumentEvaluation",
-        "GoldCluster",
-        "GoldDocument",
-        "compare_profiles",
-        "evaluate_corpus",
-        "evaluate_document",
-        "extract_predicted_clusters",
-        "mention_key",
-    ],
-}
 
-
-def _eval_module(name: str) -> ModuleType:
-    return importlib.import_module(f"{COREF_PACKAGE}.eval.{name}")
-
-
-@pytest.mark.parametrize("name", EVAL_MODULES)
-def test_ac4_eval_module_imports_from_the_eval_subpackage(name: str):
-    module = _eval_module(name)
-
-    assert module.__name__ == f"{COREF_PACKAGE}.eval.{name}"
-    assert Path(str(module.__file__)).resolve() == (EVAL_DIR / f"{name}.py").resolve()
-
-
-@pytest.mark.parametrize(("module", "name"), [(m, n) for m, names in EVAL_NAMES.items() for n in names])
-def test_ac4_eval_module_defines_its_public_name(module: str, name: str):
-    mod = _eval_module(module)
-
-    assert hasattr(mod, name)
-    assert name in mod.__all__
-
-
-@pytest.mark.parametrize(
-    ("module", "name"),
-    # Functions and classes only; the upper-case constants are tuples without a ``__module__``.
-    [(m, n) for m, names in EVAL_NAMES.items() for n in names if not n.isupper()],
-)
-def test_ac4_eval_function_or_class_is_defined_in_its_eval_module(module: str, name: str):
-    obj = getattr(_eval_module(module), name)
-
-    assert getattr(obj, "__module__", None) == f"{COREF_PACKAGE}.eval.{module}"
-
-
-@pytest.mark.parametrize("name", EVAL_MODULES)
-def test_ac4_old_private_eval_module_can_no_longer_be_imported(name: str):
-    with pytest.raises(ModuleNotFoundError):
-        importlib.import_module(f"{COREF_PACKAGE}._{name}")
-
-
-def test_ac4_coref_eval_cli_keeps_exactly_its_options():
-    import click
-
+def test_ac4_nlp_cli_no_longer_exposes_coref_eval():
     from lang3s.nlp.__main__ import cli
 
-    command = cli.commands["coref-eval"]
-    options = {
-        param.name: (tuple(param.opts), param.multiple, param.required)
-        for param in command.params
-        if isinstance(param, click.Option)
-    }
-
-    assert options == {
-        "dataset": (("--dataset",), False, True),
-        "profiles": (("--profile",), True, False),
-        "checkpoints": (("--checkpoint",), True, False),
-        "neural_backends": (("--neural",), True, False),
-        "json_out": (("--json-out",), False, False),
-        "top": (("--top",), False, False),
-        "parse_only": (("--parse-only",), False, False),
-    }
-    assert [type(p) for p in command.params if not isinstance(p, click.Option)] == []
+    assert "coref-eval" not in cli.commands

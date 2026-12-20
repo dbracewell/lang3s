@@ -25,7 +25,12 @@ from typing import Any
 
 import pytest
 
-from lang3s.nlp.pipeline.coref.eval.benchmark import (
+from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
+from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
+from lang3s.nlp.pipeline.coref.sieve_state import CorefState
+from lang3s.nlp.pipeline.spacy import core_nlp
+from lang3s.nlp.schema import Document, Metadata
+from lang3s.training.coref.eval.benchmark import (
     PROFILES,
     BenchmarkDocument,
     ProfileRun,
@@ -33,12 +38,7 @@ from lang3s.nlp.pipeline.coref.eval.benchmark import (
     run_profiles,
     trap_violations,
 )
-from lang3s.nlp.pipeline.coref.eval.coref_eval import extract_predicted_clusters
-from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
-from lang3s.nlp.pipeline.coref.sieve_mentions import SieveMention, extract_sieve_mentions
-from lang3s.nlp.pipeline.coref.sieve_state import CorefState
-from lang3s.nlp.pipeline.spacy import core_nlp
-from lang3s.nlp.schema import Document, Metadata
+from lang3s.training.coref.eval.coref_eval import extract_predicted_clusters
 
 FIXTURE = Path(__file__).parent / "fixtures" / "coref_benchmark.json"
 DETERMINISTIC_PROFILES = {"hobbs": PROFILES["hobbs"], "sieve+hobbs": PROFILES["sieve+hobbs"]}
