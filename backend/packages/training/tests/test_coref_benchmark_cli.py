@@ -1242,6 +1242,7 @@ def test_story139_ac3_parse_only_and_production_with_no_op_steps_print_the_same_
         getattr(core, "annotate_parsed")(docs, steps, *args, **kwargs)
 
     monkeypatch.setattr(coref_benchmark, "annotate_parsed", annotate_parsed, raising=False)
+    monkeypatch.setattr("lang3s.training.coref.eval.benchmark.time.perf_counter", lambda: 0.0)
     args = ("--dataset", str(conll_file), "--profile", "hobbs", "--profile", "sieve", "--top", "3")
 
     production = _invoke(*args)
