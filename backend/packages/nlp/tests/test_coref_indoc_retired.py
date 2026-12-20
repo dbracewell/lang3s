@@ -107,7 +107,7 @@ def test_ac1_the_scan_sees_the_packages_tree():
     scanned = {path.resolve() for path in _text_files()}
 
     assert (COREF_DIR / "__init__.py").resolve() in scanned
-    assert (COREF_DIR / "ranker.py").resolve() in scanned
+    assert (COREF_DIR / "hybrid.py").resolve() in scanned
 
 
 @pytest.mark.parametrize("name", RETIRED_NAMES)
@@ -124,19 +124,6 @@ def test_ac1_no_file_under_backend_packages_references_the_retired_name(name: st
     assert offenders == [], f"{name!r} is still referenced:\n" + "\n".join(offenders)
 
 
-def test_ac1_ranker_no_longer_defines_the_reverse_pos_map():
-    ranker = importlib.import_module("lang3s.nlp.pipeline.coref.ranker")
-
-    assert not hasattr(ranker, "REVERSE_POS_MAP")
-
-
-def test_ac1_ranker_keeps_the_pos_map_the_live_code_uses():
-    ranker = importlib.import_module("lang3s.nlp.pipeline.coref.ranker")
-
-    assert isinstance(ranker.POS_MAP, dict)
-    assert "PROPN" in ranker.POS_MAP
-
-
 # ====================================================================================================================
 # AC2: the coref package no longer exports the engine
 # ====================================================================================================================
@@ -151,9 +138,5 @@ def test_ac2_the_engine_is_not_an_attribute_of_the_coref_package():
 
 
 def test_ac2_the_live_coref_exports_remain():
-    for name in ("HybridCorefPipeline", "FastCorefRanker", "create_coref_mention", "build_candidate_pairs"):
-        # Story 138: the live names are public from their modules, not re-exported by the coref package.
-        module = importlib.import_module(
-            "lang3s.nlp.pipeline.coref.hybrid" if name == "HybridCorefPipeline" else "lang3s.nlp.pipeline.coref.ranker"
-        )
-        assert hasattr(module, name), name
+    module = importlib.import_module("lang3s.nlp.pipeline.coref.hybrid")
+    assert hasattr(module, "HybridCorefPipeline")

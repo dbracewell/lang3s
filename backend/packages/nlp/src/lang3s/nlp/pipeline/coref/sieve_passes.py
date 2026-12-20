@@ -12,12 +12,21 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 
-from lang3s.nlp.schema import Metadata, TextAnnotation
+from lang3s.nlp.schema import Document, Metadata, TextAnnotation
 
+from .sieve_head_match import proper_head_noun_match, relaxed_head_match, strict_head_match
 from .sieve_mentions import SieveMention
+from .sieve_precise import (
+    acronym_match,
+    appositive_match,
+    demonym_match,
+    predicate_nominative_match,
+    role_appositive_match,
+)
+from .sieve_pronouns import speaker_discourse_pass
 from .sieve_state import CorefState
 
-__all__ = ["exact_string_match", "relaxed_exact_string_match"]
+__all__ = ["exact_string_match", "relaxed_exact_string_match", "run_sieve_stage"]
 
 # Tokens whose lower-cased form is an unrelated word, so they only match with identical casing
 CASE_SENSITIVE_TOKENS = frozenset({"us", "it", "who", "may", "am", "pm"})
@@ -95,3 +104,18 @@ def exact_string_match(state: CorefState) -> None:
 def relaxed_exact_string_match(state: CorefState) -> None:
     """Merge non-pronoun mentions whose text matches once post-head relative clauses and PPs are dropped."""
     _merge_matching(state, _relaxed_key)
+
+
+def run_sieve_stage(state: CorefState, document: Document) -> None:
+    """Run the speaker/discourse pass and the deterministic nominal sieves on ``state``, in pipeline order."""
+    speaker_discourse_pass(state, document)
+    exact_string_match(state)
+    relaxed_exact_string_match(state)
+    appositive_match(state)
+    predicate_nominative_match(state)
+    role_appositive_match(state)
+    acronym_match(state)
+    demonym_match(state)
+    strict_head_match(state)
+    proper_head_noun_match(state)
+    relaxed_head_match(state)

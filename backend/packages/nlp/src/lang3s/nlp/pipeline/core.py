@@ -127,7 +127,7 @@ def _embed_documents(docs: list[Document]) -> list[EmbeddingResult]:
 def pre_coref_steps() -> list[PipelineStep]:
     """The steps that run before coref in production, in order: the heavy tagger, then NER.
 
-    This is the single definition shared by the production pipeline, the coref ranker trainer and ``coref-eval``.
+    This is the single definition shared by the production pipeline and ``coref-eval``.
     Embedding is not a step: ``annotate_parsed`` (and so ``build_pipeline``) embeds documents before running steps.
     Only the heavy tagger and GLiNER NER step modules are imported lazily here, so importing this module does not load
     them; this module already imports the embedder (transformers) at module scope.

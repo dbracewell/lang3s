@@ -603,8 +603,10 @@ class FakeHybridPipeline:
 
     built: list[FakeHybridPipeline] = []
 
-    def __init__(self, ranker: object = None, stages: Collection[str] = ("sieve", "neural", "hobbs")) -> None:
-        self.ranker = ranker
+    def __init__(
+        self, stages: Collection[str] = ("sieve", "neural", "hobbs"), *, neural_backend: object = None
+    ) -> None:
+        self.neural_backend = neural_backend
         self.stages = tuple(stages)
         self.documents: list[Document] = []
         FakeHybridPipeline.built.append(self)
@@ -646,15 +648,15 @@ def _has_coref_stamps(document: Document) -> bool:
 
 
 def test_compare_profiles_builds_one_pipeline_per_profile(fake_pipeline: type[FakeHybridPipeline]) -> None:
-    ranker = object()
-    compare_profiles([_clean_trap_gold()], PROFILES, ranker=ranker)
+    backend = object()
+    compare_profiles([_clean_trap_gold()], PROFILES, neural_backend=backend)  # type: ignore[arg-type]
     assert [p.stages for p in fake_pipeline.built] == [("hobbs",), ("sieve", "neural", "hobbs")]
-    assert all(p.ranker is ranker for p in fake_pipeline.built)
+    assert all(p.neural_backend is backend for p in fake_pipeline.built)
 
 
-def test_compare_profiles_without_ranker_passes_none(fake_pipeline: type[FakeHybridPipeline]) -> None:
+def test_compare_profiles_without_backend_passes_none(fake_pipeline: type[FakeHybridPipeline]) -> None:
     compare_profiles([_clean_trap_gold()], {"hobbs": ("hobbs",)})
-    assert [p.ranker for p in fake_pipeline.built] == [None]
+    assert [p.neural_backend for p in fake_pipeline.built] == [None]
 
 
 def test_compare_profiles_report_per_profile_in_order(fake_pipeline: type[FakeHybridPipeline]) -> None:

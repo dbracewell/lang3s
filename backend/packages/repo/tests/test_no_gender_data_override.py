@@ -96,7 +96,7 @@ def test_scan_covers_the_nlp_and_training_sources_tests_and_readme():
     files = _scanned_files()
     assert (PACKAGES / "training" / "README.md") in files
     assert (PACKAGES / "nlp" / "src" / "lang3s" / "nlp" / "pipeline" / "coref" / "gender_lexicon.py") in files
-    assert (PACKAGES / "training" / "src" / "lang3s" / "training" / "coref" / "feature_cache.py") in files
+    assert (PACKAGES / "training" / "src" / "lang3s" / "training" / "coref" / "coref_benchmark.py") in files
     assert any(path.parent == PACKAGES / "nlp" / "tests" for path in files)
     assert any(path.parent == PACKAGES / "training" / "tests" for path in files)
     assert Path(__file__).resolve() not in {path.resolve() for path in files}

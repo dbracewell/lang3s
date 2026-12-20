@@ -5,7 +5,7 @@ sentences' trees) breadth-first, left to right, and proposes antecedent candidat
 morphological agreement (gender, number, person, animacy), Chomskyan binding constraints (reflexives vs.
 pronouns), grammatical role salience and inter-sentential recency. The hybrid coreference pipeline's ``hobbs``
 pass (``hobbs_pronoun_pass``) consumes these candidates; the mention-feature tables and helpers here are shared
-with the sieve mention extractor and the neural ranker.
+with the sieve mention extractor.
 """
 
 from __future__ import annotations

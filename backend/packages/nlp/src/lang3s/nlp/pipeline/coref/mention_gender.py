@@ -1,4 +1,4 @@
-"""Mention-level gender lookups shared by Hobbs and the neural coref ranker.
+"""Mention-level gender lookups used by Hobbs and the coreference sieves.
 
 Wraps ``GenderLexicon`` with the mention context both resolvers need: honorific titles, compound modifiers for
 common nouns, and the surname exemption (a bare token that ends a multi-token ``PERSON`` mention in the same

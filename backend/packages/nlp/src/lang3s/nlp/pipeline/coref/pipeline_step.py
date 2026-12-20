@@ -1,8 +1,7 @@
 """In-document coreference resolution pipeline step.
 
-Delegates every document to the shared ``HybridCorefPipeline``: the deterministic Stanford sieves, the neural
-coreference backend (``biu-nlp/f-coref`` by default, or an explicit ``coref.pt`` ranker) and Cluster-Aware Hobbs run
-over one shared cluster state.
+Delegates every document to the shared ``HybridCorefPipeline``: the deterministic Stanford sieves, the ``fastcoref``
+neural coreference backend (``biu-nlp/f-coref`` by default) and Cluster-Aware Hobbs run over one shared cluster state.
 """
 
 from collections.abc import Iterable
@@ -27,7 +26,7 @@ def coref_pipeline_step(
 
 
 def warmup_coref() -> None:
-    """Preload the hybrid coreference pipeline (and its neural ranker) into memory."""
+    """Preload the hybrid coreference pipeline (and its neural backend) into memory."""
     get_hybrid_coref_pipeline()
 
 

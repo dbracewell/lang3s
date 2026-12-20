@@ -1,4 +1,4 @@
-"""Story 122: Hobbs and the neural coref ranker consult ``GenderLexicon`` for mention gender.
+"""Story 122: Hobbs consults ``GenderLexicon`` for mention gender.
 
 Every document here is hand-built (no spaCy model) and every lexicon is a small in-memory ``GenderLexicon``
 patched in through ``lang3s.nlp.pipeline.coref.mention_gender.get_gender_lexicon``.
@@ -17,15 +17,8 @@ from lang3s.core import config
 from lang3s.nlp.pipeline.coref import mention_gender as _mention_gender
 from lang3s.nlp.pipeline.coref.gender_lexicon import GenderInfo, GenderLexicon
 from lang3s.nlp.pipeline.coref.hobbs import FEMININE_WORDS, MentionFeatures, check_agreement, extract_mention_features
-from lang3s.nlp.pipeline.coref.ranker import GENDER_ANIMACY_MAP, create_coref_mention
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata, Text, TextAnnotation
 from lang3s.nlp.utils.constituent_tree import ConstituentNode
-
-MASC = GENDER_ANIMACY_MAP["Masc"]
-FEM = GENDER_ANIMACY_MAP["Fem"]
-NEUT = GENDER_ANIMACY_MAP["Neut"]
-PLUR = GENDER_ANIMACY_MAP["Plur"]
-
 
 # --------------------------------------------------------------------------------------------------------------------
 # Hand-built documents
@@ -155,10 +148,6 @@ def _np(doc: Document, start: int, end: int, head: int, annotation: TextAnnotati
 def _hobbs_features(doc: Document, start: int, end: int, head: int, *, entity: bool = False) -> MentionFeatures:
     ann = _entity(doc, start, end) if entity else None
     return extract_mention_features(_np(doc, start, end, head, ann))
-
-
-def _ranker_gender(annotation: TextAnnotation) -> int:
-    return create_coref_mention(annotation)["gender_idx"]
 
 
 def _person_name_doc(name: str, **head_meta: Any) -> Document:
@@ -480,127 +469,8 @@ def test_hobbs_pronoun_features_unaffected_by_lexicon(use_lexicon):
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC3: create_coref_mention populates gender_idx from the lexicon
-# --------------------------------------------------------------------------------------------------------------------
-
-
-def test_ranker_person_entity_ner_idx_is_person():
-    doc = _person_name_doc("Priya")
-    assert create_coref_mention(_entity(doc, 0, 1))["ner_idx"] == 1
-
-
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [("Priya", FEM), ("Boris", MASC), ("Mary", FEM)],
-)
-def test_ranker_person_entity_takes_lexicon_gender(standard_lexicon, name: str, expected: int):
-    doc = _person_name_doc(name)
-
-    assert _ranker_gender(_entity(doc, 0, 1)) == expected
-
-
-def test_ranker_ambiguous_name_leaves_gender_idx_zero(use_lexicon):
-    use_lexicon(given_names={"jordan": [300, 100, 0, 0]})
-    doc = _person_name_doc("Jordan")
-
-    assert _ranker_gender(_entity(doc, 0, 1)) == 0
-
-
-def test_ranker_unknown_person_leaves_gender_idx_zero(standard_lexicon):
-    doc = _person_name_doc("Zzqx")
-
-    assert _ranker_gender(_entity(doc, 0, 1)) == 0
-
-
-@pytest.mark.parametrize("noun", ["actress", "surgeon"])
-def test_ranker_person_common_noun_takes_lexicon_gender(standard_lexicon, noun: str):
-    doc = _common_noun_doc(noun)
-
-    assert _ranker_gender(doc.text.tokens[1]) == FEM
-    assert _ranker_gender(_noun_chunk(doc, 0, 2)) == FEM
-
-
-def test_ranker_compound_phrase_beats_head(standard_lexicon):
-    doc = _build(
-        [
-            [
-                Tok("the", "DET", "DT", "det", 2),
-                Tok("police", "NOUN", "NN", "compound", 2),
-                Tok("officer", "NOUN", "NN", "nsubj", 3),
-                Tok("arrived", "VERB", "VBD", "ROOT"),
-            ]
-        ]
-    )
-
-    assert _ranker_gender(_noun_chunk(doc, 0, 3)) == FEM
-
-
-def test_ranker_non_person_noun_stays_neuter(standard_lexicon):
-    doc = _common_noun_doc("injury")
-
-    assert _ranker_gender(doc.text.tokens[1]) == NEUT
-
-
-def test_ranker_unknown_common_noun_stays_neuter(standard_lexicon):
-    doc = _common_noun_doc("zzqxthing")
-
-    assert _ranker_gender(doc.text.tokens[1]) == NEUT
-
-
-def test_ranker_morph_gender_on_head_beats_lexicon(standard_lexicon):
-    doc = _person_name_doc("Priya", **{Metadata.GENDER: "Masc"})
-
-    assert _ranker_gender(_entity(doc, 0, 1)) == MASC
-
-
-def test_ranker_plural_number_beats_lexicon(standard_lexicon):
-    doc = _common_noun_doc("surgeon", **{Metadata.NUMBER: "Plur"})
-
-    assert _ranker_gender(doc.text.tokens[1]) == PLUR
-
-
-def test_ranker_organization_entity_stays_neuter(use_lexicon):
-    use_lexicon(given_names={"okafor": [100, 0, 0, 0]})
-    doc = _build(
-        [[Tok("Okafor", "PROPN", "NNP", "nsubj", 1, {Metadata.ENT_TYPE: "ORG"}), Tok("grew", "VERB", "VBD", "ROOT")]],
-        entities=[(0, 1, "ORG")],
-    )
-
-    assert _ranker_gender(_entity(doc, 0, 1)) == NEUT
-
-
-def test_ranker_pronoun_mention_unaffected_by_lexicon(use_lexicon):
-    use_lexicon(given_names={"he": [0, 100, 0, 0]}, heads={"he": [0, 100, 0, 0]}, person_nouns=("he",))
-    doc = _build(
-        [[Tok("He", "PRON", "PRP", "nsubj", 1, {Metadata.GENDER: "Masc"}), Tok("left", "VERB", "VBD", "ROOT")]]
-    )
-
-    assert _ranker_gender(doc.text.tokens[0]) == MASC
-
-
-# --------------------------------------------------------------------------------------------------------------------
 # AC4: lookup_name for proper names, lookup_noun for common nouns, surname exemption
 # --------------------------------------------------------------------------------------------------------------------
-
-
-def test_ranker_mr_smith_is_masc_from_title_without_lexicon_entry():
-    doc = _titled_name_doc("Mr.", "Smith")
-
-    assert _ranker_gender(_entity(doc, 0, 2)) == MASC
-
-
-def test_ranker_mr_smith_title_beats_feminine_lexicon(use_lexicon):
-    use_lexicon(given_names={"smith": [0, 100, 0, 0]})
-    doc = _titled_name_doc("Mr.", "Smith")
-
-    assert _ranker_gender(_entity(doc, 0, 2)) == MASC
-
-
-def test_ranker_mrs_title_beats_masculine_lexicon(use_lexicon):
-    use_lexicon(given_names={"okafor": [100, 0, 0, 0]})
-    doc = _titled_name_doc("Mrs.", "Okafor")
-
-    assert _ranker_gender(_entity(doc, 0, 2)) == FEM
 
 
 def test_hobbs_bare_surname_after_full_name_takes_no_lexicon_gender(standard_lexicon):
@@ -634,31 +504,6 @@ def test_hobbs_bare_surname_without_full_name_takes_lexicon_gender(standard_lexi
     assert feats.animacy == "animate"
 
 
-def test_ranker_bare_surname_after_full_name_leaves_gender_idx_zero(standard_lexicon):
-    doc = _smith_doc(with_john_smith=True)
-
-    assert _ranker_gender(_entity(doc, 4, 5)) == 0
-
-
-def test_ranker_bare_given_name_in_same_doc_takes_lexicon_gender(standard_lexicon):
-    doc = _smith_doc(with_john_smith=True)
-
-    assert _ranker_gender(_entity(doc, 7, 8)) == FEM
-    assert _ranker_gender(_entity(doc, 10, 11)) == FEM
-
-
-def test_ranker_full_name_takes_first_name_gender(standard_lexicon):
-    doc = _smith_doc(with_john_smith=True)
-
-    assert _ranker_gender(_entity(doc, 0, 2)) == MASC
-
-
-def test_ranker_bare_surname_without_full_name_takes_lexicon_gender(standard_lexicon):
-    doc = _smith_doc(with_john_smith=False)
-
-    assert _ranker_gender(_entity(doc, 0, 1)) == MASC
-
-
 def test_non_title_honorific_with_known_surname_takes_no_lexicon_gender(standard_lexicon):
     doc = _build(
         [
@@ -677,7 +522,6 @@ def test_non_title_honorific_with_known_surname_takes_no_lexicon_gender(standard
     )
 
     assert _hobbs_features(doc, 3, 5, 4, entity=True).gender == {"Masc", "Fem"}
-    assert _ranker_gender(_entity(doc, 3, 5)) == 0
 
 
 def test_the_injury_never_masc_or_fem_even_when_listed_as_a_name(use_lexicon):
@@ -690,8 +534,6 @@ def test_the_injury_never_masc_or_fem_even_when_listed_as_a_name(use_lexicon):
 
     feats = _hobbs_features(doc, 0, 2, 1)
     assert not feats.gender & {"Masc", "Fem"}
-    assert _ranker_gender(_noun_chunk(doc, 0, 2)) == NEUT
-    assert _ranker_gender(doc.text.tokens[1]) == NEUT
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -940,37 +782,6 @@ def test_lexicon_gender_sees_person_entity_added_after_first_lookup(use_lexicon)
 
     assert _mention_gender.person_surnames(doc.text) == frozenset({"lovelace"})
     assert _mention_gender.lexicon_gender(bare, bare[0], proper=True, doc_text=doc.text) is None
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# AC3 (review findings): ranker precedence -- morphology and number beat titles
-# --------------------------------------------------------------------------------------------------------------------
-
-
-def _titled_name_doc_with_head_meta(title: str, name: str, **head_meta: Any) -> Document:
-    return _build(
-        [
-            [
-                Tok(title, "PROPN", "NNP", "compound", 1, {Metadata.ENT_TYPE: "PERSON"}),
-                Tok(name, "PROPN", "NNP", "nsubj", 2, {Metadata.ENT_TYPE: "PERSON", **head_meta}),
-                Tok("left", "VERB", "VBD", "ROOT"),
-                Tok(".", "PUNCT", ".", "punct", 2),
-            ]
-        ],
-        entities=[(0, 2, "PERSON")],
-    )
-
-
-def test_ranker_morph_gender_on_head_beats_title(standard_lexicon):
-    doc = _titled_name_doc_with_head_meta("Mr.", "Okafor", **{Metadata.GENDER: "Fem"})
-
-    assert _ranker_gender(_entity(doc, 0, 2)) == FEM
-
-
-def test_ranker_plural_number_beats_title(standard_lexicon):
-    doc = _titled_name_doc_with_head_meta("Mrs.", "Okafor", **{Metadata.NUMBER: "Plur"})
-
-    assert _ranker_gender(_entity(doc, 0, 2)) == PLUR
 
 
 # --------------------------------------------------------------------------------------------------------------------
