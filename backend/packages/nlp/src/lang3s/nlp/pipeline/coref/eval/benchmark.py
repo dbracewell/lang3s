@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ from lang3s.nlp.schema import Document, Metadata
 
 from ..hybrid import HybridCorefPipeline
 from ..ranker import FastCorefRanker
+from ..sieve_fastcoref import FastCorefBackend
 from .coref_eval import (
     PHENOMENA,
     CorpusEvaluation,
@@ -100,6 +102,7 @@ class ProfileRun:
     name: str
     documents: list[Document]
     evaluation: CorpusEvaluation
+    elapsed_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -406,6 +409,7 @@ def run_profiles(
     profiles: Mapping[str, Collection[str]],
     *,
     ranker: FastCorefRanker | None = None,
+    neural_backend: FastCorefBackend | None = None,
 ) -> dict[str, ProfileRun]:
     """Run ``HybridCorefPipeline`` with each stage profile on deep copies of ``docs`` and evaluate the copies.
 
@@ -413,6 +417,7 @@ def run_profiles(
         docs: The gold documents; they are never modified.
         profiles: Profile name to the pipeline stages it runs.
         ranker: The neural ranker passed to every pipeline.
+        neural_backend: Optional pluggable ``FastCorefBackend`` passed to every pipeline.
 
     Returns:
         One run per profile, in ``profiles`` order.
@@ -420,17 +425,27 @@ def run_profiles(
     docs = list(docs)
     runs: dict[str, ProfileRun] = {}
     for name, stages in profiles.items():
-        pipeline = HybridCorefPipeline(ranker=ranker, stages=stages)
+        started = time.perf_counter()
+        if neural_backend is None:
+            pipeline = HybridCorefPipeline(ranker=ranker, stages=stages)
+        else:
+            pipeline = HybridCorefPipeline(ranker=ranker, stages=stages, neural_backend=neural_backend)
         copies: list[Document] = []
         for doc in docs:
             copy = doc.document.model_copy(deep=True)
             pipeline.run(copy)
             copies.append(copy)
+        elapsed_seconds = time.perf_counter() - started
         evaluation = evaluate_corpus(
             GoldDocument(document=copy, clusters=doc.clusters, name=doc.name)
             for copy, doc in zip(copies, docs, strict=True)
         )
-        runs[name] = ProfileRun(name=name, documents=copies, evaluation=evaluation)
+        runs[name] = ProfileRun(
+            name=name,
+            documents=copies,
+            evaluation=evaluation,
+            elapsed_seconds=elapsed_seconds,
+        )
     return runs
 
 

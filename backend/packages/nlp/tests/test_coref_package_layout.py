@@ -480,6 +480,8 @@ def test_ac4_coref_eval_cli_keeps_exactly_its_options():
         "dataset": (("--dataset",), False, True),
         "profiles": (("--profile",), True, False),
         "checkpoints": (("--checkpoint",), True, False),
+        "neural_backends": (("--neural",), True, False),
+        "json_out": (("--json-out",), False, False),
         "top": (("--top",), False, False),
         "parse_only": (("--parse-only",), False, False),
     }

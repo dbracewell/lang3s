@@ -1160,9 +1160,18 @@ def test_story139_ac3_parse_only_prints_the_same_tables_as_before(
     docs = load_dataset(conll_file)
     runs = run_profiles(docs, {name: PROFILES[name] for name in ("hobbs", "sieve+hobbs")})
     report = ComparisonReport(profiles={name: run.evaluation for name, run in runs.items()})
-    expected = [*report.format_table().splitlines(), "", *report.format_phenomenon_table().splitlines()]
+    trap_counts = {
+        name: sum(len(trap_violations(g, p)) for g, p in zip(docs, run.documents, strict=True))
+        for name, run in runs.items()
+    }
+    timings = {name: run.elapsed_seconds for name, run in runs.items()}
+    expected = [
+        *report.format_table(baseline="sieve+hobbs", trap_counts=trap_counts, timings=timings).splitlines(),
+        "",
+        *report.format_phenomenon_table().splitlines(),
+    ]
     for name, run in runs.items():
-        violations = sum(len(trap_violations(g, p)) for g, p in zip(docs, run.documents, strict=True))
+        violations = trap_counts[name]
         expected += ["", f"Profile '{name}': {violations} trap violations"]
         for title, find in (("False merges", false_merges), ("False splits", false_splits)):
             errors = sorted(
@@ -1174,7 +1183,15 @@ def test_story139_ac3_parse_only_prints_the_same_tables_as_before(
                 mentions = " | ".join(repr(m) for m in error.mentions)
                 expected.append(f"  [{error.document}] {error.entities} entities: {mentions}")
 
-    assert result.output.splitlines()[1:] == expected
+    actual = result.output.splitlines()[1:]
+    # Strip wall-clock Time (s) numeric cells on the profile rows (rows 1 and 2) so timing jitter cannot flake.
+    def _strip_time_column(lines: list[str]) -> list[str]:
+        out = list(lines)
+        for idx in (1, 2):
+            out[idx] = re.sub(r"\s+\d+\.\d+$", "", out[idx])
+        return out
+
+    assert _strip_time_column(actual) == _strip_time_column(expected)
 
 
 def test_story139_ac3_parse_only_and_production_with_no_op_steps_print_the_same_tables(
