@@ -2,6 +2,9 @@ import type { Job, JobStatus } from "#lib/clients/core/types.gen.ts";
 import type { EventPayloadMap } from "#lib/features/common/events/index.ts";
 import type { JobFilters } from "./schemas.ts";
 
+/** Query filter that matches every cached `GET /job` page, whatever its query. */
+export const ALL_JOB_PAGES = { queryKey: [{ _id: "jobsListJobs" }] };
+
 /** Tailwind classes for each job status badge. */
 export const JOB_STATUS_COLORS: Record<JobStatus, string> = {
 	waiting:

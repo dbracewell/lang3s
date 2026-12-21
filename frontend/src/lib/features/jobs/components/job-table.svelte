@@ -38,6 +38,7 @@
 	import { SvelteMap } from "svelte/reactivity";
 	import { queryParameters } from "sveltekit-search-params";
 	import {
+		ALL_JOB_PAGES,
 		formatDuration,
 		formatTimestamp,
 		isJobActive,
@@ -144,16 +145,13 @@
 		}
 	});
 
-	/** Matches every cached `GET /job` page, whatever its query. */
-	const allJobPages = { queryKey: [{ _id: "jobsListJobs" }] };
-
 	// Collapses bursts of job events into one refetch per second.
 	let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 	function scheduleRefetch() {
 		if (refetchTimer !== undefined) return;
 		refetchTimer = setTimeout(() => {
 			refetchTimer = undefined;
-			void queryClient.invalidateQueries(allJobPages);
+			void queryClient.invalidateQueries(ALL_JOB_PAGES);
 		}, 1000);
 	}
 	$effect(() => () => clearTimeout(refetchTimer));
@@ -162,7 +160,7 @@
 	async function refetchAll() {
 		clearTimeout(refetchTimer);
 		refetchTimer = undefined;
-		await queryClient.invalidateQueries(allJobPages);
+		await queryClient.invalidateQueries(ALL_JOB_PAGES);
 	}
 
 	/** Shows a changed job: patches the visible page when possible, otherwise refetches it. */

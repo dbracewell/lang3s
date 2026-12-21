@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+	isBadRequestError,
 	isConflictError,
 	isNotFoundError,
+	isPayloadTooLargeError,
+	isTooManyRequestsError,
 } from "#lib/features/common/errors.ts";
 
 // Story 063-reannotate-ui-action moved `isConflictError` to `features/common` so the documents feature can share it.
@@ -77,4 +80,50 @@ describe("isNotFoundError (story 067, review D1)", () => {
 	])("never throws for %j", (error) => {
 		expect(() => isNotFoundError(error)).not.toThrow();
 	});
+});
+
+// Story 152-annotate-upload-ui, criterion 8: a 400, 413 or 429 from POST /job/annotate/upload shows a
+// status-specific message. The same never-throw contract as `isConflictError` applies to each status check.
+describe.each([
+	["isBadRequestError", isBadRequestError, 400],
+	["isPayloadTooLargeError", isPayloadTooLargeError, 413],
+	["isTooManyRequestsError", isTooManyRequestsError, 429],
+] as const)("%s (story 152, criterion 8)", (_name, check, code) => {
+	it.each([
+		[{ code }],
+		[{ code, detail: "x" }],
+		[{ code, detail: "<b>x</b>", reason: null }],
+	])("returns true for the error detail %j", (error) => {
+		expect(check(error)).toBe(true);
+	});
+
+	const others: [string, unknown][] = [
+		...[400, 413, 429]
+			.filter((other) => other !== code)
+			.map((other): [string, unknown] => [
+				`a ${other} error detail`,
+				{ code: other },
+			]),
+		["a 409 error detail", { code: 409 }],
+		["a 500 error detail", { code: 500, detail: String(code) }],
+		["a neighbouring code", { code: code + 1 }],
+		["a string code", { code: String(code) }],
+		["an empty object", {}],
+		["null", null],
+		["undefined", undefined],
+		["a plain-text body", "Request Entity Too Large"],
+		["the bare number", code],
+		["a network TypeError", new TypeError("Failed to fetch")],
+	];
+
+	it.each(others)("returns false for %s", (_label, error) => {
+		expect(check(error)).toBe(false);
+	});
+
+	it.each([[{ code }], ...others.map(([, error]) => [error] as [unknown])])(
+		"never throws for %j",
+		(error) => {
+			expect(() => check(error)).not.toThrow();
+		},
+	);
 });
