@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import * as svelteQuery from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+import type { FileFormatInfo } from "#lib/clients/core/types.gen.ts";
+import * as zodGen from "#lib/clients/core/zod.gen.ts";
 import {
 	zJob,
 	zJobsListJobsQuery,
@@ -138,5 +141,90 @@ describe("regenerated job schemas (criterion 1)", () => {
 		expect(zJobsListJobsQuery.safeParse({ status: "bogus" }).success).toBe(
 			false,
 		);
+	});
+});
+
+// Story 150-file-format-catalog-api, criterion 8: the client is regenerated, so `#lib/clients/core` exposes
+// `jobsListFileFormatsOptions`, the `FileFormatInfo` type and `zFileFormat` for `GET /job/annotate/formats`.
+// Namespace imports keep a missing generated export a runtime assertion failure rather than a module error.
+
+const FILE_FORMAT_VALUES = [
+	"text",
+	"markdown",
+	"html",
+	"csv",
+	"tsv",
+	"json",
+	"file",
+	"json_lines",
+	"file_lines",
+] as const;
+
+type SafeParser = {
+	safeParse: (value: unknown) => { success: boolean; data?: unknown };
+};
+
+function generatedSchema(name: string): SafeParser {
+	const schema = (zodGen as Record<string, unknown>)[name];
+	expect(schema, `${name} is generated`).toBeDefined();
+	return schema as SafeParser;
+}
+
+const csvEntry = {
+	format: "csv",
+	label: "CSV",
+	description:
+		"Each row of a comma-separated file becomes one document; choose the column that holds the text.",
+	extensions: [".csv", ".tsv"],
+	parameters: [
+		"encoding",
+		"content",
+		"title",
+		"doc_id",
+		"mime_type",
+		"metadata",
+	],
+} satisfies FileFormatInfo;
+
+describe("regenerated file format catalog client (criterion 8)", () => {
+	it.each(FILE_FORMAT_VALUES)("zFileFormat accepts %s", (value) => {
+		expect(generatedSchema("zFileFormat").safeParse(value).success).toBe(
+			true,
+		);
+	});
+
+	it.each(["pdf", "CSV", "", "jsonl"])("zFileFormat rejects %j", (value) => {
+		expect(generatedSchema("zFileFormat").safeParse(value).success).toBe(
+			false,
+		);
+	});
+
+	it("zFileFormatInfo parses a catalog entry", () => {
+		const parsed = generatedSchema("zFileFormatInfo").safeParse(csvEntry);
+		expect(parsed.success).toBe(true);
+		expect(parsed.data).toEqual(csvEntry);
+	});
+
+	it("zFileFormatInfo rejects an entry with an unknown format", () => {
+		expect(
+			generatedSchema("zFileFormatInfo").safeParse({
+				...csvEntry,
+				format: "pdf",
+			}).success,
+		).toBe(false);
+	});
+
+	it("zJobsListFileFormatsResponse parses the catalog list", () => {
+		const parsed = generatedSchema(
+			"zJobsListFileFormatsResponse",
+		).safeParse([csvEntry, { ...csvEntry, format: "tsv", label: "TSV" }]);
+		expect(parsed.success).toBe(true);
+	});
+
+	it("exports jobsListFileFormatsOptions as a query options factory", () => {
+		const factory = (svelteQuery as Record<string, unknown>)[
+			"jobsListFileFormatsOptions"
+		];
+		expect(typeof factory).toBe("function");
 	});
 });

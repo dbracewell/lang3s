@@ -177,6 +177,39 @@ export const zFile = z.object({
 });
 
 /**
+ * FileFormat
+ *
+ * Enumeration of supported input file formats and reader factories.
+ *
+ * Provides a convenience method `.reader(**kwargs)` to instantiate the configured
+ * reader for that format.
+ */
+export const zFileFormat = z.enum([
+    'text',
+    'markdown',
+    'html',
+    'csv',
+    'tsv',
+    'json',
+    'file',
+    'json_lines',
+    'file_lines'
+]);
+
+/**
+ * FileFormatInfo
+ *
+ * Describes one supported input file format for clients choosing how to upload files.
+ */
+export const zFileFormatInfo = z.object({
+    format: zFileFormat,
+    label: z.string(),
+    description: z.string(),
+    extensions: z.array(z.string()),
+    parameters: z.array(z.string())
+});
+
+/**
  * JobAnnotateRequest
  */
 export const zJobAnnotateRequest = z.object({
@@ -761,6 +794,13 @@ export const zJobsUpdateJobBody = zJobUpdateRequest;
  * Successful Response
  */
 export const zJobsUpdateJobResponse = zJob;
+
+/**
+ * Response 200 Jobslistfileformats
+ *
+ * Successful Response
+ */
+export const zJobsListFileFormatsResponse = z.array(zFileFormatInfo);
 
 export const zJobsAnnotateBody = zJobAnnotateRequest;
 

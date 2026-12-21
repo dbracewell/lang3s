@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
+from lang3s.core.io.format import FileFormatInfo, file_format_catalog
 from lang3s.core.schema import (
     Job,
     JobAnnotateRequest,
@@ -189,6 +190,18 @@ async def update_job(
         client=redis,
     )
     return updated_job
+
+
+@jobs_router.get(
+    "/annotate/formats",
+    response_model=list[FileFormatInfo],
+    status_code=status.HTTP_200_OK,
+    operation_id="jobsListFileFormats",
+    responses={200: {"model": list[FileFormatInfo]}},
+)
+async def list_file_formats(user: AuthenticatedUserDep) -> list[FileFormatInfo]:
+    _require_permission(user, Permissions.job.create)
+    return file_format_catalog()
 
 
 @jobs_router.post(
