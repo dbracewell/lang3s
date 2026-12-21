@@ -26,6 +26,20 @@ Read `AGENTS.md` and `PROCESS.md` first, then the story file you were given.
 6. Confirm that the new tests **fail** due to missing or unimplemented behavior—not syntax errors, bad imports, or broken test setup. When the code under test doesn't exist yet, import it from the path the story implies, so the failure is a clear "not implemented".
 7. Put tests only in the allowed test paths (`backend/packages/<pkg>/tests/**`, `frontend/src/**/*.test.ts`, `frontend/src/**/*.spec.ts`, and `frontend/**/*.e2e.ts`).
 
+## Test Hygiene
+
+Follow the test hygiene rules in `PROCESS.md`:
+
+- If a story has no new testable behavior (such as documentation, workflow/prompt updates, or pure test/code cleanup), report that no new tests are needed instead of inventing low-value tests.
+- Extend existing parametrized tests instead of appending duplicate per-story test blocks.
+- Do **not** write:
+  - **Tombstone tests** for deleted code, endpoints, modules, or files.
+  - **Prose, comment, or doc regex tests** (`AGENTS.md`, `README.md`, `.env.example`, docstrings).
+  - **Self-tests of test-only helpers**.
+  - **Source-text grepping** that duplicates linters, typecheckers, `import-linter`, `tach`, or `dependency-cruiser`.
+  - **Generated-client codegen tests**.
+  - **Duplicate per-story copies** of existing test matrices.
+
 ## Output Format
 
 Return a concise summary to the orchestrator:

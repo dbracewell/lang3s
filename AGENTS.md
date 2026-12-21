@@ -20,6 +20,7 @@ Stories are implemented interactively through `/tdd <story-id>` (`.claude/comman
   
   The `test-writer` may change only these files. The `implementer` must not change them.
 - Never edit test files to make them pass. If a test is wrong, say so.
+- Follow the test hygiene rules in `PROCESS.md`. Automated tests are required for behavioral and code changes, and agents may skip Phase 2 (Red) when no automated tests are needed and the human approves at the Phase 1 checkpoint.
 - Never change a gate (`scripts/`, `.importlinter`, `tach.toml`, `.dependency-cruiser.cjs`, `stryker.config.mjs`, or lint and type config) to get past a failure.
 - Follow the existing patterns in the codebase before you introduce new ones.
 - Triage gaps and review findings as fix now (matters for this story), follow-up story (matters, but outside this story), or drop (nice-to-have). Propose follow-up stories only when they are meaningful. See "Triaging gaps and review findings" in PROCESS.md.
