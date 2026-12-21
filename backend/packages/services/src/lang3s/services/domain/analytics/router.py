@@ -27,6 +27,8 @@ from .schemas import (
     METADATA_CATEGORIES,
     AnalyticsQuery,
     AnalyticsResponse,
+    EntityCoOccurrenceQuery,
+    EntityCoOccurrenceResponse,
     EntityCountQuery,
     EntityCountResponse,
 )
@@ -66,6 +68,24 @@ async def entities(
     if not nodes:
         return EntityCountResponse(items=[], total=0, total_pages=0, next_cursor=None, previous_cursor=None)
     return await repository.entity_counts(query, nodes)
+
+
+@analytics_router.get(
+    "/entity_co_occurrence",
+    operation_id="entityCoOccurrence",
+    response_model=EntityCoOccurrenceResponse,
+)
+async def entity_co_occurrence(
+    query: Annotated[EntityCoOccurrenceQuery, Query()],
+    repository: AnalyticsRepositoryDep,
+    ontology: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> EntityCoOccurrenceResponse:
+    """Return one page of ``(display, value)`` analytics results for ``query.category``."""
+    nodes = await ontology.nodes_with_mappings(query.nodes)
+    if not nodes:
+        return EntityCoOccurrenceResponse(items=[], total=0, total_pages=0, next_cursor=None, previous_cursor=None)
+    return await repository.entity_co_occurrence(query, nodes)
 
 
 @analytics_router.get(

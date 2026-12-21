@@ -4,7 +4,7 @@ import { type InfiniteData, infiniteQueryOptions, type MutationOptions, queryOpt
 
 import { client } from '../client.gen';
 import { ApiClient, type Options } from '../sdk.gen';
-import type { AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
+import type { AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -613,6 +613,58 @@ export const entityCountsInfiniteOptions = (options?: Options<EntityCountsData>)
             return data;
         },
         queryKey: entityCountsInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const entityCoOccurrenceQueryKey = (options?: Options<EntityCoOccurrenceData>) => createQueryKey('entityCoOccurrence', options);
+
+/**
+ * Entity Co Occurrence
+ *
+ * Return one page of ``(display, value)`` analytics results for ``query.category``.
+ */
+export const entityCoOccurrenceOptions = (options?: Options<EntityCoOccurrenceData>) => queryOptions<EntityCoOccurrenceResponse2, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, ReturnType<typeof entityCoOccurrenceQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().entityCoOccurrence({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: entityCoOccurrenceQueryKey(options)
+});
+
+export const entityCoOccurrenceInfiniteQueryKey = (options?: Options<EntityCoOccurrenceData>): QueryKey<Options<EntityCoOccurrenceData>> => createQueryKey('entityCoOccurrence', options, true);
+
+/**
+ * Entity Co Occurrence
+ *
+ * Return one page of ``(display, value)`` analytics results for ``query.category``.
+ */
+export const entityCoOccurrenceInfiniteOptions = (options?: Options<EntityCoOccurrenceData>) => {
+    const opts = infiniteQueryOptions<EntityCoOccurrenceResponse2, EntityCoOccurrenceError, InfiniteData<EntityCoOccurrenceResponse2>, QueryKey<Options<EntityCoOccurrenceData>>, number | Pick<QueryKey<Options<EntityCoOccurrenceData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<EntityCoOccurrenceData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await ApiClient.__registry.get().entityCoOccurrence({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: entityCoOccurrenceInfiniteQueryKey(options)
     });
     return opts as Omit<typeof opts, 'initialData'>;
 };

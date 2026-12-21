@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { OntologySelectorDialog } from "#lib/components/ontology-selector/index.ts";
-	import Button from "#lib/components/ui/button/button.svelte";
 	import ChevronRight from "@lucide/svelte/icons/chevron-right";
 
 	type EntityTypeSelectProps = {
@@ -14,19 +13,18 @@
 </script>
 
 <div class="relative flex flex-col">
-	<Button
+	<button
 		onclick={() => {
 			open = !open;
 		}}
-		variant="outline"
-		class="m-0! h-9 px-0!  has-data-[icon=inline-end]:pr-0! has-data-[icon=inline-start]:pl-0!"
-		size="lg"
+		// variant="outline"
+		class="flex items-center gap-1 [&>svg]:size-4"
 	>
 		{#if open}
 			<ChevronRight class="rotate-90" />
 		{:else}
 			<ChevronRight />
-		{/if} Type</Button
+		{/if} Type</button
 	>
 	{#if open}
 		<div

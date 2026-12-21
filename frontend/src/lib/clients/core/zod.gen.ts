@@ -85,6 +85,31 @@ export const zDocumentsDeleteAllResponse = z.object({
 });
 
 /**
+ * EntityCoOccurrenceItem
+ *
+ * One simplified entity count result row.
+ */
+export const zEntityCoOccurrenceItem = z.object({
+    term_a: z.string(),
+    value_a: z.string(),
+    term_b: z.string(),
+    value_b: z.string(),
+    count: z.int(),
+    npmi: z.number()
+});
+
+/**
+ * EntityCoOccurrenceResponse
+ */
+export const zEntityCoOccurrenceResponse = z.object({
+    items: z.array(zEntityCoOccurrenceItem),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
+
+/**
  * EntityCountItem
  *
  * One simplified entity count result row.
@@ -755,6 +780,17 @@ export const zEntityCountsQuery = z.object({
  * Successful Response
  */
 export const zEntityCountsResponse = zEntityCountResponse;
+
+export const zEntityCoOccurrenceQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    nodes: z.array(zOntologyNodePath).max(25).nullish()
+});
+
+/**
+ * Successful Response
+ */
+export const zEntityCoOccurrenceResponse2 = zEntityCoOccurrenceResponse;
 
 export const zAnalyticsQueryQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),

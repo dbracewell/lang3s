@@ -45,7 +45,7 @@ def get_agent[R: BaseModel](
     context_window = None
     output_model = NativeOutput(output_type) if output_type else str
     if config.agent_base_url:
-        provider = OpenAIProvider(base_url=config.agent_base_url)
+        provider = OpenAIProvider(base_url=config.agent_base_url, api_key=config.agent_api_key)
         model = OpenAIChatModel(config.agent_model, provider=provider)
         context_window = model.context_window or config.agent_model_context_window
 

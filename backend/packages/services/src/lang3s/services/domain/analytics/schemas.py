@@ -84,6 +84,14 @@ class EntityCountQuery(PaginatedQuery):
     order_by: EntityCountOrderBy = "mention_count"
 
 
+class EntityCoOccurrenceQuery(PaginatedQuery):
+    """Query parameters of ``GET /analytics/entity_counts``; unknown parameters are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nodes: list[OntologyNodePath] | None = Field(default=None, max_length=MAX_NODES)
+
+
 class EntityCountItem(BaseModel):
     """One simplified entity count result row."""
 
@@ -96,6 +104,21 @@ class EntityCountItem(BaseModel):
 
 
 class EntityCountResponse(PaginatedResponse[EntityCountItem]):
+    pass
+
+
+class EntityCoOccurrenceItem(BaseModel):
+    """One simplified entity count result row."""
+
+    term_a: str
+    value_a: str
+    term_b: str
+    value_b: str
+    count: int
+    npmi: float
+
+
+class EntityCoOccurrenceResponse(PaginatedResponse[EntityCoOccurrenceItem]):
     pass
 
 

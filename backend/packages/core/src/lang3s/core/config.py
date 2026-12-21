@@ -485,6 +485,9 @@ class Config(BaseSettings):
     agent_model_context_window: int = Field(default=9186, gt=0, validation_alias="AGENT_MODEL_CONTEXT_WINDOW")
     """Context window size for the agent model."""
 
+    agent_api_key: str = Field(default="", validation_alias="AGENT_API_KEY")
+    """API key for the agent model provider, if required."""
+
     ####################################################################################
     # Local LoRA agent settings
     ####################################################################################

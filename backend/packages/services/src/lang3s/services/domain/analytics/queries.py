@@ -97,8 +97,13 @@ def _count_series(pairs: ir.Table) -> ir.Table:
     return grouped.order_by([ibis.desc("value"), ibis.asc("display")])
 
 
-def entity_counts(table: ir.Table, order_by: EntityCountOrderBy) -> ir.Table:
+def entity_counts(
+    table: ir.Table,
+    ontology: Sequence[OntologyRow],
+    order_by: EntityCountOrderBy,
+) -> ir.Table:
     """Group mapped annotations by ``(leaf, content)`` and compute entity metrics."""
+    table = with_nodes_and_leaves(table, ontology)
     content_col = table["normalized"].cast("string")
     filtered = table.filter(table["normalized"].notnull() & (content_col != ""))
     with_sentence = filtered.mutate(_sentence_key=sentence_key(filtered))
@@ -112,6 +117,70 @@ def entity_counts(table: ir.Table, order_by: EntityCountOrderBy) -> ir.Table:
         .mutate(mentions_per_document=lambda t: t["mention_count"] / t["document_count"])
         .order_by([ibis.desc(order_by), ibis.asc("normalized"), ibis.asc("leaf")])
     )
+
+
+def entity_cooccurrence(
+    table: ir.Table,
+    ontology: Sequence[OntologyRow],
+    min_npmi: float = 0.2,
+) -> ir.Table:
+    """Return co-occurrence counts and association stats for mapped entities in the same sentence."""
+    _ = ibis._
+    table = with_nodes_and_leaves(table, ontology)
+    scope = ["document_id", "sentence_id"]
+    content_col = table["normalized"].cast("string")
+    entities = (
+        table.filter(table["normalized"].notnull() & (content_col != ""))
+        .select(*scope, value=_.leaf, term=_.normalized)
+        .distinct()
+    )
+
+    term_df = entities.group_by(["term", "value"]).aggregate(df=_.count()).filter(_.df > 10)
+
+    # Prune rare terms before the self-join to cut DuckDB join work
+    frequent_entities = entities.semi_join(term_df, ["term", "value"])
+
+    a = frequent_entities.view()
+    b = frequent_entities.view()
+
+    pairs = (
+        a.join(b, scope)
+        .filter(a.term < b.term)
+        .group_by(term_a=a.term, value_a=a.value, term_b=b.term, value_b=b.value)
+        .aggregate(cooc_count=_.count())
+        .filter(_.cooc_count > 5)
+    )
+
+    n_scopes = int(entities.select(*scope).distinct().count().execute())
+    if n_scopes == 0:
+        return pairs.limit(0)
+
+    df_a = term_df.select(term_a="term", value_a="value", df_a="df")
+    df_b = term_df.select(term_b="term", value_b="value", df_b="df")
+
+    n_scopes_lit = ibis.literal(float(n_scopes))
+    cooc_f = _.cooc_count.cast("float64")
+    df_sum_f = (_.df_a + _.df_b).cast("float64")
+
+    stats = (
+        pairs.join(df_a, ["term_a", "value_a"])
+        .join(df_b, ["term_b", "value_b"])
+        .mutate(
+            n_scopes=ibis.literal(n_scopes),
+            expected=(_.df_a.cast("float64") * _.df_b.cast("float64")) / n_scopes_lit,
+        )
+        .mutate(
+            pmi=(cooc_f / _.expected).log2(),
+            dice=(2.0 * cooc_f) / df_sum_f,
+            jaccard=cooc_f / (df_sum_f - cooc_f),
+        )
+        .mutate(
+            npmi=_.pmi / (-(cooc_f / n_scopes_lit).log2()),
+        )
+        .filter(_.npmi >= min_npmi)
+        .order_by(ibis.desc("cooc_count"))
+    )
+    return stats
 
 
 def with_nodes_and_leaves(table: ir.Table, ontology: Sequence[OntologyRow]) -> ir.Table:
