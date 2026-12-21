@@ -291,14 +291,15 @@ def test_job_complete_runs_once_after_a_failed_item(kind, tmp_path):
 # AC3: the barrier wait has a timeout, and shutdown() aborts the barrier.
 
 
-@pytest.mark.parametrize("kind", ["thread", "process"])
-def test_imap_barrier_timeout_defaults_to_300_seconds(kind):
+# The process manager waits longer (3000s) because LLM topic naming can take more than 300 seconds.
+@pytest.mark.parametrize(("kind", "expected_default"), [("thread", 300.0), ("process", 3000.0)])
+def test_imap_barrier_timeout_default_per_manager(kind, expected_default):
     manager = _make_manager(kind, workers=1)
     try:
         parameter = inspect.signature(manager.imap).parameters.get("barrier_timeout")
         assert parameter is not None, "imap has no barrier_timeout parameter"
         assert parameter.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-        assert parameter.default == 300.0
+        assert parameter.default == expected_default
     finally:
         manager.shutdown()
 
