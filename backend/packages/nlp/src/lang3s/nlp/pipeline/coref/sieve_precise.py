@@ -6,8 +6,6 @@ Each pass links structurally explicit aliases and mutates the ``CorefState`` in 
   comma-delimited NP right after the mention; coordinated lists are skipped).
 - ``predicate_nominative_match``: ``Boris Johnson is the prime minister`` (subject and ``attr`` complement of a ``be``
   copula), unless the copula is negated or carries a modal auxiliary.
-- ``role_appositive_match``: ``Prime Minister Boris Johnson`` (a person title or role modifying a ``PERSON`` name
-  that shares its head), unless the role is not a person noun or its gender conflicts with the name.
 - ``acronym_match``: ``BBB`` and ``Better Business Bureau`` (dynamic initials or the language's acronym expansions).
 - ``demonym_match``: ``French`` and ``France`` (the language's demonym table).
 
@@ -22,8 +20,6 @@ from collections.abc import Callable, Iterable, Iterator
 from lang3s.nlp.language import get_language
 from lang3s.nlp.schema import Metadata, TextAnnotation
 
-from .gender_lexicon import GenderInfo
-from .mention_gender import lexicon_gender
 from .sieve_mentions import SieveMention
 from .sieve_state import CorefState
 
@@ -32,7 +28,6 @@ __all__ = [
     "appositive_match",
     "demonym_match",
     "predicate_nominative_match",
-    "role_appositive_match",
 ]
 
 # Dependency relations that join list items rather than appositions
@@ -47,10 +42,6 @@ MODAL_WORDS = frozenset({"might", "would", "could", "may", "should", "must", "ca
 ACRONYM_FUNCTION_WORDS = frozenset({"of", "the", "and", "for", "&", "in", "on", "at", "to", "a", "an"})
 # Articles an acronym mention may start with (``the EU``)
 ACRONYM_ARTICLES = frozenset({"the", "a", "an"})
-# Gender set that says nothing about a role (it fits both men and women)
-EITHER_GENDER = frozenset({"Masc", "Fem"})
-# NER labels that name a person
-PERSON_NER_TYPES = frozenset({"person", "per"})
 
 
 def _norm(token: TextAnnotation) -> str:
@@ -63,11 +54,6 @@ def _relation(token: TextAnnotation) -> str:
 
 def _is_punct(token: TextAnnotation) -> bool:
     return token.value == "PUNCT" or _relation(token) == "punct"
-
-
-def _nominals(state: CorefState) -> list[SieveMention]:
-    """Non-pronoun mentions that have a head token."""
-    return [m for m in state.mentions if not m.is_pronoun and m.head is not None]
 
 
 def _dependents(head: TextAnnotation) -> Iterator[TextAnnotation]:
@@ -182,64 +168,6 @@ def _is_predicate_nominative(subject: SieveMention, complement: SieveMention) ->
 def predicate_nominative_match(state: CorefState) -> None:
     """Merge the subject and nominal complement of an affirmative, non-modal ``be`` (``X is the prime minister``)."""
     _merge_within_sentences(state, _is_predicate_nominative)
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# Role appositive
-# ---------------------------------------------------------------------------------------------------------------------
-
-
-def _is_person_name(mention: SieveMention) -> bool:
-    return mention.is_proper and any(t.lower() in PERSON_NER_TYPES for t in mention.ner_types)
-
-
-def _role_tokens(outer: SieveMention, name: SieveMention) -> list[TextAnnotation]:
-    """The tokens of ``outer`` before ``name``, without determiners and punctuation."""
-    assert outer.head is not None
-    tokens = outer.head.owner.tokens[outer.start : name.start]
-    return [t for t in tokens if not _is_punct(t) and t.value != "DET" and _relation(t) != "det"]
-
-
-def _role_info(role: list[TextAnnotation]) -> GenderInfo | None:
-    """The lexicon's gender and animacy for the role, read as a common noun headed by its last token."""
-    return lexicon_gender(role, role[-1], proper=False, doc_text=role[-1].owner)
-
-
-def _is_person_role(role: list[TextAnnotation], titles: frozenset[str]) -> bool:
-    words = [_norm(t) for t in role]
-    if " ".join(words) in titles or words[-1] in titles:
-        return True
-    info = _role_info(role)
-    return info is not None and info.animate and not info.collective
-
-
-def _role_gender_conflicts(role: list[TextAnnotation], name_genders: frozenset[str]) -> bool:
-    info = _role_info(role)
-    if info is None or not info.gender or info.gender >= EITHER_GENDER or not name_genders:
-        return False
-    return not (info.gender & name_genders)
-
-
-def role_appositive_match(state: CorefState) -> None:
-    """Merge ``<role> <PERSON name>`` with the name it modifies (``Prime Minister Boris Johnson``, ``CEO Tim Cook``)."""
-    titles = frozenset(t.lower().rstrip(".") for t in get_language(state.language_code).common_person_titles)
-    nominals = _nominals(state)
-    names_by_head: dict[tuple[int, int], list[SieveMention]] = defaultdict(list)
-    for name in nominals:
-        if _is_person_name(name):
-            assert name.head is not None
-            names_by_head[(name.sentence_index, name.head.start)].append(name)
-    for outer in nominals:
-        assert outer.head is not None
-        for name in names_by_head.get((outer.sentence_index, outer.head.start), ()):
-            if not (outer.start < name.start and name.end <= outer.end):
-                continue
-            role = _role_tokens(outer, name)
-            if not role or not _is_person_role(role, titles):
-                continue
-            if _role_gender_conflicts(role, state.cluster_of(name.index).genders):
-                continue
-            state.merge(outer.index, name.index)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

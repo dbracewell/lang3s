@@ -5,7 +5,7 @@ Interface under test (approved design):
 - ``HybridCorefPipeline(stages=("sieve", "neural", "hobbs"), *, neural_backend=None)`` (``hybrid.py``, not re-exported
   by the package) with ``.stages`` and ``.run(document)``. On one shared ``CorefState`` it runs, in this fixed order:
   ``speaker_discourse_pass``, ``exact_string_match``, ``relaxed_exact_string_match``, ``appositive_match``,
-  ``predicate_nominative_match``, ``role_appositive_match``, ``acronym_match``, ``demonym_match``,
+  ``predicate_nominative_match``, ``acronym_match``, ``demonym_match``,
   ``strict_head_match``, ``proper_head_noun_match``, ``relaxed_head_match`` (stage ``sieve``),
   ``fastcoref_neural_pass`` (stage ``neural``, skipped without a ``neural_backend``), ``hobbs_pronoun_pass`` (stage
   ``hobbs``), then one finalization. **The stage-ordering tests assume every pass is called through its module-level
@@ -388,7 +388,6 @@ SIEVE_ORDER = [
     "relaxed_exact_string_match",
     "appositive_match",
     "predicate_nominative_match",
-    "role_appositive_match",
     "acronym_match",
     "demonym_match",
     "strict_head_match",

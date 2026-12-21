@@ -21,7 +21,6 @@ from .sieve_precise import (
     appositive_match,
     demonym_match,
     predicate_nominative_match,
-    role_appositive_match,
 )
 from .sieve_pronouns import speaker_discourse_pass
 from .sieve_state import CorefState
@@ -113,7 +112,6 @@ def run_sieve_stage(state: CorefState, document: Document) -> None:
     relaxed_exact_string_match(state)
     appositive_match(state)
     predicate_nominative_match(state)
-    role_appositive_match(state)
     acronym_match(state)
     demonym_match(state)
     strict_head_match(state)
