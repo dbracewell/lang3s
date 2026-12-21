@@ -11,155 +11,24 @@ speaker's cluster, the old "never directly through the other pronoun" check has 
 """
 
 import pytest
-
-from lang3s.nlp.pipeline.coref.hybrid import HybridCorefPipeline
-from lang3s.nlp.pipeline.spacy import core_nlp
-from lang3s.nlp.schema import Document, Metadata, TextAnnotation
+from quote_coref_helpers import (
+    assert_in_cluster_with as _assert_in_cluster_with,
+)
+from quote_coref_helpers import (
+    assert_not_in_cluster_with as _assert_not_in_cluster_with,
+)
+from quote_coref_helpers import (
+    assert_unresolved as _assert_unresolved,
+)
+from quote_coref_helpers import (
+    coref_doc as _coref_doc,
+)
+from quote_coref_helpers import (
+    indices as _indices,
+)
 
 BORIS = "BORIS JOHNSON"
 STARMER = "KEIR STARMER"
-
-# Surface forms of pronoun mentions; an unresolved pronoun may share its cluster only with later pronouns
-PRONOUNS = frozenset(
-    {
-        *("i", "me", "my", "mine", "myself", "we", "us", "our", "ours", "ourselves"),
-        *("you", "your", "yours", "yourself", "yourselves"),
-        *("he", "him", "his", "himself", "she", "her", "hers", "herself", "it", "its", "itself"),
-        *("they", "them", "their", "theirs", "themselves"),
-    }
-)
-
-
-def _indices(doc: Document, content: str) -> list[int]:
-    """Index of every token whose content equals ``content``, in document order."""
-    return [idx for idx, tok in enumerate(doc.text.tokens) if tok.content == content]
-
-
-def _token_index(doc: Document, pronoun: int | str) -> int:
-    """``pronoun`` when it is a token index, else the index of the only token whose content is ``pronoun``."""
-    if isinstance(pronoun, int):
-        return pronoun
-    indices = _indices(doc, pronoun)
-    assert len(indices) == 1, f"expected exactly one token {pronoun!r}, found {len(indices)}"
-    return indices[0]
-
-
-def _cluster_ids(doc: Document) -> set[str]:
-    """The id of every predicted cluster (the id of its canonical entity)."""
-    return {coref_id for entity in doc.text.entities if (coref_id := entity.get(Metadata.COREF))}
-
-
-def _members(doc: Document, cluster_id: str) -> list[TextAnnotation]:
-    """The entity annotations of one cluster: its canonical entity and every entity stamped with its id."""
-    return sorted(
-        (e for e in doc.text.entities if e.id == cluster_id or e.get(Metadata.COREF) == cluster_id),
-        key=lambda e: (e.start, e.end),
-    )
-
-
-def _cluster_of(doc: Document, idx: int) -> str | None:
-    """The cluster of the one-token mention at ``idx`` (a stamped pronoun token or a one-token canonical entity)."""
-    stamp = doc.text.tokens[idx].get(Metadata.COREF)
-    if stamp:
-        return stamp
-    ids = _cluster_ids(doc)
-    for entity in doc.text.entities:
-        if (entity.start, entity.end) == (idx, idx + 1):
-            if entity.get(Metadata.COREF):
-                return entity.get(Metadata.COREF)
-            if entity.id in ids:
-                return entity.id
-    return None
-
-
-def _clusters_starting_at(doc: Document, idx: int) -> set[str]:
-    """The clusters of every clustered mention whose span starts at token ``idx``."""
-    ids = _cluster_ids(doc)
-    found = {stamp} if (stamp := doc.text.tokens[idx].get(Metadata.COREF)) else set()
-    for entity in doc.text.entities:
-        if entity.start != idx:
-            continue
-        if entity.get(Metadata.COREF):
-            found.add(entity.get(Metadata.COREF))
-        elif entity.id in ids:
-            found.add(entity.id)
-    return found
-
-
-def _describe(doc: Document) -> str:
-    clusters = [
-        "[" + ", ".join(f"{e.start}:{e.content!r}" for e in _members(doc, cluster_id)) + "]"
-        for cluster_id in sorted(_cluster_ids(doc))
-    ]
-    return "; ".join(clusters) or "no clusters"
-
-
-def _shares_cluster(doc: Document, idx: int, antecedent: int | str) -> bool:
-    cluster_id = _cluster_of(doc, idx)
-    if cluster_id is None:
-        return False
-    if isinstance(antecedent, int):
-        return cluster_id in _clusters_starting_at(doc, antecedent)
-    return any(e.content.upper() == antecedent for e in _members(doc, cluster_id))
-
-
-def _assert_in_cluster_with(doc: Document, pronoun: int | str, antecedent: int | str) -> None:
-    """The pronoun is in one cluster with the mention starting at token ``antecedent`` / with that upper-cased text."""
-    idx = _token_index(doc, pronoun)
-    assert _shares_cluster(doc, idx, antecedent), (
-        f"token {idx} {doc.text.tokens[idx].content!r} is not in a cluster with {antecedent!r}; clusters: "
-        f"{_describe(doc)}"
-    )
-
-
-def _assert_not_in_cluster_with(doc: Document, pronoun: int | str, antecedent: int | str) -> None:
-    idx = _token_index(doc, pronoun)
-    assert not _shares_cluster(doc, idx, antecedent), (
-        f"token {idx} {doc.text.tokens[idx].content!r} is in a cluster with {antecedent!r}; clusters: {_describe(doc)}"
-    )
-
-
-def _assert_unresolved(doc: Document, pronoun: int | str) -> None:
-    """The pronoun has no antecedent: its cluster, if any, holds only itself and later pronouns."""
-    idx = _token_index(doc, pronoun)
-    cluster_id = _cluster_of(doc, idx)
-    if cluster_id is None:
-        return
-    antecedents = [
-        e
-        for e in _members(doc, cluster_id)
-        if not (e.start <= idx < e.end) and (e.start < idx or e.content.lower() not in PRONOUNS)
-    ]
-    assert not antecedents, (
-        f"token {idx} {doc.text.tokens[idx].content!r} is resolved to "
-        f"{[(e.start, e.content) for e in antecedents]}; clusters: {_describe(doc)}"
-    )
-
-
-def _parsed_doc(text: str) -> Document:
-    doc = Document.create_text_document(
-        document_id="doc1",
-        document_title="Test Document",
-        text_content=text,
-        document_metadata={"language": "en"},
-    )
-    core_nlp("en", [doc])
-    return doc
-
-
-def _coref_doc(text: str, expected_tokens: dict[int, str] | None = None) -> Document:
-    """Parse ``text``, check the surface form of every token index a test uses, and run the hybrid pipeline.
-
-    ``expected_tokens`` maps each token index a test asserts on to its expected surface form, so a
-    tokenization shift fails loudly instead of letting a cluster assertion pass vacuously.
-    """
-    doc = _parsed_doc(text)
-    tokens = doc.text.tokens
-    for idx, content in (expected_tokens or {}).items():
-        assert idx < len(tokens), f"token index {idx} out of range for {text!r}"
-        assert tokens[idx].content == content, f"token {idx} is {tokens[idx].content!r}, expected {content!r}"
-    HybridCorefPipeline().run(doc)
-    return doc
 
 
 # --------------------------------------------------------------------------------------------------

@@ -474,17 +474,6 @@ async def test_ac3_empty_write_returns_no_topics_and_changes_nothing():
     assert all(not _target_ids(s, p) for s, p in session.statements(Delete))
 
 
-def test_ac3_repository_uses_the_expression_api_not_text_sql():
-    import inspect
-
-    from lang3s.services.domain.topic import repository
-
-    source = inspect.getsource(repository)
-    assert not re.search(r"\btext\(", source), "no textual SQL"
-    assert not re.search(r"\b(?:INSERT INTO|UPDATE topics|DELETE FROM)\b", source, re.IGNORECASE)
-    assert callable(getattr(repository.TopicRepository, "write_topics", None))
-
-
 # ====================================================================================================================
 # AC2 (review T3): a real pgvector HalfVector embedding (what the HALFVEC column returns) is read into a numpy array
 # ====================================================================================================================

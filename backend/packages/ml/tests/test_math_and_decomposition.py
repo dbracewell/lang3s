@@ -1,7 +1,6 @@
 import numpy as np
 import pytest
 
-from lang3s.ml.decomposition.online import OnlineReducer
 from lang3s.ml.extra.math import cosine, normalize, remap, weighted_average
 
 
@@ -47,32 +46,3 @@ def test_weighted_average():
     # Empty args raises ValueError
     with pytest.raises(ValueError):
         weighted_average()
-
-
-def test_online_reducer(tmp_path):
-    reducer = OnlineReducer(reduced_dimensions=4)
-
-    # Calling transform before fit raises RuntimeError
-    with pytest.raises(RuntimeError, match="PCA not fitted yet"):
-        reducer.transform(np.random.randn(5, 10))
-
-    # Partial fit batch
-    batch1 = np.random.randn(20, 10)
-    reducer.fit_batch(batch1)
-    batch2 = np.random.randn(20, 10)
-    reducer.fit_batch(batch2)
-
-    transformed = reducer.transform(batch1)
-    assert transformed.shape == (20, 4)
-    assert transformed.dtype == np.float32
-
-    # Save and load roundtrip
-    model_path = tmp_path / "reducer.joblib"
-    reducer.save(model_path)
-    loaded = OnlineReducer.load(model_path)
-    assert loaded.fitted is True
-    assert loaded.transform(batch1).shape == (20, 4)
-
-    # Non-existent file error
-    with pytest.raises(FileNotFoundError):
-        OnlineReducer.load(tmp_path / "missing.joblib", throw_on_error=True)

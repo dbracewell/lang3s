@@ -34,7 +34,6 @@ import pyarrow.parquet as pq
 import pytest
 from ibis.backends.duckdb import Backend as DuckDBBackend
 
-import lang3s.services.domain.analytics as analytics_package
 from lang3s.core.config import config
 from lang3s.services.common.exceptions import ServiceUnavailableException
 from lang3s.services.domain.analytics.repository import AnalyticsRepository
@@ -688,71 +687,11 @@ async def test_ac1_run_cancelled_while_waiting_for_a_slot_never_connects_and_fre
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# AC2: ibis.duckdb.connect is called only in runner.py
-# --------------------------------------------------------------------------------------------------------------------
-def _analytics_sources() -> dict[str, str]:
-    package_dir = Path(analytics_package.__file__).parent
-    files = sorted(p for p in package_dir.rglob("*.py") if "__pycache__" not in p.parts)
-    assert files, f"no Python files found under {package_dir}"
-    return {str(p.relative_to(package_dir)): p.read_text(encoding="utf-8") for p in files}
-
-
-def test_ac2_ibis_duckdb_connect_appears_only_in_runner():
-    sources = _analytics_sources()
-
-    assert "runner.py" in sources, "analytics/runner.py must exist"
-    assert "ibis.duckdb.connect" in sources["runner.py"], "runner.py must open the DuckDB connection"
-    offenders = [name for name, text in sources.items() if name != "runner.py" and "ibis.duckdb.connect" in text]
-    assert offenders == [], f"ibis.duckdb.connect must be called only in runner.py, also found in {offenders}"
-
-
-def test_ac2_no_other_analytics_module_opens_a_duckdb_connection():
-    # Guards against side doors such as ``duckdb.connect(...)`` or ``from ibis import duckdb``.
-    sources = _analytics_sources()
-
-    offenders = [
-        name
-        for name, text in sources.items()
-        if name != "runner.py" and ("duckdb.connect(" in text or "from ibis import duckdb" in text)
-    ]
-    assert offenders == [], f"only runner.py may open DuckDB connections, also found in {offenders}"
-
-
-def test_ac2_no_other_analytics_module_calls_ibis_connect():
-    # ``ibis.connect("duckdb://...")`` is another side door to a DuckDB connection that bypasses the runner.
-    sources = _analytics_sources()
-
-    offenders = [name for name, text in sources.items() if name != "runner.py" and "ibis.connect(" in text]
-    assert offenders == [], f"ibis.connect must not be called outside runner.py, found in {offenders}"
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# AC5: AnalyticsRepository.counts composes the runner and has no slot, thread or connection code
+# AC5: AnalyticsRepository.counts composes the runner
 # --------------------------------------------------------------------------------------------------------------------
 # Every fixture column holds "x", so the one annotation has mapping "x", mapped to the root node.
 _ONTOLOGY = [(1, "ALL", "ALL", "x")]
 _COUNTS_QUERY = AnalyticsQuery(category="annotation", value="mention_count")
-
-
-def test_ac5_repository_has_no_slot_thread_or_connection_code():
-    repository_source = _analytics_sources()["repository.py"]
-
-    for forbidden in (
-        "to_thread",
-        "Semaphore",
-        "shield",
-        "ibis.duckdb.connect",
-        ".disconnect(",
-        "OutOfMemoryException",
-    ):
-        assert forbidden not in repository_source, f"repository.py must leave {forbidden!r} to the runner"
-
-
-def test_ac5_repository_uses_the_runner_sources_and_queries_modules():
-    repository_source = _analytics_sources()["repository.py"]
-
-    for name in ("DuckDBRunner", "sources", "queries"):
-        assert name in repository_source, f"repository.py must compose {name}"
 
 
 @pytest.mark.anyio

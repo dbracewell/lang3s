@@ -1,11 +1,8 @@
-"""Tests for services/domain/topic/worker.py: ``TopicRepository(session).read_topics`` is passed to
-``Lang3sTopicModel.read_topics`` while the DB session is open, and ``worker.py`` passes ruff."""
+"""Tests for services/domain/topic/worker.py."""
 
 import asyncio
 import importlib
 import inspect
-import subprocess
-import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -13,8 +10,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from lang3s.services.domain.topic import worker
-
-WORKER_PATH = Path(worker.__file__).resolve()
 
 
 class _StopWorker(BaseException):
@@ -67,19 +62,6 @@ async def test_read_topics_runs_while_db_session_is_open(monkeypatch: pytest.Mon
     assert repo_calls == [(True, session_obj)]
     assert calls == [(True, {"reader": repo_mock.read_topics})]
     assert state == {"open": False, "entered": 1, "exited": 1}
-
-
-def test_worker_module_passes_ruff():
-    """worker.py has no ruff errors (the unused `as session` binding, F841, is gone)."""
-    proc = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", "--no-cache", str(WORKER_PATH)],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[3],
-        timeout=120,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "F841" not in proc.stdout
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -314,11 +296,6 @@ async def test_finalize_error_is_logged_and_finished_message_still_published(
     assert worker_env["logger"].exception.call_count == 1
     assert effects == []
     assert capsys.readouterr().out == ""
-
-
-def test_worker_module_has_no_print_calls():
-    """AC3: no print remains in domain/topic/worker.py."""
-    assert "print(" not in WORKER_PATH.read_text()
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -245,6 +245,37 @@ def test_semantic_embedding_dimension_rejects_out_of_range(dimension: int):
         _make_config(semantic_embedding_dimension=dimension)
 
 
+@pytest.mark.parametrize("value", ["512MB", "2GiB", "1.5GB", "100KB", "1TB", "4096B", "64MiB", "1KiB", "1TiB"])
+def test_analytics_duckdb_memory_limit_accepts_positive_number_with_unit(value: str):
+    assert _make_config(analytics_duckdb_memory_limit=value).analytics_duckdb_memory_limit == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0GB",
+        "-1GB",
+        "0",
+        "abc",
+        "10",
+        "",
+        "0.0GB",
+        "1gb",
+        "512mb",
+        "1 GB",
+        " 1GB",
+        "1GB ",
+        "1GB\n",
+        "1.GB",
+        ".5GB",
+        "\u0662GB",
+    ],
+)
+def test_analytics_duckdb_memory_limit_rejects_invalid_values(value: str):
+    with pytest.raises(ValidationError):
+        _make_config(analytics_duckdb_memory_limit=value)
+
+
 @pytest.mark.parametrize(
     ("secret_name", "secret_value"),
     [

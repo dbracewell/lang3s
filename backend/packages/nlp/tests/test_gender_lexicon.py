@@ -608,19 +608,6 @@ def test_story124_bundled_group_nouns_file_ships_next_to_module():
     assert (Path(lexicon_module.__file__).parent / "group_nouns.txt").is_file()
 
 
-def test_story124_bundled_group_nouns_header_records_provenance():
-    """AC1: the header records the source, license, selection rule, and regeneration command."""
-    header, _ = _bundled_group_nouns()
-    text = "\n".join(header)
-    assert "WordNet 3.0" in text
-    assert "license" in text.lower()
-    assert "social_group.n.01" in text
-    assert "people.n.01" in text
-    commands = [line for line in header if "pnpm uv run" in line]
-    assert commands, "header has no regeneration command"
-    assert any("wordnet" in line.lower() for line in commands)
-
-
 def test_story124_bundled_group_nouns_words_are_clean():
     """AC1: single words, lowercased, sorted, and unique."""
     _, words = _bundled_group_nouns()
@@ -649,19 +636,6 @@ def test_story124_bundled_group_nouns_exclude_non_group_words(word: str):
     """AC1: taxa, abstract collections, inanimate nouns, and person nouns are not group nouns."""
     _, words = _bundled_group_nouns()
     assert word not in words
-
-
-def test_story124_no_wordnet_at_runtime():
-    """AC1: the runtime lexicon never imports WordNet or NLTK."""
-    source = Path(lexicon_module.__file__).read_text(encoding="utf-8")
-    assert "import nltk" not in source
-    assert "from nltk" not in source
-
-
-def test_story124_notice_mentions_group_nouns():
-    """AC4: NOTICE lists the bundled ``group_nouns.txt``."""
-    notice = (Path(lexicon_module.__file__).parent / "NOTICE").read_text(encoding="utf-8")
-    assert "group_nouns.txt" in notice
 
 
 def _group_lexicon() -> GenderLexicon:

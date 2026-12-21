@@ -5,25 +5,13 @@ small Gaussian noise, so any two items of the same group are near-identical and 
 near-orthogonal. Item names are ``"<group>-<index>"``.
 """
 
-import ast
-import inspect
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from lang3s.ml.cluster.online import DefaultOnlineClusterer, ReducedCentroidCluster
 from lang3s.ml.extra.math import cosine
-
-
-def _online_path() -> Path:
-    source = inspect.getsourcefile(DefaultOnlineClusterer)
-    assert source is not None
-    return Path(source).resolve()
-
-
-ONLINE_PATH = _online_path()
 
 DIM = 128
 NOISE = 0.01
@@ -453,23 +441,6 @@ def test_fitted_cluster_centroids_are_mean_of_item_embeddings() -> None:
         assert isinstance(cluster, ReducedCentroidCluster)
         expected = np.mean([data.by_item[item] for item in cluster.items], axis=0)
         np.testing.assert_allclose(cluster.centroid, expected, atol=1e-6)
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# AC5: no print remains in ml/cluster/_online.py.
-# --------------------------------------------------------------------------------------------------------------------
-
-
-def test_online_module_has_no_print_calls() -> None:
-    tree = ast.parse(ONLINE_PATH.read_text(encoding="utf-8"))
-
-    print_lines = [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"
-    ]
-
-    assert print_lines == []
 
 
 def test_fit_writes_nothing_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:

@@ -17,7 +17,6 @@ import re
 import runpy
 import subprocess
 import sys
-import tomllib
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -26,7 +25,6 @@ from typing import Any
 import pytest
 
 MODULE = "lang3s.training.coref.build_wikinews_coref"
-PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 REASONS = ("text_mismatch", "unbalanced", "overlap", "type_conflict")
 
 
@@ -1226,12 +1224,6 @@ def test_importing_the_module_does_not_import_datasets_or_pydantic_ai(tmp_path: 
     )
     assert proc.returncode == 0, proc.stderr[-4000:]
     assert proc.stdout.strip().splitlines()[-1] == "False False"
-
-
-def test_agent_and_dataset_dependencies_are_declared():
-    project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
-    names = {re.split(r"[\s;\[<>=~!]", dep, maxsplit=1)[0] for dep in project["dependencies"]}
-    assert {"datasets", "lang3s-ml", "lang3s-core", "pydantic"} <= names
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")

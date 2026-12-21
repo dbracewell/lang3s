@@ -132,6 +132,13 @@ FILE_URL = "postgresql://app:from-file@db:5432/lang3s"
 ENV_URL = "postgresql://app:from-env@db:5432/lang3s"
 
 
+def test_c3_database_url_has_no_default_and_require_raises_when_unset(ws: Workspace):
+    cfg = Config()
+    assert cfg.database_url is None
+    with pytest.raises(ConfigValidationError, match="DATABASE_URL is not set"):
+        cfg.require_database_url()
+
+
 def test_c3_database_url_uses_the_secret_when_neither_env_nor_file_sets_it(
     ws: Workspace, monkeypatch: pytest.MonkeyPatch
 ):

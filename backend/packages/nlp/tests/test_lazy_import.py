@@ -1,26 +1,34 @@
-"""Story 012: importing the ontology (or the bare package) does not load the NLP model libraries.
+"""Fresh-subprocess lazy-import checks and lazy package surface behavior for `lang3s.nlp`."""
 
-Each check runs in a fresh subprocess so modules already imported by pytest or other tests can't hide a leak.
-"""
-
+import inspect
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
-HEAVY_MODULES = ["gliner", "spacy", "transformers", "torch"]
+import pytest
 
-# Imports the module named in argv[1], then prints a JSON list of the heavy modules that ended up in sys.modules.
 _LEAK_SCRIPT = """
 import importlib, json, sys
 importlib.import_module(sys.argv[1])
-heavy = json.loads(sys.argv[2])
-print("@@RESULT@@" + json.dumps([m for m in heavy if m in sys.modules]))
+watched = json.loads(sys.argv[2])
+print("@@RESULT@@" + json.dumps([m for m in watched if m in sys.modules]))
 """
 
-# Prints whether lang3s.nlp.download_models is lang3s.nlp.download.download_models.
-_IDENTITY_SCRIPT = """
+_NLP_SURFACE_SCRIPT = """
+import json, sys
+import lang3s.nlp
+heavy = json.loads(sys.argv[1])
+print("@@RESULT@@" + json.dumps({
+    "all": list(lang3s.nlp.__all__),
+    "in_dir": "download_models" in dir(lang3s.nlp),
+    "leaked": [m for m in heavy if m in sys.modules],
+}))
+"""
+
+_NLP_IDENTITY_SCRIPT = """
 import json
 from lang3s.nlp import download_models
 import lang3s.nlp
@@ -31,27 +39,39 @@ print("@@RESULT@@" + json.dumps({
 }))
 """
 
-# After a bare `import lang3s.nlp` (download_models never touched), prints the package __all__, whether
-# download_models appears in dir(lang3s.nlp), and which heavy modules (JSON list in argv[1]) were loaded.
-_PACKAGE_SURFACE_SCRIPT = """
+_TOPIC_SURFACE_SCRIPT = """
 import json, sys
-import lang3s.nlp
-all_names = list(lang3s.nlp.__all__)
-in_dir = "download_models" in dir(lang3s.nlp)
+from lang3s.nlp.pipeline.topic import REDUCER_FILE_NAME
+import lang3s.nlp.pipeline.topic as topic
 heavy = json.loads(sys.argv[1])
+names = dir(topic)
 print("@@RESULT@@" + json.dumps({
-    "all": all_names,
-    "in_dir": in_dir,
+    "value": REDUCER_FILE_NAME,
+    "all": list(topic.__all__),
+    "in_dir": [n for n in ("REDUCER_FILE_NAME", "Lang3sTopicModel") if n in names],
     "leaked": [m for m in heavy if m in sys.modules],
 }))
 """
 
-# Prints the exception type raised when reading an attribute lang3s.nlp does not define.
-_UNKNOWN_ATTR_SCRIPT = """
+_TOPIC_IDENTITY_SCRIPT = """
 import json
-import lang3s.nlp
+from lang3s.nlp.pipeline.topic import Lang3sTopicModel, REDUCER_FILE_NAME
+import lang3s.nlp.pipeline.topic as topic
+import lang3s.nlp.pipeline.topic.model as model
+print("@@RESULT@@" + json.dumps({
+    "same_class": Lang3sTopicModel is model.Lang3sTopicModel,
+    "attr_same_class": topic.Lang3sTopicModel is model.Lang3sTopicModel,
+    "is_class": isinstance(Lang3sTopicModel, type),
+    "model_constant": model.REDUCER_FILE_NAME,
+    "package_constant": REDUCER_FILE_NAME,
+}))
+"""
+
+_UNKNOWN_ATTR_SCRIPT = """
+import importlib, json, sys
+mod = importlib.import_module(sys.argv[1])
 try:
-    lang3s.nlp.definitely_not_a_real_attribute
+    getattr(mod, "definitely_not_a_real_attribute")
     result = None
 except AttributeError as exc:
     result = {"type": "AttributeError", "message": str(exc)}
@@ -62,7 +82,6 @@ print("@@RESULT@@" + json.dumps(result))
 
 
 def _isolated_env(tmp_path: Path) -> dict[str, str]:
-    """Environment that points ROOT_DIR at a missing directory and drops any env-file override."""
     env = dict(os.environ)
     env["ROOT_DIR"] = str(tmp_path / "does-not-exist")
     env.pop("LANG3S_ENV_FILE", None)
@@ -70,7 +89,6 @@ def _isolated_env(tmp_path: Path) -> dict[str, str]:
 
 
 def _workdir(tmp_path: Path) -> Path:
-    """An empty working directory (no .env) for the subprocess."""
     workdir = tmp_path / "cwd"
     workdir.mkdir(exist_ok=True)
     return workdir
@@ -91,34 +109,66 @@ def _run_script(script: str, *args: str, tmp_path: Path) -> object:
     return json.loads(marker[-1].removeprefix("@@RESULT@@"))
 
 
-def _leaked_modules(module: str, tmp_path: Path) -> list[str]:
-    leaked = _run_script(_LEAK_SCRIPT, module, json.dumps(HEAVY_MODULES), tmp_path=tmp_path)
-    assert isinstance(leaked, list)
-    return [str(m) for m in leaked]
+@pytest.mark.parametrize(
+    ("module", "forbidden"),
+    [
+        ("lang3s.nlp", ["gliner", "spacy", "transformers", "torch"]),
+        ("lang3s.nlp.ontology", ["gliner", "spacy", "transformers", "torch"]),
+        ("lang3s.nlp.pipeline.typedefs", ["gliner", "sklearn"]),
+        ("lang3s.nlp.pipeline.coref", ["torch", "lang3s.nlp.pipeline.spacy", "gliner"]),
+        ("lang3s.nlp.pipeline.coref.gender_lexicon", ["gliner", "sklearn", "nltk"]),
+        ("lang3s.nlp.pipeline.topic", ["numpy", "sklearn", "hnswlib", "pydantic_ai", "torch", "spacy"]),
+    ],
+)
+def test_lightweight_nlp_module_loads_no_heavy_libraries(tmp_path: Path, module: str, forbidden: list[str]):
+    leaked = _run_script(_LEAK_SCRIPT, module, json.dumps(forbidden), tmp_path=tmp_path)
+    assert leaked == [], f"importing {module} loaded: {leaked}"
 
 
-def test_importing_ontology_does_not_load_model_libraries(tmp_path: Path):
-    """AC1: a fresh `import lang3s.nlp.ontology` leaves gliner, spacy, transformers and torch unloaded."""
-    leaked = _leaked_modules("lang3s.nlp.ontology", tmp_path)
-    assert leaked == [], f"import lang3s.nlp.ontology loaded model libraries: {leaked}"
+def test_nlp_lazy_download_models_surface_and_identity(tmp_path: Path):
+    surface = _run_script(
+        _NLP_SURFACE_SCRIPT, json.dumps(["gliner", "spacy", "transformers", "torch"]), tmp_path=tmp_path
+    )
+    assert isinstance(surface, dict)
+    assert "download_models" in surface["all"]
+    assert surface["in_dir"] is True
+    assert surface["leaked"] == []
+
+    identity = _run_script(_NLP_IDENTITY_SCRIPT, tmp_path=tmp_path)
+    assert identity == {"same": True, "attr_same": True}
 
 
-def test_importing_nlp_package_does_not_load_model_libraries(tmp_path: Path):
-    """AC1 (root cause): a fresh bare `import lang3s.nlp` leaves the four model libraries unloaded."""
-    leaked = _leaked_modules("lang3s.nlp", tmp_path)
-    assert leaked == [], f"import lang3s.nlp loaded model libraries: {leaked}"
+def test_topic_package_lazy_surface_and_identity(tmp_path: Path):
+    surface = _run_script(
+        _TOPIC_SURFACE_SCRIPT,
+        json.dumps(["numpy", "sklearn", "hnswlib", "pydantic_ai", "torch", "spacy"]),
+        tmp_path=tmp_path,
+    )
+    assert isinstance(surface, dict)
+    assert surface["value"] == "topic_reducer.npz"
+    assert sorted(surface["all"]) == ["Lang3sTopicModel", "REDUCER_FILE_NAME"]
+    assert sorted(surface["in_dir"]) == ["Lang3sTopicModel", "REDUCER_FILE_NAME"]
+    assert surface["leaked"] == []
+
+    identity = _run_script(_TOPIC_IDENTITY_SCRIPT, tmp_path=tmp_path)
+    assert identity == {
+        "same_class": True,
+        "attr_same_class": True,
+        "is_class": True,
+        "model_constant": "topic_reducer.npz",
+        "package_constant": "topic_reducer.npz",
+    }
 
 
-def test_download_models_is_reexported_from_package(tmp_path: Path):
-    """AC3: `from lang3s.nlp import download_models` returns lang3s.nlp.download.download_models."""
-    result = _run_script(_IDENTITY_SCRIPT, tmp_path=tmp_path)
+@pytest.mark.parametrize("module", ["lang3s.nlp", "lang3s.nlp.pipeline.topic"])
+def test_lazy_package_unknown_attribute_raises_attribute_error(tmp_path: Path, module: str):
+    result = _run_script(_UNKNOWN_ATTR_SCRIPT, module, tmp_path=tmp_path)
     assert isinstance(result, dict)
-    assert result["same"] is True
-    assert result["attr_same"] is True
+    assert result["type"] == "AttributeError"
+    assert "definitely_not_a_real_attribute" in result["message"]
 
 
 def test_download_cli_help_exits_zero(tmp_path: Path):
-    """AC3: `python -m lang3s.nlp download --help` still exits 0."""
     proc = subprocess.run(
         [sys.executable, "-m", "lang3s.nlp", "download", "--help"],
         capture_output=True,
@@ -131,31 +181,41 @@ def test_download_cli_help_exits_zero(tmp_path: Path):
     assert "Usage" in proc.stdout
 
 
-def _package_surface(tmp_path: Path) -> dict[str, object]:
-    result = _run_script(_PACKAGE_SURFACE_SCRIPT, json.dumps(HEAVY_MODULES), tmp_path=tmp_path)
-    assert isinstance(result, dict)
-    return result
+def test_main_builds_default_pipeline_with_expected_steps(monkeypatch: pytest.MonkeyPatch):
+    import lang3s.nlp.main as nlp_main
+    from lang3s.nlp.pipeline.core import build_pipeline
+    from lang3s.nlp.pipeline.coref.pipeline_step import coref_pipeline_step
+    from lang3s.nlp.pipeline.event import event_extraction_step
+    from lang3s.nlp.pipeline.heavy_tagger import heavy_tagger_step
+    from lang3s.nlp.pipeline.keyword import keyphrase_extraction_step
+    from lang3s.nlp.pipeline.ner import ner_pipeline_step
 
+    calls: list[dict[str, Any]] = []
+    sentinel = object()
+    signature = inspect.signature(build_pipeline)
 
-def test_all_lists_download_models(tmp_path: Path):
-    """AC4: after a bare `import lang3s.nlp`, __all__ lists download_models and no model library is loaded."""
-    result = _package_surface(tmp_path)
-    all_names = result["all"]
-    assert isinstance(all_names, list)
-    assert "download_models" in all_names
-    assert result["leaked"] == [], f"reading lang3s.nlp.__all__ loaded model libraries: {result['leaked']}"
+    def recorder(*args: Any, **kwargs: Any) -> object:
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        calls.append(dict(bound.arguments))
+        return sentinel
 
+    monkeypatch.setattr(nlp_main, "build_pipeline", recorder)
+    monkeypatch.setattr(nlp_main, "_default_pipeline", None)
 
-def test_dir_lists_download_models_without_loading_model_libraries(tmp_path: Path):
-    """AC3/AC4: dir(lang3s.nlp) lists the lazy download_models export, and calling dir() loads no model library."""
-    result = _package_surface(tmp_path)
-    assert result["in_dir"] is True, "download_models is missing from dir(lang3s.nlp)"
-    assert result["leaked"] == [], f"dir(lang3s.nlp) loaded model libraries: {result['leaked']}"
-
-
-def test_unknown_attribute_raises_attribute_error(tmp_path: Path):
-    """AC3 edge case: a lazy module __getattr__ must still raise AttributeError for names it does not provide."""
-    result = _run_script(_UNKNOWN_ATTR_SCRIPT, tmp_path=tmp_path)
-    assert isinstance(result, dict), "reading an unknown attribute on lang3s.nlp did not raise"
-    assert result["type"] == "AttributeError", f"expected AttributeError, got {result}"
-    assert "definitely_not_a_real_attribute" in result["message"]
+    assert nlp_main._get_default_pipeline() is sentinel  # pyright: ignore[reportPrivateUsage]
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["default_language"] == "en"
+    steps = list(call["steps"])
+    expected = [
+        heavy_tagger_step,
+        ner_pipeline_step,
+        coref_pipeline_step,
+        event_extraction_step,
+        keyphrase_extraction_step,
+    ]
+    assert len(steps) == len(expected)
+    assert all(got is want for got, want in zip(steps, expected, strict=True)), steps
+    assert call["task_runner"] is None
+    assert call["warmup"] is False

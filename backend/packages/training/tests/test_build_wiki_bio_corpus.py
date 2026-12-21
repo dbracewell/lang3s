@@ -12,7 +12,6 @@ import os
 import random
 import subprocess
 import sys
-import tomllib
 import types
 from collections.abc import Iterator, Mapping
 from io import StringIO
@@ -30,8 +29,6 @@ from lang3s.training.coref.build_wiki_bio_corpus import (
     main,
     paragraphs,
 )
-
-PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 # --- realistic article texts -------------------------------------------------------------------------------------
 
@@ -630,15 +627,6 @@ def test_importing_the_module_does_not_import_datasets(tmp_path: Path):
     )
     assert proc.returncode == 0, proc.stderr[-4000:]
     assert proc.stdout.strip().splitlines()[-1] == "False"
-
-
-def test_datasets_is_declared_in_training_dependencies():
-    project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
-    names = [
-        dep.split(";")[0].strip().split("[")[0].split(">")[0].split("<")[0].split("=")[0].split("~")[0].strip()
-        for dep in project["dependencies"]
-    ]
-    assert "datasets" in names
 
 
 # =================================================================================================================

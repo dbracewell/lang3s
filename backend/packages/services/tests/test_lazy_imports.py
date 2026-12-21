@@ -1,11 +1,4 @@
-"""Story 102-topic-worker-reset-on-delete-all, review fix C1: the topic reset helpers are cheap to import.
-
-``lang3s.services.domain.topic.reset`` is imported by the text router to clear the topic model after a delete-all. It
-needs only config, the Redis client, the task schemas and the reducer file name, so importing it must not load the
-topic model's heavy libraries.
-
-The import check runs in a fresh subprocess so modules already imported by pytest or other tests can't hide a leak.
-"""
+"""Fresh-subprocess lazy-import checks for lightweight `lang3s.services` modules."""
 
 import json
 import os
@@ -13,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-HEAVY_MODULES = ["numpy", "sklearn", "hnswlib", "pydantic_ai", "torch", "spacy"]
+import pytest
 
 _LOADED_SCRIPT = """
 import importlib, json, sys
@@ -24,7 +17,6 @@ print("@@RESULT@@" + json.dumps([m for m in watch if m in sys.modules]))
 
 
 def _loaded_after_import(tmp_path: Path, module: str, watch: list[str]) -> list[str]:
-    """Import ``module`` in a fresh interpreter and return which of ``watch`` ended up in ``sys.modules``."""
     env = dict(os.environ)
     env["ROOT_DIR"] = str(tmp_path / "does-not-exist")
     env.pop("LANG3S_ENV_FILE", None)
@@ -44,5 +36,15 @@ def _loaded_after_import(tmp_path: Path, module: str, watch: list[str]) -> list[
     return json.loads(marker[-1].removeprefix("@@RESULT@@"))
 
 
-def test_c1_topic_reset_module_loads_no_heavy_library(tmp_path: Path):
-    assert _loaded_after_import(tmp_path, "lang3s.services.domain.topic.reset", HEAVY_MODULES) == []
+@pytest.mark.parametrize(
+    ("module", "forbidden"),
+    [
+        ("lang3s.services.db", ["gliner", "spacy", "transformers", "torch"]),
+        ("lang3s.services.domain.topic.reset", ["numpy", "sklearn", "hnswlib", "pydantic_ai", "torch", "spacy"]),
+        ("lang3s.services.domain.analytics", ["ibis", "duckdb"]),
+        ("lang3s.services.domain.analytics.schemas", ["ibis", "duckdb"]),
+    ],
+)
+def test_lightweight_services_module_loads_no_heavy_libraries(tmp_path: Path, module: str, forbidden: list[str]):
+    leaked = _loaded_after_import(tmp_path, module, forbidden)
+    assert leaked == [], f"importing {module} loaded: {leaked}"

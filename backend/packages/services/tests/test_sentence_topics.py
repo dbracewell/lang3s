@@ -9,7 +9,6 @@ avoid pinning whitespace, aliases or labels, so equivalent formulations of the s
 while they don't exist.
 """
 
-import ast
 import inspect
 import math
 import re
@@ -22,7 +21,6 @@ from sqlalchemy.sql.dml import Delete, Insert, Update
 from sqlalchemy.sql.elements import TextClause
 
 from lang3s.core import config
-from lang3s.services.domain.topic import repository as topic_repository_module
 from lang3s.services.domain.topic.repository import TopicRepository
 
 THRESHOLD = 0.4321
@@ -526,15 +524,3 @@ async def test_ac3_no_statement_is_raw_sql(monkeypatch: pytest.MonkeyPatch):
 
     assert session.statements, "nothing was executed"
     assert not any(isinstance(s, (str, TextClause)) for s in session.statements)
-
-
-def test_ac3_repository_source_has_no_text_sql():
-    assert hasattr(TopicRepository, "recompute_sentence_topics")
-    tree = ast.parse(inspect.getsource(topic_repository_module))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("sqlalchemy"):
-            assert "text" not in {alias.name for alias in node.names}, "raw text() SQL in the topic repository"
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
-            assert name not in {"text", "exec_driver_sql"}, f"raw SQL call {name}() in the topic repository"

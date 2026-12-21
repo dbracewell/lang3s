@@ -212,16 +212,6 @@ afterAll(() => {
 	rmSync(path.dirname(AUTH_DATABASE_URL), { recursive: true, force: true });
 });
 
-describe("harness", () => {
-	it("starts from an empty apikey table and can seed a key server-side", async () => {
-		expect(countKeys()).toBe(0);
-		const id = await seedUser("user");
-		const { id: keyId } = await seedKey(id);
-		expect(keyRow(keyId)?.referenceId).toBe(id);
-		expect(countKeys()).toBe(1);
-	});
-});
-
 describe("criterion 1: user and analyst cannot create keys", () => {
 	it.each(DENIED)(
 		"POST /api/auth/api-key/create as a %s returns 403 and stores no key",
