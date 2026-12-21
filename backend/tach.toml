@@ -18,6 +18,6 @@ exclude = ["**/tests", "**/__pycache__", "**/.venv"]
 #   pydantic_ai   -> provided by pydantic-ai-slim, installed through the pydantic-ai meta-package
 #   pydantic_core -> ships with pydantic
 rename = ["pydantic_ai:pydantic-ai", "pydantic_core:pydantic"]
-# Declared but never imported by name: database drivers loaded from connection URLs, and the
-# alembic migration CLI.
-exclude = ["asyncpg", "psycopg"]
+# Declared but never imported by name: database drivers loaded from connection URLs, the
+# alembic migration CLI, and python-multipart, which FastAPI loads at runtime to parse form uploads.
+exclude = ["asyncpg", "psycopg", "python_multipart"]

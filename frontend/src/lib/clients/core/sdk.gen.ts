@@ -2,10 +2,10 @@
 
 import * as z from 'zod';
 
-import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
+import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AnalyticsQueryData, AnalyticsQueryErrors, AnalyticsQueryResponses, AnalyticsRebuildData, AnalyticsRebuildErrors, AnalyticsRebuildResponses, DocumentsDeleteAllData, DocumentsDeleteAllErrors, DocumentsDeleteAllResponses, DocumentsGetAllData, DocumentsGetAllErrors, DocumentsGetAllResponses, DocumentsGetOneData, DocumentsGetOneErrors, DocumentsGetOneResponses, DocumentsReannotateData, DocumentsReannotateErrors, DocumentsReannotateResponses, EntityCoOccurrenceData, EntityCoOccurrenceErrors, EntityCoOccurrenceResponses, EntityCountsData, EntityCountsErrors, EntityCountsResponses, JobsAnnotateData, JobsAnnotateErrors, JobsAnnotateResponses, JobsCreateJobData, JobsCreateJobErrors, JobsCreateJobResponses, JobsDeleteJobData, JobsDeleteJobErrors, JobsDeleteJobResponses, JobsGetJobData, JobsGetJobErrors, JobsGetJobResponses, JobsGetRunningCountData, JobsGetRunningCountErrors, JobsGetRunningCountResponses, JobsListFileFormatsData, JobsListFileFormatsErrors, JobsListFileFormatsResponses, JobsListJobsData, JobsListJobsErrors, JobsListJobsResponses, JobsUpdateJobData, JobsUpdateJobErrors, JobsUpdateJobResponses, MetadataCreateData, MetadataCreateErrors, MetadataCreateResponses, MetadataDeleteData, MetadataDeleteErrors, MetadataDeleteResponses, MetadataGetBySourceData, MetadataGetBySourceErrors, MetadataGetBySourceResponses, MetadataProbeData, MetadataProbeErrors, MetadataProbeResponses, MetadataUpdateData, MetadataUpdateErrors, MetadataUpdateResponses, OntologyCreateConceptData, OntologyCreateConceptErrors, OntologyCreateConceptResponses, OntologyDeleteConceptData, OntologyDeleteConceptErrors, OntologyDeleteConceptResponses, OntologyGetData, OntologyGetErrors, OntologyGetMappingData, OntologyGetMappingErrors, OntologyGetMappingResponses, OntologyGetResponses, OntologyNameExistsData, OntologyNameExistsErrors, OntologyNameExistsResponses, OntologyUpdateConceptData, OntologyUpdateConceptErrors, OntologyUpdateConceptResponses } from './types.gen';
-import { zAnalyticsQueryQuery, zAnalyticsQueryResponse, zAnalyticsRebuildResponse, zDocumentsDeleteAllResponse2, zDocumentsGetAllQuery, zDocumentsGetAllResponse, zDocumentsGetOnePath, zDocumentsGetOneResponse, zDocumentsReannotateBody, zDocumentsReannotateResponse, zEntityCoOccurrenceQuery, zEntityCoOccurrenceResponse2, zEntityCountsQuery, zEntityCountsResponse, zJobsAnnotateBody, zJobsAnnotateResponse, zJobsCreateJobBody, zJobsCreateJobResponse, zJobsDeleteJobPath, zJobsDeleteJobResponse, zJobsGetJobPath, zJobsGetJobResponse, zJobsGetRunningCountPath, zJobsGetRunningCountResponse, zJobsListFileFormatsResponse, zJobsListJobsQuery, zJobsListJobsResponse, zJobsUpdateJobBody, zJobsUpdateJobResponse, zMetadataCreateBody, zMetadataCreateResponse, zMetadataDeletePath, zMetadataDeleteResponse, zMetadataGetBySourceResponse, zMetadataProbeResponse, zMetadataUpdateBody, zMetadataUpdatePath, zMetadataUpdateResponse, zOntologyCreateConceptBody, zOntologyCreateConceptResponse, zOntologyDeleteConceptPath, zOntologyDeleteConceptResponse, zOntologyGetMappingResponse, zOntologyGetResponse, zOntologyNameExistsPath, zOntologyNameExistsResponse, zOntologyUpdateConceptBody, zOntologyUpdateConceptPath, zOntologyUpdateConceptResponse } from './zod.gen';
+import type { AnalyticsQueryData, AnalyticsQueryErrors, AnalyticsQueryResponses, AnalyticsRebuildData, AnalyticsRebuildErrors, AnalyticsRebuildResponses, DocumentsDeleteAllData, DocumentsDeleteAllErrors, DocumentsDeleteAllResponses, DocumentsGetAllData, DocumentsGetAllErrors, DocumentsGetAllResponses, DocumentsGetOneData, DocumentsGetOneErrors, DocumentsGetOneResponses, DocumentsReannotateData, DocumentsReannotateErrors, DocumentsReannotateResponses, EntityCoOccurrenceData, EntityCoOccurrenceErrors, EntityCoOccurrenceResponses, EntityCountsData, EntityCountsErrors, EntityCountsResponses, JobsAnnotateData, JobsAnnotateErrors, JobsAnnotateResponses, JobsAnnotateUploadData, JobsAnnotateUploadErrors, JobsAnnotateUploadResponses, JobsCreateJobData, JobsCreateJobErrors, JobsCreateJobResponses, JobsDeleteJobData, JobsDeleteJobErrors, JobsDeleteJobResponses, JobsGetJobData, JobsGetJobErrors, JobsGetJobResponses, JobsGetRunningCountData, JobsGetRunningCountErrors, JobsGetRunningCountResponses, JobsListFileFormatsData, JobsListFileFormatsErrors, JobsListFileFormatsResponses, JobsListJobsData, JobsListJobsErrors, JobsListJobsResponses, JobsUpdateJobData, JobsUpdateJobErrors, JobsUpdateJobResponses, MetadataCreateData, MetadataCreateErrors, MetadataCreateResponses, MetadataDeleteData, MetadataDeleteErrors, MetadataDeleteResponses, MetadataGetBySourceData, MetadataGetBySourceErrors, MetadataGetBySourceResponses, MetadataProbeData, MetadataProbeErrors, MetadataProbeResponses, MetadataUpdateData, MetadataUpdateErrors, MetadataUpdateResponses, OntologyCreateConceptData, OntologyCreateConceptErrors, OntologyCreateConceptResponses, OntologyDeleteConceptData, OntologyDeleteConceptErrors, OntologyDeleteConceptResponses, OntologyGetData, OntologyGetErrors, OntologyGetMappingData, OntologyGetMappingErrors, OntologyGetMappingResponses, OntologyGetResponses, OntologyNameExistsData, OntologyNameExistsErrors, OntologyNameExistsResponses, OntologyUpdateConceptData, OntologyUpdateConceptErrors, OntologyUpdateConceptResponses } from './types.gen';
+import { zAnalyticsQueryQuery, zAnalyticsQueryResponse, zAnalyticsRebuildResponse, zDocumentsDeleteAllResponse2, zDocumentsGetAllQuery, zDocumentsGetAllResponse, zDocumentsGetOnePath, zDocumentsGetOneResponse, zDocumentsReannotateBody, zDocumentsReannotateResponse, zEntityCoOccurrenceQuery, zEntityCoOccurrenceResponse2, zEntityCountsQuery, zEntityCountsResponse, zJobsAnnotateBody, zJobsAnnotateResponse, zJobsAnnotateUploadBody, zJobsAnnotateUploadResponse, zJobsCreateJobBody, zJobsCreateJobResponse, zJobsDeleteJobPath, zJobsDeleteJobResponse, zJobsGetJobPath, zJobsGetJobResponse, zJobsGetRunningCountPath, zJobsGetRunningCountResponse, zJobsListFileFormatsResponse, zJobsListJobsQuery, zJobsListJobsResponse, zJobsUpdateJobBody, zJobsUpdateJobResponse, zMetadataCreateBody, zMetadataCreateResponse, zMetadataDeletePath, zMetadataDeleteResponse, zMetadataGetBySourceResponse, zMetadataProbeResponse, zMetadataUpdateBody, zMetadataUpdatePath, zMetadataUpdateResponse, zOntologyCreateConceptBody, zOntologyCreateConceptResponse, zOntologyDeleteConceptPath, zOntologyDeleteConceptResponse, zOntologyGetMappingResponse, zOntologyGetResponse, zOntologyNameExistsPath, zOntologyNameExistsResponse, zOntologyUpdateConceptBody, zOntologyUpdateConceptPath, zOntologyUpdateConceptResponse } from './zod.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -531,6 +531,28 @@ export class ApiClient extends HeyApiClient {
             ...options,
             headers: {
                 'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    /**
+     * Annotate Upload
+     */
+    public jobsAnnotateUpload<ThrowOnError extends boolean = false>(options: Options<JobsAnnotateUploadData, ThrowOnError>): RequestResult<JobsAnnotateUploadResponses, JobsAnnotateUploadErrors, ThrowOnError> {
+        return (options.client ?? this.client).post<JobsAnnotateUploadResponses, JobsAnnotateUploadErrors, ThrowOnError>({
+            ...formDataBodySerializer,
+            requestValidator: async (data) => await z.object({
+                body: zJobsAnnotateUploadBody,
+                path: z.never().optional(),
+                query: z.never().optional()
+            }).parseAsync(data),
+            responseValidator: async (data) => await zJobsAnnotateUploadResponse.parseAsync(data),
+            security: [{ scheme: 'bearer', type: 'http' }],
+            url: '/job/annotate/upload',
+            ...options,
+            headers: {
+                'Content-Type': null,
                 ...options.headers
             }
         });

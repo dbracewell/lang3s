@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import * as svelteQuery from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+import { ApiClient } from "#lib/clients/core/sdk.gen.ts";
 import type { FileFormatInfo } from "#lib/clients/core/types.gen.ts";
 import * as zodGen from "#lib/clients/core/zod.gen.ts";
 import {
@@ -226,5 +227,26 @@ describe("regenerated file format catalog client (criterion 8)", () => {
 			"jobsListFileFormatsOptions"
 		];
 		expect(typeof factory).toBe("function");
+	});
+});
+
+// Story 151-annotate-upload-api, criterion 9: the client is regenerated against `POST /job/annotate/upload`, so the
+// TanStack module exports `jobsAnnotateUploadMutation` and the `ApiClient` SDK has a `jobsAnnotateUpload` method.
+// The barrel does not re-export TanStack modules, so the mutation is read from the generated TanStack file (as for
+// `jobsListFileFormatsOptions` above).
+
+describe("regenerated annotate upload client (criterion 9)", () => {
+	it("exports jobsAnnotateUploadMutation as a mutation options factory", () => {
+		const factory = (svelteQuery as Record<string, unknown>)[
+			"jobsAnnotateUploadMutation"
+		];
+		expect(typeof factory).toBe("function");
+	});
+
+	it("adds a jobsAnnotateUpload method to the ApiClient SDK", () => {
+		const method = (
+			ApiClient.prototype as unknown as Record<string, unknown>
+		)["jobsAnnotateUpload"];
+		expect(typeof method).toBe("function");
 	});
 });

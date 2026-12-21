@@ -197,6 +197,16 @@ export const zFileFormat = z.enum([
 ]);
 
 /**
+ * Body_jobsAnnotateUpload
+ */
+export const zBodyJobsAnnotateUpload = z.object({
+    file_format: zFileFormat,
+    files: z.array(z.string()).nullish(),
+    parameters: z.string().nullish(),
+    name: z.string().min(1).max(255).nullish()
+});
+
+/**
  * FileFormatInfo
  *
  * Describes one supported input file format for clients choosing how to upload files.
@@ -808,6 +818,13 @@ export const zJobsAnnotateBody = zJobAnnotateRequest;
  * Successful Response
  */
 export const zJobsAnnotateResponse = zJob;
+
+export const zJobsAnnotateUploadBody = zBodyJobsAnnotateUpload;
+
+/**
+ * Successful Response
+ */
+export const zJobsAnnotateUploadResponse = zJob;
 
 export const zEntityCountsQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),

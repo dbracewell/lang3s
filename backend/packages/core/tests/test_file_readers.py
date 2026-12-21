@@ -41,6 +41,15 @@ def test_json_lines_reader_processes_each_record(tmp_path):
     assert [item.doc_id for item in result] == [f"{path.absolute()}-0", f"{path.absolute()}-1"]
 
 
+@pytest.mark.parametrize("line", ['["not", "an", "object"]', '"a string"', "123", "null"])
+def test_json_lines_reader_rejects_a_line_that_is_not_an_object(tmp_path, line):
+    # Story 151 (M1): mirrors the JSON reader's array branch, which raises ValueError on a non-object element.
+    path = tmp_path / "records.jsonl"
+    path.write_text('{"content": "ok"}\n' + line + "\n")
+    with pytest.raises(ValueError):
+        list(FileFormat.JSON_LINES.reader()(path))
+
+
 def test_html_parser_extracts_content_and_metadata():
     result = parse(
         mime_type="text/html",

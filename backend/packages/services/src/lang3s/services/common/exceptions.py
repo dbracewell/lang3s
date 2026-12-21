@@ -91,6 +91,18 @@ class ConflictException(CodedException):
         super().__init__(409, message)
 
 
+class PayloadTooLargeException(CodedException):
+    """Exception raised when a request body exceeds the allowed size (HTTP 413)."""
+
+    def __init__(self, message: str = "Payload Too Large") -> None:
+        """Initialize with an optional custom message defaulting to 'Payload Too Large'.
+
+        Args:
+            message: Generic explanation safe to return to clients.
+        """
+        super().__init__(413, message)
+
+
 class ErrorDetail(BaseModel):
     """Standard error response body: a message plus its HTTP status code.
 

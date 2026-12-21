@@ -26,6 +26,7 @@ dependencies = [
   "ibis-framework[duckdb]>=12.0.0",
   "starlette>=1.10.0",
   "duckdb>=2.0.1",
+  "python-multipart>=0.0.33",
 ]
 
 [tool.uv.sources]

@@ -51,6 +51,34 @@ export type AnalyticsResponse = {
 export type AnalyticsValue = 'mention_count' | 'sentence_count' | 'document_count' | 'metadata_value';
 
 /**
+ * Body_jobsAnnotateUpload
+ */
+export type BodyJobsAnnotateUpload = {
+    /**
+     * Format of every uploaded file
+     */
+    file_format: FileFormat;
+    /**
+     * Files
+     *
+     * Files to annotate
+     */
+    files?: Array<Blob | File> | null;
+    /**
+     * Parameters
+     *
+     * Reader parameters as a FileParameters JSON object
+     */
+    parameters?: string | null;
+    /**
+     * Name
+     *
+     * Job name
+     */
+    name?: string | null;
+};
+
+/**
  * DataType
  */
 export type DataType = 'string' | 'string_array' | 'int' | 'float' | 'boolean' | 'date';
@@ -2137,6 +2165,59 @@ export type JobsAnnotateResponses = {
 };
 
 export type JobsAnnotateResponse = JobsAnnotateResponses[keyof JobsAnnotateResponses];
+
+export type JobsAnnotateUploadData = {
+    body: BodyJobsAnnotateUpload;
+    path?: never;
+    query?: never;
+    url: '/job/annotate/upload';
+};
+
+export type JobsAnnotateUploadErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * Not found
+     */
+    404: ErrorDetail;
+    /**
+     * Payload Too Large
+     */
+    413: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Too Many Requests
+     */
+    429: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type JobsAnnotateUploadError = JobsAnnotateUploadErrors[keyof JobsAnnotateUploadErrors];
+
+export type JobsAnnotateUploadResponses = {
+    /**
+     * Successful Response
+     */
+    201: Job;
+};
+
+export type JobsAnnotateUploadResponse = JobsAnnotateUploadResponses[keyof JobsAnnotateUploadResponses];
 
 export type EntityCountsData = {
     body?: never;
