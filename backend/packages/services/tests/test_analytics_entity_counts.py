@@ -247,8 +247,7 @@ def test_queries_entity_counts_computes_metrics_and_orders_descending(order_by: 
     )
     con = ibis.duckdb.connect()
     try:
-        joined = queries.with_nodes_and_leaves(table, ONTOLOGY)
-        rows = con.to_pyarrow(queries.entity_counts(joined, order_by)).to_pylist()  # type: ignore[arg-type]
+        rows = con.to_pyarrow(queries.entity_counts(table, ONTOLOGY, order_by)).to_pylist()
     finally:
         con.disconnect()
 

@@ -114,52 +114,14 @@ describe("/analytics/entities page", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("renders heading, tabs, and Entity List by default", async () => {
+	it("renders the heading and the entity list directly, without tabs", async () => {
 		await renderPage();
 
 		await expect
 			.element(page.getByRole("heading", { name: "Entities" }))
 			.toBeVisible();
-		await expect
-			.element(page.getByRole("tab", { name: "Entity List" }))
-			.toBeVisible();
-		await expect
-			.element(page.getByRole("tab", { name: "Topics" }))
-			.toBeVisible();
-		await expect
-			.element(page.getByRole("tab", { name: "Metadata" }))
-			.toBeVisible();
 		await expect.element(page.getByText("Alice")).toBeVisible();
-	});
-
-	it("falls back to Entity List when ?tab= is invalid", async () => {
-		navState.setUrl("http://localhost/analytics/entities?tab=bogus");
-		await renderPage();
-
-		await expect
-			.element(page.getByRole("tab", { name: "Entity List" }))
-			.toHaveAttribute("data-state", "active");
-		await expect.element(page.getByText("Alice")).toBeVisible();
-	});
-
-	it("switches between Entity List, Topics, and Metadata tabs and updates URL search params", async () => {
-		await renderPage();
-		await expect.element(page.getByText("Alice")).toBeVisible();
-
-		await page.getByRole("tab", { name: "Topics" }).click();
-		await expect
-			.element(page.getByText("Topics content goes here."))
-			.toBeVisible();
-		await vi.waitFor(() => {
-			expect(navState.url.searchParams.get("tab")).toBe("topics");
-		});
-
-		await page.getByRole("tab", { name: "Metadata" }).click();
-		await expect
-			.element(page.getByText("Metadata content goes here."))
-			.toBeVisible();
-		await vi.waitFor(() => {
-			expect(navState.url.searchParams.get("tab")).toBe("metadata");
-		});
+		expect(page.getByRole("tablist").elements()).toHaveLength(0);
+		expect(page.getByRole("tab").elements()).toHaveLength(0);
 	});
 });
