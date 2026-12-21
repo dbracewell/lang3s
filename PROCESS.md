@@ -3,7 +3,7 @@
 ## Work items
 
 - All work starts from an approved user story in `backlog/`. Each story has a user-facing goal and testable acceptance criteria.
-- A story is done only when every acceptance criterion has a passing test, all `AGENTS.md` quality gates pass, and a human has approved the pull request.
+- A story is done only when every behavioral acceptance criterion has a passing test (non-behavioral stories may skip new tests when confirmed by the human at the Phase 1 checkpoint), all `AGENTS.md` quality gates pass, and a human has approved the pull request.
 - After the story's pull request is merged, mark it done with `scripts/finish-story.sh <id>`. It sets `status: done` and opens a pull request with that change. Don't tick the criteria boxes: they are part of the approved text, so ticking them breaks the approval hash.
 - Scope is fixed by the story. Work outside it goes into a new story, unless it naturally fits within the current story.
 
@@ -29,14 +29,27 @@ Follow-up stories are allowed but must be meaningful. Don't let every story spaw
 
 Stories are implemented interactively in Claude Code using `/tdd <story-id>`, coordinated across isolated sub-agents and an independent reviewer:
 
-1. **Intake & Plan (Orchestrator):** Read the approved story from `backlog/` and load deterministic quality gates from `AGENTS.md`. Propose a task breakdown and target files. Pause for human approval before branching or writing code.
-2. **Red (`test-writer` sub-agent, Claude Opus):** Write failing unit and integration tests mapped directly to the story's acceptance criteria before any implementation exists. Confirm new tests fail for the right reason (missing behavior, not syntax or setup errors). Pause for human review of the tests.
+1. **Intake & Plan (Orchestrator):** Read the approved story from `backlog/` and load deterministic quality gates from `AGENTS.md`. Propose a task breakdown and target files, and state explicitly whether automated tests are needed. Automated tests are required for behavioral and code changes, while non-behavioral stories (such as documentation, workflow/prompt updates, or pure test/code cleanup) may skip the Red phase when confirmed by the human at the Phase 1 checkpoint. Pause for human approval before branching or writing code.
+2. **Red (`test-writer` sub-agent, Claude Opus):** Write failing unit and integration tests mapped directly to the story's acceptance criteria before any implementation exists (skipped when the human confirms at the Phase 1 checkpoint that no automated tests are needed). Confirm new tests fail for the right reason (missing behavior, not syntax or setup errors). Pause for human review of the tests.
 3. **Green (`implementer` sub-agent, Claude Opus):** Write the minimal production code required to make the tests pass and run all deterministic quality gates in `AGENTS.md` (tests, linting, type checking, mutation testing). Never edit, weaken, or delete tests to make them pass; if a test contradicts the story, stop and report the discrepancy to the human.
 4. **Independent Review (`agy` / Gemini Neon):** Claude Code writes `.tdd/review-request.md` with the story ID, acceptance criteria, and modified file paths, then pauses. The human runs `scripts/review.sh` (or `agy`) in a separate terminal to inspect `git diff` and write a structured review to `.tdd/review-feedback.md` (covering Acceptance Criteria Check, Critical/Must Fix, Test Quality, Refactoring Suggestions, and Verdict).
 5. **Refactor & Finalize:** Claude Code reads `.tdd/review-feedback.md` and presents the findings. Claude Code recommends fix now, follow-up story, or drop for each item (see "Triaging gaps and review findings"). The human decides which items to apply now, which meaningful ones become follow-up stories, which to drop, and whether to add edge-case tests (via `test-writer` Red -> `implementer` Green). Re-run all `AGENTS.md` quality gates until they exit `0`, and delete `.tdd/review-request.md` and `.tdd/review-feedback.md` before opening the PR.
 
 - Keep test coverage on new behavior, including failure cases and security-relevant paths.
 - Keep `.tdd/` in `.gitignore` so ephemeral review handoff files are never committed.
+
+## Test hygiene
+
+Automated tests are required for behavioral and code changes. Non-behavioral stories (such as documentation, workflow/prompt updates, or pure test/code cleanup) may skip the Red phase when confirmed by the human at the Phase 1 checkpoint.
+
+Keep the test suite focused on real behavior. Do not write:
+
+- **Tombstone tests** asserting that deleted code, endpoints, modules, or files no longer exist.
+- **Prose, comment, or documentation regex tests** (for example, matching wording in `AGENTS.md`, `README.md`, `.env.example`, or docstrings).
+- **Self-tests of test-only helpers** (fixtures, factories, or utilities that exist only to support tests).
+- **Source-text grepping that duplicates static gates** (linters, typecheckers, `import-linter`, `tach`, or `dependency-cruiser`).
+- **Generated-client codegen tests** that test auto-generated client output rather than application behavior.
+- **Duplicate per-story copies of existing test matrices** — extend existing parametrized tests instead of appending parallel per-story test blocks.
 
 ## Branches and pull requests
 

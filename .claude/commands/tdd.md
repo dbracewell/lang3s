@@ -14,10 +14,12 @@ Read `AGENTS.md` and `PROCESS.md` first to load project conventions and determin
 1. Locate `backlog/$ARGUMENTS.md`. Verify that `status: approved`, that `approved_hash` matches `story_hash` in `scripts/story-lib.sh`, and that `check_structure` passes. If the story is missing, unapproved, or edited after approval, stop and ask me to run `scripts/approve-story.sh $ARGUMENTS`.
 2. Extract the **User Story**, **Acceptance Criteria**, and **Out of scope** (and any tasks).
 3. Briefly inspect relevant codebase files to understand existing patterns and interfaces.
-4. Propose a concrete task breakdown mapped to the Acceptance Criteria and list the target test and source files.
-5. **`[CHECKPOINT]`** Wait for me to confirm or adjust the scope and task list before branching or writing any code. Once approved, create or switch to branch `story/$ARGUMENTS` from `main`.
+4. Propose a concrete task breakdown mapped to the Acceptance Criteria, list the target test and source files, and state explicitly whether automated tests are needed (per `PROCESS.md`).
+5. **`[CHECKPOINT]`** Wait for me to confirm or adjust the scope and task list before branching or writing any code. If automated tests are not needed (e.g., documentation, workflow/prompt updates, or pure test/code cleanup), ask me to confirm skipping Phase 2 (Red). Once approved, create or switch to branch `story/$ARGUMENTS` from `main`.
 
 ### Phase 2: Red (Failing Tests)
+
+*(Skipped when the human confirmed at the Phase 1 `[CHECKPOINT]` that no automated tests are needed.)*
 
 1. Delegate to `test-writer` with the User Story ID, Acceptance Criteria, and target test files.
 2. Present the summary of tests added (mapped to Acceptance Criteria) and confirm they failed for the expected reason (missing behavior, not syntax or setup errors).
@@ -34,10 +36,10 @@ Read `AGENTS.md` and `PROCESS.md` first to load project conventions and determin
    - **User Story ID & Title**
    - **Acceptance Criteria** (verbatim from `backlog/$ARGUMENTS.md`)
    - **Modified Source & Test Files** (list of file paths)
-   - **Review Instructions** telling `agy` to run `git diff main`, inspect the listed files (checking tests against acceptance criteria, correctness, scope, `AGENTS.md` conventions, and security), and write its structured review to `.tdd/review-feedback.md` using these exact sections:
+   - **Review Instructions** telling `agy` to run `git diff main`, inspect the listed files (checking tests against acceptance criteria, test hygiene rules in `PROCESS.md`, correctness, scope, `AGENTS.md` conventions, and security), and write its structured review to `.tdd/review-feedback.md` using these exact sections:
      - `## Acceptance Criteria Check`
      - `## Critical / Must Fix`
-     - `## Test Quality & Missing Edge Cases`
+     - `## Test Quality & Missing Edge Cases` (explicitly flagging any unnecessary, tombstone, prose, or redundant tests)
      - `## Design & Refactoring Suggestions`
      - `## Verdict` (`APPROVE`, `APPROVE WITH MINOR CHANGES`, or `REQUEST CHANGES`)
 2. **`[CHECKPOINT]`** Pause and tell me the handoff is ready (`scripts/review.sh` can be run in another terminal). Wait for me to confirm `.tdd/review-feedback.md` is ready.
