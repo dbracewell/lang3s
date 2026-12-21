@@ -165,7 +165,8 @@ class StructuredFileReader(FileReader):
             doc: Dictionary representing a single record or row.
             parameters: Reader configuration specifying key names and encodings.
             path: Relative or display path descriptor for the document.
-            doc_id: Unique identifier for the document.
+            doc_id: Path-based identifier for the document, used unless `parameters.doc_id` names a key
+                whose value is present and non-empty.
 
         Returns:
             A populated unparsed `File` instance.
@@ -193,6 +194,11 @@ class StructuredFileReader(FileReader):
             doc_metadata = doc.get(key, {})
             if isinstance(doc_metadata, dict):
                 metadata.update(doc_metadata)
+
+        if parameters.doc_id:
+            column_doc_id = doc.get(parameters.doc_id)
+            if column_doc_id is not None and str(column_doc_id) != "":
+                doc_id = str(column_doc_id)
 
         return File(
             path=path,

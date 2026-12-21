@@ -78,6 +78,8 @@ class JsonReader(StructuredFileReader):
             return
 
         for index, doc in enumerate(jsonlines_reader(file_path, encoding=parameters.encoding)):
+            if not isinstance(doc, dict):
+                raise ValueError(f"Expected JSON object on line {index + 1} in {file_path}, got {type(doc).__name__}")
             yield self._create_file(
                 doc=doc,
                 path=f"{file_path}-{index}",

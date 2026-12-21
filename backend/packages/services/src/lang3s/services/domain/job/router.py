@@ -1,8 +1,12 @@
+import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from pydantic import ValidationError
 
-from lang3s.core.io.format import FileFormatInfo, file_format_catalog
+from lang3s.core import config, get_logger
+from lang3s.core.io.format import FileFormat, FileFormatInfo, file_format_catalog
+from lang3s.core.io.format.core import FileParameters
 from lang3s.core.schema import (
     Job,
     JobAnnotateRequest,
@@ -13,12 +17,20 @@ from lang3s.core.schema import (
 )
 from lang3s.services.common.deps import DBSessionDep, RedisDep
 from lang3s.services.common.event import EventType, publish_event
-from lang3s.services.common.exceptions import ErrorDetail, ForbiddenException
+from lang3s.services.common.exceptions import (
+    BadDataException,
+    ErrorDetail,
+    ForbiddenException,
+    TooManyRequestsException,
+)
 from lang3s.services.common.permissions import PermissionAction, Permissions
 from lang3s.services.common.security import AuthedUser, AuthenticatedUserDep
 
 from .repository import JobRepository
 from .schemas import JobListQuery, JobListResponse
+from .upload import batch_records, read_uploads
+
+_logger = get_logger(__name__)
 
 jobs_router = APIRouter(
     prefix="/job",
@@ -230,3 +242,71 @@ async def annotate(
         client=redis,
     )
     return updated_job
+
+
+@jobs_router.post(
+    "/annotate/upload",
+    response_model=Job,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="jobsAnnotateUpload",
+    responses={
+        201: {"model": Job},
+        413: {"model": ErrorDetail, "description": "Payload Too Large"},
+        422: {"model": ErrorDetail},
+        429: {"model": ErrorDetail},
+    },
+)
+async def annotate_upload(
+    file_format: Annotated[FileFormat, Form(description="Format of every uploaded file")],
+    repository: JobRepositoryDep,
+    user: AuthenticatedUserDep,
+    redis: RedisDep,
+    files: Annotated[list[UploadFile] | None, File(description="Files to annotate")] = None,
+    parameters: Annotated[str | None, Form(description="Reader parameters as a FileParameters JSON object")] = None,
+    name: Annotated[str | None, Form(min_length=1, max_length=255, description="Job name")] = None,
+) -> Job:
+    _require_permission(user, Permissions.job.create)
+    try:
+        reader_parameters = FileParameters.model_validate_json(parameters) if parameters else FileParameters()
+    except ValidationError:
+        raise BadDataException("Invalid reader parameters") from None
+    records = await read_uploads(files or [], file_format, reader_parameters, config.annotate_upload_max_bytes)
+    if await repository.get_running_count(JobType.Annotation) > 0:
+        raise TooManyRequestsException("An annotation job is already running")
+
+    job = await repository.create(
+        JobCreateRequest(
+            name=name or f"Annotation {datetime.datetime.now().isoformat()}",
+            type_=JobType.Annotation,
+        ),
+        user.user_id,
+    )
+    try:
+        await publish_event(
+            event_type=EventType.JOB_UPDATE,
+            user_id=job.user_id,
+            payload=job.model_dump(mode="json"),
+            client=redis,
+        )
+        for batch in batch_records(records):
+            await repository.annotate(JobAnnotateRequest(id=job.id, files=batch), redis_client=redis)
+        job = await repository.annotate(JobAnnotateRequest(id=job.id, files=[], complete=True), redis_client=redis)
+    except Exception:
+        try:
+            failed_job = await repository.update(JobUpdateRequest(id=job.id, status=JobStatus.Failed))
+            await publish_event(
+                event_type=EventType.JOB_UPDATE,
+                user_id=failed_job.user_id,
+                payload=failed_job.model_dump(mode="json"),
+                client=redis,
+            )
+        except Exception:
+            _logger.exception("Could not mark upload annotation job %s failed", job.id)
+        raise
+    await publish_event(
+        event_type=EventType.JOB_UPDATE,
+        user_id=job.user_id,
+        payload=job.model_dump(mode="json"),
+        client=redis,
+    )
+    return job

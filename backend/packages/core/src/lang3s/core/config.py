@@ -344,6 +344,11 @@ class Config(BaseSettings):
     )
     """Seconds an active annotation job may go without a batch before the worker marks it failed."""
 
+    annotate_upload_max_bytes: int = Field(
+        default=100 * 1024 * 1024, gt=0, validation_alias="ANNOTATE_UPLOAD_MAX_BYTES"
+    )
+    """Most bytes, summed over all files, one ``POST /job/annotate/upload`` request may upload. Must be positive."""
+
     ####################################################################################
     # Document ingestion and parser settings
     ####################################################################################
