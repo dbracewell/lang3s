@@ -290,7 +290,7 @@ class MultiprocessingManager(BaseSyncManager):
         init_worker_args: tuple = (),
         on_job_complete: Callable[[JobCompleteEvent], None] | None = None,
         *,
-        barrier_timeout: float = 300.0,
+        barrier_timeout: float = 3000.0,
     ) -> Generator[Event[ReturnType] | None, None, None]:
         """Map items from `source_queue` across worker processes and yield mapped results.
 

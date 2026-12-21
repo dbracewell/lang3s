@@ -24,11 +24,13 @@ async def _finalize(topic_model: Lang3sTopicModel) -> None:
     Failures are logged so the caller can still publish.
     """
     logger.info("Finalizing topics (flushing and saving)")
+
     try:
         await asyncio.to_thread(topic_model.flush)
     except Exception:
         logger.exception("Failed to flush topics; skipping the topic write")
         return
+
     try:
         async with async_db_session() as write_session:
             await topic_model.write_topics(
@@ -38,10 +40,12 @@ async def _finalize(topic_model: Lang3sTopicModel) -> None:
     except Exception:
         logger.exception("Failed to write topics; keeping the in-memory topics")
         return
+
     try:
         await asyncio.to_thread(topic_model.save_reducer)
     except Exception:
         logger.exception("Failed to save the topic reducer")
+
     try:
         async with async_db_session() as session:
             await TopicRepository(session).recompute_sentence_topics()

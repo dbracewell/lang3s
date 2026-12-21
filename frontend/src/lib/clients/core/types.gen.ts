@@ -141,6 +141,64 @@ export type DocumentsDeleteAllResponse = {
 };
 
 /**
+ * EntityCoOccurrenceItem
+ *
+ * One simplified entity count result row.
+ */
+export type EntityCoOccurrenceItem = {
+    /**
+     * Term A
+     */
+    term_a: string;
+    /**
+     * Value A
+     */
+    value_a: string;
+    /**
+     * Term B
+     */
+    term_b: string;
+    /**
+     * Value B
+     */
+    value_b: string;
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Npmi
+     */
+    npmi: number;
+};
+
+/**
+ * EntityCoOccurrenceResponse
+ */
+export type EntityCoOccurrenceResponse = {
+    /**
+     * Items
+     */
+    items: Array<EntityCoOccurrenceItem>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
+/**
  * EntityCountItem
  *
  * One simplified entity count result row.
@@ -2041,6 +2099,56 @@ export type EntityCountsResponses = {
 };
 
 export type EntityCountsResponse = EntityCountsResponses[keyof EntityCountsResponses];
+
+export type EntityCoOccurrenceData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Nodes
+         */
+        nodes?: Array<OntologyNodePath> | null;
+    };
+    url: '/analytics/entity_co_occurrence';
+};
+
+export type EntityCoOccurrenceErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type EntityCoOccurrenceError = EntityCoOccurrenceErrors[keyof EntityCoOccurrenceErrors];
+
+export type EntityCoOccurrenceResponses = {
+    /**
+     * Successful Response
+     */
+    200: EntityCoOccurrenceResponse;
+};
+
+export type EntityCoOccurrenceResponse2 = EntityCoOccurrenceResponses[keyof EntityCoOccurrenceResponses];
 
 export type AnalyticsQueryData = {
     body?: never;

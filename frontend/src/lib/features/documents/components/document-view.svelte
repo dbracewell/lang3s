@@ -2,19 +2,27 @@
 	import { client } from "#lib/api.ts";
 	import { ontologyGetMappingOptions } from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
 	import type { Document } from "#lib/clients/core/types.gen.ts";
+	import { OntologySelectorDialog } from "#lib/components/ontology-selector/index.ts";
 	import { ScrollableBox } from "#lib/components/scrollable-box/index.ts";
 	import { Spinner } from "#lib/components/ui/spinner/index.ts";
-	import { DEFAULT_ONTOLOGY_COLOR } from "#lib/features/common/constants.ts";
+	import {
+		DEFAULT_ENTITY_TYPES,
+		DEFAULT_ONTOLOGY_COLOR,
+	} from "#lib/features/common/constants.ts";
 	import { Lan3gsDocument } from "#lib/features/common/text-classes.ts";
 	import Sentence from "#lib/features/documents/components/sentence.svelte";
+	import Pallette from "@lucide/svelte/icons/palette";
 	import { createQuery } from "@tanstack/svelte-query";
-	// adjust path to your generated types
-
+	import { queryParameters, ssp } from "sveltekit-search-params";
 	interface Props {
 		documentData: Document;
 	}
 
 	let { documentData }: Props = $props();
+
+	const params = queryParameters({
+		tags: ssp.array(DEFAULT_ENTITY_TYPES),
+	});
 
 	const ontologyMappingQuery = createQuery(() => ({
 		...ontologyGetMappingOptions({
@@ -64,21 +72,23 @@
 				<Sentence
 					{index}
 					{sentence}
-					annotations={["entity"]}
+					annotations={params.tags}
 				/>
 			{/each}
 		</ScrollableBox.ScrollArea>
 
-		<!-- <OntologySelectorDialog
+		<OntologySelectorDialog
 			size="sm"
 			variant="listButton"
 			class="w-fit"
-			defaultCheckedNodes={tags.checkedNodes}
-			onSelect={tags.setCheckedNodes}
+			defaultCheckedNodes={params.tags}
+			onSelect={(selectedNodes) => {
+				params.tags = selectedNodes;
+			}}
 		>
 			{#snippet trigger()}
-				<PaletteIcon /> Select annotations to view
+				<Pallette /> Select annotations to view
 			{/snippet}
-		</OntologySelectorDialog> -->
+		</OntologySelectorDialog>
 	</ScrollableBox.Container>
 {/if}

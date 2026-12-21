@@ -41,3 +41,4 @@ Return a concise summary to the orchestrator:
 - Don't edit existing tests unless the story explicitly changes the behavior they cover.
 - Never touch `backlog/` story files, `scripts/`, `.importlinter`, `tach.toml`, `.dependency-cruiser.cjs`, `stryker.config.mjs`, or lint and type configuration.
 - **NEVER** edit files in `backlog/`—only a human approves or finishes stories.
+- **ONLY** write tests for major algorithms do not tests constants and trivial getters/setters unless the story explicitly requires it.

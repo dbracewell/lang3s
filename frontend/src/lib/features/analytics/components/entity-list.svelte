@@ -241,7 +241,7 @@
 				class="flex items-center justify-between gap-4 border-t bg-muted p-2"
 			>
 				<span class="text-sm whitespace-nowrap text-muted-foreground">
-					{total} total
+					{total.toLocaleString()} total
 				</span>
 				<OffsetPagination
 					{total}

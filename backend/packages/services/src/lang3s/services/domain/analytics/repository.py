@@ -18,6 +18,9 @@ from .schemas import (
     AnalyticsItem,
     AnalyticsQuery,
     AnalyticsResponse,
+    EntityCoOccurrenceItem,
+    EntityCoOccurrenceQuery,
+    EntityCoOccurrenceResponse,
     EntityCountItem,
     EntityCountQuery,
     EntityCountResponse,
@@ -35,8 +38,45 @@ class AnalyticsRepository:
     def __init__(self, root: Path) -> None:
         self.root = root
 
+    async def entity_co_occurrence(
+        self,
+        query: EntityCoOccurrenceQuery,
+        ontology: Sequence[queries.OntologyRow],
+    ) -> EntityCoOccurrenceResponse:
+        def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
+            table = sources.annotations(con, config.analytics_data_dir)
+            if table is None:
+                return 0, []
+            series = queries.entity_cooccurrence(table, ontology)
+            total = int(series.count().to_pyarrow().as_py())
+            records = series.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
+            return total, records
+
+        total, records = await DuckDBRunner(logger=logger).run(fn)
+        total_pages = math.ceil(total / query.limit) if query.limit > 0 else 0
+        cursor = query.cursor
+        return EntityCoOccurrenceResponse(
+            items=[
+                EntityCoOccurrenceItem(
+                    term_a=str(r["term_a"]),
+                    value_a=str(r["value_a"]),
+                    term_b=str(r["term_b"]),
+                    value_b=str(r["value_b"]),
+                    count=int(r["cooc_count"]),
+                    npmi=float(r["npmi"]),
+                )
+                for r in records
+            ],
+            total=total,
+            total_pages=total_pages,
+            next_cursor=cursor + 1 if cursor < total_pages else None,
+            previous_cursor=min(cursor - 1, total_pages) if cursor > 1 and total_pages > 0 else None,
+        )
+
     async def entity_counts(
-        self, query: EntityCountQuery, ontology: Sequence[queries.OntologyRow]
+        self,
+        query: EntityCountQuery,
+        ontology: Sequence[queries.OntologyRow],
     ) -> EntityCountResponse:
         """Return one page of entity count rows ordered by ``query.order_by``, through ``DuckDBRunner``."""
 
@@ -44,10 +84,7 @@ class AnalyticsRepository:
             table = sources.annotations(con, self.root)
             if table is None:
                 return 0, []
-            table = queries.with_nodes_and_leaves(table, ontology)
-            if table is None:
-                return 0, []
-            series = queries.entity_counts(table, query.order_by)
+            series = queries.entity_counts(table, ontology, query.order_by)
             total = int(series.count().to_pyarrow().as_py())
             records = series.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
             return total, records
