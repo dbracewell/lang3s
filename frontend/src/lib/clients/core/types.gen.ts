@@ -330,6 +330,52 @@ export type File = {
 };
 
 /**
+ * FileFormat
+ *
+ * Enumeration of supported input file formats and reader factories.
+ *
+ * Provides a convenience method `.reader(**kwargs)` to instantiate the configured
+ * reader for that format.
+ */
+export type FileFormat = 'text' | 'markdown' | 'html' | 'csv' | 'tsv' | 'json' | 'file' | 'json_lines' | 'file_lines';
+
+/**
+ * FileFormatInfo
+ *
+ * Describes one supported input file format for clients choosing how to upload files.
+ */
+export type FileFormatInfo = {
+    /**
+     * The file format identifier
+     */
+    format: FileFormat;
+    /**
+     * Label
+     *
+     * Short human-readable name of the format
+     */
+    label: string;
+    /**
+     * Description
+     *
+     * Plain-language explanation of how files become documents
+     */
+    description: string;
+    /**
+     * Extensions
+     *
+     * Lowercase file extensions, with a leading dot, the reader accepts
+     */
+    extensions: Array<string>;
+    /**
+     * Parameters
+     *
+     * Names of the FileParameters fields this format reads
+     */
+    parameters: Array<string>;
+};
+
+/**
  * GlobalMetadata
  */
 export type GlobalMetadataInput = {
@@ -1999,6 +2045,49 @@ export type JobsUpdateJobResponses = {
 };
 
 export type JobsUpdateJobResponse = JobsUpdateJobResponses[keyof JobsUpdateJobResponses];
+
+export type JobsListFileFormatsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/job/annotate/formats';
+};
+
+export type JobsListFileFormatsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * Not found
+     */
+    404: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type JobsListFileFormatsError = JobsListFileFormatsErrors[keyof JobsListFileFormatsErrors];
+
+export type JobsListFileFormatsResponses = {
+    /**
+     * Response 200 Jobslistfileformats
+     *
+     * Successful Response
+     */
+    200: Array<FileFormatInfo>;
+};
+
+export type JobsListFileFormatsResponse = JobsListFileFormatsResponses[keyof JobsListFileFormatsResponses];
 
 export type JobsAnnotateData = {
     body: JobAnnotateRequest;
