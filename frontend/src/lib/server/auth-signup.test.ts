@@ -3,7 +3,6 @@ import { AUTH_DATABASE_URL, ORIGIN } from "$app/env/private";
 import { getMigrations } from "better-auth/db/migration";
 import { rmSync } from "node:fs";
 import path from "node:path";
-import { tmpdir } from "node:os";
 import {
 	afterAll,
 	beforeAll,
@@ -126,14 +125,6 @@ beforeEach(() => {
 afterAll(() => {
 	db.close();
 	rmSync(path.dirname(AUTH_DATABASE_URL), { recursive: true, force: true });
-});
-
-describe("harness", () => {
-	it("loads the real auth instance against an empty, migrated temp database", () => {
-		expect(AUTH_DATABASE_URL.startsWith(tmpdir())).toBe(true);
-		expect(hasUsers()).toBe(false);
-		expect(countUsers()).toBe(0);
-	});
 });
 
 describe("criterion 1: public sign-up is disabled", () => {

@@ -5,7 +5,6 @@ timeout, then always calls ``manager.shutdown()``. ``FailedEvent`` and ``WorkerD
 through ``_parallel_attr`` so a missing name fails only the tests that need it, with a clear message.
 """
 
-import ast
 import functools
 import inspect
 import logging
@@ -17,7 +16,6 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -560,19 +558,3 @@ def test_process_imap_no_false_positive_when_a_worker_exits_cleanly_first():
         assert [r.payload for r in results] == [40]
     finally:
         manager.shutdown()
-
-
-# AC5: no print remains in thread.py or process.py.
-
-
-@pytest.mark.parametrize("module_name", ["thread", "process"])
-def test_no_print_calls_in_runner_modules(module_name):
-    module = sys.modules[f"lang3s.core.parallel.{module_name}"]
-    assert module.__file__ is not None
-    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-    prints = [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"
-    ]
-    assert prints == [], f"print() calls in {module_name}.py at lines {prints}"

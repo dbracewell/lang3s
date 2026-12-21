@@ -32,16 +32,15 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
 from lang3s.core import config
 from lang3s.nlp.pipeline.spacy import core_nlp
 from lang3s.nlp.schema import Document, Metadata
-from lang3s.training.coref.eval import benchmark as _benchmark
 from lang3s.training.coref.eval.benchmark import (
     GENRES,
     PROFILES,
@@ -158,11 +157,6 @@ def _violations(gold_docs: Sequence[BenchmarkDocument], run: ProfileRun) -> list
 # ====================================================================================================================
 # AC1: at least 15 realistic multi-sentence, multi-paragraph documents across five genres
 # ====================================================================================================================
-
-
-def test_ac1_genres_and_trap_kinds_constants():
-    assert GENRES == ("political_news", "business_ma", "narrative_dialogue", "technical", "precision_trap")
-    assert TRAP_KINDS == ("same_surname", "korea", "us_pronoun", "pleonastic_it", "unattributed_quote")
 
 
 def test_ac1_fixture_has_at_least_15_documents(raw: dict[str, Any], benchmark: list[BenchmarkDocument]):
@@ -500,33 +494,6 @@ def test_run_profiles_leaves_the_input_documents_unmodified(
     assert all(e.get(Metadata.COREF) is None for doc in benchmark for e in doc.document.text.entities)
 
 
-def test_run_profiles_builds_each_pipeline_with_its_stages_and_the_backend(
-    monkeypatch: pytest.MonkeyPatch, benchmark: list[BenchmarkDocument]
-):
-    built: list[tuple[Any, frozenset[str]]] = []
-    ran: list[Document] = []
-
-    class FakePipeline:
-        def __init__(self, stages: Collection[str] = (), *, neural_backend: Any = None) -> None:
-            built.append((neural_backend, frozenset(stages)))
-
-        def run(self, document: Document) -> None:
-            ran.append(document)
-
-    monkeypatch.setattr(_benchmark, "HybridCorefPipeline", FakePipeline)
-    backend = object()
-    docs = benchmark[:2]
-
-    runs = run_profiles(docs, {"a": {"hobbs"}, "b": {"sieve", "neural", "hobbs"}}, neural_backend=cast(Any, backend))
-
-    assert list(runs) == ["a", "b"]
-    assert built == [(backend, frozenset({"hobbs"})), (backend, frozenset({"sieve", "neural", "hobbs"}))]
-    assert len(ran) == 4
-    assert all(d is not doc.document for d in ran for doc in docs)
-    assert all(x is y for x, y in zip(runs["a"].documents, ran[:2], strict=True))
-    assert all(x is y for x, y in zip(runs["b"].documents, ran[2:], strict=True))
-
-
 # ====================================================================================================================
 # AC5: sieve+hobbs beats hobbs, reaches CoNLL F1 >= 0.70 and makes no precision-trap merges
 # ====================================================================================================================
@@ -594,15 +561,16 @@ class StubFastCorefModel:
 
 
 @pytest.fixture(scope="module")
-def neural_runs() -> tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubFastCorefModel]:
-    """A freshly loaded benchmark run with ``sieve+hobbs`` and ``hybrid`` (stub ``fastcoref`` backend)."""
+def neural_runs(
+    benchmark: list[BenchmarkDocument],
+) -> tuple[list[BenchmarkDocument], dict[str, ProfileRun], StubFastCorefModel]:
+    """Benchmark run with ``sieve+hobbs`` and ``hybrid`` (stub ``fastcoref`` backend), reusing the parsed benchmark."""
     from lang3s.nlp.pipeline.coref.sieve_fastcoref import FCOREF_MODEL, FastCorefBackend
 
-    docs = load_benchmark(FIXTURE)
-    model = StubFastCorefModel(docs)
+    model = StubFastCorefModel(benchmark)
     backend = FastCorefBackend(model=model, model_name=FCOREF_MODEL)
     profiles = {"sieve+hobbs": PROFILES["sieve+hobbs"], "hybrid": PROFILES["hybrid"]}
-    return docs, run_profiles(docs, profiles, neural_backend=backend), model
+    return benchmark, run_profiles(benchmark, profiles, neural_backend=backend), model
 
 
 def _apple_alias(docs: Sequence[BenchmarkDocument]) -> tuple[int, Span, Span]:

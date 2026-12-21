@@ -8,6 +8,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from lang3s.ml.layer.adapter import (
+    DoRA,
     DoRAActivationAdapter,
     DoRAActivationAdapterForSequence,
     LoRA,
@@ -327,3 +328,16 @@ def test_lora_linear_wrapper_matches_base_layer_at_init() -> None:
 
     with torch.no_grad():
         torch.testing.assert_close(lora(x), base(x), atol=ATOL, rtol=0.0)
+
+
+def test_dora_linear_wrapper() -> None:
+    base_linear = nn.Linear(32, 16)
+    dora_layer = DoRA(base_linear, rank=4, alpha=8)
+    x = torch.randn(3, 32)
+
+    out = dora_layer(x)
+    assert out.shape == (3, 16)
+    out.sum().backward()
+    assert dora_layer.lora_A.grad is not None
+    assert dora_layer.lora_B.grad is not None
+    assert dora_layer.m.grad is not None

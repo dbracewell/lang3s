@@ -261,7 +261,7 @@ describe("SSEStream with the SharedWorker (criteria 2, 4, 5)", () => {
 		expect(posted()).toContainEqual({ type: "logout" });
 	});
 
-	it("criterion 2: signOut() with no active subscriber still posts logout to the shared worker", () => {
+	it("criterion 2: signOut() with no active subscriber still posts logout and unload without closing the port", () => {
 		const stream = new SSEStream({ url: STREAM_URL });
 
 		stream.signOut();
@@ -269,6 +269,7 @@ describe("SSEStream with the SharedWorker (criteria 2, 4, 5)", () => {
 		expect(fakeWorkers.instances).toHaveLength(1);
 		const port = fakeWorkers.instances[0]!.port;
 		expect(port.posted).toEqual([{ type: "logout" }, { type: "unload" }]);
+		expect(port.closeCalls).toBe(0);
 	});
 
 	it("criterion 2: signOut() after the last subscriber is gone still posts logout", () => {
@@ -672,19 +673,6 @@ describe("SSEStream worker path status on user switch (criterion 2)", () => {
 		flushSync();
 
 		expect(stream.status).toBe("open");
-	});
-});
-
-describe("SSEStream signOut() without a subscriber (criterion 2)", () => {
-	it("criterion 2: posts logout and unload and does not close the port (the worker removes it on unload)", () => {
-		const stream = new SSEStream({ url: STREAM_URL });
-
-		stream.signOut();
-
-		expect(fakeWorkers.instances).toHaveLength(1);
-		const port = lastPort();
-		expect(port.posted).toEqual([{ type: "logout" }, { type: "unload" }]);
-		expect(port.closeCalls).toBe(0);
 	});
 });
 

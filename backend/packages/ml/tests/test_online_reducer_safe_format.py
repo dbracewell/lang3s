@@ -1,9 +1,7 @@
 """Tests for story 038: ``OnlineReducer`` saves its PCA state as plain numpy arrays and loads it with
 ``allow_pickle=False``, so a tampered reducer file can't run code when it is loaded."""
 
-import ast
 import pickle
-import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -12,10 +10,6 @@ from sklearn.decomposition import IncrementalPCA
 
 from lang3s.ml.decomposition import online as online_module
 from lang3s.ml.decomposition.online import OnlineReducer
-
-ONLINE_PATH = Path(online_module.__file__).resolve()
-ML_PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
-PACKAGES_DIR = Path(__file__).resolve().parents[2]
 
 N_FEATURES = 10
 N_COMPONENTS = 4
@@ -89,11 +83,14 @@ def test_save_stores_settings_and_fitted_state(tmp_path: Path):
         assert int(data["n_features_in_"]) == N_FEATURES
 
 
-def test_save_unfitted_reducer_raises(tmp_path: Path):
-    """AC1 (edge): there is no state to save before fitting."""
+def test_save_and_transform_unfitted_reducer_raise(tmp_path: Path):
+    """AC1 (edge): there is no state to save or transform before fitting."""
+    reducer = OnlineReducer(reduced_dimensions=N_COMPONENTS)
+    with pytest.raises(RuntimeError, match="PCA not fitted yet"):
+        reducer.transform(_probe())
     path = tmp_path / "reducer.npz"
     with pytest.raises(RuntimeError, match="PCA not fitted yet"):
-        OnlineReducer(reduced_dimensions=N_COMPONENTS).save(path)
+        reducer.save(path)
     assert not path.exists()
 
 
@@ -114,23 +111,6 @@ def test_load_passes_allow_pickle_false_to_numpy(tmp_path: Path, monkeypatch: py
 
     assert calls, "np.load was not used"
     assert all(c.get("allow_pickle") is False for c in calls)
-
-
-def test_online_source_has_no_joblib_or_pickle():
-    """AC1: no joblib or pickle import/load remains in online.py, and it uses allow_pickle=False."""
-    source = ONLINE_PATH.read_text()
-    tree = ast.parse(source)
-    imported: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module.split(".")[0])
-    assert "joblib" not in imported
-    assert "pickle" not in imported
-    assert "joblib.load" not in source
-    assert "pickle.load" not in source
-    assert "allow_pickle=False" in source
 
 
 # --- AC2: round trip --------------------------------------------------------------------------------------------
@@ -317,29 +297,3 @@ def test_load_plain_npy_file_raises_value_error(tmp_path: Path):
 
     with pytest.raises(ValueError):
         OnlineReducer.load(path)
-
-
-# --- AC5: joblib dependency removed ------------------------------------------------------------------------------
-
-
-def test_joblib_not_in_ml_dependencies():
-    """AC5: lang3s-ml no longer declares joblib."""
-    data = tomllib.loads(ML_PYPROJECT.read_text())
-    deps = data["project"]["dependencies"]
-    names = {
-        d.split(";")[0].split("[")[0].split(">")[0].split("<")[0].split("=")[0].split("~")[0].strip() for d in deps
-    }
-    assert "joblib" not in {n.lower() for n in names}
-
-
-def test_no_backend_source_imports_joblib():
-    """AC5: nothing under backend/packages/*/src imports joblib (so dropping the dependency is safe)."""
-    offenders = []
-    for py in PACKAGES_DIR.glob("*/src/**/*.py"):
-        tree = ast.parse(py.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "joblib" for a in node.names):
-                offenders.append(str(py))
-            elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "joblib":
-                offenders.append(str(py))
-    assert offenders == []

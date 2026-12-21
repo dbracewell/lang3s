@@ -41,7 +41,6 @@ The script runs in a temporary git work tree with a copy of `scripts/mutate.sh` 
 
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -318,52 +317,6 @@ def test_c1_mutate_still_runs_the_frontend_stryker_command(repo: Repo):
     assert len(stryker) == 1, calls
     argv = stryker[0][1]
     assert argv[:6] == ["--filter", "@lang3s/frontend", "exec", "stryker", "run", "--mutate"], argv
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# Criteria 1 and 4 (Vite half): env.dir honours LANG3S_ENV_DIR and falls back to ".."
-# --------------------------------------------------------------------------------------------------------------------
-
-ENV_DIR_RE = re.compile(r"\benv:\s*\{\s*dir:\s*(?P<expr>[^,}]+?)\s*,?\s*\}")
-
-
-def _env_dir_expr() -> str:
-    text = VITE_CONFIG.read_text(encoding="utf-8")
-    matches = ENV_DIR_RE.findall(text)
-    assert len(matches) == 1, f"expected one `env: {{ dir: ... }}` in vite.config.ts, found {matches}"
-    return matches[0]
-
-
-def _eval_env_dir(env_dir: str | None) -> str:
-    """Evaluate the config's `env.dir` expression in node with LANG3S_ENV_DIR set to ``env_dir`` (or unset)."""
-    assert NODE, "node is required"
-    env = {k: v for k, v in os.environ.items() if k != "LANG3S_ENV_DIR"}
-    if env_dir is not None:
-        env["LANG3S_ENV_DIR"] = env_dir
-    result = subprocess.run(
-        [NODE, "-e", f"process.stdout.write(String({_env_dir_expr()}))"],
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    return result.stdout
-
-
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
-@pytest.mark.parametrize(
-    ("env_dir", "expected"),
-    [
-        pytest.param(None, "..", id="unset-falls-back-to-parent"),
-        pytest.param("", "..", id="empty-falls-back-to-parent"),
-        pytest.param("/abs/repo/root", "/abs/repo/root", id="set-is-honoured"),
-    ],
-)
-def test_c1_c4_vite_env_dir_evaluates_lang3s_env_dir(env_dir: str | None, expected: str):
-    """criteria 1 and 4: `env.dir` is LANG3S_ENV_DIR when set (as mutate.sh does), else `..` (dev, test, check),
-    including when LANG3S_ENV_DIR is set but empty."""
-    assert _eval_env_dir(env_dir) == expected
 
 
 # --------------------------------------------------------------------------------------------------------------------

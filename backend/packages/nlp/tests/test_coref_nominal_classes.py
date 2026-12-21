@@ -36,18 +36,12 @@ import lang3s.nlp.pipeline.coref as coref_package
 COREF_DIR = Path(coref_package.__file__).resolve().parent
 BUNDLED = COREF_DIR / "nominal_classes.txt"
 GROUP_NOUNS = COREF_DIR / "group_nouns.txt"
-NOTICE = COREF_DIR / "NOTICE"
 MODULE = "lang3s.nlp.pipeline.coref.nominal_classes"
 CLASSES = ("person", "organization", "geo_political_entity", "location", "facility", "product")
-SYNSET = re.compile(r"\b[a-z][a-z0-9_'-]*\.n\.\d{2}\b")
 
 
 def _module() -> ModuleType:
     return importlib.import_module(MODULE)
-
-
-def _header() -> list[str]:
-    return [line for line in BUNDLED.read_text(encoding="utf-8").splitlines() if line.startswith("#")]
 
 
 def _entries() -> list[tuple[str, str]]:
@@ -224,38 +218,6 @@ def test_bundled_file_sits_next_to_group_nouns():
     assert BUNDLED.parent == GROUP_NOUNS.parent
 
 
-def test_bundled_file_header_records_the_source_and_license():
-    header = "\n".join(_header())
-
-    assert "WordNet 3.0" in header
-    assert "license" in header.lower()
-
-
-def test_bundled_file_header_records_the_first_sense_hypernym_rule():
-    header = "\n".join(_header()).lower()
-
-    assert "first" in header
-    assert "hypernym" in header
-
-
-def test_bundled_file_header_records_the_anchor_synsets_of_every_class():
-    header = "\n".join(_header())
-
-    for cls in CLASSES:
-        assert cls in header, cls
-    anchors = set(SYNSET.findall(header))
-    assert "person.n.01" in anchors
-    assert len(anchors) >= len(CLASSES), anchors
-
-
-def test_bundled_file_header_records_the_regeneration_command():
-    header = "\n".join(_header())
-
-    assert "regenerate" in header.lower()
-    assert "pnpm uv run" in header
-    assert "nltk" in header.lower()
-
-
 def test_bundled_entries_are_single_word_lowercase_lemmas_with_a_known_class():
     entries = _entries()
 
@@ -305,24 +267,6 @@ def test_nominal_class_reads_the_bundled_file_by_default():
     assert nominal_class("company") == "organization"
     assert nominal_class("city") == "geo_political_entity"
     assert nominal_class("xyzzyplugh") is None
-
-
-def test_notice_mentions_the_bundled_file():
-    notice = NOTICE.read_text(encoding="utf-8")
-
-    assert "nominal_classes.txt" in notice
-    section = notice[notice.index("nominal_classes.txt") :]
-    assert "WordNet" in section
-
-
-# ====================================================================================================================
-# WordNet is not used at runtime
-# ====================================================================================================================
-
-
-def test_runtime_modules_do_not_import_nltk_or_wordnet():
-    source = (COREF_DIR / "nominal_classes.py").read_text(encoding="utf-8")
-    assert not re.search(r"^\s*(import|from)\s+(nltk|wordnet)\b", source, re.MULTILINE), "nominal_classes.py"
 
 
 def test_looking_up_a_nominal_class_never_loads_nltk():

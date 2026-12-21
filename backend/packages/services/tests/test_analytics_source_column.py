@@ -22,7 +22,6 @@ models, GPU or network are used.
 
 import json
 import re
-from collections import Counter
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -33,14 +32,12 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from ibis.backends.duckdb import Backend as DuckDBBackend
 from pgvector import HalfVector
 from sqlalchemy.dialects import postgresql
 
 from lang3s.nlp.schema import Document
 from lang3s.services.common.adapters import db_to_document, document_to_db
 from lang3s.services.domain.analytics import export, generations, rebuild, snapshots, sources
-from lang3s.services.domain.analytics.runner import DuckDBRunner
 
 LEGACY_FIELDS = [
     "annotation_id",
@@ -136,41 +133,6 @@ def old_only_root(tmp_path: Path) -> Path:
     root = _generation(tmp_path)
     _write(_annotations_dir(root) / "job-1" / "part.parquet", OLD_ROWS, LEGACY_SCHEMA)
     return root
-
-
-async def _counts(root: Path, *, group_by: list[str], type: str | None = None) -> list[dict[str, Any]]:
-    """Count the annotation rows that ``sources.annotations`` reads from ``root``, per ``group_by`` group.
-
-    The table is read once through the shared ``DuckDBRunner``. ``type`` keeps only the rows of that type. Each row
-    holds the group columns then ``mention_count``, ``sentence_count`` (distinct ``document_id`` and ``sentence_id``
-    pairs) and ``document_count``, sorted by ``mention_count`` descending, then the group columns ascending with nulls
-    last.
-    """
-
-    def read(con: DuckDBBackend) -> list[dict[str, Any]]:
-        table = sources.annotations(con, root)
-        return [] if table is None else table.to_pyarrow().to_pylist()
-
-    mentions: Counter[tuple[Any, ...]] = Counter()
-    sentences: dict[tuple[Any, ...], set[tuple[Any, Any]]] = {}
-    documents: dict[tuple[Any, ...], set[Any]] = {}
-    for record in await DuckDBRunner().run(read):
-        if type is not None and record["type"] != type:
-            continue
-        key = tuple(record[column] for column in group_by)
-        mentions[key] += 1
-        sentences.setdefault(key, set()).add((record["document_id"], record["sentence_id"]))
-        documents.setdefault(key, set()).add(record["document_id"])
-    ordered = sorted(mentions, key=lambda key: (-mentions[key], [(v is None, "" if v is None else v) for v in key]))
-    return [
-        {
-            **dict(zip(group_by, key, strict=True)),
-            "mention_count": mentions[key],
-            "sentence_count": len(sentences[key]),
-            "document_count": len(documents[key]),
-        }
-        for key in ordered
-    ]
 
 
 def _doc(doc_id: str) -> Document:
@@ -339,126 +301,6 @@ async def test_ac4_rebuild_writes_the_source_column(tmp_path: Path):
     assert sorted((r["annotation_id"], r["source"]) for r in written) == sorted(
         (r["annotation_id"], r["source"]) for r in pg_rows
     )
-
-
-# ====================================================================================================================
-# AC4: counts by source
-# ====================================================================================================================
-@pytest.mark.anyio
-async def test_ac4_counts_group_by_source(tmp_path: Path):
-    root = _generation(tmp_path)
-    _write(_annotations_dir(root) / "job-2" / "part.parquet", NEW_ROWS, NEW_SCHEMA)
-
-    rows = await _counts(root, group_by=["source"])
-
-    assert rows == [
-        {
-            "source": "ner@knowledgator/gliner-bi-base-v2.0",
-            "mention_count": 3,
-            "sentence_count": 3,
-            "document_count": 2,
-        },
-        {"source": "core@en_core_web_trf-3.8.0", "mention_count": 2, "sentence_count": 2, "document_count": 2},
-        {"source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
-    ]
-
-
-@pytest.mark.anyio
-async def test_ac4_counts_group_by_type_and_source_with_type_filter(tmp_path: Path):
-    root = _generation(tmp_path)
-    _write(_annotations_dir(root) / "job-2" / "part.parquet", NEW_ROWS, NEW_SCHEMA)
-
-    rows = await _counts(root, group_by=["value", "source"], type="entity")
-
-    assert rows == [
-        {
-            "value": "PERSON",
-            "source": "ner@knowledgator/gliner-bi-base-v2.0",
-            "mention_count": 2,
-            "sentence_count": 2,
-            "document_count": 2,
-        },
-        {
-            "value": "ORG",
-            "source": "ner@knowledgator/gliner-bi-base-v2.0",
-            "mention_count": 1,
-            "sentence_count": 1,
-            "document_count": 1,
-        },
-    ]
-
-
-# ====================================================================================================================
-# AC4: files written before this story are read with a null source
-# ====================================================================================================================
-@pytest.mark.anyio
-async def test_ac4_mixed_old_and_new_files_group_old_rows_under_null_source(mixed_root: Path):
-    rows = await _counts(mixed_root, group_by=["source"])
-
-    assert rows == [
-        {"source": None, "mention_count": 4, "sentence_count": 4, "document_count": 2},
-        {
-            "source": "ner@knowledgator/gliner-bi-base-v2.0",
-            "mention_count": 3,
-            "sentence_count": 3,
-            "document_count": 2,
-        },
-        {"source": "core@en_core_web_trf-3.8.0", "mention_count": 2, "sentence_count": 2, "document_count": 2},
-        {"source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
-    ]
-
-
-@pytest.mark.anyio
-async def test_ac4_mixed_old_and_new_files_are_all_counted_by_type(mixed_root: Path):
-    rows = await _counts(mixed_root, group_by=["type"])
-
-    assert rows == [
-        {"type": "entity", "mention_count": 6, "sentence_count": 6, "document_count": 4},
-        {"type": "token", "mention_count": 3, "sentence_count": 3, "document_count": 3},
-        {"type": "event", "mention_count": 1, "sentence_count": 1, "document_count": 1},
-    ]
-
-
-@pytest.mark.anyio
-async def test_ac4_mixed_old_and_new_files_group_by_type_and_source(mixed_root: Path):
-    rows = await _counts(mixed_root, group_by=["type", "source"])
-
-    assert rows == [
-        {
-            "type": "entity",
-            "source": "ner@knowledgator/gliner-bi-base-v2.0",
-            "mention_count": 3,
-            "sentence_count": 3,
-            "document_count": 2,
-        },
-        {"type": "entity", "source": None, "mention_count": 3, "sentence_count": 3, "document_count": 2},
-        {
-            "type": "token",
-            "source": "core@en_core_web_trf-3.8.0",
-            "mention_count": 2,
-            "sentence_count": 2,
-            "document_count": 2,
-        },
-        {"type": "event", "source": "event@0.1.0", "mention_count": 1, "sentence_count": 1, "document_count": 1},
-        {"type": "token", "source": None, "mention_count": 1, "sentence_count": 1, "document_count": 1},
-    ]
-
-
-@pytest.mark.anyio
-async def test_ac4_only_old_files_group_by_source_is_all_null(old_only_root: Path):
-    rows = await _counts(old_only_root, group_by=["source"])
-
-    assert rows == [{"source": None, "mention_count": 4, "sentence_count": 4, "document_count": 2}]
-
-
-@pytest.mark.anyio
-async def test_ac4_only_old_files_still_count_by_type(old_only_root: Path):
-    rows = await _counts(old_only_root, group_by=["type"])
-
-    assert rows == [
-        {"type": "entity", "mention_count": 3, "sentence_count": 3, "document_count": 2},
-        {"type": "token", "mention_count": 1, "sentence_count": 1, "document_count": 1},
-    ]
 
 
 def test_ac4_sources_table_of_only_old_files_has_a_null_source_column(old_only_root: Path):

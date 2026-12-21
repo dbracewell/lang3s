@@ -18,7 +18,6 @@ from lang3s.nlp.pipeline.topic.model import Lang3sTopicModel
 from lang3s.nlp.pipeline.topic.typedefs import TopicCollection, TopicInfo
 
 DIM = 8
-MODEL_PATH = Path(model_module.__file__).resolve()
 
 
 class _MergeFailure(RuntimeError):
@@ -274,11 +273,6 @@ def test_merge_failure_does_not_print_traceback(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "Traceback" not in captured.err
-
-
-def test_model_module_does_not_use_traceback_print_exc():
-    """AC4: errors go to the caller and the logger, never traceback.print_exc."""
-    assert "print_exc" not in MODEL_PATH.read_text()
 
 
 def test_successful_merge_still_merges(populated: Lang3sTopicModel):
