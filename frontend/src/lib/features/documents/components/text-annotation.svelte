@@ -8,6 +8,7 @@
 	import type { Lang3sTextAnnotation } from "#lib/features/common/text-classes.ts";
 	import { formatURLSearchParams } from "#lib/formatters.ts";
 	import { cn } from "#lib/utils.ts";
+	import DatabaseIcon from "@lucide/svelte/icons/database";
 	import Search from "@lucide/svelte/icons/search";
 
 	interface Props {
@@ -169,10 +170,25 @@
 		</div>
 	</div>
 
-	<div class="absolute -top-2 -right-2 z-5 hidden group-hover:flex">
+	<div class="absolute -top-2 -right-2 z-5 hidden gap-0.5 group-hover:flex">
+		{#if annotation.kb_id != null}
+			<Button
+				size="icon-sm"
+				href={`/kb/${annotation.kb_id}`}
+				aria-label="View in Knowledge Base"
+				title="View in Knowledge Base"
+				class={cn(
+					"flex size-5 items-center justify-center border p-0!",
+				)}
+			>
+				<DatabaseIcon class="size-3" />
+			</Button>
+		{/if}
 		<Button
 			size="icon-sm"
 			href={searchHref}
+			aria-label="Search annotation"
+			title="Search annotation"
 			class={cn("flex size-5 items-center justify-center border p-0!")}
 		>
 			<Search class="size-3" />

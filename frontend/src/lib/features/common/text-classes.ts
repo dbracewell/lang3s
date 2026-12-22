@@ -12,6 +12,7 @@ export class Lang3sTextAnnotation {
 	type: string;
 	value: string;
 	color: string;
+	kb_id: number | null;
 	metadata_json: Record<string, unknown> = {};
 	textObject: Lang3sText | undefined = undefined;
 
@@ -24,6 +25,7 @@ export class Lang3sTextAnnotation {
 		value,
 		metadata_json,
 		color,
+		kb_id,
 	}: TextAnnotationProps) {
 		this.id = id ?? "";
 		this.content = content;
@@ -33,6 +35,7 @@ export class Lang3sTextAnnotation {
 		this.value = value;
 		this.metadata_json = metadata_json ?? {};
 		this.color = color ?? "SLATE";
+		this.kb_id = kb_id ?? null;
 	}
 
 	protected setTextObject = (textObject: Lang3sText) => {

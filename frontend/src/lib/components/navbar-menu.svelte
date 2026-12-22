@@ -14,6 +14,7 @@
 	import ChartAreaIcon from "@lucide/svelte/icons/chart-area";
 	import UserCircleIcon from "@lucide/svelte/icons/circle-user";
 	import CogIcon from "@lucide/svelte/icons/cog";
+	import DatabaseIcon from "@lucide/svelte/icons/database";
 	import FileIcon from "@lucide/svelte/icons/file";
 	import FileBracesCornerIcon from "@lucide/svelte/icons/file-braces-corner";
 	import HammerIcon from "@lucide/svelte/icons/hammer";
@@ -29,6 +30,7 @@
 		BinocularsIcon,
 		ChartAreaIcon,
 		CogIcon,
+		DatabaseIcon,
 		FileBracesCornerIcon,
 		FileIcon,
 		HammerIcon,
