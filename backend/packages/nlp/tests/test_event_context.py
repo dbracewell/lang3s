@@ -349,3 +349,170 @@ def test_context_anchor_precedence_trigger_beats_light_verb_beats_patient():
     add_event_trigger(doc_no_trig_loc, 3, 4, "Investigation")
     ev2 = EventExtractor().extract_events(doc_no_trig_loc)[0]
     assert ev2.location is not None and ev2.location.content == "New York"
+
+
+def test_object_control_xcomp_uses_governing_dobj_while_subject_control_uses_nsubj():
+    # Object-control: "the Queen invited Mr Wilson to form a government" -> form.agent == "Mr Wilson"
+    doc_obj = make_doc(
+        [
+            ("the", "the", "DET", "det", 1),
+            ("Queen", "Queen", "PROPN", "nsubj", 2),
+            ("invited", "invite", "VERB", "ROOT", 2),
+            ("Mr", "Mr", "PROPN", "compound", 4),
+            ("Wilson", "Wilson", "PROPN", "dobj", 2),
+            ("to", "to", "PART", "aux", 6),
+            ("form", "form", "VERB", "xcomp", 2),
+            ("a", "a", "DET", "det", 8),
+            ("government", "government", "NOUN", "dobj", 6),
+        ],
+        [(1, 2, "Person"), (3, 5, "Person")],
+    )
+    add_event_trigger(doc_obj, 2, 3, "Communication_conversational")
+    add_event_trigger(doc_obj, 6, 7, "Creation")
+    events_obj = {e.type_: e for e in EventExtractor().extract_events(doc_obj)}
+    assert events_obj["Creation"].agent is not None
+    assert events_obj["Creation"].agent.content == "Mr Wilson"
+    assert events_obj["Communication_conversational"].complement is not None
+    assert events_obj["Communication_conversational"].complement.content == "to form a government"
+
+    # Subject-control: "Queen wanted to form a government" -> form.agent == "Queen"
+    doc_subj = make_doc(
+        [
+            ("Queen", "Queen", "PROPN", "nsubj", 1),
+            ("wanted", "want", "VERB", "ROOT", 1),
+            ("to", "to", "PART", "aux", 3),
+            ("form", "form", "VERB", "xcomp", 1),
+            ("a", "a", "DET", "det", 5),
+            ("government", "government", "NOUN", "dobj", 3),
+        ],
+        [(0, 1, "Person")],
+    )
+    add_event_trigger(doc_subj, 3, 4, "Creation")
+    ev_subj = EventExtractor().extract_events(doc_subj)[0]
+    assert ev_subj.agent is not None and ev_subj.agent.content == "Queen"
+
+
+def test_advcl_and_relcl_excluded_from_complement_while_ccomp_kept():
+    # "Simply put, he argued that liberty matters" -> argued.complement is ccomp, NOT advcl "Simply put"
+    doc_advcl = make_doc(
+        [
+            ("Simply", "simply", "ADV", "advmod", 1),
+            ("put", "put", "VERB", "advcl", 3),
+            ("he", "he", "PRON", "nsubj", 3),
+            ("argued", "argue", "VERB", "ROOT", 3),
+            ("that", "that", "SCONJ", "mark", 6),
+            ("liberty", "liberty", "NOUN", "nsubj", 6),
+            ("matters", "matter", "VERB", "ccomp", 3),
+        ],
+        [(2, 3, "Person")],
+    )
+    add_event_trigger(doc_advcl, 3, 4, "Communication_conversational")
+    ev_advcl = EventExtractor().extract_events(doc_advcl)[0]
+    assert ev_advcl.complement is not None
+    assert ev_advcl.complement.content == "that liberty matters"
+
+    # Relative clause ("which sees him") must not become complement of "has"
+    doc_relcl = make_doc(
+        [
+            ("Nelly", "Nelly", "PROPN", "nsubj", 1),
+            ("has", "have", "VERB", "ROOT", 1),
+            ("a", "a", "DET", "det", 3),
+            ("single", "single", "NOUN", "dobj", 1),
+            ("which", "which", "PRON", "nsubj", 5),
+            ("tops", "top", "VERB", "relcl", 1),
+            ("charts", "chart", "NOUN", "dobj", 5),
+        ],
+        [(0, 1, "Person")],
+    )
+    add_event_trigger(doc_relcl, 1, 2, "Possession")
+    ev_relcl = EventExtractor().extract_events(doc_relcl)[0]
+    assert ev_relcl.complement is None
+
+
+def test_coordinated_verb_inherits_subject_and_relcl_resolves_relative_pronoun():
+    # Coordinated verb: "The pop star said hello and called his genre dead" -> called.agent == "pop star"
+    doc_conj = make_doc(
+        [
+            ("The", "the", "DET", "det", 2),
+            ("pop", "pop", "NOUN", "compound", 2),
+            ("star", "star", "NOUN", "nsubj", 3),
+            ("said", "say", "VERB", "ROOT", 3),
+            ("hello", "hello", "INTJ", "dobj", 3),
+            ("and", "and", "CCONJ", "cc", 3),
+            ("called", "call", "VERB", "conj", 3),
+            ("genre", "genre", "NOUN", "dobj", 6),
+            ("dead", "dead", "ADJ", "oprd", 6),
+        ],
+        [(1, 3, "Person")],
+    )
+    add_event_trigger(doc_conj, 6, 7, "Categorization")
+    ev_conj = EventExtractor().extract_events(doc_conj)[0]
+    assert ev_conj.agent is not None and ev_conj.agent.content == "pop star"
+    assert ev_conj.complement is not None and ev_conj.complement.content == "dead"
+
+    # Relative pronoun: "the team that created Macintosh" -> created.agent == "the team"
+    doc_rel = make_doc(
+        [
+            ("the", "the", "DET", "det", 1),
+            ("team", "team", "NOUN", "ROOT", 1),
+            ("that", "that", "PRON", "nsubj", 3),
+            ("created", "create", "VERB", "relcl", 1),
+            ("Macintosh", "Macintosh", "PROPN", "dobj", 3),
+        ],
+        [(4, 5, "Product")],
+    )
+    add_event_trigger(doc_rel, 3, 4, "Creation")
+    ev_rel = EventExtractor().extract_events(doc_rel)[0]
+    assert ev_rel.agent is not None and ev_rel.agent.content == "the team"
+
+    # Non-relative subject inside relcl ("the book that Alice wrote") must keep "Alice"
+    doc_rel_real = make_doc(
+        [
+            ("the", "the", "DET", "det", 1),
+            ("book", "book", "NOUN", "ROOT", 1),
+            ("that", "that", "PRON", "dobj", 4),
+            ("Alice", "Alice", "PROPN", "nsubj", 4),
+            ("wrote", "write", "VERB", "relcl", 1),
+        ],
+        [(3, 4, "Person")],
+    )
+    add_event_trigger(doc_rel_real, 4, 5, "Creation")
+    ev_rel_real = EventExtractor().extract_events(doc_rel_real)[0]
+    assert ev_rel_real.agent is not None and ev_rel_real.agent.content == "Alice"
+
+
+def test_nested_of_temporal_phrase_and_duration_not_duplicated_as_complement():
+    # Nested "of" temporal phrase: "appeared at the end of 2004" -> time == "2004"
+    doc_nested_time = make_doc(
+        [
+            ("It", "it", "PRON", "nsubj", 1),
+            ("appeared", "appear", "VERB", "ROOT", 1),
+            ("at", "at", "ADP", "prep", 1),
+            ("the", "the", "DET", "det", 4),
+            ("end", "end", "NOUN", "pobj", 2),
+            ("of", "of", "ADP", "prep", 4),
+            ("2004", "2004", "NUM", "pobj", 5),
+        ],
+        [(6, 7, "Date")],
+    )
+    add_event_trigger(doc_nested_time, 1, 2, "Change_of_state")
+    ev_time = EventExtractor().extract_events(doc_nested_time)[0]
+    assert ev_time.time is not None and ev_time.time.content == "2004"
+
+    # Duration PP: "She had a car for five years" -> time == "five years", complement is None
+    doc_dur = make_doc(
+        [
+            ("She", "she", "PRON", "nsubj", 1),
+            ("had", "have", "VERB", "ROOT", 1),
+            ("a", "a", "DET", "det", 3),
+            ("car", "car", "NOUN", "dobj", 1),
+            ("for", "for", "ADP", "prep", 1),
+            ("five", "five", "NUM", "nummod", 6),
+            ("years", "year", "NOUN", "pobj", 4),
+        ],
+        [(0, 1, "Person"), (5, 7, "Time")],
+    )
+    add_event_trigger(doc_dur, 1, 2, "Possession")
+    ev_dur = EventExtractor().extract_events(doc_dur)[0]
+    assert ev_dur.time is not None and ev_dur.time.content == "five years"
+    assert ev_dur.complement is None

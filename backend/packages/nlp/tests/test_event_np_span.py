@@ -5,6 +5,8 @@ subtree span is used, and overlapping entities resolve to the longest one contai
 hand-parsed; no model is loaded.
 """
 
+import pytest
+
 from lang3s.nlp.pipeline.event._extractor import EventExtractor
 from lang3s.nlp.schema import AnnotationTypes, Document, Metadata
 
@@ -279,4 +281,30 @@ def test_real_entity_is_preferred_over_longer_synthetic_event_misc_entity():
 
     assert span.content == "senator"
     assert (span.start, span.end) == (6, 7)
+
+
+@pytest.mark.parametrize(
+    ("chunk_type", "clitic"),
+    [
+        (AnnotationTypes.PHRASE_CHUNK, "'s"),
+        (AnnotationTypes.PHRASE_CHUNK, "’s"),
+        (AnnotationTypes.NOUN_CHUNK, "’s"),
+    ],
+)
+def test_possessive_clitic_np_chunk_falls_back_to_full_possessor_subtree(chunk_type: str, clitic: str):
+    # Story 157 AC3: an NP/noun chunk starting with "'s" or "’s" must be skipped so the possessor is preserved.
+    words: list[Word] = [
+        ("He", "he", "PRON", "nsubj", 1),
+        ("found", "find", "VERB", "ROOT", 1),
+        ("BNP", "BNP", "PROPN", "poss", 4),
+        (clitic, "'s", "PART", "case", 2),
+        ("policies", "policy", "NOUN", "dobj", 1),
+    ]
+    doc = make_doc(words)
+    add_span(doc, 3, 5, chunk_type, "NP")
+
+    span = EventExtractor().get_clean_np_span(doc.text.tokens[4])
+
+    assert span.content == f"BNP {clitic} policies"
+    assert (span.start, span.end) == (2, 5)
 
