@@ -9,12 +9,13 @@
         "children": [
           {
             "name": "Change_of_state",
-            "description": "Changes that modify an entity\u2019s physical, functional, or abstract state.",
+            "description": "Changes that modify an entity's physical, functional, or abstract state.",
             "children": [],
             "mappings": [
+              "event:Change_of_state",
               "event:ABSORB_HEAT",
-              "event:AMBIENT_TEMPERATURE",
               "event:APPLY_HEAT",
+              "event:BECOMING",
               "event:BECOMING_DRY",
               "event:BECOMING_SEPARATED",
               "event:BECOMING_VISIBLE",
@@ -24,7 +25,6 @@
               "event:CAUSE_CHANGE_OF_POSITION_ON_A_SCALE",
               "event:CAUSE_CHANGE_OF_STRENGTH",
               "event:CAUSE_EXPANSION",
-              "event:CAUSE_FLUIDIC_MOTION",
               "event:CAUSE_TEMPERATURE_CHANGE",
               "event:CAUSE_TO_AMALGAMATE",
               "event:CAUSE_TO_BE_DRY",
@@ -32,14 +32,13 @@
               "event:CAUSE_TO_BE_SHARP",
               "event:CAUSE_TO_BE_WET",
               "event:CAUSE_TO_FRAGMENT",
-              "event:CAUSE_TO_LAND",
+              "event:CAUSE_TO_MAKE_PROGRESS",
               "event:CAUSE_TO_RESUME",
               "event:CAUSE_TO_ROT",
               "event:CAUSE_TO_WAKE",
               "event:CHANGE_ACCESSIBILITY",
               "event:CHANGE_DIRECTION",
               "event:CHANGE_OF_CONSISTENCY",
-              "event:CHANGE_OF_LEADERSHIP",
               "event:CHANGE_OF_PHASE",
               "event:CHANGE_OF_QUANTITY_OF_POSSESSION",
               "event:CHANGE_OF_TEMPERATURE",
@@ -52,6 +51,7 @@
               "event:DOUGH_RISING",
               "event:ECLIPSE",
               "event:EXPANSION",
+              "event:FILLING",
               "event:FIRE_BURNING",
               "event:FIRE_GOING_OUT",
               "event:FLUIDIC_MOTION",
@@ -59,21 +59,18 @@
               "event:GRINDING",
               "event:MANIPULATE_INTO_SHAPE",
               "event:NUCLEAR_PROCESS",
-              "event:PRECIPITATION",
               "event:PROCESSING_MATERIALS",
-              "event:PROLIFERATING_IN_NUMBER",
               "event:PUTTING_OUT_FIRE",
               "event:REJUVENATION",
+              "event:REMOVING",
               "event:RESHAPING",
               "event:ROTTING",
               "event:SOAKING",
-              "event:TEMPERATURE",
               "event:TRANSITION_TO_A_QUALITY",
               "event:TRANSITION_TO_A_SITUATION",
               "event:TRANSITION_TO_STATE",
               "event:UNDERGO_CHANGE",
-              "event:UNDERGO_TRANSFORMATION",
-              "event:WEATHER"
+              "event:UNDERGO_TRANSFORMATION"
             ]
           },
           {
@@ -81,26 +78,21 @@
             "description": "Processes that bring new entities, structures, or configurations into existence.",
             "children": [],
             "mappings": [
+              "event:Creation",
               "event:BUILDING",
-              "event:BUILDINGS",
-              "event:BUILDING_SUBPARTS",
+              "event:COMING_TO_BE",
               "event:COOKING_CREATION",
-              "event:CRAFT",
               "event:CREATE_PHYSICAL_ARTWORK",
               "event:CREATE_REPRESENTATION",
               "event:CREATING",
+              "event:INTENTIONALLY_CREATE",
               "event:KNOT_CREATION",
               "event:MANUFACTURING",
               "event:PLANTING",
               "event:PRODUCT_DEVELOPMENT",
-              "event:PRODUCT_LINE",
-              "event:PROCESSING_MATERIALS",
               "event:PUBLISHING",
               "event:RECORDING",
-              "event:RESHAPING",
-              "event:TEXT_CREATION",
-              "event:INTENTIONALLY_CREATE",
-              "event:SOCIAL_CREATION"
+              "event:TEXT_CREATION"
             ]
           },
           {
@@ -108,18 +100,16 @@
             "description": "Processes that degrade, dismantle, or eliminate an entity or its functionality.",
             "children": [],
             "mappings": [
+              "event:Destruction",
               "event:ABANDONMENT",
               "event:BREAKING_APART",
               "event:BREAKING_OFF",
-              "event:CEASING_TO_BE",
               "event:DESTROYING",
               "event:DETONATE_EXPLOSIVE",
               "event:ENDANGERING",
               "event:ERASING",
-              "event:OUT_OF_EXISTENCE",
               "event:RENDER_NONFUNCTIONAL",
-              "event:THWARTING",
-              "event:WASTE"
+              "event:THWARTING"
             ]
           },
           {
@@ -127,11 +117,10 @@
             "description": "Actions that gather items into a single location or group.",
             "children": [],
             "mappings": [
+              "event:Collection",
               "event:AMALGAMATION",
               "event:AMASSING",
-              "event:ASSEMBLAGE",
               "event:ASSEMBLE",
-              "event:COLLECTION",
               "event:GATHERING_UP",
               "event:PROLIFERATING_IN_NUMBER"
             ]
@@ -143,7 +132,6 @@
             "mappings": [
               "event:DEATH",
               "event:KILLING",
-              "event:PASSING",
               "event:SACRIFICING_FOR"
             ]
           },
@@ -152,12 +140,11 @@
             "description": "Processes that relocate or position items.",
             "children": [],
             "mappings": [
-              "event:ASSIGNED_LOCATION",
-              "event:DEPARTING",
+              "event:Placement",
+              "event:ARRANGING",
               "event:LOCATING",
               "event:PASSING",
               "event:PLACING",
-              "event:PLANNED_TRAJECTORY",
               "event:SETTING_OUT",
               "event:STORING"
             ]
@@ -166,10 +153,26 @@
             "name": "Replacement",
             "description": "Processes that remove one entity and substitute another.",
             "children": [],
-            "mappings": ["event:REPLACING", "event:TAKE_PLACE_OF"]
+            "mappings": [
+              "event:Replacement",
+              "event:REPLACING",
+              "event:TAKE_PLACE_OF"
+            ]
+          },
+          {
+            "name": "Initiation",
+            "description": "Processes that start, launch, or resume an activity or process.",
+            "children": [],
+            "mappings": [
+              "event:Initiation",
+              "event:ACTIVITY_START",
+              "event:ACTIVITY_ONGOING",
+              "event:PROCESS_START",
+              "event:PROCESS_CONTINUE"
+            ]
           }
         ],
-        "mappings": ["event:process:change"]
+        "mappings": []
       },
       {
         "name": "Interaction",
@@ -180,10 +183,10 @@
             "description": "Hands-on interaction altering object configuration.",
             "children": [],
             "mappings": [
-              "event:MANIPULATION",
-              "event:ROPE_MANIPULATION",
               "event:BODY_MOVEMENT",
-              "event:FRICTION"
+              "event:FRICTION",
+              "event:MANIPULATION",
+              "event:ROPE_MANIPULATION"
             ]
           },
           {
@@ -193,12 +196,11 @@
             "mappings": [
               "event:ATTACHING",
               "event:BECOMING_ATTACHED",
-              "event:BEING_ATTACHED",
-              "event:FASTENER"
+              "event:BEING_ATTACHED"
             ]
           }
         ],
-        "mappings": ["event:process:interaction"]
+        "mappings": []
       },
       {
         "name": "Biological",
@@ -209,41 +211,60 @@
             "description": "Taking substances into the body.",
             "children": [],
             "mappings": [
+              "event:BREATHING",
               "event:INGESTION",
-              "event:INGEST_SUBSTANCE",
-              "event:TASTING",
-              "event:BREATHING"
+              "event:INGEST_SUBSTANCE"
             ]
           },
           {
             "name": "Body_care",
             "description": "Actions maintaining bodily condition.",
             "children": [],
-            "mappings": ["event:DRESSING", "event:UNDRESSING"]
+            "mappings": [
+              "event:Body_care",
+              "event:DRESSING",
+              "event:UNDRESSING"
+            ]
           },
           {
             "name": "Grooming",
             "description": "Maintenance of personal appearance.",
             "children": [],
-            "mappings": ["event:GROOMING", "event:BODY_DECORATION"]
+            "mappings": [
+              "event:GROOMING"
+            ]
+          },
+          {
+            "name": "Birth",
+            "description": "Biological reproduction and giving birth.",
+            "children": [],
+            "mappings": [
+              "event:Birth",
+              "event:GIVING_BIRTH"
+            ]
           }
         ],
-        "mappings": ["event:process:biological"]
+        "mappings": []
       },
       {
         "name": "Motion",
         "description": "Processes involving movement or displacement.",
         "children": [
           {
-            "name": "Motion_concomitant",
-            "description": "Movement occurring simultaneously with another process.",
+            "name": "Self_motion",
+            "description": "Movement or travel of an entity from one place to another.",
             "children": [],
             "mappings": [
+              "event:ARRIVING",
               "event:COTHEME",
+              "event:DEPARTING",
               "event:LIGHT_MOVEMENT",
+              "event:MOTION",
               "event:MOTION_DIRECTIONAL",
               "event:MOTION_NOISE",
-              "event:MOVING_IN_PLACE"
+              "event:MOVING_IN_PLACE",
+              "event:RIDE_VEHICLE",
+              "event:SELF_MOTION"
             ]
           },
           {
@@ -251,25 +272,27 @@
             "description": "Movement caused by an external agent.",
             "children": [],
             "mappings": [
+              "event:Caused_motion",
+              "event:BRINGING",
               "event:CAUSE_FLUIDIC_MOTION",
               "event:CAUSE_MOTION",
               "event:CAUSE_TO_LAND",
+              "event:IMPORTING",
               "event:SENDING"
             ]
           }
         ],
-        "mappings": ["event:process:motion"]
+        "mappings": []
       },
       {
         "name": "Social_judgment",
         "description": "Assigning social roles or evaluations.",
         "children": [],
         "mappings": [
+          "event:Social_judgment",
           "event:JUDGMENT",
           "event:JUDGMENT_COMMUNICATION",
-          "event:JUDGMENT_DIRECT_ADDRESS",
-          "event:MORALITY_EVALUATION",
-          "event:SOCIAL_INTERACTION_EVALUATION"
+          "event:JUDGMENT_DIRECT_ADDRESS"
         ]
       },
       {
@@ -278,14 +301,16 @@
         "children": [
           {
             "name": "Attack_and_Defense",
-            "description": "Combative or defensive encounters.",
+            "description": "Combative, violent, or defensive encounters.",
             "children": [],
             "mappings": [
+              "event:Attack_and_Defense",
               "event:ATTACK",
+              "event:BESIEGING",
+              "event:CAUSE_HARM",
               "event:DEFENDING",
-              "event:FIGHTING_ACTIVITY",
               "event:HOSTILE_ENCOUNTER",
-              "event:VIOLENCE"
+              "event:SHOOT_PROJECTILES"
             ]
           },
           {
@@ -293,6 +318,7 @@
             "description": "Structured competitive games or matches.",
             "children": [],
             "mappings": [
+              "event:Contest",
               "event:BEAT_OPPONENT",
               "event:COMPETITION",
               "event:DOMINATE_COMPETITOR",
@@ -301,7 +327,7 @@
             ]
           }
         ],
-        "mappings": ["event:process:competition"]
+        "mappings": []
       },
       {
         "name": "Function",
@@ -312,38 +338,45 @@
             "description": "Employing a resource to achieve a goal.",
             "children": [],
             "mappings": [
-              "event:USING",
-              "event:USING_RESOURCE",
               "event:OPERATE_VEHICLE",
-              "event:OPERATING_A_SYSTEM"
+              "event:OPERATING_A_SYSTEM",
+              "event:USING",
+              "event:USING_RESOURCE"
             ]
           }
         ],
-        "mappings": ["event:process:function"]
+        "mappings": []
       },
       {
         "name": "Weather",
         "description": "Environmental atmospheric processes.",
         "children": [],
-        "mappings": ["event:process:weather"]
+        "mappings": [
+          "event:Weather",
+          "event:PRECIPITATION"
+        ]
       },
       {
         "name": "Persuasion",
         "description": "Influencing someone to perform an action.",
         "children": [],
         "mappings": [
+          "event:Persuasion",
           "event:ATTEMPT_SUASION",
+          "event:MANIPULATE_INTO_DOING",
           "event:SUASION",
-          "event:TALKING_INTO",
-          "event:MANIPULATE_INTO_DOING"
+          "event:SUBJECTIVE_INFLUENCE",
+          "event:TALKING_INTO"
         ]
       },
       {
         "name": "Termination",
-        "description": "Processes ending states or relationships.",
+        "description": "Processes ending or pausing states, activities, or relationships.",
         "children": [],
         "mappings": [
+          "event:Termination",
           "event:ACTIVITY_FINISH",
+          "event:ACTIVITY_PAUSE",
           "event:ACTIVITY_STOP",
           "event:CAUSE_TO_END",
           "event:CEASING_TO_BE",
@@ -363,15 +396,17 @@
             "description": "Sustained activity aimed at objectives.",
             "children": [],
             "mappings": [
-              "event:WORK",
-              "event:WORKING_A_POST",
-              "event:EMPLOYING",
+              "event:ATTEMPT",
+              "event:EDUCATION_TEACHING",
               "event:EXERCISING",
-              "event:TASK"
+              "event:OPERATIONAL_TESTING",
+              "event:RESOLVE_PROBLEM",
+              "event:WORK",
+              "event:WORKING_A_POST"
             ]
           }
         ],
-        "mappings": ["event:process:task"]
+        "mappings": []
       }
     ],
     "mappings": []
@@ -386,62 +421,90 @@
         "children": [
           {
             "name": "Communication_conversational",
-            "description": "Interactive reciprocal communication.",
+            "description": "Statements, requests, questions, and interactive communication.",
             "children": [],
             "mappings": [
+              "event:Communication_conversational",
+              "event:AFFIRM_OR_DENY",
               "event:CHATTING",
+              "event:COMMITMENT",
               "event:COMMUNICATION",
               "event:DISCUSSION",
               "event:MEET_WITH_RESPONSE",
-              "event:SPEAK_ON_TOPIC"
+              "event:QUESTIONING",
+              "event:REQUEST",
+              "event:SPEAK_ON_TOPIC",
+              "event:STATEMENT",
+              "event:TELLING"
             ]
           },
           {
             "name": "Communication_negative",
-            "description": "Expressions of dissatisfaction.",
+            "description": "Expressions of dissatisfaction or protest.",
             "children": [],
             "mappings": [
+              "event:Communication_negative",
               "event:COMPLAINING",
-              "event:PROTEST",
-              "event:EXPRESSING_PUBLICLY"
+              "event:EXPRESSING_PUBLICLY",
+              "event:PROTEST"
             ]
           },
           {
             "name": "Revelation",
-            "description": "Revealing hidden information.",
+            "description": "Revealing or reporting information.",
             "children": [],
             "mappings": [
-              "event:REVEAL_SECRET",
+              "event:Revelation",
+              "event:EXPLAINING_THE_FACTS",
               "event:REPORTING",
-              "event:EXPLAINING_THE_FACTS"
+              "event:REVEAL_SECRET"
             ]
           },
           {
             "name": "Highlighting",
-            "description": "Drawing attention to information.",
+            "description": "Drawing attention to or referencing information.",
             "children": [],
             "mappings": [
+              "event:Highlighting",
               "event:CONVEY_IMPORTANCE",
               "event:EMPHASIZING",
+              "event:HERALDING",
               "event:MENTION",
-              "event:HERALDING"
+              "event:REFERRING_BY_NAME"
             ]
           }
         ],
-        "mappings": ["event:communication"]
+        "mappings": []
       },
       {
         "name": "Emotion",
-        "description": "Affective states or changes.",
+        "description": "Affective states or reactions.",
         "children": [
           {
-            "name": "Desire",
-            "description": "Experiences of wanting.",
+            "name": "Emotion_experience",
+            "description": "Experiencing or expressing an emotional reaction.",
             "children": [],
-            "mappings": ["event:DESIRING", "event:NEEDING", "event:PREFERENCE"]
+            "mappings": [
+              "event:Emotion_experience",
+              "event:EMOTION_ACTIVE",
+              "event:EMOTION_DIRECTED",
+              "event:EXPERIENCER_FOCUS",
+              "event:EXPERIENCER_OBJ"
+            ]
+          },
+          {
+            "name": "Desire",
+            "description": "Experiences of wanting or needing.",
+            "children": [],
+            "mappings": [
+              "event:Desire",
+              "event:DESIRING",
+              "event:NEEDING",
+              "event:PREFERENCE"
+            ]
           }
         ],
-        "mappings": ["event:emotion"]
+        "mappings": []
       },
       {
         "name": "Social",
@@ -449,43 +512,56 @@
         "children": [
           {
             "name": "Social_interaction",
-            "description": "General interpersonal behavior.",
+            "description": "General interpersonal behavior and participation.",
             "children": [],
             "mappings": [
+              "event:Social_interaction",
               "event:ATTENDING",
-              "event:CUSTOM",
-              "event:HOSPITALITY",
+              "event:BECOMING_A_MEMBER",
               "event:PARTICIPATION",
               "event:VISITING"
+            ]
+          },
+          {
+            "name": "Assistance",
+            "description": "Helping, supporting, or protecting another entity.",
+            "children": [],
+            "mappings": [
+              "event:ASSISTANCE",
+              "event:PROTECTING",
+              "event:SUPPORTING"
             ]
           },
           {
             "name": "Dependence",
             "description": "Events of reliance or trust.",
             "children": [],
-            "mappings": ["event:RELIANCE", "event:TRUST"]
+            "mappings": [
+              "event:Dependence",
+              "event:RELIANCE",
+              "event:TRUST"
+            ]
           },
           {
             "name": "Collaboration",
-            "description": "Joint cooperative activity.",
+            "description": "Joint cooperative activity or compliance.",
             "children": [],
             "mappings": [
-              "event:ALLIANCE",
               "event:COLLABORATION",
-              "event:SIGN_AGREEMENT",
-              "event:MAKE_AGREEMENT_ON_ACTION"
+              "event:COMPLIANCE",
+              "event:MAKE_AGREEMENT_ON_ACTION",
+              "event:SIGN_AGREEMENT"
             ]
           },
           {
             "name": "Conflict",
-            "description": "Oppositional encounters.",
+            "description": "Non-military oppositional encounters or disputes.",
             "children": [],
             "mappings": [
-              "event:BESIEGING",
-              "event:HOSTILE_ENCOUNTER",
+              "event:Conflict",
               "event:QUARRELING",
               "event:REBELLION",
-              "event:REVOLUTION"
+              "event:TAKING_SIDES"
             ]
           },
           {
@@ -493,56 +569,75 @@
             "description": "Hiring or job-related events.",
             "children": [],
             "mappings": [
+              "event:Employment",
               "event:BEING_EMPLOYED",
+              "event:EMPLOYING",
               "event:HIRING",
               "event:OCCUPY_RANK",
               "event:SERVING_IN_CAPACITY"
             ]
           },
           {
-            "name": "Social_creation",
-            "description": "Formation of social entities.",
+            "name": "Legal_and_Control",
+            "description": "Enforcement, permission, prohibition, or prevention.",
             "children": [],
             "mappings": [
+              "event:Legal_and_Control",
+              "event:ARREST",
+              "event:DENY_OR_GRANT_PERMISSION",
+              "event:PREVENTING_OR_LETTING",
+              "event:PROHIBITING_OR_LICENSING"
+            ]
+          },
+          {
+            "name": "Social_creation",
+            "description": "Formation of social relationships or institutions.",
+            "children": [],
+            "mappings": [
+              "event:Social_creation",
               "event:FORMING_RELATIONSHIPS",
-              "event:ORGANIZATION",
               "event:INSTITUTIONALIZATION"
             ]
           }
         ],
-        "mappings": ["event:social"]
+        "mappings": []
       },
       {
         "name": "Perception",
-        "description": "Acquiring sensory information.",
+        "description": "Acquiring sensory information or giving an impression.",
         "children": [],
         "mappings": [
+          "event:Perception",
+          "event:GIVE_IMPRESSION",
           "event:PERCEPTION_ACTIVE",
           "event:PERCEPTION_BODY",
           "event:PERCEPTION_EXPERIENCE",
           "event:PUNCTUAL_PERCEPTION",
-          "event:SENSATION",
           "event:TASTING"
         ]
       },
       {
         "name": "Cognition",
-        "description": "Mental processes such as evaluation.",
+        "description": "Mental processes such as evaluation, belief, and inquiry.",
         "children": [
           {
             "name": "Suspicion",
             "description": "Doubting or mistrusting.",
             "children": [],
-            "mappings": ["event:SUSPICION"]
+            "mappings": [
+              "event:SUSPICION"
+            ]
           },
           {
             "name": "Awareness",
-            "description": "Becoming conscious of something.",
+            "description": "Becoming conscious of or understanding something.",
             "children": [],
             "mappings": [
               "event:AWARENESS",
               "event:BECOMING_AWARE",
-              "event:FAMILIARITY"
+              "event:CERTAINTY",
+              "event:FAMILIARITY",
+              "event:GRASP"
             ]
           },
           {
@@ -550,6 +645,7 @@
             "description": "Examining to gather information.",
             "children": [],
             "mappings": [
+              "event:Inspection",
               "event:EXAMINATION",
               "event:INSPECTING",
               "event:SCRUTINY"
@@ -560,6 +656,7 @@
             "description": "Systematic inquiry.",
             "children": [],
             "mappings": [
+              "event:Investigation",
               "event:CRIMINAL_INVESTIGATION",
               "event:RESEARCH",
               "event:VERIFICATION"
@@ -569,33 +666,46 @@
             "name": "Categorization",
             "description": "Assigning items to categories.",
             "children": [],
-            "mappings": ["event:CATEGORIZATION", "event:LABELING"]
+            "mappings": [
+              "event:CATEGORIZATION",
+              "event:COMMUNICATE_CATEGORIZATION",
+              "event:LABELING"
+            ]
           },
           {
             "name": "Mental_change",
-            "description": "Shifts in belief or understanding.",
+            "description": "Shifts in belief, decision, opinion, or ideation.",
             "children": [],
             "mappings": [
+              "event:Mental_change",
+              "event:COGITATION",
               "event:COMING_TO_BELIEVE",
+              "event:COMING_UP_WITH",
               "event:DECIDING",
+              "event:EXPECTATION",
               "event:MEMORIZATION",
+              "event:OPINION",
               "event:REMEMBERING_INFORMATION"
             ]
           },
           {
             "name": "Seeking",
-            "description": "Searching for information.",
+            "description": "Searching for information or goals.",
             "children": [],
-            "mappings": ["event:SEEKING", "event:SEEKING_TO_ACHIEVE"]
+            "mappings": [
+              "event:SEEKING",
+              "event:SEEKING_TO_ACHIEVE"
+            ]
           }
         ],
-        "mappings": ["event:cognition"]
+        "mappings": []
       },
       {
         "name": "Avoidance",
         "description": "Deliberate evasion of undesired outcomes.",
         "children": [],
         "mappings": [
+          "event:Avoidance",
           "event:AVOIDING",
           "event:DODGING",
           "event:ESCAPING",
@@ -603,47 +713,45 @@
         ]
       }
     ],
-    "mappings": ["event:entity:EVENT"]
+    "mappings": []
   },
   "Relation": {
     "name": "Relation",
-    "description": "Ownership or economic relations.",
+    "description": "Ownership, leadership, causal, or economic relations.",
     "children": [
       {
         "name": "Accord",
-        "description": "Relations based on giving or granting power, status, or recognition.",
+        "description": "Relations based on granting power, leadership, status, or recognition.",
         "children": [],
         "mappings": [
+          "event:Accord",
           "event:APPOINTING",
           "event:CHANGE_OF_LEADERSHIP",
           "event:CONFERRING_BENEFIT",
+          "event:LEADERSHIP",
           "event:RATIFICATION"
         ]
       },
       {
         "name": "Association",
-        "description": "Relations based on association.",
+        "description": "Relations based on inclusion, containment, or similarity.",
         "children": [],
         "mappings": [
-          "event:IDENTICALITY",
-          "event:IDENTITY",
-          "event:SIMILARITY",
-          "event:COMPATIBILITY"
+          "event:Association",
+          "event:COMPATIBILITY",
+          "event:CONTAINING",
+          "event:HAVE_ASSOCIATED",
+          "event:INCLUSION",
+          "event:SIMILARITY"
         ]
       },
       {
-        "name": "Composition",
-        "description": "Relations based on composition.",
-        "children": [],
-        "mappings": ["event:PART_WHOLE", "event:PART_PIECE", "event:INGREDENTS"]
-      },
-      {
         "name": "Dependency",
-        "description": "Relations based on relative dependencies.",
+        "description": "Causal or contingent relations between events.",
         "children": [],
         "mappings": [
-          "event:BEING_OBLIGATED",
-          "event:BEING_NECESSARY",
+          "event:Dependency",
+          "event:CAUSATION",
           "event:CONTINGENCY"
         ]
       },
@@ -652,23 +760,26 @@
         "description": "Relations based on relative qualities.",
         "children": [],
         "mappings": [
-          "event:EVALUATIVE_COMPARISON",
+          "event:Comparison",
           "event:DIFFERENTIATION",
+          "event:EVALUATIVE_COMPARISON",
           "event:SURPASSING"
         ]
       },
       {
         "name": "Possession",
-        "description": "Describing ownership or control.",
+        "description": "Ownership, transfer, or supply of goods and assets.",
         "children": [],
         "mappings": [
-          "event:POSSESSION",
+          "event:BORROWING",
           "event:COMMERCE_BUY",
           "event:COMMERCE_SELL",
           "event:GETTING",
           "event:GIVING",
           "event:LENDING",
-          "event:BORROWING"
+          "event:POSSESSION",
+          "event:RECEIVING",
+          "event:SUPPLY"
         ]
       },
       {
@@ -679,68 +790,68 @@
             "name": "Commerce_billing",
             "description": "Issuing or processing bills.",
             "children": [],
-            "mappings": ["event:BILLING"]
+            "mappings": [
+              "event:Commerce_billing",
+              "event:BILLING"
+            ]
           },
           {
             "name": "Exchange",
             "description": "Reciprocal transfer of goods.",
             "children": [],
             "mappings": [
-              "event:COMMERCIAL_TRANSACTION",
               "event:EXCHANGE",
               "event:EXCHANGE_CURRENCY"
             ]
           },
           {
             "name": "Economic_value",
-            "description": "Representation of price or worth.",
+            "description": "Estimating price, worth, or earnings.",
             "children": [],
             "mappings": [
-              "event:ESTIMATED_VALUE",
-              "event:EXPENSIVENESS",
-              "event:EARNINGS_AND_LOSSES"
+              "event:Economic_value",
+              "event:EARNINGS_AND_LOSSES",
+              "event:ESTIMATING",
+              "event:EXPENSIVENESS"
             ]
           }
         ],
-        "mappings": ["event:relation:commerce"]
+        "mappings": []
       }
     ],
     "mappings": []
   },
   "State": {
     "name": "State",
-    "description": "Static conditions.",
+    "description": "Static conditions and locative states.",
     "children": [
       {
         "name": "Condition",
-        "description": "The state of something with regard to its appearance, quality, or working order.",
+        "description": "Operational or health state of an entity.",
         "children": [],
         "mappings": [
-          "event:STATE_OF_ENTITY",
+          "event:Condition",
           "event:BEING_OPERATIONAL",
-          "event:HEALTH_RESPONSE",
           "event:MEDICAL_CONDITIONS"
         ]
       },
       {
         "name": "Configuration",
-        "description": "Arrangement of elements in a particular form, figure, or combination.",
+        "description": "Physical posture or arrangement.",
         "children": [],
         "mappings": [
-          "event:HAIR_CONFIGURATION",
-          "event:POSTURE",
-          "event:SHAPES"
+          "event:Configuration",
+          "event:POSTURE"
         ]
       },
       {
         "name": "Status",
-        "description": "The status of an item or individual.",
+        "description": "Category membership or social standing.",
         "children": [],
         "mappings": [
+          "event:Status",
           "event:BEING_IN_CATEGORY",
-          "event:FAME",
-          "event:OCCUPY_RANK",
-          "event:WEALTHINESS"
+          "event:FAME"
         ]
       },
       {
@@ -749,16 +860,17 @@
         "children": [
           {
             "name": "Residency",
-            "description": "Long\u2011term or habitual location.",
+            "description": "Long-term or habitual location.",
             "children": [],
             "mappings": [
+              "event:Residency",
               "event:BEING_LOCATED",
               "event:RESIDENCE",
               "event:TEMPORARY_STAY"
             ]
           }
         ],
-        "mappings": ["event:state:location"]
+        "mappings": []
       }
     ],
     "mappings": []

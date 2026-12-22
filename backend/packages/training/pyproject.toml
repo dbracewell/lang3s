@@ -15,6 +15,7 @@ dependencies = [
     "nltk>=3.10.4",
     "pydantic>=2.14.2",
     "spacy>=3.8.18",
+    "torch>=2.8.0",
 ]
 
 [tool.uv.sources]

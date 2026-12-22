@@ -50,6 +50,38 @@ PREDICATE_ATTR_DEPS = {"attr", "acomp", "oprd"}
 # Boundaries where a clean argument NP span should stop expanding
 CLAUSE_BOUNDARY_DEPS = {"prep", "acl", "relcl", "advcl", "xcomp", "ccomp", "rcmod", "punct", "appos"}
 
+LIGHT_VERB_LEMMAS = frozenset(
+    {"have", "make", "take", "give", "do", "hold", "pay", "launch", "conduct", "perform"}
+)
+
+DEFAULT_PATIENT_PREPS = {"of"}
+DEFAULT_COMPLEMENT_PREPS = {"to", "for", "with", "as", "into", "from"}
+
+LEAF_PREPOSITION_OVERRIDES: dict[str, tuple[set[str], set[str]]] = {
+    "Emotion_experience": ({"over", "at", "about", "with"}, {"to", "for"}),
+    "Investigation": ({"into", "of", "over"}, {"by", "with"}),
+    "Accord": ({"of"}, {"to", "as", "into"}),
+    "Attack_and_Defense": ({"on", "against", "of"}, {"with", "from"}),
+    "Communication_conversational": ({"about", "on", "of"}, {"to", "with"}),
+    "Communication_negative": ({"about", "over", "against"}, {"to"}),
+}
+
+LOC_PREPS = {
+    "in",
+    "at",
+    "on",
+    "near",
+    "inside",
+    "outside",
+    "around",
+    "within",
+    "from",
+    "to",
+    "across",
+    "throughout",
+}
+TIME_PREPS = LOC_PREPS | {"during", "before", "after", "since", "until", "by", "through", "over", "for"}
+
 
 class EventExtractor:
     """Extract events and their arguments from annotated documents."""
@@ -70,75 +102,115 @@ class EventExtractor:
                 frame = self.frames.get(v)
                 self.trigger_lexicon[k] = frame
 
+    def _iter_triggers(self, doc: Document) -> list[tuple[TextAnnotation, TextAnnotation, str, set[str], set[str]]]:
+        """Yield ``(trigger_span, trigger_head, event_type, patient_preps, complement_preps)`` candidates.
+
+        Uses HeavyTagger ``event_trigger`` annotations when present on the document, falling back
+        to ``event_lexicon.json`` lookup otherwise.
+        """
+        if doc.text is None:
+            return []
+
+        ml_triggers = doc.text.annotations_of_type("event_trigger")
+        if ml_triggers:
+            candidates: list[tuple[TextAnnotation, TextAnnotation, str, set[str], set[str]]] = []
+            for trig_span in ml_triggers:
+                patient_preps, comp_preps = LEAF_PREPOSITION_OVERRIDES.get(
+                    trig_span.value,
+                    (DEFAULT_PATIENT_PREPS, DEFAULT_COMPLEMENT_PREPS),
+                )
+                candidates.append((trig_span, trig_span.head, trig_span.value, patient_preps, comp_preps))
+            return candidates
+
+        lexicon_candidates: list[tuple[TextAnnotation, TextAnnotation, str, set[str], set[str]]] = []
+        for tok in doc.text.tokens:
+            if tok.value not in ("VERB", "NOUN", "PROPN"):
+                continue
+            frame = self.trigger_lexicon.get(tok.lemma.lower())
+            if not frame:
+                continue
+            lexicon_candidates.append((tok, tok, frame.event_type, frame.patient_preps, frame.complement_preps))
+        return lexicon_candidates
+
     def extract_events(self, doc: Document) -> list[Event]:
         """Extract event frames from a document."""
-        extracted_events = []
+        extracted_events: list[Event] = []
 
         if doc.text is None:
             return extracted_events
 
-        for tok in doc.text.tokens:
-            # Only consider verbs and nouns/proper-nouns as potential event triggers
-            if tok.value not in ("VERB", "NOUN", "PROPN"):
-                continue
-
-            lemma = tok.lemma.lower()
-            frame = self.trigger_lexicon.get(lemma)
-            if not frame:
-                continue
-
-            event = {
-                "trigger": tok,
-                "lemma": lemma,
-                "pos": tok.value,
-                "event_type": frame.event_type,
-                "agent": None,
-                "patient": None,
-                "complement": None,
-            }
+        for trigger_span, tok, event_type, patient_preps, complement_preps in self._iter_triggers(doc):
+            agent: TextAnnotation | None = None
+            patient: TextAnnotation | None = None
+            patient_head: TextAnnotation | None = None
+            complement: TextAnnotation | None = None
+            governing_verb: TextAnnotation | None = None
 
             for child in tok.children:
                 dep = child.dep
                 child_lemma = child.lemma.lower()
 
                 # Rule 1: Universal Agent (Active subject or Nominal Possessor)
-                if dep in AGENT_DEPS and not event["agent"]:
-                    event["agent"] = self.get_clean_np_span(child)
+                if dep in AGENT_DEPS and agent is None:
+                    agent = self.get_clean_np_span(child)
 
                 # Rule 2: Prepositional Agent ("by X" in passives or nominalizations)
-                elif dep in ("agent", "prep") and child_lemma == "by" and not event["agent"]:
+                elif dep in ("agent", "prep") and child_lemma == "by" and agent is None:
                     pobj = next((c for c in child.children if c.dep == "pobj"), None)
                     if pobj:
-                        event["agent"] = self.get_clean_np_span(pobj)
+                        agent = self.get_clean_np_span(pobj)
 
                 # Rule 3: Universal Patient (Direct object or Passive subject)
-                elif dep in PATIENT_DEPS and not event["patient"]:
-                    event["patient"] = self.get_clean_np_span(child)
+                elif dep in PATIENT_DEPS and patient is None:
+                    patient = self.get_clean_np_span(child)
+                    patient_head = child
 
                 # Rule 4: Frame-Driven Prepositional Arguments (Patient vs. Complement/Role)
                 elif dep == "prep":
                     pobj = next((c for c in child.children if c.dep == "pobj"), None)
                     if not pobj:
                         continue
-                    if child_lemma in frame.patient_preps and not event["patient"]:
-                        event["patient"] = self.get_clean_np_span(pobj)
-                    elif child_lemma in frame.complement_preps and not event["complement"]:
-                        event["complement"] = self.get_clean_np_span(pobj)
+                    if child_lemma in patient_preps and patient is None:
+                        patient = self.get_clean_np_span(pobj)
+                        patient_head = pobj
+                    elif child_lemma in complement_preps and complement is None:
+                        complement = self.get_clean_np_span(pobj)
 
                 # Rule 5: Universal Clausal / Predicative Complement (xcomp, acl, advcl, oprd)
-                elif dep in CLAUSAL_COMP_DEPS and not event["complement"]:
-                    event["complement"] = self.resolve_clausal_complement(child)
+                elif dep in CLAUSAL_COMP_DEPS and complement is None:
+                    complement = self.resolve_clausal_complement(child)
+
+            # Rule 5b: Light-verb subject recovery ("The CEO made a bold decision")
+            if tok.value in ("NOUN", "PROPN") and tok.dep in ("dobj", "obj"):
+                if tok.parent and tok.parent.value == "VERB" and tok.parent.lemma.lower() in LIGHT_VERB_LEMMAS:
+                    governing_verb = tok.parent
+                    if agent is None:
+                        subj = next((c for c in tok.parent.children if c.dep in AGENT_DEPS), None)
+                        if subj:
+                            agent = self.get_clean_np_span(subj)
+
+            # Rule 5c: Infinitival subject recovery ("made a decision to resign")
+            if tok.value == "VERB" and agent is None and tok.dep in ("xcomp", "acl"):
+                visited: set[str] = {tok.id}
+                parent = tok.parent
+                while parent is not None and parent.id not in visited and agent is None:
+                    visited.add(parent.id)
+                    subj = next((c for c in parent.children if c.dep in AGENT_DEPS), None)
+                    if subj:
+                        agent = self.get_clean_np_span(subj)
+                        break
+                    parent = parent.parent
 
             # Rule 6: Fallback Noun-Compound Agent for Nominalizations (e.g., "Senate investigation")
-            if tok.value in ("NOUN", "PROPN") and not event["agent"]:
+            if tok.value in ("NOUN", "PROPN") and agent is None:
                 compound_mod = next((c for c in tok.children if c.dep == "compound"), None)
                 if compound_mod:
-                    event["agent"] = self.get_clean_np_span(compound_mod)
+                    agent = self.get_clean_np_span(compound_mod)
 
             # Rule 7: Universal High-Attachment Recovery Heuristic
             # Fixes parser attachment quirk where a trailing infinitival clause ('to be his chief of staff')
             # attaches to the matrix verb ('fuming') instead of the embedded nominal trigger ('elevation').
-            if tok.value in ("NOUN", "PROPN") and not event["complement"]:
+            if tok.value in ("NOUN", "PROPN") and complement is None:
                 # Also check if the parser attached the infinitive to the Patient NP inside 'of Stephen Miller'
                 for child in tok.children:
                     if child.dep == "prep":
@@ -148,12 +220,12 @@ class EventExtractor:
                                 if grand_child.dep in CLAUSAL_COMP_DEPS:
                                     recovered = self.resolve_clausal_complement(grand_child)
                                     if recovered:
-                                        event["complement"] = recovered
+                                        complement = recovered
                                         break
 
                 # Check the governing matrix verb if still missing
                 if (
-                    not event["complement"]
+                    complement is None
                     and tok.parent
                     and tok.parent.dep == "prep"
                     and tok.parent.parent
@@ -164,19 +236,24 @@ class EventExtractor:
                         if sibling.dep in CLAUSAL_COMP_DEPS and sibling.start > tok.start:
                             recovered = self.resolve_clausal_complement(sibling)
                             if recovered:
-                                event["complement"] = recovered
+                                complement = recovered
                                 break
 
             # Keep events that have at least one extracted core argument
-            if event["agent"] or event["patient"] or event["complement"]:
-                time, location = self.get_context_arguments(tok, doc.text.entities)
+            if agent or patient or complement:
+                time, location = self.get_context_arguments(
+                    tok,
+                    doc.text.entities,
+                    patient_head=patient_head,
+                    governing_verb=governing_verb,
+                )
                 extracted_events.append(
                     Event(
-                        trigger=event["trigger"],
-                        type_=event["event_type"],
-                        agent=event["agent"],
-                        patient=event["patient"],
-                        complement=event["complement"],
+                        trigger=trigger_span,
+                        type_=event_type,
+                        agent=agent,
+                        patient=patient,
+                        complement=complement,
                         time=time,
                         location=location,
                     )
@@ -185,11 +262,22 @@ class EventExtractor:
         return extracted_events
 
     def get_context_arguments(
-        self, trigger: TextAnnotation, entities: list[TextAnnotation]
+        self,
+        trigger: TextAnnotation,
+        entities: list[TextAnnotation],
+        *,
+        patient_head: TextAnnotation | None = None,
+        governing_verb: TextAnnotation | None = None,
     ) -> tuple[TextAnnotation | None, TextAnnotation | None]:
-        """Select directly attached temporal and geographic NER modifiers."""
+        """Select temporal and geographic NER modifiers across prioritized dependency anchors."""
         ontology = get_ontology()
-        candidates: dict[str, list[tuple[int, int, TextAnnotation]]] = {"time": [], "location": []}
+        anchor_priorities: dict[str, int] = {trigger.id: 0}
+        if governing_verb is not None:
+            anchor_priorities.setdefault(governing_verb.id, 1)
+        if patient_head is not None:
+            anchor_priorities.setdefault(patient_head.id, 2)
+
+        candidates: dict[str, list[tuple[int, int, int, TextAnnotation]]] = {"time": [], "location": []}
         for entity in entities:
             if entity.sentence_index != trigger.sentence_index or not entity.tokens:
                 continue
@@ -198,37 +286,47 @@ class EventExtractor:
                 continue
             if Ontology.is_ontology_type(concept, "Temporal_And_Occurrence"):
                 role = "time"
+            # Spatial_Geographic includes Facility as a descendant in entity_ontology.json.
             elif Ontology.is_ontology_type(concept, "Spatial_Geographic"):
                 role = "location"
             else:
                 continue
+
             head = entity.head
             parent = head.parent
-            if (
-                parent is not None
-                and parent.id == trigger.id
-                and head.dep in {"obl", "nmod", "npadvmod", "advmod", "tmod"}
-            ):
-                priority = 0
-            elif (
-                parent
-                and parent.parent
-                and parent.parent.id == trigger.id
-                and parent.dep in {"prep", "agent"}
-                and head.dep == "pobj"
-            ):
-                allowed = {"in", "at", "on", "near", "inside", "outside", "around", "within", "from", "to"}
-                if role == "time":
-                    allowed |= {"during", "before", "after", "since", "until", "by", "through", "over"}
-                if parent.lemma.lower() not in allowed:
-                    continue
-                priority = 1
-            else:
+            if parent is None:
                 continue
-            candidates[role].append((priority, entity.start, entity))
+
+            match_key: tuple[int, int] | None = None
+            if parent.id in anchor_priorities and head.dep in {"obl", "nmod", "npadvmod", "advmod", "tmod"}:
+                match_key = (anchor_priorities[parent.id], 0)
+            elif (
+                parent.dep in {"prep", "agent"}
+                and head.dep == "pobj"
+                and parent.parent is not None
+                and parent.parent.id in anchor_priorities
+            ):
+                allowed = TIME_PREPS if role == "time" else LOC_PREPS
+                if parent.lemma.lower() in allowed:
+                    match_key = (anchor_priorities[parent.parent.id], 1)
+            elif (
+                parent.dep == "prep"
+                and head.dep == "pobj"
+                and parent.parent is not None
+                and parent.parent.parent is not None
+                and parent.parent.parent.dep == "prep"
+                and parent.parent.parent.parent is not None
+                and parent.parent.parent.parent.id in anchor_priorities
+            ):
+                allowed = TIME_PREPS if role == "time" else LOC_PREPS
+                if parent.lemma.lower() in allowed:
+                    match_key = (anchor_priorities[parent.parent.parent.parent.id], 2)
+
+            if match_key is not None:
+                candidates[role].append((match_key[0], match_key[1], entity.start, entity))
 
         def select(role: str) -> TextAnnotation | None:
-            return min(candidates[role], key=lambda candidate: candidate[:2])[2] if candidates[role] else None
+            return min(candidates[role], key=lambda candidate: candidate[:3])[3] if candidates[role] else None
 
         return select("time"), select("location")
 
@@ -238,10 +336,14 @@ class EventExtractor:
         compounds, possessors, and tight non-eventive 'of' modifiers like 'chief of staff')
         without pulling in nested event clauses or trailing prepositional chains.
 
-        Preference order: the longest entity containing `head_tok` (ties go to the earliest start), then the
+        Preference order: the longest non-event entity containing `head_tok` (ties go to the earliest start), then the
         first `NP` phrase chunk, then the first noun chunk, then the head's filtered dependency subtree.
         """
-        containing = [e for e in head_tok.entities if e.start <= head_tok.start and e.end >= head_tok.end]
+        containing = [
+            e
+            for e in head_tok.entities
+            if e.start <= head_tok.start and e.end >= head_tok.end and not (e.source or "").startswith("event")
+        ]
         if containing:
             return min(containing, key=lambda e: (-(e.end - e.start), e.start))
 

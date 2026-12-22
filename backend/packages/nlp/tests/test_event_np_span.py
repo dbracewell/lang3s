@@ -96,6 +96,7 @@ def test_non_np_phrase_chunk_falls_back_to_subtree_span():
     assert (span.start, span.end) == (5, 7)
 
 
+
 def test_np_phrase_chunk_is_preferred_over_overlapping_non_np_chunk():
     # AC4: with a PP chunk and an NP chunk both covering the head, the NP chunk is used.
     doc = make_doc(ATTACKED_BY_SENATOR)
@@ -106,6 +107,7 @@ def test_np_phrase_chunk_is_preferred_over_overlapping_non_np_chunk():
 
     assert span.content == "the senator"
     assert (span.start, span.end) == (5, 7)
+
     assert span.type_ == AnnotationTypes.PHRASE_CHUNK
     assert span.value == "NP"
 
@@ -237,3 +239,44 @@ def test_agent_uses_longest_entity_in_extracted_event():
 
     assert event.agent is not None
     assert event.agent.content == "senator from Texas"
+
+
+def test_synthetic_event_misc_entity_is_ignored():
+    # Story 156 AC5: synthetic event@... MISC entities from earlier events must not leak into get_clean_np_span.
+    doc = make_doc(ATTACKED_BY_SENATOR_FROM_TEXAS)
+    tokens = doc.text.tokens[4:9]
+    doc.text.add_annotation(
+        content=doc.text.content[tokens[0]["start_char"] : tokens[-1]["end_char"]],
+        start=4,
+        end=9,
+        sentence_index=0,
+        type_=AnnotationTypes.ENTITY,
+        value="MISC",
+        source="event@0.1.0",
+    )
+
+    span = EventExtractor().get_clean_np_span(senator(doc))
+
+    assert span.content == "the senator"
+    assert (span.start, span.end) == (5, 7)
+
+
+def test_real_entity_is_preferred_over_longer_synthetic_event_misc_entity():
+    doc = make_doc(ATTACKED_BY_SENATOR_FROM_TEXAS)
+    tokens = doc.text.tokens[4:9]
+    doc.text.add_annotation(
+        content=doc.text.content[tokens[0]["start_char"] : tokens[-1]["end_char"]],
+        start=4,
+        end=9,
+        sentence_index=0,
+        type_=AnnotationTypes.ENTITY,
+        value="MISC",
+        source="event@0.1.0",
+    )
+    add_span(doc, 6, 7, AnnotationTypes.ENTITY, "Person")
+
+    span = EventExtractor().get_clean_np_span(senator(doc))
+
+    assert span.content == "senator"
+    assert (span.start, span.end) == (6, 7)
+

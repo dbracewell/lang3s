@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
-"""
-Frame Ontology Mapper & Classification Script.
+"""Clean, validated FrameNet-to-verb-ontology hierarchy builder.
 
-This script takes the provided list of ~600+ FrameNet frame types and organizes them
-into a rich, multi-tier ontological hierarchy under the top-level roots:
-  - Event
+Organizes verbal/eventive FrameNet 1.7 frames into a four-root ontology hierarchy:
   - Process
-  - State
+  - Event
   - Relation
+  - State
 
-The resulting ontology is exported to 'framenet_ontology.json'.
+Enforces three invariants against NLTK's FrameNet 1.7 corpus:
+  1. Every mapped FrameNet frame exists in FrameNet 1.7.
+  2. Every mapped FrameNet frame contains at least one verb (``.v``) lexical unit
+     (filtering out concrete-noun and pure-adjective frames like ``BUILDINGS``,
+     ``FASTENER``, ``SHAPES``, and ``ORGANIZATION``).
+  3. Every mapped FrameNet frame belongs to exactly one ontology leaf (no duplicates).
 """
+
+from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
+from typing import Any
+
+import click
 
 # ==============================================================================
-# ONTOLOGY MAPPING DEFINITION
+# CLEANED ONTOLOGY HIERARCHY DEFINITION
 # ==============================================================================
 
-ONTOLOGY_HIERARCHY = {
+ONTOLOGY_HIERARCHY: dict[str, dict[str, Any]] = {
     "Process": {
         "name": "Process",
         "description": (
@@ -32,12 +41,12 @@ ONTOLOGY_HIERARCHY = {
                 "children": [
                     {
                         "name": "Change_of_state",
-                        "description": "Changes that modify an entity’s physical, functional, or abstract state.",
+                        "description": "Changes that modify an entity's physical, functional, or abstract state.",
                         "children": [],
                         "mappings": [
                             "ABSORB_HEAT",
-                            "AMBIENT_TEMPERATURE",
                             "APPLY_HEAT",
+                            "BECOMING",
                             "BECOMING_DRY",
                             "BECOMING_SEPARATED",
                             "BECOMING_VISIBLE",
@@ -47,7 +56,6 @@ ONTOLOGY_HIERARCHY = {
                             "CAUSE_CHANGE_OF_POSITION_ON_A_SCALE",
                             "CAUSE_CHANGE_OF_STRENGTH",
                             "CAUSE_EXPANSION",
-                            "CAUSE_FLUIDIC_MOTION",
                             "CAUSE_TEMPERATURE_CHANGE",
                             "CAUSE_TO_AMALGAMATE",
                             "CAUSE_TO_BE_DRY",
@@ -55,14 +63,13 @@ ONTOLOGY_HIERARCHY = {
                             "CAUSE_TO_BE_SHARP",
                             "CAUSE_TO_BE_WET",
                             "CAUSE_TO_FRAGMENT",
-                            "CAUSE_TO_LAND",
+                            "CAUSE_TO_MAKE_PROGRESS",
                             "CAUSE_TO_RESUME",
                             "CAUSE_TO_ROT",
                             "CAUSE_TO_WAKE",
                             "CHANGE_ACCESSIBILITY",
                             "CHANGE_DIRECTION",
                             "CHANGE_OF_CONSISTENCY",
-                            "CHANGE_OF_LEADERSHIP",
                             "CHANGE_OF_PHASE",
                             "CHANGE_OF_QUANTITY_OF_POSSESSION",
                             "CHANGE_OF_TEMPERATURE",
@@ -75,6 +82,7 @@ ONTOLOGY_HIERARCHY = {
                             "DOUGH_RISING",
                             "ECLIPSE",
                             "EXPANSION",
+                            "FILLING",
                             "FIRE_BURNING",
                             "FIRE_GOING_OUT",
                             "FLUIDIC_MOTION",
@@ -82,21 +90,18 @@ ONTOLOGY_HIERARCHY = {
                             "GRINDING",
                             "MANIPULATE_INTO_SHAPE",
                             "NUCLEAR_PROCESS",
-                            "PRECIPITATION",
                             "PROCESSING_MATERIALS",
-                            "PROLIFERATING_IN_NUMBER",
                             "PUTTING_OUT_FIRE",
                             "REJUVENATION",
+                            "REMOVING",
                             "RESHAPING",
                             "ROTTING",
                             "SOAKING",
-                            "TEMPERATURE",
                             "TRANSITION_TO_A_QUALITY",
                             "TRANSITION_TO_A_SITUATION",
                             "TRANSITION_TO_STATE",
                             "UNDERGO_CHANGE",
                             "UNDERGO_TRANSFORMATION",
-                            "WEATHER",
                         ],
                     },
                     {
@@ -107,25 +112,19 @@ ONTOLOGY_HIERARCHY = {
                         "children": [],
                         "mappings": [
                             "BUILDING",
-                            "BUILDINGS",
-                            "BUILDING_SUBPARTS",
+                            "COMING_TO_BE",
                             "COOKING_CREATION",
-                            "CRAFT",
                             "CREATE_PHYSICAL_ARTWORK",
                             "CREATE_REPRESENTATION",
                             "CREATING",
+                            "INTENTIONALLY_CREATE",
                             "KNOT_CREATION",
                             "MANUFACTURING",
                             "PLANTING",
                             "PRODUCT_DEVELOPMENT",
-                            "PRODUCT_LINE",
-                            "PROCESSING_MATERIALS",
                             "PUBLISHING",
                             "RECORDING",
-                            "RESHAPING",
                             "TEXT_CREATION",
-                            "INTENTIONALLY_CREATE",
-                            "SOCIAL_CREATION",
                         ],
                     },
                     {
@@ -138,15 +137,12 @@ ONTOLOGY_HIERARCHY = {
                             "ABANDONMENT",
                             "BREAKING_APART",
                             "BREAKING_OFF",
-                            "CEASING_TO_BE",
                             "DESTROYING",
                             "DETONATE_EXPLOSIVE",
                             "ENDANGERING",
                             "ERASING",
-                            "OUT_OF_EXISTENCE",
                             "RENDER_NONFUNCTIONAL",
                             "THWARTING",
-                            "WASTE",
                         ],
                     },
                     {
@@ -156,9 +152,7 @@ ONTOLOGY_HIERARCHY = {
                         "mappings": [
                             "AMALGAMATION",
                             "AMASSING",
-                            "ASSEMBLAGE",
                             "ASSEMBLE",
-                            "COLLECTION",
                             "GATHERING_UP",
                             "PROLIFERATING_IN_NUMBER",
                         ],
@@ -167,19 +161,21 @@ ONTOLOGY_HIERARCHY = {
                         "name": "Killing",
                         "description": "A subtype of destruction involving termination of life.",
                         "children": [],
-                        "mappings": ["DEATH", "KILLING", "PASSING", "SACRIFICING_FOR"],
+                        "mappings": [
+                            "DEATH",
+                            "KILLING",
+                            "SACRIFICING_FOR",
+                        ],
                     },
                     {
                         "name": "Placement",
                         "description": "Processes that relocate or position items.",
                         "children": [],
                         "mappings": [
-                            "ASSIGNED_LOCATION",
-                            "DEPARTING",
+                            "ARRANGING",
                             "LOCATING",
                             "PASSING",
                             "PLACING",
-                            "PLANNED_TRAJECTORY",
                             "SETTING_OUT",
                             "STORING",
                         ],
@@ -188,10 +184,24 @@ ONTOLOGY_HIERARCHY = {
                         "name": "Replacement",
                         "description": "Processes that remove one entity and substitute another.",
                         "children": [],
-                        "mappings": ["REPLACING", "TAKE_PLACE_OF"],
+                        "mappings": [
+                            "REPLACING",
+                            "TAKE_PLACE_OF",
+                        ],
+                    },
+                    {
+                        "name": "Initiation",
+                        "description": "Processes that start, launch, or resume an activity or process.",
+                        "children": [],
+                        "mappings": [
+                            "ACTIVITY_START",
+                            "ACTIVITY_ONGOING",
+                            "PROCESS_START",
+                            "PROCESS_CONTINUE",
+                        ],
                     },
                 ],
-                "mappings": ["process:change"],
+                "mappings": [],
             },
             {
                 "name": "Interaction",
@@ -201,16 +211,25 @@ ONTOLOGY_HIERARCHY = {
                         "name": "Manipulation",
                         "description": "Hands-on interaction altering object configuration.",
                         "children": [],
-                        "mappings": ["MANIPULATION", "ROPE_MANIPULATION", "BODY_MOVEMENT", "FRICTION"],
+                        "mappings": [
+                            "BODY_MOVEMENT",
+                            "FRICTION",
+                            "MANIPULATION",
+                            "ROPE_MANIPULATION",
+                        ],
                     },
                     {
                         "name": "Attaching",
                         "description": "Processes that fasten or connect entities.",
                         "children": [],
-                        "mappings": ["ATTACHING", "BECOMING_ATTACHED", "BEING_ATTACHED", "FASTENER"],
+                        "mappings": [
+                            "ATTACHING",
+                            "BECOMING_ATTACHED",
+                            "BEING_ATTACHED",
+                        ],
                     },
                 ],
-                "mappings": ["process:interaction"],
+                "mappings": [],
             },
             {
                 "name": "Biological",
@@ -220,47 +239,76 @@ ONTOLOGY_HIERARCHY = {
                         "name": "Ingestion",
                         "description": "Taking substances into the body.",
                         "children": [],
-                        "mappings": ["INGESTION", "INGEST_SUBSTANCE", "TASTING", "BREATHING"],
+                        "mappings": [
+                            "BREATHING",
+                            "INGESTION",
+                            "INGEST_SUBSTANCE",
+                        ],
                     },
                     {
                         "name": "Body_care",
                         "description": "Actions maintaining bodily condition.",
                         "children": [],
-                        "mappings": ["DRESSING", "UNDRESSING"],
+                        "mappings": [
+                            "DRESSING",
+                            "UNDRESSING",
+                        ],
                     },
                     {
                         "name": "Grooming",
                         "description": "Maintenance of personal appearance.",
                         "children": [],
-                        "mappings": ["GROOMING", "BODY_DECORATION"],
+                        "mappings": [
+                            "GROOMING",
+                        ],
+                    },
+                    {
+                        "name": "Birth",
+                        "description": "Biological reproduction and giving birth.",
+                        "children": [],
+                        "mappings": [
+                            "GIVING_BIRTH",
+                        ],
                     },
                 ],
-                "mappings": ["process:biological"],
+                "mappings": [],
             },
             {
                 "name": "Motion",
                 "description": "Processes involving movement or displacement.",
                 "children": [
                     {
-                        "name": "Motion_concomitant",
-                        "description": "Movement occurring simultaneously with another process.",
+                        "name": "Self_motion",
+                        "description": "Movement or travel of an entity from one place to another.",
                         "children": [],
                         "mappings": [
+                            "ARRIVING",
                             "COTHEME",
+                            "DEPARTING",
                             "LIGHT_MOVEMENT",
+                            "MOTION",
                             "MOTION_DIRECTIONAL",
                             "MOTION_NOISE",
                             "MOVING_IN_PLACE",
+                            "RIDE_VEHICLE",
+                            "SELF_MOTION",
                         ],
                     },
                     {
                         "name": "Caused_motion",
                         "description": "Movement caused by an external agent.",
                         "children": [],
-                        "mappings": ["CAUSE_FLUIDIC_MOTION", "CAUSE_MOTION", "CAUSE_TO_LAND", "SENDING"],
+                        "mappings": [
+                            "BRINGING",
+                            "CAUSE_FLUIDIC_MOTION",
+                            "CAUSE_MOTION",
+                            "CAUSE_TO_LAND",
+                            "IMPORTING",
+                            "SENDING",
+                        ],
                     },
                 ],
-                "mappings": ["process:motion"],
+                "mappings": [],
             },
             {
                 "name": "Social_judgment",
@@ -270,8 +318,6 @@ ONTOLOGY_HIERARCHY = {
                     "JUDGMENT",
                     "JUDGMENT_COMMUNICATION",
                     "JUDGMENT_DIRECT_ADDRESS",
-                    "MORALITY_EVALUATION",
-                    "SOCIAL_INTERACTION_EVALUATION",
                 ],
             },
             {
@@ -280,9 +326,16 @@ ONTOLOGY_HIERARCHY = {
                 "children": [
                     {
                         "name": "Attack_and_Defense",
-                        "description": "Combative or defensive encounters.",
+                        "description": "Combative, violent, or defensive encounters.",
                         "children": [],
-                        "mappings": ["ATTACK", "DEFENDING", "FIGHTING_ACTIVITY", "HOSTILE_ENCOUNTER", "VIOLENCE"],
+                        "mappings": [
+                            "ATTACK",
+                            "BESIEGING",
+                            "CAUSE_HARM",
+                            "DEFENDING",
+                            "HOSTILE_ENCOUNTER",
+                            "SHOOT_PROJECTILES",
+                        ],
                     },
                     {
                         "name": "Contest",
@@ -297,7 +350,7 @@ ONTOLOGY_HIERARCHY = {
                         ],
                     },
                 ],
-                "mappings": ["process:competition"],
+                "mappings": [],
             },
             {
                 "name": "Function",
@@ -307,29 +360,43 @@ ONTOLOGY_HIERARCHY = {
                         "name": "Using",
                         "description": "Employing a resource to achieve a goal.",
                         "children": [],
-                        "mappings": ["USING", "USING_RESOURCE", "OPERATE_VEHICLE", "OPERATING_A_SYSTEM"],
+                        "mappings": [
+                            "OPERATE_VEHICLE",
+                            "OPERATING_A_SYSTEM",
+                            "USING",
+                            "USING_RESOURCE",
+                        ],
                     }
                 ],
-                "mappings": ["process:function"],
+                "mappings": [],
             },
             {
                 "name": "Weather",
                 "description": "Environmental atmospheric processes.",
                 "children": [],
-                "mappings": ["process:weather"],
+                "mappings": [
+                    "PRECIPITATION",
+                ],
             },
             {
                 "name": "Persuasion",
                 "description": "Influencing someone to perform an action.",
                 "children": [],
-                "mappings": ["ATTEMPT_SUASION", "SUASION", "TALKING_INTO", "MANIPULATE_INTO_DOING"],
+                "mappings": [
+                    "ATTEMPT_SUASION",
+                    "MANIPULATE_INTO_DOING",
+                    "SUASION",
+                    "SUBJECTIVE_INFLUENCE",
+                    "TALKING_INTO",
+                ],
             },
             {
                 "name": "Termination",
-                "description": "Processes ending states or relationships.",
+                "description": "Processes ending or pausing states, activities, or relationships.",
                 "children": [],
                 "mappings": [
                     "ACTIVITY_FINISH",
+                    "ACTIVITY_PAUSE",
                     "ACTIVITY_STOP",
                     "CAUSE_TO_END",
                     "CEASING_TO_BE",
@@ -348,10 +415,18 @@ ONTOLOGY_HIERARCHY = {
                         "name": "Work",
                         "description": "Sustained activity aimed at objectives.",
                         "children": [],
-                        "mappings": ["WORK", "WORKING_A_POST", "EMPLOYING", "EXERCISING", "TASK"],
+                        "mappings": [
+                            "ATTEMPT",
+                            "EDUCATION_TEACHING",
+                            "EXERCISING",
+                            "OPERATIONAL_TESTING",
+                            "RESOLVE_PROBLEM",
+                            "WORK",
+                            "WORKING_A_POST",
+                        ],
                     }
                 ],
-                "mappings": ["process:task"],
+                "mappings": [],
             },
         ],
         "mappings": [],
@@ -366,43 +441,84 @@ ONTOLOGY_HIERARCHY = {
                 "children": [
                     {
                         "name": "Communication_conversational",
-                        "description": "Interactive reciprocal communication.",
+                        "description": "Statements, requests, questions, and interactive communication.",
                         "children": [],
-                        "mappings": ["CHATTING", "COMMUNICATION", "DISCUSSION", "MEET_WITH_RESPONSE", "SPEAK_ON_TOPIC"],
+                        "mappings": [
+                            "AFFIRM_OR_DENY",
+                            "CHATTING",
+                            "COMMITMENT",
+                            "COMMUNICATION",
+                            "DISCUSSION",
+                            "MEET_WITH_RESPONSE",
+                            "QUESTIONING",
+                            "REQUEST",
+                            "SPEAK_ON_TOPIC",
+                            "STATEMENT",
+                            "TELLING",
+                        ],
                     },
                     {
                         "name": "Communication_negative",
-                        "description": "Expressions of dissatisfaction.",
+                        "description": "Expressions of dissatisfaction or protest.",
                         "children": [],
-                        "mappings": ["COMPLAINING", "PROTEST", "EXPRESSING_PUBLICLY"],
+                        "mappings": [
+                            "COMPLAINING",
+                            "EXPRESSING_PUBLICLY",
+                            "PROTEST",
+                        ],
                     },
                     {
                         "name": "Revelation",
-                        "description": "Revealing hidden information.",
+                        "description": "Revealing or reporting information.",
                         "children": [],
-                        "mappings": ["REVEAL_SECRET", "REPORTING", "EXPLAINING_THE_FACTS"],
+                        "mappings": [
+                            "EXPLAINING_THE_FACTS",
+                            "REPORTING",
+                            "REVEAL_SECRET",
+                        ],
                     },
                     {
                         "name": "Highlighting",
-                        "description": "Drawing attention to information.",
+                        "description": "Drawing attention to or referencing information.",
                         "children": [],
-                        "mappings": ["CONVEY_IMPORTANCE", "EMPHASIZING", "MENTION", "HERALDING"],
+                        "mappings": [
+                            "CONVEY_IMPORTANCE",
+                            "EMPHASIZING",
+                            "HERALDING",
+                            "MENTION",
+                            "REFERRING_BY_NAME",
+                        ],
                     },
                 ],
-                "mappings": ["event:communication"],
+                "mappings": [],
             },
             {
                 "name": "Emotion",
-                "description": "Affective states or changes.",
+                "description": "Affective states or reactions.",
                 "children": [
                     {
-                        "name": "Desire",
-                        "description": "Experiences of wanting.",
+                        "name": "Emotion_experience",
+                        "description": "Experiencing or expressing an emotional reaction.",
                         "children": [],
-                        "mappings": ["DESIRING", "NEEDING", "PREFERENCE"],
-                    }
+                        "mappings": [
+                            "EMOTION_ACTIVE",
+                            "EMOTION_DIRECTED",
+                            "EXPERIENCER_FOCUS",
+                            "EXPERIENCER_OBJ",
+                        ],
+                    },
+                    {
+                        "name": "Desire",
+                        "description": "Experiences of wanting or needing.",
+                        "children": [],
+                        "mappings": [
+                            "DESIRING",
+                            "NEEDING",
+                            "PREFERENCE",
+                        ],
+                    },
                 ],
-                "mappings": ["event:emotion"],
+                "mappings": [],
             },
             {
                 "name": "Social",
@@ -410,160 +526,259 @@ ONTOLOGY_HIERARCHY = {
                 "children": [
                     {
                         "name": "Social_interaction",
-                        "description": "General interpersonal behavior.",
+                        "description": "General interpersonal behavior and participation.",
                         "children": [],
-                        "mappings": ["ATTENDING", "CUSTOM", "HOSPITALITY", "PARTICIPATION", "VISITING"],
+                        "mappings": [
+                            "ATTENDING",
+                            "BECOMING_A_MEMBER",
+                            "PARTICIPATION",
+                            "VISITING",
+                        ],
+                    },
+                    {
+                        "name": "Assistance",
+                        "description": "Helping, supporting, or protecting another entity.",
+                        "children": [],
+                        "mappings": [
+                            "ASSISTANCE",
+                            "PROTECTING",
+                            "SUPPORTING",
+                        ],
                     },
                     {
                         "name": "Dependence",
                         "description": "Events of reliance or trust.",
                         "children": [],
-                        "mappings": ["RELIANCE", "TRUST"],
+                        "mappings": [
+                            "RELIANCE",
+                            "TRUST",
+                        ],
                     },
                     {
                         "name": "Collaboration",
-                        "description": "Joint cooperative activity.",
+                        "description": "Joint cooperative activity or compliance.",
                         "children": [],
-                        "mappings": ["ALLIANCE", "COLLABORATION", "SIGN_AGREEMENT", "MAKE_AGREEMENT_ON_ACTION"],
+                        "mappings": [
+                            "COLLABORATION",
+                            "COMPLIANCE",
+                            "MAKE_AGREEMENT_ON_ACTION",
+                            "SIGN_AGREEMENT",
+                        ],
                     },
                     {
                         "name": "Conflict",
-                        "description": "Oppositional encounters.",
+                        "description": "Non-military oppositional encounters or disputes.",
                         "children": [],
-                        "mappings": ["BESIEGING", "HOSTILE_ENCOUNTER", "QUARRELING", "REBELLION", "REVOLUTION"],
+                        "mappings": [
+                            "QUARRELING",
+                            "REBELLION",
+                            "TAKING_SIDES",
+                        ],
                     },
                     {
                         "name": "Employment",
                         "description": "Hiring or job-related events.",
                         "children": [],
-                        "mappings": ["BEING_EMPLOYED", "HIRING", "OCCUPY_RANK", "SERVING_IN_CAPACITY"],
+                        "mappings": [
+                            "BEING_EMPLOYED",
+                            "EMPLOYING",
+                            "HIRING",
+                            "OCCUPY_RANK",
+                            "SERVING_IN_CAPACITY",
+                        ],
+                    },
+                    {
+                        "name": "Legal_and_Control",
+                        "description": "Enforcement, permission, prohibition, or prevention.",
+                        "children": [],
+                        "mappings": [
+                            "ARREST",
+                            "DENY_OR_GRANT_PERMISSION",
+                            "PREVENTING_OR_LETTING",
+                            "PROHIBITING_OR_LICENSING",
+                        ],
                     },
                     {
                         "name": "Social_creation",
-                        "description": "Formation of social entities.",
+                        "description": "Formation of social relationships or institutions.",
                         "children": [],
-                        "mappings": ["FORMING_RELATIONSHIPS", "ORGANIZATION", "INSTITUTIONALIZATION"],
+                        "mappings": [
+                            "FORMING_RELATIONSHIPS",
+                            "INSTITUTIONALIZATION",
+                        ],
                     },
                 ],
-                "mappings": ["event:social"],
+                "mappings": [],
             },
             {
                 "name": "Perception",
-                "description": "Acquiring sensory information.",
+                "description": "Acquiring sensory information or giving an impression.",
                 "children": [],
                 "mappings": [
+                    "GIVE_IMPRESSION",
                     "PERCEPTION_ACTIVE",
                     "PERCEPTION_BODY",
                     "PERCEPTION_EXPERIENCE",
                     "PUNCTUAL_PERCEPTION",
-                    "SENSATION",
                     "TASTING",
                 ],
             },
             {
                 "name": "Cognition",
-                "description": "Mental processes such as evaluation.",
+                "description": "Mental processes such as evaluation, belief, and inquiry.",
                 "children": [
                     {
                         "name": "Suspicion",
                         "description": "Doubting or mistrusting.",
                         "children": [],
-                        "mappings": ["SUSPICION"],
+                        "mappings": [
+                            "SUSPICION",
+                        ],
                     },
                     {
                         "name": "Awareness",
-                        "description": "Becoming conscious of something.",
+                        "description": "Becoming conscious of or understanding something.",
                         "children": [],
-                        "mappings": ["AWARENESS", "BECOMING_AWARE", "FAMILIARITY"],
+                        "mappings": [
+                            "AWARENESS",
+                            "BECOMING_AWARE",
+                            "CERTAINTY",
+                            "FAMILIARITY",
+                            "GRASP",
+                        ],
                     },
                     {
                         "name": "Inspection",
                         "description": "Examining to gather information.",
                         "children": [],
-                        "mappings": ["EXAMINATION", "INSPECTING", "SCRUTINY"],
+                        "mappings": [
+                            "EXAMINATION",
+                            "INSPECTING",
+                            "SCRUTINY",
+                        ],
                     },
                     {
                         "name": "Investigation",
                         "description": "Systematic inquiry.",
                         "children": [],
-                        "mappings": ["CRIMINAL_INVESTIGATION", "RESEARCH", "VERIFICATION"],
+                        "mappings": [
+                            "CRIMINAL_INVESTIGATION",
+                            "RESEARCH",
+                            "VERIFICATION",
+                        ],
                     },
                     {
                         "name": "Categorization",
                         "description": "Assigning items to categories.",
                         "children": [],
-                        "mappings": ["CATEGORIZATION", "LABELING"],
+                        "mappings": [
+                            "CATEGORIZATION",
+                            "COMMUNICATE_CATEGORIZATION",
+                            "LABELING",
+                        ],
                     },
                     {
                         "name": "Mental_change",
-                        "description": "Shifts in belief or understanding.",
+                        "description": "Shifts in belief, decision, opinion, or ideation.",
                         "children": [],
-                        "mappings": ["COMING_TO_BELIEVE", "DECIDING", "MEMORIZATION", "REMEMBERING_INFORMATION"],
+                        "mappings": [
+                            "COGITATION",
+                            "COMING_TO_BELIEVE",
+                            "COMING_UP_WITH",
+                            "DECIDING",
+                            "EXPECTATION",
+                            "MEMORIZATION",
+                            "OPINION",
+                            "REMEMBERING_INFORMATION",
+                        ],
                     },
                     {
                         "name": "Seeking",
-                        "description": "Searching for information.",
+                        "description": "Searching for information or goals.",
                         "children": [],
-                        "mappings": ["SEEKING", "SEEKING_TO_ACHIEVE"],
+                        "mappings": [
+                            "SEEKING",
+                            "SEEKING_TO_ACHIEVE",
+                        ],
                     },
                 ],
-                "mappings": ["event:cognition"],
+                "mappings": [],
             },
             {
                 "name": "Avoidance",
                 "description": "Deliberate evasion of undesired outcomes.",
                 "children": [],
-                "mappings": ["AVOIDING", "DODGING", "ESCAPING", "EVADING"],
+                "mappings": [
+                    "AVOIDING",
+                    "DODGING",
+                    "ESCAPING",
+                    "EVADING",
+                ],
             },
         ],
-        "mappings": ["entity:EVENT"],
+        "mappings": [],
     },
     "Relation": {
         "name": "Relation",
-        "description": "Ownership or economic relations.",
+        "description": "Ownership, leadership, causal, or economic relations.",
         "children": [
             {
                 "name": "Accord",
-                "description": "Relations based on giving or granting power, status, or recognition.",
+                "description": "Relations based on granting power, leadership, status, or recognition.",
                 "children": [],
-                "mappings": ["APPOINTING", "CHANGE_OF_LEADERSHIP", "CONFERRING_BENEFIT", "RATIFICATION"],
+                "mappings": [
+                    "APPOINTING",
+                    "CHANGE_OF_LEADERSHIP",
+                    "CONFERRING_BENEFIT",
+                    "LEADERSHIP",
+                    "RATIFICATION",
+                ],
             },
             {
                 "name": "Association",
-                "description": "Relations based on association.",
+                "description": "Relations based on inclusion, containment, or similarity.",
                 "children": [],
-                "mappings": ["IDENTICALITY", "IDENTITY", "SIMILARITY", "COMPATIBILITY"],
-            },
-            {
-                "name": "Composition",
-                "description": "Relations based on composition.",
-                "children": [],
-                "mappings": ["PART_WHOLE", "PART_PIECE", "INGREDENTS"],
+                "mappings": [
+                    "COMPATIBILITY",
+                    "CONTAINING",
+                    "HAVE_ASSOCIATED",
+                    "INCLUSION",
+                    "SIMILARITY",
+                ],
             },
             {
                 "name": "Dependency",
-                "description": "Relations based on relative dependencies.",
+                "description": "Causal or contingent relations between events.",
                 "children": [],
-                "mappings": ["BEING_OBLIGATED", "BEING_NECESSARY", "CONTINGENCY"],
+                "mappings": [
+                    "CAUSATION",
+                    "CONTINGENCY",
+                ],
             },
             {
                 "name": "Comparison",
                 "description": "Relations based on relative qualities.",
                 "children": [],
-                "mappings": ["EVALUATIVE_COMPARISON", "DIFFERENTIATION", "SURPASSING"],
+                "mappings": [
+                    "DIFFERENTIATION",
+                    "EVALUATIVE_COMPARISON",
+                    "SURPASSING",
+                ],
             },
             {
                 "name": "Possession",
-                "description": "Describing ownership or control.",
+                "description": "Ownership, transfer, or supply of goods and assets.",
                 "children": [],
                 "mappings": [
-                    "POSSESSION",
+                    "BORROWING",
                     "COMMERCE_BUY",
                     "COMMERCE_SELL",
                     "GETTING",
                     "GIVING",
                     "LENDING",
-                    "BORROWING",
+                    "POSSESSION",
+                    "RECEIVING",
+                    "SUPPLY",
                 ],
             },
             {
@@ -574,47 +789,64 @@ ONTOLOGY_HIERARCHY = {
                         "name": "Commerce_billing",
                         "description": "Issuing or processing bills.",
                         "children": [],
-                        "mappings": ["BILLING"],
+                        "mappings": [
+                            "BILLING",
+                        ],
                     },
                     {
                         "name": "Exchange",
                         "description": "Reciprocal transfer of goods.",
                         "children": [],
-                        "mappings": ["COMMERCIAL_TRANSACTION", "EXCHANGE", "EXCHANGE_CURRENCY"],
+                        "mappings": [
+                            "EXCHANGE",
+                            "EXCHANGE_CURRENCY",
+                        ],
                     },
                     {
                         "name": "Economic_value",
-                        "description": "Representation of price or worth.",
+                        "description": "Estimating price, worth, or earnings.",
                         "children": [],
-                        "mappings": ["ESTIMATED_VALUE", "EXPENSIVENESS", "EARNINGS_AND_LOSSES"],
+                        "mappings": [
+                            "EARNINGS_AND_LOSSES",
+                            "ESTIMATING",
+                            "EXPENSIVENESS",
+                        ],
                     },
                 ],
-                "mappings": ["relation:commerce"],
+                "mappings": [],
             },
         ],
         "mappings": [],
     },
     "State": {
         "name": "State",
-        "description": "Static conditions.",
+        "description": "Static conditions and locative states.",
         "children": [
             {
                 "name": "Condition",
-                "description": "The state of something with regard to its appearance, quality, or working order.",
+                "description": "Operational or health state of an entity.",
                 "children": [],
-                "mappings": ["STATE_OF_ENTITY", "BEING_OPERATIONAL", "HEALTH_RESPONSE", "MEDICAL_CONDITIONS"],
+                "mappings": [
+                    "BEING_OPERATIONAL",
+                    "MEDICAL_CONDITIONS",
+                ],
             },
             {
                 "name": "Configuration",
-                "description": "Arrangement of elements in a particular form, figure, or combination.",
+                "description": "Physical posture or arrangement.",
                 "children": [],
-                "mappings": ["HAIR_CONFIGURATION", "POSTURE", "SHAPES"],
+                "mappings": [
+                    "POSTURE",
+                ],
             },
             {
                 "name": "Status",
-                "description": "The status of an item or individual.",
+                "description": "Category membership or social standing.",
                 "children": [],
-                "mappings": ["BEING_IN_CATEGORY", "FAME", "OCCUPY_RANK", "WEALTHINESS"],
+                "mappings": [
+                    "BEING_IN_CATEGORY",
+                    "FAME",
+                ],
             },
             {
                 "name": "LocativeState",
@@ -622,12 +854,16 @@ ONTOLOGY_HIERARCHY = {
                 "children": [
                     {
                         "name": "Residency",
-                        "description": "Long‑term or habitual location.",
+                        "description": "Long-term or habitual location.",
                         "children": [],
-                        "mappings": ["BEING_LOCATED", "RESIDENCE", "TEMPORARY_STAY"],
+                        "mappings": [
+                            "BEING_LOCATED",
+                            "RESIDENCE",
+                            "TEMPORARY_STAY",
+                        ],
                     }
                 ],
-                "mappings": ["state:location"],
+                "mappings": [],
             },
         ],
         "mappings": [],
@@ -635,28 +871,100 @@ ONTOLOGY_HIERARCHY = {
 }
 
 
-def build_verb_ontology() -> dict:
-    """Copy the hierarchy and prefix mappings with event: without mutating it."""
+def validate_ontology_against_framenet(hierarchy: dict[str, dict[str, Any]]) -> list[str]:
+    """Validate that every leaf mapping exists in FrameNet 1.7, has verb LUs, and is unique.
+
+    Returns a list of error strings (empty when valid).
+    """
+    from nltk.corpus import framenet as fn
+
+    fn_by_upper = {f.name.upper(): f for f in fn.frames()}
+    seen_leaves: set[str] = set()
+    seen_frames: dict[str, str] = {}
+    errors: list[str] = []
+
+    def _walk(node: dict[str, Any]) -> None:
+        children = node.get("children", [])
+        name: str = node["name"]
+        if children:
+            for child in children:
+                _walk(child)
+            return
+
+        if name in seen_leaves:
+            errors.append(f"Duplicate leaf name: {name}")
+        seen_leaves.add(name)
+
+        if not node.get("mappings"):
+            errors.append(f"Leaf has no mappings: {name}")
+
+        for mapping in node.get("mappings", []):
+            frame_upper = (mapping.split(":", 1)[1] if ":" in mapping else mapping).upper()
+            if frame_upper in seen_frames:
+                errors.append(f"Duplicate frame '{frame_upper}' in '{seen_frames[frame_upper]}' and '{name}'")
+            else:
+                seen_frames[frame_upper] = name
+
+            fobj = fn_by_upper.get(frame_upper)
+            if fobj is None:
+                errors.append(f"Unknown FrameNet frame '{frame_upper}' in leaf '{name}'")
+            elif not any(lu.endswith(".v") for lu in fobj.lexUnit.keys()):
+                errors.append(f"Non-verbal FrameNet frame '{frame_upper}' in leaf '{name}'")
+
+    for root in hierarchy.values():
+        _walk(root)
+
+    return errors
+
+
+def build_verb_ontology(validate: bool = False) -> dict[str, dict[str, Any]]:
+    """Copy the cleaned hierarchy, optionally validate against FrameNet, and prefix mappings.
+
+    Every leaf also receives its own ``event:<LeafName>`` self-mapping so ontology lookups
+    for ML-predicted leaf names (e.g., ``event:Possession``, ``event:Termination``) resolve
+    directly without requiring intermediate FrameNet frame names.
+    """
+    if validate:
+        errors = validate_ontology_against_framenet(ONTOLOGY_HIERARCHY)
+        if errors:
+            raise ValueError("Verb ontology validation failed:\n  - " + "\n  - ".join(errors))
+
     ontology = copy.deepcopy(ONTOLOGY_HIERARCHY)
     stack = list(ontology.values())
     while stack:
         node = stack.pop()
-        node["mappings"] = [m if m.lower().startswith("event:") else f"event:{m}" for m in node["mappings"]]
+        prefixed = [m if m.lower().startswith("event:") else f"event:{m}" for m in node["mappings"]]
+        if not node.get("children"):
+            self_mapping = f"event:{node['name']}"
+            if self_mapping.lower() not in {m.lower() for m in prefixed}:
+                prefixed.insert(0, self_mapping)
+        node["mappings"] = prefixed
         stack.extend(node["children"])
     return ontology
 
 
-def main():
-    """Write the predefined verb ontology hierarchy to a JSON file."""
-    output_filename = "verb_ontology.json"
-    ontology = build_verb_ontology()
-
-    with open(output_filename, "w", encoding="utf-8") as f:
-        json.dump(ontology, f, indent=2)
-
-    print("Successfully mapped and organized all FrameNet frames into rich ontological categories.")
-    print(f"Saved ontology hierarchy to '{output_filename}'.")
+@click.command("build-verb-ontology")
+@click.option(
+    "--output",
+    type=click.Path(path_type=Path),
+    default=Path("verb_ontology.clean.json"),
+    show_default=True,
+    help="Output path for the cleaned verb ontology JSON.",
+)
+@click.option(
+    "--validate/--no-validate",
+    default=True,
+    show_default=True,
+    help="Validate all mappings against NLTK FrameNet 1.7.",
+)
+def build_verb_ontology_cli(output: Path, validate: bool) -> None:
+    """Build and validate the cleaned verb ontology JSON."""
+    ontology = build_verb_ontology(validate=validate)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with open(output, "w", encoding="utf-8") as fp:
+        json.dump(ontology, fp, indent=2)
+    click.echo(f"Wrote validated verb ontology to {output}")
 
 
 if __name__ == "__main__":
-    main()
+    build_verb_ontology_cli()
