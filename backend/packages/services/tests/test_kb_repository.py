@@ -487,3 +487,131 @@ async def test_kb_repository_remove_documents_decrements_counts_and_prunes_zero_
     assert not any(
         s.startswith("DELETE FROM kb_entities") and "10" in s for s in executed
     ), executed
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 165: Chunked bulk upserts and batched blocking-key candidate lookup
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_kb_repository_apply_resolution_chunks_large_mention_and_alias_upserts():
+    repo_mod = _kb_repo_module()
+
+    session = AsyncMock()
+    mention_stmts: list[Any] = []
+    alias_stmts: list[Any] = []
+
+    async def _execute(stmt: Any, *_a: Any, **_kw: Any) -> Any:
+        sql = _sql(stmt)
+        if sql.startswith("INSERT INTO kb_entities"):
+            return SimpleNamespace(scalar_one=lambda: 101)
+        if sql.startswith("INSERT INTO kb_entity_mentions"):
+            mention_stmts.append(stmt)
+        elif sql.startswith("INSERT INTO kb_entity_aliases"):
+            alias_stmts.append(stmt)
+        return SimpleNamespace(rowcount=1)
+
+    session.execute.side_effect = _execute
+
+    total_mentions = 11_000
+    total_aliases = 11_000
+    created_entity = KBCandidate(
+        id="new:0",
+        canonical_name="Mega Corp",
+        ontology_path="ALL.Entity.Abstract.Social_And_Collective.Organization",
+        aliases=["Mega Corp"],
+        type_counts={"ALL.Entity.Abstract.Social_And_Collective.Organization": total_mentions},
+        embedding=[1.0, 0.0, 0.0, 0.0],
+        cluster_count=1,
+        mention_count=total_mentions,
+        blocking_keys=[f"key_{i}" for i in range(total_aliases)],
+    )
+    links = [
+        KBMentionLink(
+            annotation_id=f"ann-{i}",
+            document_id=f"doc-{i % 10}",
+            kb_entity_id="new:0",
+            confidence=0.95,
+        )
+        for i in range(total_mentions)
+    ]
+    resolution = KBResolutionResult(created=[created_entity], updated=[], links=links)
+
+    repo = repo_mod.KBRepository(session)
+    await repo.apply_resolution(
+        resolution,
+        ontology_ids_by_path={"ALL.Entity.Abstract.Social_And_Collective.Organization": 12},
+    )
+
+    assert len(mention_stmts) >= 2
+    assert len(alias_stmts) >= 2
+
+    mention_param_total = 0
+    for stmt in mention_stmts:
+        params = stmt.compile(dialect=postgresql.dialect()).params
+        assert len(params) < 32_767
+        mention_param_total += len(params)
+    assert mention_param_total == total_mentions * 4
+
+    alias_param_total = 0
+    for stmt in alias_stmts:
+        params = stmt.compile(dialect=postgresql.dialect()).params
+        assert len(params) < 32_767
+        alias_param_total += len(params)
+    assert alias_param_total == total_aliases * 3
+
+
+@pytest.mark.anyio
+async def test_kb_repository_lookup_candidates_by_blocking_keys_batches_keys():
+    repo_mod = _kb_repo_module()
+    models = _kb_models()
+
+    ent_alice = models.KBEntityModel(
+        id=1,
+        canonical_name="Alice Smith",
+        normalized_name="alice smith",
+        ontology_path="ALL.Entity.Physical.Animate.Person",
+        aliases=["Alice Smith"],
+        type_counts={"ALL.Entity.Physical.Animate.Person": 2},
+        embedding=[1.0, 0.0, 0.0, 0.0],
+        cluster_count=1,
+        mention_count=2,
+        document_count=1,
+    )
+    ent_bob = models.KBEntityModel(
+        id=2,
+        canonical_name="Bob Jones",
+        normalized_name="bob jones",
+        ontology_path="ALL.Entity.Physical.Animate.Person",
+        aliases=["Bob Jones"],
+        type_counts={"ALL.Entity.Physical.Animate.Person": 1},
+        embedding=[0.0, 1.0, 0.0, 0.0],
+        cluster_count=1,
+        mention_count=1,
+        document_count=1,
+    )
+
+    session = AsyncMock()
+    executed: list[str] = []
+
+    async def _execute(stmt: Any, *_a: Any, **_kw: Any) -> Any:
+        executed.append(_sql(stmt))
+        return SimpleNamespace(
+            all=lambda: [
+                ("alice", ent_alice),
+                ("alice smith", ent_alice),
+                ("bob", ent_bob),
+            ]
+        )
+
+    session.execute.side_effect = _execute
+
+    repo = repo_mod.KBRepository(session)
+    by_key = await repo.lookup_candidates_by_blocking_keys(["alice", "alice smith", "bob", "alice"])
+
+    assert len(executed) == 1
+    assert "kb_entity_aliases.blocking_key IN" in executed[0]
+    assert [c.id for c in by_key["alice"]] == [1]
+    assert [c.id for c in by_key["alice smith"]] == [1]
+    assert [c.id for c in by_key["bob"]] == [2]

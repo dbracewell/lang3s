@@ -96,11 +96,72 @@ def _model_to_candidate(model: KBEntityModel) -> KBCandidate:
     )
 
 
+BULK_UPSERT_CHUNK_SIZE = 5_000
+"""Max rows per bulk INSERT/IN statement (5,000 * 4 columns = 20,000 params, safely under Postgres's 32,767 limit)."""
+
+
 class KBRepository:
     """Async repository for Knowledge Base entities, blocking aliases, and mention links."""
 
     def __init__(self, session: AsyncSession) -> None:
         self.session: AsyncSession = session
+
+    async def lookup_candidates_by_blocking_keys(
+        self,
+        blocking_keys: Sequence[str],
+    ) -> dict[str, list[KBCandidate]]:
+        """Batch-lookup candidate KB entities for a set of blocking keys in chunked indexed queries."""
+        cleaned_keys = list(dict.fromkeys(k for k in blocking_keys if k))
+        if not cleaned_keys:
+            return {}
+
+        candidates_by_id: dict[int, KBCandidate] = {}
+        by_key: dict[str, list[KBCandidate]] = defaultdict(list)
+        seen_per_key: dict[str, set[int]] = defaultdict(set)
+
+        for start in range(0, len(cleaned_keys), BULK_UPSERT_CHUNK_SIZE):
+            key_chunk = cleaned_keys[start : start + BULK_UPSERT_CHUNK_SIZE]
+            stmt = (
+                select(KBEntityAliasModel.blocking_key, KBEntityModel)
+                .join(KBEntityModel, KBEntityAliasModel.kb_entity_id == KBEntityModel.id)
+                .where(KBEntityAliasModel.blocking_key.in_(key_chunk))
+            )
+            rows = (await self.session.execute(stmt)).all()
+            for bkey, model in rows:
+                bkey_str = str(bkey)
+                eid = int(model.id)
+                if eid not in candidates_by_id:
+                    candidates_by_id[eid] = _model_to_candidate(model)
+                if eid not in seen_per_key[bkey_str]:
+                    seen_per_key[bkey_str].add(eid)
+                    by_key[bkey_str].append(candidates_by_id[eid])
+
+        return dict(by_key)
+
+    async def lookup_vector_candidates(
+        self,
+        embedding: Sequence[float] | None,
+        *,
+        top_k: int = 20,
+        min_similarity: float = 0.5,
+    ) -> list[KBCandidate]:
+        """Look up top-K candidate KB entities by HNSW cosine similarity, excluding NaN and zero vectors."""
+        if embedding is None or not _is_non_zero_embedding(embedding) or top_k <= 0:
+            return []
+
+        emb_list = [float(v) for v in embedding]
+        distance = KBEntityModel.embedding.cosine_distance(emb_list)
+        similarity = 1 - distance
+        # A zero-vector stored embedding produces NaN from `<=>`; PostgreSQL sorts NaN above floats.
+        nan = cast(literal("NaN", String), Float)
+        vec_stmt = (
+            select(KBEntityModel)
+            .where(similarity >= min_similarity, similarity != nan)
+            .order_by(distance)
+            .limit(top_k)
+        )
+        vec_rows = (await self.session.scalars(vec_stmt)).all()
+        return [_model_to_candidate(row) for row in vec_rows]
 
     async def lookup_candidates(
         self,
@@ -132,23 +193,15 @@ class KBRepository:
                     by_id[row.id] = _model_to_candidate(row)
                     order.append(row.id)
 
-        if embedding is not None and _is_non_zero_embedding(embedding) and top_k > 0:
-            emb_list = [float(v) for v in embedding]
-            distance = KBEntityModel.embedding.cosine_distance(emb_list)
-            similarity = 1 - distance
-            # A zero-vector stored embedding produces NaN from `<=>`; PostgreSQL sorts NaN above floats.
-            nan = cast(literal("NaN", String), Float)
-            vec_stmt = (
-                select(KBEntityModel)
-                .where(similarity >= min_similarity, similarity != nan)
-                .order_by(distance)
-                .limit(top_k)
-            )
-            vec_rows = (await self.session.scalars(vec_stmt)).all()
-            for row in vec_rows:
-                if row.id not in by_id:
-                    by_id[row.id] = _model_to_candidate(row)
-                    order.append(row.id)
+        for candidate in await self.lookup_vector_candidates(
+            embedding,
+            top_k=top_k,
+            min_similarity=min_similarity,
+        ):
+            cid = int(candidate.id)
+            if cid not in by_id:
+                by_id[cid] = candidate
+                order.append(cid)
 
         return [by_id[eid] for eid in order]
 
@@ -222,15 +275,17 @@ class KBRepository:
                     }
                     for link in result.links
                 ]
-                mention_stmt = pg_insert(KBEntityMentionModel).values(mention_rows)
-                mention_stmt = mention_stmt.on_conflict_do_update(
-                    index_elements=["annotation_id"],
-                    set_={
-                        "kb_entity_id": mention_stmt.excluded.kb_entity_id,
-                        "confidence": mention_stmt.excluded.confidence,
-                    },
-                )
-                await self.session.execute(mention_stmt)
+                for start in range(0, len(mention_rows), BULK_UPSERT_CHUNK_SIZE):
+                    mention_chunk = mention_rows[start : start + BULK_UPSERT_CHUNK_SIZE]
+                    mention_stmt = pg_insert(KBEntityMentionModel).values(mention_chunk)
+                    mention_stmt = mention_stmt.on_conflict_do_update(
+                        index_elements=["annotation_id"],
+                        set_={
+                            "kb_entity_id": mention_stmt.excluded.kb_entity_id,
+                            "confidence": mention_stmt.excluded.confidence,
+                        },
+                    )
+                    await self.session.execute(mention_stmt)
 
             # 3. Update existing KB entities in O(1) per touched entity.
             for entity in result.updated:
@@ -280,12 +335,14 @@ class KBRepository:
                         )
 
             if alias_rows:
-                alias_stmt = (
-                    pg_insert(KBEntityAliasModel)
-                    .values(alias_rows)
-                    .on_conflict_do_nothing(index_elements=["kb_entity_id", "blocking_key"])
-                )
-                await self.session.execute(alias_stmt)
+                for start in range(0, len(alias_rows), BULK_UPSERT_CHUNK_SIZE):
+                    alias_chunk = alias_rows[start : start + BULK_UPSERT_CHUNK_SIZE]
+                    alias_stmt = (
+                        pg_insert(KBEntityAliasModel)
+                        .values(alias_chunk)
+                        .on_conflict_do_nothing(index_elements=["kb_entity_id", "blocking_key"])
+                    )
+                    await self.session.execute(alias_stmt)
 
             await self.session.commit()
         except Exception:

@@ -117,6 +117,8 @@ class _FakeKBStore:
         self.cleared = 0
         self.removed_doc_calls: list[list[str]] = []
         self.apply_calls = 0
+        self.blocking_lookup_calls: list[list[str]] = []
+        self.vector_lookup_calls: int = 0
         for ent in initial_entities or []:
             eid = int(ent.id)
             self.entities[eid] = ent.model_copy(deep=True)
@@ -141,6 +143,30 @@ class _FakeKBStore:
             for e in self.entities.values()
             if not key_set or key_set.intersection(e.blocking_keys)
         ]
+
+    async def lookup_candidates_by_blocking_keys(
+        self,
+        blocking_keys: Sequence[str],
+    ) -> dict[str, list[KBCandidate]]:
+        cleaned = list(dict.fromkeys(k for k in blocking_keys if k))
+        self.blocking_lookup_calls.append(cleaned)
+        result: dict[str, list[KBCandidate]] = {}
+        for key in cleaned:
+            matches = [e.model_copy(deep=True) for e in self.entities.values() if key in e.blocking_keys]
+            if matches:
+                result[key] = matches
+        return result
+
+    async def lookup_vector_candidates(
+        self,
+        embedding: Sequence[float] | None,
+        *,
+        top_k: int = 20,
+        min_similarity: float = 0.5,
+    ) -> list[KBCandidate]:
+        del embedding, top_k, min_similarity
+        self.vector_lookup_calls += 1
+        return []
 
     async def apply_resolution(self, result: Any, **_kwargs: Any) -> dict[int | str, int]:
         self.apply_calls += 1
@@ -1090,4 +1116,163 @@ async def test_t1_run_kb_rebuild_on_empty_corpus_clears_kb_and_completes(monkeyp
     assert store.entities == {}
     assert updates[0].status == JobStatus.Running and updates[0].total == 0
     assert updates[-1].status == JobStatus.Completed
+    lock.release.assert_awaited_once()
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 165: kb_rebuild_batch_size, batched blocking-key lookups, and periodic lock extension
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_story_165_kb_rebuild_batch_size_defaults_and_wiring(monkeypatch: pytest.MonkeyPatch):
+    import asyncio
+
+    from lang3s.core.config import Config
+    from lang3s.services.domain.kb import rebuild as kb_rebuild
+
+    cfg = Config()
+    assert cfg.kb_rebuild_batch_size > 0
+    assert cfg.kb_rebuild_batch_size < cfg.analytics_rebuild_batch_size
+
+    monkeypatch.setenv("KB_REBUILD_BATCH_SIZE", "25")
+    assert Config().kb_rebuild_batch_size == 25
+
+    # Verify resolve_job_documents uses config.kb_rebuild_batch_size when batch_size is omitted.
+    batch_sizes_seen: list[int] = []
+
+    async def _fake_resolve_batch(_session: Any, doc_ids: Sequence[str], **_kwargs: Any) -> int:
+        batch_sizes_seen.append(len(doc_ids))
+        return len(doc_ids)
+
+    @asynccontextmanager
+    async def _session_factory() -> AsyncIterator[Any]:
+        yield MagicMock()
+
+    lock = _fake_lock()
+    fake_redis = MagicMock()
+    fake_redis.lock.return_value = lock
+    fake_redis.smembers = AsyncMock(return_value={"d1", "d2", "d3", "d4", "d5"})
+    fake_redis.delete = AsyncMock()
+
+    @asynccontextmanager
+    async def _redis_factory() -> AsyncIterator[Any]:
+        yield fake_redis
+
+    monkeypatch.setattr(kb_rebuild.config, "kb_rebuild_batch_size", 2)
+    monkeypatch.setattr(kb_rebuild.config, "analytics_rebuild_batch_size", 500)
+    monkeypatch.setattr(kb_rebuild, "resolve_documents_batch", _fake_resolve_batch)
+    monkeypatch.setattr(kb_rebuild, "get_ontology", _make_ontology)
+
+    resolved = await kb_rebuild.resolve_job_documents(
+        77,
+        session_factory=_session_factory,
+        redis_client_factory=_redis_factory,
+    )
+    assert resolved == 5
+    assert batch_sizes_seen == [2, 2, 1]
+
+    # Verify start_kb_rebuild passes config.kb_rebuild_batch_size to run_kb_rebuild.
+    captured_batch_sizes: list[int] = []
+
+    async def _fake_run_kb_rebuild(_job: Any, _lock: Any, *, batch_size: int, **_kwargs: Any) -> None:
+        captured_batch_sizes.append(batch_size)
+
+    monkeypatch.setattr(kb_rebuild, "run_kb_rebuild", _fake_run_kb_rebuild)
+    task = kb_rebuild.start_kb_rebuild(_make_job(id=88, type_=JobType.KBRebuild), lock)
+    await asyncio.wait_for(task, timeout=2.0)
+    assert captured_batch_sizes == [2]
+
+
+@pytest.mark.anyio
+async def test_story_165_resolve_documents_batch_batches_blocking_key_lookups(monkeypatch: pytest.MonkeyPatch):
+    from lang3s.services.domain.kb import rebuild as kb_rebuild
+
+    store = _FakeKBStore(
+        initial_entities=[
+            KBCandidate(
+                id=1,
+                canonical_name="Alice Smith",
+                ontology_path=PERSON_PATH,
+                aliases=["Alice Smith"],
+                type_counts={PERSON_PATH: 1},
+                embedding=[1.0, 0.0, 0.0, 0.0],
+                cluster_count=1,
+                mention_count=1,
+                blocking_keys=generate_blocking_keys_for_aliases(["Alice Smith"]),
+            )
+        ]
+    )
+    docs = [
+        _make_doc(
+            "doc-1",
+            [
+                ("a1", "Alice Smith", PERSON_PATH, [1.0, 0.0, 0.0, 0.0]),
+                ("a2", "Acme Corp", ORG_PATH, [0.0, 1.0, 0.0, 0.0]),
+            ],
+        ),
+        _make_doc(
+            "doc-2",
+            [
+                ("a3", "Bob Jones", PERSON_PATH, [0.0, 0.0, 1.0, 0.0]),
+                ("a4", "Globex Inc", ORG_PATH, [0.0, 0.0, 0.0, 1.0]),
+            ],
+        ),
+    ]
+
+    monkeypatch.setattr(kb_rebuild, "load_documents_by_ids", AsyncMock(return_value=docs))
+    monkeypatch.setattr(kb_rebuild, "KBRepository", lambda _s: store)
+
+    count = await kb_rebuild.resolve_documents_batch(
+        MagicMock(),
+        ["doc-1", "doc-2"],
+        ontology=_make_ontology(),
+    )
+
+    assert count == 2
+    assert len(store.blocking_lookup_calls) == 1
+    assert store.apply_calls == 1
+
+
+@pytest.mark.anyio
+async def test_story_165_periodic_lock_extension_during_slow_batch(monkeypatch: pytest.MonkeyPatch):
+    import asyncio
+
+    from lang3s.services.domain.kb import rebuild as kb_rebuild
+
+    events: list[str] = []
+    lock = _fake_lock(events=events)
+    mid_batch_extends = 0
+
+    async def _slow_resolve_batch(_session: Any, doc_ids: Sequence[str], **_kwargs: Any) -> int:
+        nonlocal mid_batch_extends
+        await asyncio.sleep(0.06)
+        mid_batch_extends = sum(1 for e in events if e == "kb_lock:extend")
+        return len(doc_ids)
+
+    @asynccontextmanager
+    async def _session_factory() -> AsyncIterator[Any]:
+        yield MagicMock()
+
+    fake_redis = MagicMock()
+    fake_redis.lock.return_value = lock
+    fake_redis.smembers = AsyncMock(return_value={"d1"})
+    fake_redis.delete = AsyncMock()
+
+    @asynccontextmanager
+    async def _redis_factory() -> AsyncIterator[Any]:
+        yield fake_redis
+
+    monkeypatch.setattr(kb_rebuild, "KB_LOCK_EXTEND_INTERVAL", 0.015)
+    monkeypatch.setattr(kb_rebuild, "resolve_documents_batch", _slow_resolve_batch)
+    monkeypatch.setattr(kb_rebuild, "get_ontology", _make_ontology)
+
+    await kb_rebuild.resolve_job_documents(
+        99,
+        batch_size=1,
+        session_factory=_session_factory,
+        redis_client_factory=_redis_factory,
+    )
+
+    assert mid_batch_extends >= 2
     lock.release.assert_awaited_once()
