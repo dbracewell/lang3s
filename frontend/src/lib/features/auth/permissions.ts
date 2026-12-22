@@ -23,6 +23,7 @@ const permissionsByAsset = {
 	metadata: ["edit"],
 	ontology: ["edit"],
 	analytics: ["rebuild"],
+	kb: ["rebuild"],
 	document: ["reannotate", "delete-all"],
 } as const;
 
@@ -58,6 +59,7 @@ export const admin = ac.newRole({
 	metadata: ["edit"],
 	ontology: ["edit"],
 	analytics: ["rebuild"],
+	kb: ["rebuild"],
 	document: ["reannotate", "delete-all"],
 	...adminAc.statements,
 });

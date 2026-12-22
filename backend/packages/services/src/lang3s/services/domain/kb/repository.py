@@ -261,10 +261,24 @@ class KBRepository:
 
         return id_map
 
-    async def remove_documents(self, document_ids: Sequence[str]) -> int:
+    async def existing_mention_annotation_ids(self, document_ids: Sequence[str]) -> set[str]:
+        """Return annotation IDs already linked in ``kb_entity_mentions`` for ``document_ids``."""
+        doc_ids = list(dict.fromkeys(document_ids))
+        if not doc_ids:
+            return set()
+        stmt = select(KBEntityMentionModel.annotation_id).where(KBEntityMentionModel.document_id.in_(doc_ids))
+        return {str(ann_id) for ann_id in (await self.session.scalars(stmt)).all()}
+
+    async def remove_documents(self, document_ids: Sequence[str], *, commit: bool = True) -> int:
         """Remove a set of document IDs from the KB, decrement affected entity counts, and prune empty entities.
 
-        Returns the number of deleted ``kb_entity_mentions`` rows.
+        Args:
+            document_ids: Document IDs whose KB mention links should be removed.
+            commit: When ``True`` (default), commit the transaction (and roll back on error). Pass ``False``
+                when running inside a caller-managed transaction such as ``_replace_one``.
+
+        Returns:
+            The number of deleted ``kb_entity_mentions`` rows.
         """
         doc_ids = list(dict.fromkeys(document_ids))
         if not doc_ids:
@@ -306,9 +320,21 @@ class KBRepository:
             if prune_ids:
                 await self.session.execute(delete(KBEntityModel).where(KBEntityModel.id.in_(sorted(prune_ids))))
 
+            if commit:
+                await self.session.commit()
+        except Exception:
+            if commit:
+                await self.session.rollback()
+            raise
+
+        return removed_mentions
+
+    async def clear_all(self) -> None:
+        """Delete all KB mention links, blocking aliases, and entities in a single transaction."""
+        try:
+            for model in (KBEntityMentionModel, KBEntityAliasModel, KBEntityModel):
+                await self.session.execute(delete(model))
             await self.session.commit()
         except Exception:
             await self.session.rollback()
             raise
-
-        return removed_mentions

@@ -24,6 +24,7 @@ const JOB = ["list", "get", "delete", "create"];
 const METADATA = ["edit"];
 const ONTOLOGY = ["edit"];
 const ANALYTICS = ["rebuild"];
+const KB = ["rebuild"];
 // Story 100-delete-all-documents-endpoint: `document:delete-all` joins the document asset, granted to admin only.
 const DOCUMENT = ["reannotate", "delete-all"];
 const DOCUMENT_REANNOTATE = ["reannotate"];
@@ -75,6 +76,7 @@ describe("Permissions", () => {
 			"metadata:edit",
 			"ontology:edit",
 			"analytics:rebuild",
+			"kb:rebuild",
 			"document:reannotate",
 			"document:delete-all",
 		]);
@@ -91,6 +93,7 @@ describe("access control statements by asset", () => {
 			metadata: METADATA,
 			ontology: ONTOLOGY,
 			analytics: ANALYTICS,
+			kb: KB,
 			document: DOCUMENT,
 		});
 	});
@@ -113,6 +116,7 @@ describe("role statements", () => {
 			metadata: METADATA,
 			ontology: ONTOLOGY,
 			analytics: ANALYTICS,
+			kb: KB,
 			document: DOCUMENT,
 			...adminAc.statements,
 		});
@@ -122,6 +126,7 @@ describe("role statements", () => {
 				"apiKey",
 				"document",
 				"job",
+				"kb",
 				"metadata",
 				"ontology",
 				"project",
@@ -190,6 +195,8 @@ const ASSET_GRANTS: [string, readonly string[], string[]][] = [
 	["ontology", ONTOLOGY, ["admin", "modeller"]],
 	// Story 059-analytics-rebuild-from-postgres AC7: only admin may rebuild the analytics snapshot.
 	["analytics", ANALYTICS, ["admin"]],
+	// Story 161-kb-post-annotation-and-rebuild: only admin may trigger a full KB rebuild.
+	["kb", KB, ["admin"]],
 	// Story 062-reannotate-api: admin, modeller and dataLoader may start a reannotation.
 	["document", DOCUMENT_REANNOTATE, ["admin", "modeller", "dataLoader"]],
 	// Story 100-delete-all-documents-endpoint: only admin may delete every document.

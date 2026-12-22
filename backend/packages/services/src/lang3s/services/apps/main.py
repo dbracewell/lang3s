@@ -19,6 +19,7 @@ from lang3s.services.common.errors import UnhandledExceptionMiddleware
 from lang3s.services.common.exceptions import CodedException, ErrorDetail
 from lang3s.services.domain.analytics.router import analytics_router
 from lang3s.services.domain.job.router import jobs_router
+from lang3s.services.domain.kb.router import kb_router
 from lang3s.services.domain.metadata.router import metadata_router
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.ontology.router import ontology_router
@@ -168,6 +169,7 @@ app.include_router(document_router)
 app.include_router(documents_router)
 app.include_router(jobs_router)
 app.include_router(analytics_router)
+app.include_router(kb_router)
 
 if __name__ == "__main__":
     uvicorn.run(

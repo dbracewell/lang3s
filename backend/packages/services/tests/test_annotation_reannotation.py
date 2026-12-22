@@ -833,7 +833,10 @@ class ReplaceSession:
 
     def _select(self, stmt: Select[Any]) -> list[_Row]:
         descriptions = stmt.column_descriptions
-        if any(d.get("entity") is TextAnnotationModel for d in descriptions):
+        if any(
+            getattr(d.get("entity"), "__tablename__", None) in ("text_annotations", "kb_entity_mentions", "kb_entities")
+            for d in descriptions
+        ):
             return []
         matched = self._match_docs(_where_filters(stmt.whereclause), self.snapshot())
         rows: list[_Row] = []
@@ -856,6 +859,8 @@ class ReplaceSession:
 
     def _record_delete(self, stmt: Delete) -> _Result:
         table = _table_name(stmt)
+        if table in ("kb_entity_mentions", "kb_entities"):
+            return _Result([], rowcount=0)
         if table != "text_annotations":
             self.forbidden.append(f"DELETE FROM {table}")
             return _Result([])

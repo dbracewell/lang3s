@@ -288,6 +288,27 @@ class RedisAsyncClient:
         """
         return self._client.lock(name, timeout=timeout, blocking_timeout=blocking_timeout)
 
+    async def sadd(self, key: str, *values: str) -> int:
+        """Add one or more string members to a Redis set."""
+        if not values:
+            return 0
+        return int(await self._client.sadd(key, *values))  # type: ignore[misc]
+
+    async def smembers(self, key: str) -> set[str]:
+        """Return all string members of a Redis set."""
+        raw = await self._client.smembers(key)  # type: ignore[misc]
+        return {m.decode("utf-8") if isinstance(m, bytes) else str(m) for m in raw}
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        """Set a time-to-live in seconds on a Redis key."""
+        return bool(await self._client.expire(key, seconds))
+
+    async def delete(self, *keys: str) -> int:
+        """Delete one or more Redis keys."""
+        if not keys:
+            return 0
+        return int(await self._client.delete(*keys))
+
     async def close(self) -> None:
         """Close the underlying client connection."""
         await self._client.aclose()

@@ -63,6 +63,8 @@ from lang3s.services.domain.analytics.rebuild import (
 from lang3s.services.domain.analytics.snapshots import publish_job_snapshot, write_batch_snapshot
 from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
+from lang3s.services.domain.kb.rebuild import record_job_document_ids, resolve_job_documents
+from lang3s.services.domain.kb.repository import KBRepository
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.topic.schemas import Task, TaskMethod
 
@@ -260,6 +262,8 @@ async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> SaveRe
 
 async def _replace_one(doc: Document, text_id: str, session: AsyncSession) -> None:
     """Replace one stored document's annotations and text embedding, and touch its ``updated_at``."""
+    # Decrement/prune KB entities before deleting annotations so ON DELETE CASCADE does not hide affected rows.
+    await KBRepository(session).remove_documents([doc.id], commit=False)
     await session.execute(delete(TextAnnotationModel).where(TextAnnotationModel.owner_id == text_id))
     for model in annotations_to_db(doc.text):
         model.owner_id = text_id
@@ -437,6 +441,11 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
         # Documents are committed from here on: later errors are logged and never turn saved files into failures.
         failed = len(save_result.failed)
         completed = len(task.files) - failed
+        if save_result.saved:
+            try:
+                await record_job_document_ids(job.id, [doc.id for doc in save_result.saved])
+            except Exception as exc:
+                _log_error(logger, f"Failed to record KB document IDs for job {job.id} (WORKER {pid})", exc)
         # Reannotation jobs leave topics alone and refresh analytics with a rebuild once the job completes.
         if not reannotation:
             try:
@@ -867,6 +876,21 @@ def _schedule_rebuild(logger: Any, job: Job) -> None:
     task.add_done_callback(_background_tasks.discard)
 
 
+async def _resolve_kb(logger: Any, job_id: int, *, reannotation: bool) -> None:
+    """Incrementally resolve only the job's saved documents into the KB, isolating errors from job completion."""
+    logger.info("Resolving Knowledge Base entities (job_id=%s, reannotation=%s)", job_id, reannotation)
+    try:
+        await resolve_job_documents(
+            job_id,
+            reannotation=reannotation,
+            session_factory=async_db_session,
+            redis_client_factory=RedisAsyncClient,
+        )
+        logger.info("Knowledge Base resolution completed (job_id=%s)", job_id)
+    except Exception as exc:
+        _log_error(logger, f"KB resolution failed (job_id={job_id})", exc)
+
+
 async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
     logger = get_local_logger()
     job = await _get_completed_job(logger, event.job_id)
@@ -884,6 +908,7 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
     # Reannotation jobs leave topics alone and refresh analytics with a full rebuild instead of a snapshot. When the
     # job could not be loaded, publishing is harmless (a reannotation job has no snapshot) but FINALIZE is skipped.
     reannotation = job is not None and job.type_ == JobType.Reannotation
+    await _resolve_kb(logger, event.job_id, reannotation=reannotation)
     if not reannotation:
         await _publish_analytics_snapshot(logger, event.job_id)
     if job is not None and not reannotation:
