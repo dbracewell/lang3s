@@ -101,9 +101,34 @@ def entity_counts(
     table: ir.Table,
     ontology: Sequence[OntologyRow],
     order_by: EntityCountOrderBy,
+    *,
+    kb_mentions: ir.Table | None = None,
+    kb_entities: ir.Table | None = None,
 ) -> ir.Table:
-    """Group mapped annotations by ``(leaf, content)`` and compute entity metrics."""
+    """Group mapped annotations by ``(leaf, content)`` or by KB entity when KB snapshot tables are provided."""
     table = with_nodes_and_leaves(table, ontology)
+    if kb_mentions is not None and kb_entities is not None:
+        m = kb_mentions.select(_kb_ann_id=kb_mentions["annotation_id"], kb_entity_id=kb_mentions["kb_entity_id"])
+        e = kb_entities.select(
+            _kb_ent_id=kb_entities["kb_entity_id"],
+            canonical_name=kb_entities["canonical_name"],
+        )
+        joined = table.inner_join(m, table["annotation_id"] == m["_kb_ann_id"]).inner_join(
+            e, m["kb_entity_id"] == e["_kb_ent_id"]
+        )
+        with_sentence = joined.mutate(_sentence_key=sentence_key(joined))
+        return (
+            with_sentence.group_by(["kb_entity_id", "canonical_name", "leaf"])
+            .aggregate(
+                mention_count=with_sentence["annotation_id"].nunique(),
+                sentence_count=with_sentence["_sentence_key"].nunique(),
+                document_count=with_sentence["document_id"].nunique(),
+            )
+            .rename({"normalized": "canonical_name"})
+            .mutate(mentions_per_document=lambda t: t["mention_count"] / t["document_count"])
+            .order_by([ibis.desc(order_by), ibis.asc("normalized"), ibis.asc("leaf")])
+        )
+
     content_col = table["normalized"].cast("string")
     filtered = table.filter(table["normalized"].notnull() & (content_col != ""))
     with_sentence = filtered.mutate(_sentence_key=sentence_key(filtered))
@@ -123,17 +148,31 @@ def entity_cooccurrence(
     table: ir.Table,
     ontology: Sequence[OntologyRow],
     min_npmi: float = 0.2,
+    *,
+    kb_mentions: ir.Table | None = None,
+    kb_entities: ir.Table | None = None,
 ) -> ir.Table:
     """Return co-occurrence counts and association stats for mapped entities in the same sentence."""
     _ = ibis._
     table = with_nodes_and_leaves(table, ontology)
     scope = ["document_id", "sentence_id"]
-    content_col = table["normalized"].cast("string")
-    entities = (
-        table.filter(table["normalized"].notnull() & (content_col != ""))
-        .select(*scope, value=_.leaf, term=_.normalized)
-        .distinct()
-    )
+    if kb_mentions is not None and kb_entities is not None:
+        m = kb_mentions.select(_kb_ann_id=kb_mentions["annotation_id"], kb_entity_id=kb_mentions["kb_entity_id"])
+        e = kb_entities.select(
+            _kb_ent_id=kb_entities["kb_entity_id"],
+            canonical_name=kb_entities["canonical_name"],
+        )
+        joined = table.inner_join(m, table["annotation_id"] == m["_kb_ann_id"]).inner_join(
+            e, m["kb_entity_id"] == e["_kb_ent_id"]
+        )
+        entities = joined.select(*scope, value=joined["leaf"], term=joined["canonical_name"]).distinct()
+    else:
+        content_col = table["normalized"].cast("string")
+        entities = (
+            table.filter(table["normalized"].notnull() & (content_col != ""))
+            .select(*scope, value=_.leaf, term=_.normalized)
+            .distinct()
+        )
 
     term_df = entities.group_by(["term", "value"]).aggregate(df=_.count()).filter(_.df > 10)
 

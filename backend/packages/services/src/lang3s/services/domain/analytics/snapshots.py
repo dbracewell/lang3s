@@ -84,8 +84,33 @@ SENTENCE_TOPIC_SCHEMA = pa.schema(
 )
 """Columns of every sentence topic file (``<gen>/topics/``), in order: one row per sentence and assigned topic."""
 
+KB_ENTITY_SCHEMA = pa.schema(
+    [
+        pa.field("kb_entity_id", pa.int64()),
+        pa.field("canonical_name", pa.string()),
+        pa.field("ontology_path", pa.string()),
+    ]
+)
+"""Columns of every KB entity snapshot file (``<gen>/kb/entities/``), in order."""
+
+KB_MENTION_SCHEMA = pa.schema(
+    [
+        pa.field("annotation_id", pa.string()),
+        pa.field("document_id", pa.string()),
+        pa.field("sentence_id", pa.string()),
+        pa.field("kb_entity_id", pa.int64()),
+    ]
+)
+"""Columns of every KB mention snapshot file (``<gen>/kb/mentions/*/``), in order."""
+
 _TOPICS_TARGET_PATTERN = re.compile(r"\.?topics-[0-9a-f]{32}")
 """Names of the directories a ``topics`` link may point to: ``.topics-<uuid>``, or ``topics-<uuid>`` from a rebuild."""
+
+_KB_ENTITIES_TARGET_PATTERN = re.compile(r"\.?kb-entities-[0-9a-f]{32}")
+"""Names of the directories a ``kb/entities`` link may point to."""
+
+_KB_MENTIONS_TARGET_PATTERN = re.compile(r"\.?kb-mentions-[0-9a-f]{32}")
+"""Names of the directories a ``kb/mentions`` link may point to."""
 
 
 def _staging_dir(root: Path, job_id: int) -> Path:
@@ -351,3 +376,165 @@ def replace_topics_dir(root: Path, batches: Iterable[Sequence[Mapping[str, Any]]
         discard_topics_dir(generation, target)
         raise
     return target
+
+
+def _kb_root(generation: Path) -> Path:
+    kb_dir = generation / generations.KB_DIR
+    kb_dir.mkdir(parents=True, exist_ok=True)
+    return kb_dir
+
+
+def new_kb_entities_dir(generation: Path, *, hidden: bool = True) -> Path:
+    """Create and return a new, empty ``<generation>/kb/.kb-entities-<uuid>/`` (or visible for rebuild)."""
+    kb_dir = _kb_root(generation)
+    directory = kb_dir / f"{'.' if hidden else ''}kb-{generations.KB_ENTITIES_DIR}-{uuid.uuid4().hex}"
+    directory.mkdir()
+    return directory
+
+
+def write_kb_entity_rows(directory: Path, rows: Sequence[Mapping[str, Any]]) -> Path | None:
+    """Write ``rows`` (keyed by ``KB_ENTITY_SCHEMA.names``) to one new file in ``directory``."""
+    if not rows:
+        return None
+    return write_annotation_file(directory, pa.Table.from_pylist(list(rows), schema=KB_ENTITY_SCHEMA))
+
+
+def link_kb_entities_dir(generation: Path, target: Path) -> str | None:
+    """Atomically point ``<generation>/kb/entities`` at ``target`` via ``os.replace``."""
+    kb_dir = _kb_root(generation)
+    if target.parent != kb_dir or not _KB_ENTITIES_TARGET_PATTERN.fullmatch(target.name):
+        raise ValueError(f"{target} is not a kb entities directory of generation {generation.name}")
+    link = kb_dir / generations.KB_ENTITIES_DIR
+    previous = os.readlink(link) if link.is_symlink() else None
+    tmp_link = kb_dir / f".kb-{generations.KB_ENTITIES_DIR}-link-{uuid.uuid4().hex}.tmp"
+    try:
+        tmp_link.symlink_to(target.name, target_is_directory=True)
+        os.replace(tmp_link, link)
+    except BaseException:
+        tmp_link.unlink(missing_ok=True)
+        raise
+    return previous
+
+
+def swap_kb_entities_dir(generation: Path, target: Path) -> None:
+    """Link ``<generation>/kb/entities`` to ``target`` and prune older entity directories (keeping previous)."""
+    kb_dir = _kb_root(generation)
+    previous = link_kb_entities_dir(generation, target)
+    keep = {target.name, previous}
+    try:
+        old = [p for p in kb_dir.iterdir() if p.name not in keep and _KB_ENTITIES_TARGET_PATTERN.fullmatch(p.name)]
+    except OSError:
+        logger.exception("Failed to list old KB entity snapshot directories of %s", generation.name)
+        return
+    for path in old:
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            logger.exception("Failed to delete old KB entity snapshot directory %s", path.name)
+
+
+def discard_kb_entities_dir(generation: Path, target: Path) -> None:
+    """Delete ``target`` unless ``<generation>/kb/entities`` links to it."""
+    link = generation / generations.KB_DIR / generations.KB_ENTITIES_DIR
+    if link.is_symlink() and os.readlink(link) == target.name:
+        return
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def replace_kb_entities_dir(root: Path, batches: Iterable[Sequence[Mapping[str, Any]]]) -> Path | None:
+    """Atomically replace ``<gen>/kb/entities`` in the current generation with rows from ``batches``."""
+    generation = generations.current_generation_dir(root)
+    if generation is None:
+        return None
+    target = new_kb_entities_dir(generation)
+    try:
+        for rows in batches:
+            write_kb_entity_rows(target, rows)
+        swap_kb_entities_dir(generation, target)
+    except BaseException:
+        discard_kb_entities_dir(generation, target)
+        raise
+    return target
+
+
+def new_kb_mentions_dir(generation: Path, *, hidden: bool = True) -> Path:
+    """Create and return a new, empty ``<generation>/kb/.kb-mentions-<uuid>/`` (or visible for rebuild)."""
+    kb_dir = _kb_root(generation)
+    directory = kb_dir / f"{'.' if hidden else ''}kb-{generations.KB_MENTIONS_DIR}-{uuid.uuid4().hex}"
+    directory.mkdir()
+    return directory
+
+
+def write_kb_mention_rows(directory: Path, rows: Sequence[Mapping[str, Any]]) -> Path | None:
+    """Write ``rows`` (keyed by ``KB_MENTION_SCHEMA.names``) to one new file in ``directory``."""
+    if not rows:
+        return None
+    return write_annotation_file(directory, pa.Table.from_pylist(list(rows), schema=KB_MENTION_SCHEMA))
+
+
+def link_kb_mentions_dir(generation: Path, target: Path) -> str | None:
+    """Atomically point ``<generation>/kb/mentions`` at ``target`` via ``os.replace``."""
+    kb_dir = _kb_root(generation)
+    if target.parent != kb_dir or not _KB_MENTIONS_TARGET_PATTERN.fullmatch(target.name):
+        raise ValueError(f"{target} is not a kb mentions directory of generation {generation.name}")
+    link = kb_dir / generations.KB_MENTIONS_DIR
+    previous = os.readlink(link) if link.is_symlink() else None
+    legacy_name: str | None = None
+    if link.exists() and not link.is_symlink() and link.is_dir():
+        legacy_name = f".kb-{generations.KB_MENTIONS_DIR}-{uuid.uuid4().hex}"
+        os.rename(link, kb_dir / legacy_name)
+        previous = legacy_name
+    tmp_link = kb_dir / f".kb-{generations.KB_MENTIONS_DIR}-link-{uuid.uuid4().hex}.tmp"
+    try:
+        tmp_link.symlink_to(target.name, target_is_directory=True)
+        os.replace(tmp_link, link)
+    except BaseException:
+        tmp_link.unlink(missing_ok=True)
+        if legacy_name is not None and not link.exists() and not link.is_symlink():
+            os.rename(kb_dir / legacy_name, link)
+        raise
+    return previous
+
+
+def swap_kb_mentions_dir(generation: Path, target: Path) -> None:
+    """Link ``<generation>/kb/mentions`` to ``target`` and prune older mentions directories (keeping previous)."""
+    kb_dir = _kb_root(generation)
+    previous = link_kb_mentions_dir(generation, target)
+    keep = {target.name, previous}
+    try:
+        old = [p for p in kb_dir.iterdir() if p.name not in keep and _KB_MENTIONS_TARGET_PATTERN.fullmatch(p.name)]
+    except OSError:
+        logger.exception("Failed to list old KB mention snapshot directories of %s", generation.name)
+        return
+    for path in old:
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            logger.exception("Failed to delete old KB mention snapshot directory %s", path.name)
+
+
+def discard_kb_mentions_dir(generation: Path, target: Path) -> None:
+    """Delete ``target`` unless ``<generation>/kb/mentions`` links to it."""
+    link = generation / generations.KB_DIR / generations.KB_MENTIONS_DIR
+    if link.is_symlink() and os.readlink(link) == target.name:
+        return
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def write_kb_job_mentions(root: Path, job_id: int, rows: Sequence[Mapping[str, Any]]) -> Path | None:
+    """Append a job's KB mention rows to ``<gen>/kb/mentions/job-<job_id>/<uuid>.parquet``.
+
+    Existing jobs' directories under ``kb/mentions/`` are never modified.
+    """
+    if not rows:
+        return None
+    generation = generations.current_generation_dir(root)
+    if generation is None:
+        return None
+    kb_dir = _kb_root(generation)
+    mentions_link = kb_dir / generations.KB_MENTIONS_DIR
+    if not mentions_link.exists() and not mentions_link.is_symlink():
+        initial = new_kb_mentions_dir(generation)
+        link_kb_mentions_dir(generation, initial)
+    job_dir = mentions_link / f"job-{job_id}"
+    return write_kb_mention_rows(job_dir, rows)

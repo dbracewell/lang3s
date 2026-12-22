@@ -52,6 +52,7 @@ from lang3s.services.common.text_models import (
     TextAnnotationModel,
     TextModel,
 )
+from lang3s.services.domain.analytics import export as analytics_export
 from lang3s.services.domain.analytics import generations, snapshots
 from lang3s.services.domain.analytics.rebuild import (
     ANALYTICS_LOCK_KEY,
@@ -876,19 +877,84 @@ def _schedule_rebuild(logger: Any, job: Job) -> None:
     task.add_done_callback(_background_tasks.discard)
 
 
-async def _resolve_kb(logger: Any, job_id: int, *, reannotation: bool) -> None:
+async def _resolve_kb(logger: Any, job_id: int, *, reannotation: bool) -> list[str]:
     """Incrementally resolve only the job's saved documents into the KB, isolating errors from job completion."""
     logger.info("Resolving Knowledge Base entities (job_id=%s, reannotation=%s)", job_id, reannotation)
+    resolved_ids: list[str] = []
     try:
         await resolve_job_documents(
             job_id,
             reannotation=reannotation,
             session_factory=async_db_session,
             redis_client_factory=RedisAsyncClient,
+            resolved_ids=resolved_ids,
         )
         logger.info("Knowledge Base resolution completed (job_id=%s)", job_id)
+        return resolved_ids
     except Exception as exc:
         _log_error(logger, f"KB resolution failed (job_id={job_id})", exc)
+        return []
+
+
+async def _publish_kb_snapshot(logger: Any, job_id: int, doc_ids: list[str]) -> None:
+    """Publish only ``job_id``'s KB mentions and atomically refresh ``kb/entities`` under ``ANALYTICS_LOCK_KEY``."""
+    if not doc_ids:
+        return
+    logger.info("Publishing KB analytics snapshot (job_id=%s)", job_id)
+    try:
+        async with RedisAsyncClient() as redis_client:
+            lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
+            await lock.acquire()
+            try:
+                generation = await _to_thread_to_completion(
+                    generations.current_generation_dir, config.analytics_data_dir
+                )
+                if generation is None:
+                    return
+                batch_size = config.analytics_rebuild_batch_size
+                for start in range(0, len(doc_ids), batch_size):
+                    chunk = doc_ids[start : start + batch_size]
+                    async with async_db_session() as session:
+                        mention_rows = await analytics_export.kb_mention_rows(session, chunk)
+                    if mention_rows:
+                        await _to_thread_to_completion(
+                            snapshots.write_kb_job_mentions,
+                            config.analytics_data_dir,
+                            job_id,
+                            mention_rows,
+                        )
+                    await lock.extend(LOCK_TIMEOUT, replace_ttl=True)
+
+                entities_target = await _to_thread_to_completion(snapshots.new_kb_entities_dir, generation)
+                try:
+                    last_id: int | None = None
+                    while True:
+                        async with async_db_session() as session:
+                            ent_ids = await analytics_export.kb_entity_id_page(session, batch_size, after=last_id)
+                        if not ent_ids:
+                            break
+                        async with async_db_session() as session:
+                            ent_rows = await analytics_export.kb_entity_rows(session, ent_ids)
+                        if ent_rows:
+                            await _to_thread_to_completion(snapshots.write_kb_entity_rows, entities_target, ent_rows)
+                        await lock.extend(LOCK_TIMEOUT, replace_ttl=True)
+                        if len(ent_ids) < batch_size:
+                            break
+                        last_id = ent_ids[-1]
+                    await _to_thread_to_completion(snapshots.swap_kb_entities_dir, generation, entities_target)
+                except BaseException:
+                    await asyncio.shield(
+                        asyncio.to_thread(snapshots.discard_kb_entities_dir, generation, entities_target)
+                    )
+                    raise
+            finally:
+                try:
+                    await lock.release()
+                except Exception as exc:
+                    _log_error(logger, f"Failed to release the analytics lock after KB snapshot (job_id={job_id})", exc)
+        logger.info("Published KB analytics snapshot (job_id=%s)", job_id)
+    except Exception as exc:
+        _log_error(logger, f"Failed to publish KB analytics snapshot (job_id={job_id})", exc)
 
 
 async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
@@ -908,9 +974,11 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
     # Reannotation jobs leave topics alone and refresh analytics with a full rebuild instead of a snapshot. When the
     # job could not be loaded, publishing is harmless (a reannotation job has no snapshot) but FINALIZE is skipped.
     reannotation = job is not None and job.type_ == JobType.Reannotation
-    await _resolve_kb(logger, event.job_id, reannotation=reannotation)
+    resolved_kb_docs = await _resolve_kb(logger, event.job_id, reannotation=reannotation)
     if not reannotation:
         await _publish_analytics_snapshot(logger, event.job_id)
+        if resolved_kb_docs:
+            await _publish_kb_snapshot(logger, event.job_id, resolved_kb_docs)
     if job is not None and not reannotation:
         await _finalize_topics(logger, event.job_id)
         await _publish_topics_snapshot(logger, event.job_id)

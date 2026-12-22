@@ -256,6 +256,10 @@ export type EntityCountItem = {
      * Mentions Per Document
      */
     mentions_per_document: number;
+    /**
+     * Kb Id
+     */
+    kb_id?: number | null;
 };
 
 export type EntityCountOrderBy = 'mention_count' | 'sentence_count' | 'document_count' | 'mentions_per_document';
@@ -2517,6 +2521,10 @@ export type EntityCountsData = {
          */
         nodes?: Array<OntologyNodePath> | null;
         order_by?: EntityCountOrderBy;
+        /**
+         * Use Kb
+         */
+        use_kb?: boolean;
     };
     url: '/analytics/entity_counts';
 };
@@ -2567,6 +2575,10 @@ export type EntityCoOccurrenceData = {
          * Nodes
          */
         nodes?: Array<OntologyNodePath> | null;
+        /**
+         * Use Kb
+         */
+        use_kb?: boolean;
     };
     url: '/analytics/entity_co_occurrence';
 };
