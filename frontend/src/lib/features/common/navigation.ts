@@ -53,12 +53,12 @@ export const NAVIGATION_LINKS: NavigationGroup[] = [
 				exact: false,
 			},
 			{ separator: true },
-			// {
-			//   href: "/kb",
-			//   title: "Knowledge Base",
-			//   icon: "DatabaseIcon",
-			//   exact: false,
-			// },
+			{
+				href: "/kb",
+				title: "Knowledge Base",
+				icon: "DatabaseIcon",
+				exact: false,
+			},
 
 			{
 				href: "/system/ontology/viewer",
