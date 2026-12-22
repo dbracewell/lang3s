@@ -191,3 +191,196 @@ def test_set_inheritable_property_preserves_tree():
     assert child.children == [grandchild]
     assert child.properties["visible"].value is True
     assert grandchild.properties["visible"].definedBy == parent.path
+
+
+def test_seeded_include_in_kb_property_definitions():
+    ontology = json_ontology_provider()
+
+    entity = ontology["Entity"]
+    assert "includeInKb" in entity.properties
+    entity_prop = entity.properties["includeInKb"]
+    assert entity_prop.dataType == "boolean"
+    assert entity_prop.inherit is True
+    assert entity_prop.display is True
+    assert entity_prop.value is False
+    assert entity_prop.definedBy == entity.path
+
+    for name in (
+        "Person",
+        "Spatial_Geographic",
+        "Artifact",
+        "Social_And_Collective",
+        "Work_Of_Art",
+        "Law",
+        "Handle",
+    ):
+        node = ontology[name]
+        assert "includeInKb" in node.properties, name
+        prop = node.properties["includeInKb"]
+        assert prop.dataType == "boolean", name
+        assert prop.inherit is True, name
+        assert prop.display is True, name
+        assert prop.value is True, name
+        assert prop.definedBy == node.path, name
+
+
+def test_is_kb_eligible_seeded_defaults():
+    ontology = json_ontology_provider()
+
+    eligible = (
+        "Person",
+        "Spatial_Geographic",
+        "Geo_Political_Entity",
+        "Location",
+        "Facility",
+        "Artifact",
+        "Product",
+        "Social_And_Collective",
+        "Organization",
+        "NORP",
+        "Nationality",
+        "Religious_Group",
+        "Political_Group",
+        "Work_Of_Art",
+        "Law",
+        "Handle",
+    )
+    for name in eligible:
+        node = ontology[name]
+        assert ontology.is_kb_eligible(name) is True, f"expected {name} to be KB-eligible"
+        assert ontology.is_kb_eligible(node.path) is True, f"expected {node.path} to be KB-eligible"
+
+    ineligible = (
+        "ALL",
+        "Entity",
+        "Physical",
+        "Animate",
+        "Inanimate",
+        "Abstract",
+        "Temporal_And_Occurrence",
+        "Date",
+        "Time",
+        "Value_And_Quantification",
+        "Money",
+        "Quantity",
+        "Percent",
+        "Cardinal",
+        "Ordinal",
+        "Intellectual_And_Systemic",
+        "Language",
+        "Digital_Identifier",
+        "Tag",
+        "Locator",
+        "Process",
+        "Event",
+        "Relation",
+        "State",
+        "Killing",
+        "Communication_conversational",
+        "Possession",
+        "Condition",
+    )
+    for name in ineligible:
+        node = ontology[name]
+        assert ontology.is_kb_eligible(name) is False, f"expected {name} not to be KB-eligible"
+        assert ontology.is_kb_eligible(node.path) is False, f"expected {node.path} not to be KB-eligible"
+
+
+def test_is_kb_eligible_unknown_and_non_boolean():
+    from lang3s.nlp.ontology.core import OntologyProperty
+
+    ontology = Ontology()
+    str_node = ontology.add_node("StrFlag", "string flag", ontology.root)
+    ontology.set_property(str_node, "includeInKb", OntologyProperty(value="true", dataType="string", inherit=True))
+
+    num_node = ontology.add_node("NumFlag", "number flag", ontology.root)
+    ontology.set_property(num_node, "includeInKb", OntologyProperty(value=1, dataType="number", inherit=True))
+
+    plain_node = ontology.add_node("Plain", "no flag", ontology.root)
+
+    assert ontology.is_kb_eligible("UnknownType") is False
+    assert ontology.is_kb_eligible("ALL.Entity.UnknownType") is False
+    assert ontology.is_kb_eligible("") is False
+    assert ontology.is_kb_eligible(str_node.name) is False
+    assert ontology.is_kb_eligible(str_node.path) is False
+    assert ontology.is_kb_eligible(num_node.name) is False
+    assert ontology.is_kb_eligible(plain_node.name) is False
+
+
+def test_is_kb_eligible_child_override_on_construction():
+    from lang3s.nlp.ontology.core import OntologyEntry, OntologyProperty
+
+    great_grandchild = OntologyEntry(
+        name="GreatGrandchildA",
+        path="ALL.Parent.ChildA.GrandchildA.GreatGrandchildA",
+        description="re-enabled",
+        properties={"includeInKb": OntologyProperty(value=True, dataType="boolean", inherit=True, display=True)},
+    )
+    grandchild = OntologyEntry(
+        name="GrandchildA",
+        path="ALL.Parent.ChildA.GrandchildA",
+        description="inherits false from ChildA",
+        children=[great_grandchild],
+    )
+    child_a = OntologyEntry(
+        name="ChildA",
+        path="ALL.Parent.ChildA",
+        description="overrides parent to false",
+        properties={"includeInKb": OntologyProperty(value=False, dataType="boolean", inherit=True, display=True)},
+        children=[grandchild],
+    )
+    child_b = OntologyEntry(
+        name="ChildB",
+        path="ALL.Parent.ChildB",
+        description="sibling keeps parent true",
+    )
+    parent = OntologyEntry(
+        name="Parent",
+        path="ALL.Parent",
+        description="enabled branch",
+        properties={"includeInKb": OntologyProperty(value=True, dataType="boolean", inherit=True, display=True)},
+        children=[child_a, child_b],
+    )
+    root = OntologyEntry.root()
+    root.children = [parent]
+    ontology = Ontology(root=root)
+
+    assert ontology.is_kb_eligible("Parent") is True
+    assert ontology.is_kb_eligible("ChildA") is False
+    assert ontology.is_kb_eligible("ALL.Parent.ChildA") is False
+    assert ontology.is_kb_eligible("GrandchildA") is False
+    assert ontology.is_kb_eligible("ALL.Parent.ChildA.GrandchildA") is False
+    assert ontology.is_kb_eligible("ChildB") is True
+    assert ontology.is_kb_eligible("ALL.Parent.ChildB") is True
+    assert ontology.is_kb_eligible("GreatGrandchildA") is True
+
+
+def test_is_kb_eligible_child_override_via_set_property():
+    from lang3s.nlp.ontology.core import OntologyProperty
+
+    ontology = json_ontology_provider()
+    assert ontology.is_kb_eligible("NORP") is True
+    assert ontology.is_kb_eligible("Nationality") is True
+
+    ontology.set_property(
+        "NORP",
+        "includeInKb",
+        OntologyProperty(value=False, dataType="boolean", inherit=True, display=True),
+    )
+
+    assert ontology.is_kb_eligible("Social_And_Collective") is True
+    assert ontology.is_kb_eligible("Organization") is True
+    assert ontology.is_kb_eligible("NORP") is False
+    assert ontology.is_kb_eligible("Nationality") is False
+    assert ontology.is_kb_eligible("Religious_Group") is False
+    assert ontology.is_kb_eligible("Political_Group") is False
+
+    # Updating an ancestor does not clobber a descendant's own override.
+    ontology.set_property(
+        "Social_And_Collective",
+        "includeInKb",
+        OntologyProperty(value=True, dataType="boolean", inherit=True, display=True),
+    )
+    assert ontology.is_kb_eligible("Organization") is True
+    assert ontology.is_kb_eligible("NORP") is False
+    assert ontology.is_kb_eligible("Nationality") is False
