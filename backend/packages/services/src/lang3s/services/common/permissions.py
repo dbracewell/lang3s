@@ -73,6 +73,11 @@ class AnalyticsPermissions(PermissionCategory):
 
 
 @dataclass(frozen=True)
+class KBPermissions(PermissionCategory):
+    rebuild = PermissionAction("kb", "rebuild")
+
+
+@dataclass(frozen=True)
 class DocumentPermissions(PermissionCategory):
     reannotate = PermissionAction("document", "reannotate")
     delete_all = PermissionAction("document", "delete-all")
@@ -87,4 +92,5 @@ class Permissions:
     metadata = MetadataPermissions()
     ontology = OntologyPermissions()
     analytics = AnalyticsPermissions()
+    kb = KBPermissions()
     document = DocumentPermissions()

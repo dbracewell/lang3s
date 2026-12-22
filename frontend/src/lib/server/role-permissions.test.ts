@@ -65,6 +65,7 @@ describe("RolePermissions", () => {
 				"metadata:edit",
 				"ontology:edit",
 				"analytics:rebuild",
+				"kb:rebuild",
 				"document:reannotate",
 				"document:delete-all",
 				...ADMIN_USER_AND_SESSION,

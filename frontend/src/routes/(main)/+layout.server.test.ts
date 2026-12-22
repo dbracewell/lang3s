@@ -54,6 +54,7 @@ const EXPECTED_PERMISSIONS: Record<UserRole, Permission[]> = {
 		"metadata:edit",
 		"ontology:edit",
 		"analytics:rebuild",
+		"kb:rebuild",
 		"document:reannotate",
 		"document:delete-all",
 		"user:create",
