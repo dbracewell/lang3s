@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from difflib import SequenceMatcher
 
 from lang3s.nlp.ontology.core import Ontology
+from lang3s.nlp.pipeline.coref.person_names import PERSON_HONORIFICS
 
 from ._blocking import (
     extract_acronym,
@@ -18,6 +20,127 @@ from ._blocking import (
 from ._models import DocEntityProfile, KBCandidate, KBMentionLink, KBResolutionResult
 
 CandidateLookup = Callable[[Sequence[str], Sequence[float]], Sequence[KBCandidate]]
+
+_PERSON_TITLES = PERSON_HONORIFICS | frozenset(
+    {
+        "president",
+        "vice",
+        "senator",
+        "sen",
+        "governor",
+        "gov",
+        "mayor",
+        "judge",
+        "justice",
+        "general",
+        "gen",
+        "colonel",
+        "captain",
+        "officer",
+        "coach",
+        "king",
+        "queen",
+        "prince",
+        "princess",
+        "lord",
+        "lady",
+        "chairman",
+        "chairwoman",
+        "ceo",
+        "director",
+        "minister",
+        "secretary",
+        "ambassador",
+        "chancellor",
+        "premier",
+        "rep",
+        "representative",
+        "lt",
+        "sgt",
+        "father",
+        "sister",
+        "brother",
+    }
+)
+_PERSON_SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv"})
+
+
+def _person_name_tokens(name: str) -> tuple[str, ...]:
+    tokens: list[str] = []
+    for raw in name.split():
+        cleaned = re.sub(r"\W+", "", raw).lower()
+        if cleaned and cleaned not in _PERSON_TITLES:
+            tokens.append(cleaned)
+    while len(tokens) > 1 and tokens[-1] in _PERSON_SUFFIXES:
+        tokens.pop()
+    return tuple(tokens)
+
+
+def _given_token_compatible(tok_a: str, tok_b: str) -> bool:
+    if tok_a == tok_b:
+        return True
+    if len(tok_a) == 1 and tok_b.startswith(tok_a):
+        return True
+    if len(tok_b) == 1 and tok_a.startswith(tok_b):
+        return True
+    return False
+
+
+def _multi_token_person_pair_compatible(tokens_a: tuple[str, ...], tokens_b: tuple[str, ...]) -> bool:
+    surname_a = tokens_a[-1]
+    surname_b = tokens_b[-1]
+    if surname_a == surname_b:
+        if not _given_token_compatible(tokens_a[0], tokens_b[0]):
+            return False
+        mid_a = tokens_a[1:-1]
+        mid_b = tokens_b[1:-1]
+        if mid_a and mid_b:
+            for ma, mb in zip(mid_a, mid_b):
+                if not _given_token_compatible(ma, mb):
+                    return False
+        return True
+    return bool(set(tokens_a).intersection(tokens_b))
+
+
+def _is_person_pair(profile: DocEntityProfile, candidate: KBCandidate) -> bool:
+    return Ontology.is_ontology_type(profile.ontology_path, "person") and Ontology.is_ontology_type(
+        candidate.ontology_path, "person"
+    )
+
+
+def _person_sieve_veto(profile: DocEntityProfile, candidate: KBCandidate) -> bool:
+    if not _is_person_pair(profile, candidate):
+        return False
+    p_multi = [t for n in (profile.canonical_name, *profile.aliases) if len(t := _person_name_tokens(n)) >= 2]
+    c_multi = [t for n in (candidate.canonical_name, *candidate.aliases) if len(t := _person_name_tokens(n)) >= 2]
+    if not p_multi or not c_multi:
+        return False
+
+    # Hard veto: zero overlapping name tokens across all multi-token person names.
+    p_all_words = {w for t in p_multi for w in t}
+    c_all_words = {w for t in c_multi for w in t}
+    if p_all_words.isdisjoint(c_all_words):
+        return True
+
+    # Hard veto: no compatible multi-token name pair (e.g., same surname + different given name or middle initial).
+    return not any(_multi_token_person_pair_compatible(pa, cb) for pa in p_multi for cb in c_multi)
+
+
+def _genders_clash(genders_a: Sequence[str], genders_b: Sequence[str]) -> bool:
+    set_a = set(genders_a)
+    set_b = set(genders_b)
+    return bool(set_a and set_b and set_a.isdisjoint(set_b))
+
+
+def _merge_genders(existing: Sequence[str], incoming: Sequence[str]) -> list[str]:
+    set_a = set(existing)
+    set_b = set(incoming)
+    if not set_a:
+        return sorted(set_b)
+    if not set_b:
+        return sorted(set_a)
+    overlap = set_a & set_b
+    return sorted(overlap if overlap else set_a)
 
 
 def _l2_norm(vec: Sequence[float]) -> float:
@@ -70,6 +193,16 @@ def _pair_lexical_similarity(name_a: str, name_b: str) -> float:
 def _max_lexical_similarity(profile: DocEntityProfile, candidate: KBCandidate) -> float:
     profile_names = [profile.canonical_name, *profile.aliases]
     candidate_names = [candidate.canonical_name, *candidate.aliases]
+
+    # When both Person clusters already have multi-token full names, compare full names against full names
+    # so bare-surname aliases (e.g. "Smith") cannot inflate similarity to 1.0.
+    if _is_person_pair(profile, candidate):
+        p_full = [n for n in profile_names if len(_person_name_tokens(n)) >= 2]
+        c_full = [n for n in candidate_names if len(_person_name_tokens(n)) >= 2]
+        if p_full and c_full:
+            profile_names = p_full
+            candidate_names = c_full
+
     best = 0.0
     for p_name in profile_names:
         for c_name in candidate_names:
@@ -134,6 +267,7 @@ def _merge_profile_into_candidate(candidate: KBCandidate, profile: DocEntityProf
 
     candidate.canonical_name = select_canonical_name([candidate.canonical_name, *candidate.aliases])
     candidate.blocking_keys = generate_blocking_keys_for_aliases([candidate.canonical_name, *candidate.aliases])
+    candidate.genders = _merge_genders(candidate.genders, profile.genders)
 
 
 class CrossDocResolver:
@@ -167,6 +301,10 @@ class CrossDocResolver:
         Strictly returns ``0.0`` when ``Ontology.is_compatible`` is ``False``.
         """
         if not self.ontology.is_compatible(profile.ontology_path, candidate.ontology_path):
+            return 0.0
+        if _genders_clash(profile.genders, candidate.genders):
+            return 0.0
+        if _person_sieve_veto(profile, candidate):
             return 0.0
 
         lexical = _max_lexical_similarity(profile, candidate)
@@ -288,6 +426,7 @@ class CrossDocResolver:
                     cluster_count=1,
                     mention_count=len(profile.mention_ids),
                     blocking_keys=new_keys,
+                    genders=sorted(set(profile.genders)),
                 )
                 created_by_id[new_id] = entity
                 created_order.append(new_id)

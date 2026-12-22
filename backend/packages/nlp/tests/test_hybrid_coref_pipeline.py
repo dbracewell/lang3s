@@ -915,3 +915,28 @@ def test_story_148_pipeline_creates_no_coref_entity_for_broad_np_wrapping_entity
     wenger = _the_entity_at(doc, (2, 4))
     he = _the_entity_at(doc, (6, 7))
     assert he[Metadata.COREF] == wenger.id
+
+
+def test_story_166_hybrid_coref_persists_cluster_gender_on_entities():
+    person = {Metadata.ENT_TYPE: "PERSON"}
+    doc = _build(
+        [
+            [
+                Tok("Alex", "PROPN", "NNP", "nsubj", 1, person),
+                Tok("arrived", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 1),
+            ],
+            [
+                Tok("She", "PRON", "PRP", "nsubj", 1),
+                Tok("smiled", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 1),
+            ],
+        ],
+        entities=[(0, 1, "PERSON")],
+        noun_chunks=[(0, 1)],
+    )
+
+    HybridCorefPipeline().run(doc)
+
+    alex = _the_entity_at(doc, (0, 1))
+    assert alex.get(Metadata.GENDER) == ["Fem"]
