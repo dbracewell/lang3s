@@ -45,6 +45,9 @@ EXISTENTIAL_TAG = "EX"
 EXPLETIVE_RELATION = "expl"
 # One-word mentions that name nothing: relative pronouns, demonstratives and ``what``
 NON_REFERRING_WORDS = frozenset({"which", "that", "who", "whom", "whose", "this", "these", "those", "what"})
+# Fine-grained WH tags and leading interrogative words that make multi-word WH-NPs non-referring
+WH_TAGS = frozenset({"WDT", "WP", "WP$", "WRB"})
+WH_LEADING_WORDS = frozenset({"what", "which", "whose", "how", "who", "whom"})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -162,14 +165,26 @@ def _is_existential(node: ConstituentNode, tokens: list[TextAnnotation]) -> bool
     return token.get(Metadata.TAG) == EXISTENTIAL_TAG or token.get(Metadata.RELATION) == EXPLETIVE_RELATION
 
 
-def _is_non_referring(node: ConstituentNode, feats: MentionFeatures) -> bool:
-    """True for a one-word relative pronoun, demonstrative pronoun or ``what`` (not ``that plan``)."""
-    if node.end - node.start != 1 or node.head_token is None:
-        return False
-    return feats.is_relative or node.head_token.content.lower() in NON_REFERRING_WORDS
+def _is_non_referring(node: ConstituentNode, feats: MentionFeatures, tokens: Sequence[TextAnnotation]) -> bool:
+    """True for a one-word relative/demonstrative pronoun or ``what``, or a multi-word interrogative WH-NP."""
+    if node.end - node.start == 1:
+        if node.head_token is None:
+            return False
+        return feats.is_relative or node.head_token.content.lower() in NON_REFERRING_WORDS
+    if node.start < len(tokens):
+        first = tokens[node.start]
+        if first.get(Metadata.TAG) in WH_TAGS or first.content.lower() in WH_LEADING_WORDS:
+            return True
+    return False
 
 
-def _mention(index: int, node: ConstituentNode, entity: TextAnnotation | None, feats: MentionFeatures) -> SieveMention:
+def _mention(
+    index: int,
+    node: ConstituentNode,
+    entity: TextAnnotation | None,
+    feats: MentionFeatures,
+    tokens: Sequence[TextAnnotation],
+) -> SieveMention:
     head = node.head_token
     is_proper = (
         not feats.is_pronoun
@@ -189,7 +204,7 @@ def _mention(index: int, node: ConstituentNode, entity: TextAnnotation | None, f
         is_proper=is_proper,
         is_entity=entity is not None,
         is_collective=feats.animacy == "collective",
-        is_non_referring=_is_non_referring(node, feats),
+        is_non_referring=_is_non_referring(node, feats, tokens),
         genders=frozenset() if genders >= ANY_GENDER else genders,
         numbers=frozenset({feats.number}) & KNOWN_NUMBERS,
         animacies=frozenset({feats.animacy}) & KNOWN_ANIMACIES,
@@ -285,7 +300,7 @@ def extract_sieve_mentions(document: Document) -> list[SieveMention]:
                 seen.add(span)
                 continue
             seen.add(span)
-            mentions.append(_mention(len(mentions), node, entity, feats))
+            mentions.append(_mention(len(mentions), node, entity, feats, tokens))
         heads = {m.head.start for m in mentions if m.head is not None}
         for token in _standalone_possessives(tokens, sentence.start, sentence.end):
             span = (token.start, token.end)
@@ -296,7 +311,7 @@ def extract_sieve_mentions(document: Document) -> list[SieveMention]:
             )
             seen.add(span)
             heads.add(token.start)
-            mentions.append(_mention(len(mentions), node, None, extract_mention_features(node, language_code)))
+            mentions.append(_mention(len(mentions), node, None, extract_mention_features(node, language_code), tokens))
         for token in participants:
             span = (token.start, token.end)
             if not (sentence.start <= token.start < sentence.end) or token.start in heads or span in seen:

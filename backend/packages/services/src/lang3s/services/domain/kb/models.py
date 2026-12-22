@@ -62,6 +62,12 @@ class KBEntityModel(Base):
         nullable=False,
         server_default="[]",
     )
+    alias_counts: Mapped[dict[str, int]] = mapped_column(
+        "alias_counts",
+        MutableDict.as_mutable(JSONB),
+        nullable=False,
+        server_default="{}",
+    )
     genders: Mapped[list[str]] = mapped_column(
         "genders",
         JSONB,

@@ -701,3 +701,125 @@ def test_story_166_person_name_sieve_vetoes_and_compatible_matches():
         embedding=same_emb,
     )
     assert resolver.score_pair(jk, jfk) >= resolver.threshold
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 167: Canonical name selection, generic NP filtering, and snowball merge prevention
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def test_story_167_filters_generic_nps_from_aliases_and_skips_generic_only_clusters():
+    kb = _kb()
+    ontology = json_ontology_provider()
+    org_path = "ALL.Entity.Abstract.Social_And_Collective.Organization"
+    person_path = "ALL.Entity.Physical.Animate.Person"
+    sentence = "Microsoft announced results. The company grew. How many people know the people?"
+
+    doc = _make_doc(
+        "doc-generic",
+        sentence,
+        sentences=[(0, 14, sentence, [1.0, 0.0, 0.0, 0.0])],
+        entities=[
+            {"id": "m1", "start": 0, "end": 1, "content": "Microsoft", "value": org_path},
+            {
+                "id": "m2",
+                "start": 3,
+                "end": 5,
+                "content": "The company",
+                "value": org_path,
+                "metadata": {"coref": "m1"},
+            },
+            {"id": "m3", "start": 6, "end": 9, "content": "How many people", "value": person_path},
+            {
+                "id": "m4",
+                "start": 10,
+                "end": 12,
+                "content": "the people",
+                "value": person_path,
+                "metadata": {"coref": "m3"},
+            },
+        ],
+    )
+
+    profiles = kb.extract_doc_entity_profiles(doc, ontology)
+    assert len(profiles) == 1
+    assert profiles[0].canonical_name == "Microsoft"
+    assert profiles[0].aliases == ["Microsoft"]
+    assert profiles[0].alias_counts == {"Microsoft": 1}
+    # Generic coreferent mention stays linked via mention_ids
+    assert set(profiles[0].mention_ids) == {"m1", "m2"}
+
+
+def test_story_167_select_canonical_name_uses_frequency_and_proper_name_quality():
+    kb = _kb()
+
+    assert (
+        kb.select_canonical_name(
+            ["Chancellor Gordon Brown", "Gordon Brown", "Mr Brown", "Brown"],
+            counts={"Chancellor Gordon Brown": 5, "Gordon Brown": 50, "Mr Brown": 10, "Brown": 40},
+        )
+        == "Gordon Brown"
+    )
+    assert (
+        kb.select_canonical_name(
+            ["BBC World Service's Assignment programme", "BBC News", "BBC"],
+            counts={"BBC World Service's Assignment programme": 1, "BBC News": 10, "BBC": 200},
+        )
+        == "BBC"
+    )
+    assert (
+        kb.select_canonical_name(
+            ["UN", "United Nations"],
+            counts={"UN": 1, "United Nations": 1},
+        )
+        == "United Nations"
+    )
+
+
+def test_story_167_prevents_generic_np_snowball_merges():
+    kb = _kb()
+    ontology = json_ontology_provider()
+    org_path = "ALL.Entity.Abstract.Social_And_Collective.Organization"
+    emb_a = [1.0, 0.0, 0.0, 0.0]
+    emb_b = [0.0, 1.0, 0.0, 0.0]
+
+    doc1 = _make_doc(
+        "doc-msft",
+        "Microsoft released software. The company expanded.",
+        sentences=[(0, 7, "Microsoft released software. The company expanded.", emb_a)],
+        entities=[
+            {"id": "ms1", "start": 0, "end": 1, "content": "Microsoft", "value": org_path, "embedding": emb_a},
+            {
+                "id": "ms2",
+                "start": 4,
+                "end": 6,
+                "content": "The company",
+                "value": org_path,
+                "metadata": {"coref": "ms1"},
+                "embedding": emb_a,
+            },
+        ],
+    )
+    doc2 = _make_doc(
+        "doc-ebay",
+        "eBay grew revenue. The company expanded.",
+        sentences=[(0, 7, "eBay grew revenue. The company expanded.", emb_b)],
+        entities=[
+            {"id": "eb1", "start": 0, "end": 1, "content": "eBay", "value": org_path, "embedding": emb_b},
+            {
+                "id": "eb2",
+                "start": 4,
+                "end": 6,
+                "content": "The company",
+                "value": org_path,
+                "metadata": {"coref": "eb1"},
+                "embedding": emb_b,
+            },
+        ],
+    )
+
+    profiles = kb.extract_doc_entity_profiles(doc1, ontology) + kb.extract_doc_entity_profiles(doc2, ontology)
+    resolver = kb.CrossDocResolver(ontology)
+    res = resolver.resolve(profiles, lookup=lambda _k, _e: [])
+    assert len(res.created) == 2
+    assert {e.canonical_name for e in res.created} == {"Microsoft", "eBay"}

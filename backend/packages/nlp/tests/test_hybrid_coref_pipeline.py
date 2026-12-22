@@ -940,3 +940,34 @@ def test_story_166_hybrid_coref_persists_cluster_gender_on_entities():
 
     alex = _the_entity_at(doc, (0, 1))
     assert alex.get(Metadata.GENDER) == ["Fem"]
+
+
+def test_story_167_interrogative_wh_np_is_non_referring():
+    from lang3s.nlp.pipeline.coref.sieve_mentions import extract_sieve_mentions
+
+    doc = _build(
+        [
+            [
+                Tok("How", "ADV", "WRB", "advmod", 1),
+                Tok("many", "ADJ", "JJ", "amod", 2),
+                Tok("people", "NOUN", "NNS", "nsubj", 3),
+                Tok("arrived", "VERB", "VBD", "ROOT"),
+                Tok("?", "PUNCT", ".", "punct", 3),
+            ],
+            [
+                Tok("They", "PRON", "PRP", "nsubj", 1),
+                Tok("left", "VERB", "VBD", "ROOT"),
+                Tok(".", "PUNCT", ".", "punct", 1),
+            ],
+        ],
+        entities=[],
+        noun_chunks=[(0, 3)],
+    )
+
+    mentions = extract_sieve_mentions(doc)
+    wh_mentions = [m for m in mentions if (m.start, m.end) == (0, 3)]
+    assert len(wh_mentions) == 1
+    assert wh_mentions[0].is_non_referring is True
+
+    HybridCorefPipeline().run(doc)
+    assert not any((e.start, e.end) == (0, 3) for e in doc.text.entities)

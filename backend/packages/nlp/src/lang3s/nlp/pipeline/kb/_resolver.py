@@ -259,13 +259,28 @@ def _merge_profile_into_candidate(candidate: KBCandidate, profile: DocEntityProf
     candidate.mention_count += len(profile.mention_ids)
 
     seen_aliases = set(candidate.aliases)
+    merged_counts = dict(candidate.alias_counts)
+    if not merged_counts:
+        for existing_alias in candidate.aliases:
+            merged_counts[existing_alias] = 1
+    incoming_counts = profile.alias_counts or {
+        a.strip(): 1 for a in [profile.canonical_name, *profile.aliases] if a.strip()
+    }
+    for alias, count in incoming_counts.items():
+        cleaned = alias.strip()
+        if cleaned:
+            merged_counts[cleaned] = merged_counts.get(cleaned, 0) + max(int(count), 1)
     for alias in [profile.canonical_name, *profile.aliases]:
         cleaned = alias.strip()
         if cleaned and cleaned not in seen_aliases:
             seen_aliases.add(cleaned)
             candidate.aliases.append(cleaned)
 
-    candidate.canonical_name = select_canonical_name([candidate.canonical_name, *candidate.aliases])
+    candidate.alias_counts = merged_counts
+    candidate.canonical_name = select_canonical_name(
+        [candidate.canonical_name, *candidate.aliases],
+        counts=merged_counts,
+    )
     candidate.blocking_keys = generate_blocking_keys_for_aliases([candidate.canonical_name, *candidate.aliases])
     candidate.genders = _merge_genders(candidate.genders, profile.genders)
 
@@ -414,13 +429,23 @@ class CrossDocResolver:
             else:
                 new_id = f"new:{len(created_order)}"
                 initial_aliases = list(dict.fromkeys(a.strip() for a in profile_aliases if a.strip()))
-                canonical = select_canonical_name(initial_aliases) if initial_aliases else profile.canonical_name
+                initial_counts = (
+                    {k.strip(): max(int(v), 1) for k, v in profile.alias_counts.items() if k.strip()}
+                    if profile.alias_counts
+                    else {a: 1 for a in initial_aliases}
+                )
+                canonical = (
+                    select_canonical_name(initial_aliases, counts=initial_counts)
+                    if initial_aliases
+                    else profile.canonical_name
+                )
                 new_keys = generate_blocking_keys_for_aliases([canonical, *initial_aliases])
                 entity = KBCandidate(
                     id=new_id,
                     canonical_name=canonical,
                     ontology_path=profile.ontology_path,
                     aliases=initial_aliases,
+                    alias_counts=initial_counts,
                     type_counts={profile.ontology_path: 1},
                     embedding=list(profile.embedding),
                     cluster_count=1,
