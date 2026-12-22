@@ -944,6 +944,7 @@ class TextAnnotation(TextObject):
     type_: str
     value: str
     source: str
+    kb_id: int | None = None
 
     _tokens: list[TextAnnotation] = PrivateAttr(default_factory=list)
     _annotations: dict[str, list[TextAnnotation]] = PrivateAttr(default_factory=dict)

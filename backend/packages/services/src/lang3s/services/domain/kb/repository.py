@@ -1,0 +1,314 @@
+"""Repository for Knowledge Base candidate lookup, incremental upsert, and partial document removal."""
+
+from __future__ import annotations
+
+import math
+import typing
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
+from pgvector import HalfVector
+from sqlalchemy import Float, String, cast, delete, func, insert, literal, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy_utils import Ltree
+
+from lang3s.core import config
+from lang3s.nlp.pipeline.kb import (
+    KBCandidate,
+    KBResolutionResult,
+    generate_blocking_keys_for_aliases,
+    normalize_surface_form,
+)
+from lang3s.services.domain.ontology.models import OntologyModel
+
+from .models import KBEntityAliasModel, KBEntityMentionModel, KBEntityModel
+
+
+def _to_float_list(vec: Any) -> list[float]:
+    if vec is None:
+        return []
+    if isinstance(vec, HalfVector):
+        return [float(x) for x in vec.to_list()]
+    return [float(x) for x in vec]
+
+
+def _to_embedding_array(vec: Sequence[float]) -> np.ndarray:
+    if vec:
+        return np.asarray(vec, dtype=np.float32)
+    return np.zeros(config.semantic_embedding_dimension, dtype=np.float32)
+
+
+def _is_non_zero_embedding(vec: Sequence[float] | None) -> bool:
+    if not vec:
+        return False
+    return math.sqrt(sum(float(v) * float(v) for v in vec)) > 0.0
+
+
+def _model_to_candidate(model: KBEntityModel) -> KBCandidate:
+    aliases = [str(a) for a in (model.aliases or [])]
+    return KBCandidate(
+        id=model.id,
+        canonical_name=model.canonical_name,
+        ontology_path=model.ontology_path,
+        aliases=aliases,
+        type_counts=dict(model.type_counts or {}),
+        embedding=_to_float_list(model.embedding),
+        cluster_count=model.cluster_count,
+        mention_count=model.mention_count,
+        blocking_keys=generate_blocking_keys_for_aliases([model.canonical_name, *aliases]),
+    )
+
+
+class KBRepository:
+    """Async repository for Knowledge Base entities, blocking aliases, and mention links."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session: AsyncSession = session
+
+    async def lookup_candidates(
+        self,
+        blocking_keys: Sequence[str],
+        embedding: Sequence[float] | None = None,
+        *,
+        top_k: int = 20,
+        min_similarity: float = 0.5,
+    ) -> list[KBCandidate]:
+        """Look up candidate KB entities via indexed blocking keys and top-K HNSW cosine similarity.
+
+        Excludes NaN and zero vectors from the cosine similarity query (matching ``TopicRepository``),
+        and never loads the full ``kb_entities`` table into memory.
+        """
+        by_id: dict[int, KBCandidate] = {}
+        order: list[int] = []
+
+        cleaned_keys = list(dict.fromkeys(k for k in blocking_keys if k))
+        if cleaned_keys:
+            block_stmt = (
+                select(KBEntityModel)
+                .join(KBEntityAliasModel, KBEntityAliasModel.kb_entity_id == KBEntityModel.id)
+                .where(KBEntityAliasModel.blocking_key.in_(cleaned_keys))
+                .distinct()
+            )
+            block_rows = (await self.session.scalars(block_stmt)).all()
+            for row in block_rows:
+                if row.id not in by_id:
+                    by_id[row.id] = _model_to_candidate(row)
+                    order.append(row.id)
+
+        if embedding is not None and _is_non_zero_embedding(embedding) and top_k > 0:
+            emb_list = [float(v) for v in embedding]
+            distance = KBEntityModel.embedding.cosine_distance(emb_list)
+            similarity = 1 - distance
+            # A zero-vector stored embedding produces NaN from `<=>`; PostgreSQL sorts NaN above floats.
+            nan = cast(literal("NaN", String), Float)
+            vec_stmt = (
+                select(KBEntityModel)
+                .where(similarity >= min_similarity, similarity != nan)
+                .order_by(distance)
+                .limit(top_k)
+            )
+            vec_rows = (await self.session.scalars(vec_stmt)).all()
+            for row in vec_rows:
+                if row.id not in by_id:
+                    by_id[row.id] = _model_to_candidate(row)
+                    order.append(row.id)
+
+        return [by_id[eid] for eid in order]
+
+    async def _resolve_ontology_ids(self, paths: set[str]) -> dict[str, int]:
+        if not paths:
+            return {}
+        stmt = select(OntologyModel.path, OntologyModel.id).where(
+            OntologyModel.path.in_([Ltree(p) for p in sorted(paths)])
+        )
+        rows = (await self.session.execute(stmt)).all()
+        return {str(path): int(ont_id) for path, ont_id in rows}
+
+    async def apply_resolution(
+        self,
+        result: KBResolutionResult,
+        *,
+        ontology_ids_by_path: Mapping[str, int] | None = None,
+    ) -> dict[int | str, int]:
+        """Incrementally persist created/updated KB entities, blocking aliases, and mention links in one transaction.
+
+        Returns a mapping from input entity IDs (including temporary ``new:*`` IDs) to persisted Postgres IDs.
+        """
+        id_map: dict[int | str, int] = {}
+        touched_paths = {e.ontology_path for e in (*result.created, *result.updated) if e.ontology_path}
+        ont_map: dict[str, int] = (
+            dict(ontology_ids_by_path)
+            if ontology_ids_by_path is not None
+            else await self._resolve_ontology_ids(touched_paths)
+        )
+
+        docs_by_entity: dict[int | str, set[str]] = defaultdict(set)
+        for link in result.links:
+            docs_by_entity[link.kb_entity_id].add(link.document_id)
+
+        try:
+            # 1. Insert newly created KB entities.
+            for entity in result.created:
+                normalized_name = normalize_surface_form(entity.canonical_name) or entity.canonical_name.lower()
+                inserted = await self.session.execute(
+                    insert(KBEntityModel)
+                    .values(
+                        canonical_name=entity.canonical_name,
+                        normalized_name=normalized_name,
+                        ontology_id=ont_map.get(entity.ontology_path),
+                        ontology_path=entity.ontology_path,
+                        type_counts=dict(entity.type_counts),
+                        aliases=list(entity.aliases),
+                        embedding=_to_embedding_array(entity.embedding),
+                        cluster_count=entity.cluster_count,
+                        mention_count=entity.mention_count,
+                        document_count=len(docs_by_entity.get(entity.id, set())),
+                    )
+                    .returning(KBEntityModel.id)
+                )
+                db_id = int(inserted.scalar_one())
+                id_map[entity.id] = db_id
+
+            # 2. Record existing entity IDs and bulk insert mention links.
+            for entity in result.updated:
+                id_map[entity.id] = int(entity.id)
+
+            if result.links:
+                mention_rows = [
+                    {
+                        "annotation_id": link.annotation_id,
+                        "document_id": link.document_id,
+                        "kb_entity_id": (
+                            id_map[link.kb_entity_id] if link.kb_entity_id in id_map else int(link.kb_entity_id)
+                        ),
+                        "confidence": float(link.confidence),
+                    }
+                    for link in result.links
+                ]
+                mention_stmt = pg_insert(KBEntityMentionModel).values(mention_rows)
+                mention_stmt = mention_stmt.on_conflict_do_update(
+                    index_elements=["annotation_id"],
+                    set_={
+                        "kb_entity_id": mention_stmt.excluded.kb_entity_id,
+                        "confidence": mention_stmt.excluded.confidence,
+                    },
+                )
+                await self.session.execute(mention_stmt)
+
+            # 3. Update existing KB entities in O(1) per touched entity.
+            for entity in result.updated:
+                db_id = int(entity.id)
+                normalized_name = normalize_surface_form(entity.canonical_name) or entity.canonical_name.lower()
+                doc_count_subq = (
+                    select(func.count(KBEntityMentionModel.document_id.distinct()))
+                    .where(KBEntityMentionModel.kb_entity_id == db_id)
+                    .scalar_subquery()
+                )
+                await self.session.execute(
+                    update(KBEntityModel)
+                    .where(KBEntityModel.id == db_id)
+                    .values(
+                        canonical_name=entity.canonical_name,
+                        normalized_name=normalized_name,
+                        ontology_id=ont_map.get(entity.ontology_path),
+                        ontology_path=entity.ontology_path,
+                        type_counts=dict(entity.type_counts),
+                        aliases=list(entity.aliases),
+                        embedding=_to_embedding_array(entity.embedding),
+                        cluster_count=entity.cluster_count,
+                        mention_count=entity.mention_count,
+                        document_count=doc_count_subq,
+                    )
+                )
+
+            # 4. Upsert blocking keys for all created and updated entities.
+            alias_rows: list[dict[str, Any]] = []
+            seen_alias_pairs: set[tuple[int, str]] = set()
+            for entity in (*result.created, *result.updated):
+                db_id = id_map[entity.id]
+                norm_canonical = normalize_surface_form(entity.canonical_name) or entity.canonical_name.lower()
+                keys = entity.blocking_keys or generate_blocking_keys_for_aliases(
+                    [entity.canonical_name, *entity.aliases]
+                )
+                for key in keys:
+                    pair = (db_id, key)
+                    if key and pair not in seen_alias_pairs:
+                        seen_alias_pairs.add(pair)
+                        alias_rows.append(
+                            {
+                                "kb_entity_id": db_id,
+                                "normalized_alias": norm_canonical,
+                                "blocking_key": key,
+                            }
+                        )
+
+            if alias_rows:
+                alias_stmt = (
+                    pg_insert(KBEntityAliasModel)
+                    .values(alias_rows)
+                    .on_conflict_do_nothing(index_elements=["kb_entity_id", "blocking_key"])
+                )
+                await self.session.execute(alias_stmt)
+
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
+
+        return id_map
+
+    async def remove_documents(self, document_ids: Sequence[str]) -> int:
+        """Remove a set of document IDs from the KB, decrement affected entity counts, and prune empty entities.
+
+        Returns the number of deleted ``kb_entity_mentions`` rows.
+        """
+        doc_ids = list(dict.fromkeys(document_ids))
+        if not doc_ids:
+            return 0
+
+        try:
+            affected_stmt = (
+                select(
+                    KBEntityMentionModel.kb_entity_id,
+                    func.count(KBEntityMentionModel.annotation_id),
+                    func.count(KBEntityMentionModel.document_id.distinct()),
+                )
+                .where(KBEntityMentionModel.document_id.in_(doc_ids))
+                .group_by(KBEntityMentionModel.kb_entity_id)
+            )
+            affected_rows = (await self.session.execute(affected_stmt)).all()
+
+            delete_result = await self.session.execute(
+                delete(KBEntityMentionModel).where(KBEntityMentionModel.document_id.in_(doc_ids))
+            )
+            removed_mentions = typing.cast(CursorResult[Any], delete_result).rowcount or 0
+
+            prune_ids: set[int] = set()
+            for entity_id, mention_delta, doc_delta in affected_rows:
+                upd_result = await self.session.execute(
+                    update(KBEntityModel)
+                    .where(KBEntityModel.id == entity_id)
+                    .values(
+                        mention_count=func.greatest(KBEntityModel.mention_count - int(mention_delta), 0),
+                        document_count=func.greatest(KBEntityModel.document_count - int(doc_delta), 0),
+                        cluster_count=func.greatest(KBEntityModel.cluster_count - int(doc_delta), 0),
+                    )
+                    .returning(KBEntityModel.id, KBEntityModel.mention_count)
+                )
+                for returned_id, remaining_mentions in upd_result.all():
+                    if int(remaining_mentions) <= 0:
+                        prune_ids.add(int(returned_id))
+
+            if prune_ids:
+                await self.session.execute(delete(KBEntityModel).where(KBEntityModel.id.in_(sorted(prune_ids))))
+
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
+
+        return removed_mentions
