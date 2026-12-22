@@ -55,17 +55,44 @@ def test_ontology_mappings():
         ontology.get_ontology_concept_for_mapping("entity:GPE")
         == "ALL.Entity.Physical.Inanimate.Spatial_Geographic.Geo_Political_Entity"
     )
-    assert ontology.get_ontology_concept_for_mapping("event:process:change") == "ALL.Process.Change"
     assert ontology.get_ontology_concept_for_mapping("event:killing") == "ALL.Process.Change.Killing"
     assert (
         ontology.get_ontology_concept_for_mapping("event:communication")
         == "ALL.Event.Communication.Communication_conversational"
     )
     assert ontology.get_ontology_concept_for_mapping("event:possession") == "ALL.Relation.Possession"
-    assert ontology.get_ontology_concept_for_mapping("event:state_of_entity") == "ALL.State.Condition"
+    assert ontology.get_ontology_concept_for_mapping("event:being_operational") == "ALL.State.Condition"
 
     # Empty mappings should not be registered
     assert ontology.get_ontology_concept_for_mapping("") is None
+
+
+def test_verb_ontology_leaf_self_mappings_and_cleaned_frames():
+    ontology = json_ontology_provider()
+
+    verb_roots = ("Process", "Event", "Relation", "State")
+    leaves = [
+        node
+        for root_name in verb_roots
+        for node in ontology[root_name].ancestors
+        if node.is_leaf
+    ]
+    assert len(leaves) > 0
+    for leaf in leaves:
+        assert ontology.get_ontology_concept_for_mapping(f"event:{leaf.name}") == leaf.path
+
+    for expected_leaf in ("Initiation", "Birth", "Emotion_experience", "Assistance", "Legal_and_Control"):
+        assert expected_leaf in ontology
+        assert ontology.get_ontology_concept_for_mapping(f"event:{expected_leaf}") == ontology[expected_leaf].path
+
+    removed_concrete_frames = (
+        "event:BUILDINGS",
+        "event:BUILDING_SUBPARTS",
+        "event:FASTENER",
+        "event:ORGANIZATION",
+    )
+    for removed_concrete_frame in removed_concrete_frames:
+        assert ontology.get_ontology_concept_for_mapping(removed_concrete_frame) is None
 
 
 def test_ontology_properties_inheritance():

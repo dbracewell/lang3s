@@ -50,7 +50,7 @@ from lang3s.services.domain.ontology.repository import _build_schema  # pyright:
 
 ONTOLOGY = "ontology"
 MAPPINGS = "annotation_ontology_mappings"
-JSON_NODE_COUNT = 108  # 107 nodes in the two JSON files, plus the ALL root
+JSON_NODE_COUNT = 112  # 111 nodes in the two JSON files, plus the ALL root
 LTREE_PATH = re.compile(r"^ALL(\.[A-Za-z0-9_]+)*$")
 
 SECRET_PASSWORD = "Sup3r-S3cret-Pa55"
