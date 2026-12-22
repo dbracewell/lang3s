@@ -10,7 +10,7 @@ fi
 rm -f ".tdd/review-feedback.md"
 
 prompt="Follow the instructions in .tdd/review-request.md"
-agy -p "$prompt" --model "Gemini 4 Neon (High)"
+agy -p "$prompt" --model "Gemini Helium (High)"
 
 if [ ! -s ".tdd/review-feedback.md" ]; then
   echo "Error: agy completed without writing .tdd/review-feedback.md" >&2

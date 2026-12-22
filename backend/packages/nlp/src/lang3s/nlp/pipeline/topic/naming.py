@@ -113,7 +113,7 @@ async def _generate_topic_name_from_agent(
                     """).strip()  # noqa: E501
         agent = get_agent()
         response = await agent.run(prompt)
-        topic.name = response.output.strip()
+        topic.name = response.output.strip().title()
         logger.info("GENERATED TOPIC NAME: " + topic.name)
     except Exception:
         logger.exception("Failed to generate topic name from agent")

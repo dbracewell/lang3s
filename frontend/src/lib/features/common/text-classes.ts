@@ -52,31 +52,46 @@ export class Lang3sTextAnnotation {
 		);
 	};
 
-	A0 = () => {
-		return ((this.metadata_json["A0"] as string[]) ?? []).map(
-			(a) => this.textObject!.id2Annotation[a],
-		);
-	};
-
-	A1 = () => {
-		return ((this.metadata_json["A1"] as string[]) ?? []).map(
-			(a) => this.textObject!.id2Annotation[a],
-		);
-	};
-
-	TIME = () => {
-		if (this.metadata_json["TIME"] != null) {
+	agent = () => {
+		if (this.metadata_json["agent"] != null) {
 			return this.textObject!.id2Annotation[
-				this.metadata_json["TIME"] as string
+				this.metadata_json["agent"] as string
 			];
 		}
 		return null;
 	};
 
-	LOC = () => {
-		if (this.metadata_json["LOC"] != null) {
+	patient = () => {
+		if (this.metadata_json["patient"] != null) {
 			return this.textObject!.id2Annotation[
-				this.metadata_json["LOC"] as string
+				this.metadata_json["patient"] as string
+			];
+		}
+		return null;
+	};
+
+	complement = () => {
+		if (this.metadata_json["complement"] != null) {
+			return this.textObject!.id2Annotation[
+				this.metadata_json["complement"] as string
+			];
+		}
+		return null;
+	};
+
+	time = () => {
+		if (this.metadata_json["time"] != null) {
+			return this.textObject!.id2Annotation[
+				this.metadata_json["time"] as string
+			];
+		}
+		return null;
+	};
+
+	location = () => {
+		if (this.metadata_json["loc"] != null) {
+			return this.textObject!.id2Annotation[
+				this.metadata_json["loc"] as string
 			];
 		}
 		return null;
