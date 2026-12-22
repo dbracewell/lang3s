@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from lang3s.nlp.pipeline.coref.person_names import PERSON_HONORIFICS
 
@@ -99,10 +99,191 @@ _PRONOUNS = frozenset(
 )
 
 
+_NON_PROPER_LEADING_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "my",
+        "your",
+        "his",
+        "her",
+        "its",
+        "our",
+        "their",
+        "this",
+        "that",
+        "these",
+        "those",
+        "some",
+        "most",
+        "all",
+        "both",
+        "many",
+        "few",
+        "several",
+        "each",
+        "every",
+        "other",
+        "another",
+        "no",
+        "any",
+        "such",
+        "how",
+        "what",
+        "which",
+        "whose",
+    }
+)
+
+_GENERIC_NOUNS = frozenset(
+    {
+        "company",
+        "firm",
+        "bank",
+        "group",
+        "government",
+        "country",
+        "nation",
+        "state",
+        "party",
+        "leader",
+        "people",
+        "person",
+        "man",
+        "woman",
+        "guy",
+        "pair",
+        "team",
+        "side",
+        "world",
+        "market",
+        "game",
+        "games",
+        "phone",
+        "phones",
+        "organisation",
+        "organization",
+        "corporation",
+        "committee",
+        "council",
+        "ministry",
+        "department",
+        "agency",
+        "office",
+        "court",
+        "police",
+        "army",
+        "military",
+        "force",
+        "forces",
+        "sector",
+        "industry",
+        "city",
+        "town",
+        "region",
+        "area",
+        "place",
+        "system",
+        "network",
+        "service",
+        "report",
+        "study",
+        "plan",
+        "deal",
+        "project",
+        "program",
+        "programme",
+        "giant",
+        "retailer",
+        "maker",
+        "rival",
+        "boss",
+        "chief",
+        "official",
+        "officials",
+        "minister",
+        "spokesman",
+        "spokeswoman",
+        "member",
+        "members",
+        "player",
+        "players",
+        "star",
+        "stars",
+        "both",
+    }
+)
+
+_LEADING_ROLE_TITLES = _HONORIFICS | frozenset(
+    {
+        "chancellor",
+        "prime",
+        "minister",
+        "secretary",
+        "chairman",
+        "chairwoman",
+        "ceo",
+        "director",
+        "coach",
+        "judge",
+        "justice",
+        "general",
+        "colonel",
+        "captain",
+        "officer",
+        "ambassador",
+        "premier",
+        "mayor",
+        "king",
+        "queen",
+        "prince",
+        "princess",
+    }
+)
+
+
 def is_pronoun_surface(text: str) -> bool:
     """Return True if ``text`` is a standalone pronoun surface form."""
     cleaned = text.strip().lower().rstrip(".")
     return cleaned in _PRONOUNS
+
+
+def is_generic_or_descriptive_surface(text: str) -> bool:
+    """Return True if ``text`` is a generic/descriptive NP unsuitable for cross-doc aliases or blocking keys."""
+    stripped = text.strip()
+    if not stripped or is_pronoun_surface(stripped):
+        return True
+    if _POSSESSIVE_RE.search(stripped):
+        return True
+
+    raw_tokens = stripped.split()
+    alpha_tokens = [re.sub(r"[^A-Za-z0-9]+", "", tok) for tok in raw_tokens]
+    alpha_tokens = [tok for tok in alpha_tokens if tok]
+    if not alpha_tokens:
+        return True
+
+    if not any(ch.isupper() for ch in stripped):
+        return True
+
+    first_lower = alpha_tokens[0].lower()
+    if first_lower in _NON_PROPER_LEADING_WORDS:
+        return True
+
+    last_tok = alpha_tokens[-1]
+    if len(alpha_tokens) == 1:
+        return first_lower in _GENERIC_NOUNS
+
+    if first_lower == "the":
+        rest = alpha_tokens[1:]
+        if len(rest) == 1 and rest[0].lower() in _GENERIC_NOUNS:
+            return True
+
+    # Multi-word phrases whose head (final) token has no uppercase letters (e.g. "The Tory leader",
+    # "UK government", "GTA games") are descriptive common-noun phrases, not proper names.
+    if not any(ch.isupper() for ch in last_tok):
+        return True
+
+    return False
 
 
 def normalize_surface_form(text: str) -> str:
@@ -186,32 +367,62 @@ def _is_acronym_like(name: str) -> bool:
     return bool(stripped) and stripped.isalpha() and stripped.isupper() and len(stripped) <= 6
 
 
-def select_canonical_name(names: Iterable[str]) -> str:
+def _has_leading_title(name: str) -> bool:
+    tokens = [re.sub(r"[^A-Za-z]+", "", tok).lower() for tok in name.split()]
+    tokens = [tok for tok in tokens if tok]
+    return bool(tokens) and tokens[0] in _LEADING_ROLE_TITLES
+
+
+def select_canonical_name(
+    names: Iterable[str],
+    *,
+    counts: Mapping[str, int] | None = None,
+) -> str:
     """Select the preferred canonical display name from a collection of surface forms.
 
-    Prefers multi-word proper names over single-word surnames or short all-caps acronyms,
-    breaking ties by proper capitalization, length, frequency, and alphabetical order.
+    Uses per-alias occurrence ``counts`` (when provided) together with proper-name quality:
+    prefers frequent clean proper names over descriptive NPs, possessives, titled forms, or
+    bare surnames, while keeping high-frequency acronyms (e.g. ``BBC``, ``UK``) competitive.
     """
     cleaned = [n.strip() for n in names if n and n.strip() and not is_pronoun_surface(n)]
     if not cleaned:
         fallback = [n.strip() for n in names if n and n.strip()]
         return fallback[0] if fallback else ""
 
-    freq = Counter(cleaned)
+    raw_freq = Counter(cleaned)
     unique = list(dict.fromkeys(cleaned))
 
-    def _rank(name: str) -> tuple[int, int, int, int, int, str]:
+    def _effective_freq(name: str) -> int:
+        if counts is not None and name in counts:
+            return max(int(counts[name]), 1)
+        return max(raw_freq[name], 1)
+
+    def _rank(name: str) -> tuple[int, float, int, int, int, str]:
         norm_tokens = normalize_surface_form(name).split()
-        is_multi_word = len(norm_tokens) >= 2
+        raw_tokens = name.split()
+        generic = is_generic_or_descriptive_surface(name)
+        overly_long = len(raw_tokens) > 5
+        clean_tier = 0 if (not generic and not overly_long) else 1
+
         acronym_like = _is_acronym_like(name)
-        has_upper = any(ch.isupper() for ch in name)
+        has_title = _has_leading_title(name)
+        is_multi_word = len(norm_tokens) >= 2 and not acronym_like
+
+        weight = float(_effective_freq(name))
+        if is_multi_word:
+            weight *= 2.0
+        if has_title:
+            weight *= 0.6
+        if acronym_like:
+            weight *= 0.5
+
         return (
-            0 if (is_multi_word and not acronym_like) else 1,
+            clean_tier,
+            -weight,
+            1 if has_title else 0,
             1 if acronym_like else 0,
-            0 if has_upper else 1,
-            -len(norm_tokens),
-            -len(name),
-            f"{-freq[name]:010d}:{name}",
+            len(raw_tokens),
+            name,
         )
 
     return min(unique, key=_rank)

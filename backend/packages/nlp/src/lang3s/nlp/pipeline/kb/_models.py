@@ -11,6 +11,7 @@ class DocEntityProfile(BaseModel):
     document_id: str
     canonical_name: str
     aliases: list[str] = Field(default_factory=list)
+    alias_counts: dict[str, int] = Field(default_factory=dict)
     ontology_path: str
     mention_ids: list[str] = Field(default_factory=list)
     embedding: list[float] = Field(default_factory=list)
@@ -24,6 +25,7 @@ class KBCandidate(BaseModel):
     canonical_name: str
     ontology_path: str
     aliases: list[str] = Field(default_factory=list)
+    alias_counts: dict[str, int] = Field(default_factory=dict)
     type_counts: dict[str, int] = Field(default_factory=dict)
     embedding: list[float] = Field(default_factory=list)
     cluster_count: int = 1

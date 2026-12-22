@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from lang3s.nlp.ontology.core import Ontology
 from lang3s.nlp.pipeline.coref.gender_lexicon import HONORIFICS, get_gender_lexicon
 
-from ._blocking import is_pronoun_surface, select_canonical_name
+from ._blocking import is_generic_or_descriptive_surface, is_pronoun_surface, select_canonical_name
 from ._models import DocEntityProfile
 
 if TYPE_CHECKING:
@@ -199,11 +199,13 @@ def extract_doc_entity_profiles(doc: Document, ontology: Ontology) -> list[DocEn
         mention_ids = [m.id for m in mentions]
 
         aliases: list[str] = []
+        alias_counts: Counter[str] = Counter()
         seen_aliases: set[str] = set()
         for mention in mentions:
             surface = mention.content.strip()
-            if not surface or _is_pronoun_annotation(mention):
+            if not surface or _is_pronoun_annotation(mention) or is_generic_or_descriptive_surface(surface):
                 continue
+            alias_counts[surface] += 1
             if surface not in seen_aliases:
                 seen_aliases.add(surface)
                 aliases.append(surface)
@@ -211,7 +213,7 @@ def extract_doc_entity_profiles(doc: Document, ontology: Ontology) -> list[DocEn
         if not aliases:
             continue
 
-        canonical_name = select_canonical_name(aliases)
+        canonical_name = select_canonical_name(aliases, counts=alias_counts)
 
         type_counts: Counter[str] = Counter()
         for mention in mentions:
@@ -236,6 +238,7 @@ def extract_doc_entity_profiles(doc: Document, ontology: Ontology) -> list[DocEn
                 document_id=doc.id,
                 canonical_name=canonical_name,
                 aliases=aliases,
+                alias_counts=dict(alias_counts),
                 ontology_path=ontology_path,
                 mention_ids=mention_ids,
                 embedding=embedding,

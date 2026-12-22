@@ -672,3 +672,66 @@ async def test_kb_repository_persists_genders_on_create_and_update():
 
     assert any(s.startswith("INSERT INTO kb_entities") and "genders" in s for s in executed), executed
     assert any(s.startswith("UPDATE kb_entities") and "genders" in s for s in executed), executed
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 167: Alembic migration 0012 and KBEntityModel alias_counts persistence
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def test_migration_0012_is_single_head_revising_0011():
+    script = _script()
+    rev = script.get_revision("0012_add_kb_entity_alias_counts")
+    assert rev is not None, "missing revision 0012_add_kb_entity_alias_counts"
+    assert rev.down_revision == "0011_add_kb_entity_genders"
+    assert len(script.get_heads()) == 1
+
+
+@pytest.mark.anyio
+async def test_kb_repository_persists_alias_counts_on_create_and_update():
+    repo_mod = _kb_repo_module()
+    models = _kb_models()
+    assert "alias_counts" in models.KBEntityModel.__table__.columns
+
+    session = AsyncMock()
+    executed: list[str] = []
+
+    async def _execute(stmt: Any, *_a: Any, **_kw: Any) -> Any:
+        sql = _sql(stmt)
+        executed.append(sql)
+        if sql.startswith("INSERT INTO kb_entities"):
+            return SimpleNamespace(scalar_one=lambda: 301)
+        return SimpleNamespace(rowcount=1)
+
+    session.execute.side_effect = _execute
+
+    created = KBCandidate(
+        id="new:0",
+        canonical_name="Gordon Brown",
+        ontology_path="ALL.Entity.Physical.Animate.Person",
+        aliases=["Gordon Brown", "Brown"],
+        alias_counts={"Gordon Brown": 3, "Brown": 2},
+        type_counts={"ALL.Entity.Physical.Animate.Person": 1},
+        embedding=[1.0, 0.0, 0.0, 0.0],
+    )
+    updated = KBCandidate(
+        id=9,
+        canonical_name="BBC",
+        ontology_path="ALL.Entity.Abstract.Social_And_Collective.Organization",
+        aliases=["BBC", "BBC News"],
+        alias_counts={"BBC": 50, "BBC News": 10},
+        type_counts={"ALL.Entity.Abstract.Social_And_Collective.Organization": 2},
+        embedding=[0.0, 1.0, 0.0, 0.0],
+    )
+    res = KBResolutionResult(created=[created], updated=[updated], links=[])
+    repo = repo_mod.KBRepository(session)
+    await repo.apply_resolution(
+        res,
+        ontology_ids_by_path={
+            "ALL.Entity.Physical.Animate.Person": 11,
+            "ALL.Entity.Abstract.Social_And_Collective.Organization": 12,
+        },
+    )
+
+    assert any(s.startswith("INSERT INTO kb_entities") and "alias_counts" in s for s in executed), executed
+    assert any(s.startswith("UPDATE kb_entities") and "alias_counts" in s for s in executed), executed
