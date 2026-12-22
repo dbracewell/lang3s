@@ -336,6 +336,9 @@ class Config(BaseSettings):
     """Most documents an analytics rebuild reads from Postgres and writes to one Parquet file per batch. Must be
     positive."""
 
+    kb_rebuild_batch_size: int = Field(default=100, gt=0, validation_alias="KB_REBUILD_BATCH_SIZE")
+    """Most documents a Knowledge Base resolution or rebuild batch processes at once. Must be positive."""
+
     ####################################################################################
     # Annotation settings
     ####################################################################################

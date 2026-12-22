@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 from sqlalchemy import select
@@ -43,7 +43,10 @@ KB_LOCK_KEY = "lang3s:kb:lock"
 """Redis key of the lock serializing incremental KB resolution and full KB rebuilds."""
 
 KB_LOCK_TIMEOUT = 300.0
-"""Seconds the KB lock lives unless extended. Extended after every batch."""
+"""Seconds the KB lock lives unless extended. Extended periodically during long batches and after every batch."""
+
+KB_LOCK_EXTEND_INTERVAL = KB_LOCK_TIMEOUT / 3.0
+"""Seconds between background lock extensions while a KB batch is running."""
 
 KB_REBUILD_JOB_NAME = "KB rebuild"
 """Name of the ``KBRebuild`` job that tracks a full KB rebuild."""
@@ -60,6 +63,35 @@ type RedisClientFactory = Callable[[], AbstractAsyncContextManager[Any]]
 
 def _job_docs_key(job_id: int) -> str:
     return f"{KB_JOB_DOCS_KEY_PREFIX}{job_id}"
+
+
+@asynccontextmanager
+async def _periodic_lock_extender(
+    lock: Any,
+    *,
+    timeout: float = KB_LOCK_TIMEOUT,
+    interval: float | None = None,
+) -> AsyncIterator[None]:
+    """Periodically extend ``lock`` in the background while a long-running KB batch executes."""
+    effective_interval = interval if interval is not None else KB_LOCK_EXTEND_INTERVAL
+
+    async def _loop() -> None:
+        while True:
+            await asyncio.sleep(effective_interval)
+            try:
+                await lock.extend(timeout, replace_ttl=True)
+            except Exception:
+                logger.exception("Failed to periodically extend KB lock")
+
+    extender = asyncio.create_task(_loop())
+    try:
+        yield
+    finally:
+        extender.cancel()
+        try:
+            await extender
+        except asyncio.CancelledError:
+            pass
 
 
 async def record_job_document_ids(
@@ -155,12 +187,38 @@ async def resolve_documents_batch(
     if not profiles:
         return len(docs)
 
+    profile_blocking_keys: list[tuple[str, ...]] = [
+        tuple(generate_blocking_keys_for_aliases([profile.canonical_name, *profile.aliases])) for profile in profiles
+    ]
+    all_blocking_keys = list(dict.fromkeys(k for keys in profile_blocking_keys for k in keys))
+    blocking_hits_by_key = await kb_repo.lookup_candidates_by_blocking_keys(all_blocking_keys)
+
+    vector_cache: dict[tuple[float, ...], list[KBCandidate]] = {}
     candidate_cache: dict[tuple[tuple[str, ...], tuple[float, ...]], list[KBCandidate]] = {}
-    for profile in profiles:
-        blocking_keys = generate_blocking_keys_for_aliases([profile.canonical_name, *profile.aliases])
-        cache_key = (tuple(blocking_keys), tuple(profile.embedding))
-        if cache_key not in candidate_cache:
-            candidate_cache[cache_key] = await kb_repo.lookup_candidates(blocking_keys, profile.embedding)
+    for profile, blocking_keys in zip(profiles, profile_blocking_keys, strict=True):
+        emb_key = tuple(profile.embedding)
+        cache_key = (blocking_keys, emb_key)
+        if cache_key in candidate_cache:
+            continue
+
+        merged: dict[int, KBCandidate] = {}
+        order: list[int] = []
+        for bkey in blocking_keys:
+            for cand in blocking_hits_by_key.get(bkey, ()):
+                cid = int(cand.id)
+                if cid not in merged:
+                    merged[cid] = cand
+                    order.append(cid)
+
+        if emb_key not in vector_cache:
+            vector_cache[emb_key] = await kb_repo.lookup_vector_candidates(profile.embedding)
+        for cand in vector_cache[emb_key]:
+            cid = int(cand.id)
+            if cid not in merged:
+                merged[cid] = cand
+                order.append(cid)
+
+        candidate_cache[cache_key] = [merged[cid] for cid in order]
 
     def _lookup(blocking_keys: Sequence[str], embedding: Sequence[float]) -> Sequence[KBCandidate]:
         return candidate_cache.get((tuple(blocking_keys), tuple(embedding)), ())
@@ -185,7 +243,7 @@ async def resolve_job_documents(
     For ``reannotation=True``, removes old ``kb_entity_mentions`` for those documents first
     (decrementing/pruning affected ``kb_entities``) and re-resolves only those documents.
     """
-    effective_batch_size = batch_size if batch_size is not None else config.analytics_rebuild_batch_size
+    effective_batch_size = batch_size if batch_size is not None else config.kb_rebuild_batch_size
     async with redis_client_factory() as redis_client:
         doc_ids = await read_job_document_ids(job_id, redis_client=redis_client)
         if not doc_ids:
@@ -194,20 +252,21 @@ async def resolve_job_documents(
         lock = redis_client.lock(KB_LOCK_KEY, timeout=KB_LOCK_TIMEOUT, blocking_timeout=None)
         await lock.acquire()
         try:
-            if reannotation:
+            async with _periodic_lock_extender(lock):
+                if reannotation:
+                    for start in range(0, len(doc_ids), effective_batch_size):
+                        chunk = doc_ids[start : start + effective_batch_size]
+                        async with session_factory() as session:
+                            await KBRepository(session).remove_documents(chunk)
+                        await lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
+
+                ontology = get_ontology()
+                resolved = 0
                 for start in range(0, len(doc_ids), effective_batch_size):
                     chunk = doc_ids[start : start + effective_batch_size]
                     async with session_factory() as session:
-                        await KBRepository(session).remove_documents(chunk)
+                        resolved += await resolve_documents_batch(session, chunk, ontology=ontology)
                     await lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
-
-            ontology = get_ontology()
-            resolved = 0
-            for start in range(0, len(doc_ids), effective_batch_size):
-                chunk = doc_ids[start : start + effective_batch_size]
-                async with session_factory() as session:
-                    resolved += await resolve_documents_batch(session, chunk, ontology=ontology)
-                await lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
 
             await clear_job_document_ids(job_id, redis_client=redis_client)
             if resolved_ids is not None:
@@ -330,18 +389,19 @@ async def run_kb_rebuild(
 
             ontology = get_ontology()
             last_id: str | None = None
-            while True:
-                async with session_factory() as session:
-                    batch_ids = await document_id_page(session, batch_size, after=last_id)
-                if not batch_ids:
-                    break
-                async with session_factory() as session:
-                    await resolve_documents_batch(session, batch_ids, ontology=ontology)
-                await _update_job(JobUpdateRequest(id=job.id, completed=len(batch_ids)))
-                await lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
-                if len(batch_ids) < batch_size:
-                    break
-                last_id = batch_ids[-1]
+            async with _periodic_lock_extender(lock):
+                while True:
+                    async with session_factory() as session:
+                        batch_ids = await document_id_page(session, batch_size, after=last_id)
+                    if not batch_ids:
+                        break
+                    async with session_factory() as session:
+                        await resolve_documents_batch(session, batch_ids, ontology=ontology)
+                    await _update_job(JobUpdateRequest(id=job.id, completed=len(batch_ids)))
+                    await lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
+                    if len(batch_ids) < batch_size:
+                        break
+                    last_id = batch_ids[-1]
             try:
                 await publish_full_kb_snapshot(
                     batch_size,
@@ -380,7 +440,7 @@ def start_kb_rebuild(job: Job, lock: Any) -> asyncio.Task[None]:
         run_kb_rebuild(
             job,
             lock,
-            batch_size=config.analytics_rebuild_batch_size,
+            batch_size=config.kb_rebuild_batch_size,
             session_factory=async_db_session,
         )
     )

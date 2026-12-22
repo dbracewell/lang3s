@@ -14,6 +14,7 @@ POSITIVE_INT_FIELDS = (
     "analytics_duckdb_threads",
     "analytics_max_concurrent_queries",
     "analytics_rebuild_batch_size",
+    "kb_rebuild_batch_size",
     "keyword_extraction_keyword_count",
     "tagger_inference_batch_size",
     "embedder_inference_batch_size",
