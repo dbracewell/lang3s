@@ -876,3 +876,114 @@ async def test_criterion_2_update_concept_takes_no_advisory_lock_when_mapping_is
 
     assert [s for s in statements if _is_lock(s)] == []
     session.execute.assert_not_awaited()
+
+
+def test_story_158_patch_include_in_kb_persists_and_is_reflected_by_db_ontology_provider(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Story 158, criterion 5: editing includeInKb via PATCH persists and is reflected by db_ontology_provider()."""
+    from contextlib import contextmanager
+
+    from lang3s.services.domain.ontology import repository as repo_module
+
+    include_true = {"value": True, "dataType": "boolean", "inherit": True, "display": True}
+    include_false = {"value": False, "dataType": "boolean", "inherit": True, "display": True}
+
+    rows: dict[int, OntologyModel] = {
+        1: OntologyModel(
+            id=1, name="ALL", parent_id=None, description="ALL", color="RED", path=Ltree("ALL"), properties={}
+        ),
+        2: OntologyModel(
+            id=2,
+            name="Entity",
+            parent_id=1,
+            description="Entity",
+            color="BLUE",
+            path=Ltree("ALL.Entity"),
+            properties={"includeInKb": dict(include_false)},
+        ),
+        3: OntologyModel(
+            id=3,
+            name="Social_And_Collective",
+            parent_id=2,
+            description="Social",
+            color="GREEN",
+            path=Ltree("ALL.Entity.Social_And_Collective"),
+            properties={"includeInKb": dict(include_true)},
+        ),
+        4: OntologyModel(
+            id=4,
+            name="Organization",
+            parent_id=3,
+            description="Org",
+            color="TEAL",
+            path=Ltree("ALL.Entity.Social_And_Collective.Organization"),
+            properties={},
+        ),
+        5: OntologyModel(
+            id=5,
+            name="NORP",
+            parent_id=3,
+            description="NORP",
+            color="AMBER",
+            path=Ltree("ALL.Entity.Social_And_Collective.NORP"),
+            properties={},
+        ),
+        6: OntologyModel(
+            id=6,
+            name="Nationality",
+            parent_id=5,
+            description="Nationality",
+            color="ROSE",
+            path=Ltree("ALL.Entity.Social_And_Collective.NORP.Nationality"),
+            properties={},
+        ),
+    }
+    for row in rows.values():
+        row.mappings = []
+
+    async_session = _session()
+    async_session.get.side_effect = lambda _model, concept_id, **_kw: rows.get(concept_id)
+    async_session.scalar.return_value = None
+
+    repo = OntologyRepository(async_session)
+    client = _client(EDITOR, repo)  # type: ignore[arg-type]
+
+    @contextmanager
+    def _fake_sync_db_session():
+        sync_sess = MagicMock()
+        sync_sess.scalars.return_value.all.return_value = list(rows.values())
+        yield sync_sess
+
+    monkeypatch.setattr(repo_module, "sync_db_session", _fake_sync_db_session)
+
+    # Before PATCH, NORP and Nationality inherit includeInKb=True from Social_And_Collective.
+    before = repo_module.db_ontology_provider()
+    assert before.is_kb_eligible("NORP") is True
+    assert before.is_kb_eligible("Nationality") is True
+    assert before.is_kb_eligible("Organization") is True
+
+    # PATCH NORP to set includeInKb=False (including an inherited property that should be stripped).
+    response = client.patch(
+        "/ontology/concepts/5",
+        json={
+            "properties": {
+                "includeInKb": {
+                    "value": False,
+                    "dataType": "boolean",
+                    "inherit": True,
+                    "display": True,
+                }
+            }
+        },
+    )
+    assert response.status_code == 200
+    assert rows[5].properties == {"includeInKb": include_false}
+
+    # db_ontology_provider() now reflects the override for NORP and its child, while sibling Organization stays True.
+    after = repo_module.db_ontology_provider()
+    assert after.is_kb_eligible("NORP") is False
+    assert after.is_kb_eligible("Nationality") is False
+    assert after.is_kb_eligible("ALL.Entity.Social_And_Collective.NORP.Nationality") is False
+    assert after.is_kb_eligible("Organization") is True
+    assert after.is_kb_eligible("Social_And_Collective") is True

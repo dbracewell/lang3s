@@ -359,16 +359,21 @@ class Ontology(BaseModel):
                 raise KeyError(entry)
         else:
             entry_node = entry
-        entry_node.properties[property_name] = property_value
+        own_property = (
+            property_value.model_copy(update={"definedBy": entry_node.path})
+            if property_value.inherit
+            else property_value
+        )
+        entry_node.properties[property_name] = own_property
         if property_value.inherit:
-            new_property = property_value.model_copy()
-            new_property.definedBy = entry_node.path
             stack = list(entry_node.children)
             while stack:
                 current = stack.pop()
+                existing = current.properties.get(property_name)
+                if existing is not None and (existing.definedBy is None or existing.definedBy == current.path):
+                    continue
+                current.properties[property_name] = own_property
                 stack.extend(current.children)
-                if property_name not in current.properties:
-                    current.properties[property_name] = new_property
 
     @property
     def nodes(self) -> list[OntologyEntry]:
@@ -468,6 +473,23 @@ class Ontology(BaseModel):
             return 1.0
 
         return 1 / distance
+
+    def is_kb_eligible(self, ont_type: str) -> bool:
+        """Return True when ``ont_type`` has an effective boolean ``includeInKb`` property set to True.
+
+        Args:
+            ont_type: Concept path or name.
+
+        Returns:
+            True if the node exists and its effective (own or inherited) ``includeInKb`` property
+            has ``dataType == "boolean"`` and ``value is True``; False otherwise.
+        """
+        try:
+            node = self._get_node(ont_type)
+        except KeyError:
+            return False
+        prop = node.properties.get("includeInKb")
+        return prop is not None and prop.dataType == "boolean" and prop.value is True
 
     @staticmethod
     def is_ontology_type(ont_type: str, target: str) -> bool:
