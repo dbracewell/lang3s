@@ -31,6 +31,15 @@ It is a symlink to a hidden ``.topics-<uuid>/`` directory of the same generation
 replaced by swapping the link (see ``snapshots.replace_topics_dir``).
 """
 
+KB_DIR = "kb"
+"""Subdirectory in each generation holding Knowledge Base analytics Parquet snapshots (from story 163)."""
+
+KB_ENTITIES_DIR = "entities"
+"""Symlink under ``<gen>/kb/`` pointing to ``.kb-entities-<uuid>/`` (or ``kb-entities-<uuid>/`` from a rebuild)."""
+
+KB_MENTIONS_DIR = "mentions"
+"""Directory/symlink under ``<gen>/kb/`` holding per-job ``job-<id>/*.parquet`` or ``rebuild/*.parquet`` files."""
+
 _GENERATION_PATTERN = re.compile(r"gen-[0-9]{4,}")
 
 

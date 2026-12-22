@@ -19,7 +19,7 @@ import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -65,6 +65,15 @@ class AnnotationSource(Protocol):
     async def document_count(self) -> int: ...
 
 
+@runtime_checkable
+class KBAnnotationSource(Protocol):
+    """Optional KB snapshot export methods implemented by sources that back Knowledge Base snapshots."""
+
+    async def kb_mention_rows(self, document_ids: list[str]) -> list[dict[str, Any]]: ...
+
+    def kb_entity_batches(self, batch_size: int) -> AsyncIterator[list[dict[str, Any]]]: ...
+
+
 type SessionFactory = Callable[[], AbstractAsyncContextManager[Any]]
 
 
@@ -105,6 +114,25 @@ class PostgresAnnotationSource:
     async def sentence_topic_rows(self, document_ids: list[str]) -> list[dict[str, Any]]:
         async with self._session_factory() as session:
             return await export.sentence_topic_rows(session, document_ids)
+
+    async def kb_mention_rows(self, document_ids: list[str]) -> list[dict[str, Any]]:
+        async with self._session_factory() as session:
+            return await export.kb_mention_rows(session, document_ids)
+
+    async def kb_entity_batches(self, batch_size: int) -> AsyncIterator[list[dict[str, Any]]]:
+        last: int | None = None
+        while True:
+            async with self._session_factory() as session:
+                ids = await export.kb_entity_id_page(session, batch_size, after=last)
+            if not ids:
+                return
+            async with self._session_factory() as session:
+                rows = await export.kb_entity_rows(session, ids)
+            if rows:
+                yield rows
+            if len(ids) < batch_size:
+                return
+            last = ids[-1]
 
     async def document_count(self) -> int:
         async with self._session_factory() as session:
@@ -239,6 +267,17 @@ async def rebuild_generation(
         await asyncio.to_thread(rebuild_dir.mkdir, parents=True)
         # Not hidden: a rebuilt generation holds no hidden entries.
         topics_dir = await asyncio.to_thread(snapshots.new_topics_dir, generation, hidden=False)
+        kb_source: KBAnnotationSource | None = source if isinstance(source, KBAnnotationSource) else None
+        kb_mentions_dir = (
+            await asyncio.to_thread(snapshots.new_kb_mentions_dir, generation, hidden=False)
+            if kb_source is not None
+            else None
+        )
+        kb_entities_dir = (
+            await asyncio.to_thread(snapshots.new_kb_entities_dir, generation, hidden=False)
+            if kb_source is not None
+            else None
+        )
         staged = await asyncio.to_thread(_staged_document_ids, root)
         written: list[WrittenFile] = []
         async for document_ids in source.document_id_batches(batch_size):
@@ -250,13 +289,24 @@ async def rebuild_generation(
             written.extend(await asyncio.to_thread(_write_batch, rebuild_dir, batch, staged))
             topic_rows = await source.sentence_topic_rows(document_ids)
             await asyncio.to_thread(snapshots.write_topic_rows, topics_dir, topic_rows)
+            if kb_source is not None and kb_mentions_dir is not None:
+                kb_rows = await kb_source.kb_mention_rows(document_ids)
+                if kb_rows:
+                    await asyncio.to_thread(snapshots.write_kb_mention_rows, kb_mentions_dir / REBUILD_DIR, kb_rows)
             if on_progress is not None:
                 await on_progress(len(document_ids))
+        if kb_source is not None and kb_entities_dir is not None:
+            async for entity_rows in kb_source.kb_entity_batches(batch_size):
+                await asyncio.to_thread(snapshots.write_kb_entity_rows, kb_entities_dir, entity_rows)
         # Jobs may have staged more documents while the rebuild was streaming.
         late = await asyncio.to_thread(_staged_document_ids, root) - staged
         if late:
             written = await asyncio.to_thread(_drop_documents, written, late)
         await asyncio.to_thread(snapshots.link_topics_dir, generation, topics_dir)
+        if kb_mentions_dir is not None:
+            await asyncio.to_thread(snapshots.link_kb_mentions_dir, generation, kb_mentions_dir)
+        if kb_entities_dir is not None:
+            await asyncio.to_thread(snapshots.link_kb_entities_dir, generation, kb_entities_dir)
         await asyncio.to_thread(generations.write_current, root, name)
     except BaseException:
         await asyncio.shield(asyncio.to_thread(_delete_partial_generation, generation))

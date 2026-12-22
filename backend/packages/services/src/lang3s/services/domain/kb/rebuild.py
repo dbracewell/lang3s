@@ -28,7 +28,11 @@ from lang3s.services.common.adapters import db_to_document
 from lang3s.services.common.db import async_db_session
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.text_models import DocumentModel, TextModel
+from lang3s.services.domain.analytics import export as analytics_export
+from lang3s.services.domain.analytics import generations as analytics_generations
+from lang3s.services.domain.analytics import snapshots as analytics_snapshots
 from lang3s.services.domain.analytics.export import document_count, document_id_page
+from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_DIR
 from lang3s.services.domain.job.repository import JobRepository
 
 from .repository import KBRepository
@@ -174,6 +178,7 @@ async def resolve_job_documents(
     batch_size: int | None = None,
     session_factory: SessionFactory = async_db_session,
     redis_client_factory: RedisClientFactory = RedisAsyncClient,
+    resolved_ids: list[str] | None = None,
 ) -> int:
     """Resolve only the documents saved by ``job_id``, serialized by ``KB_LOCK_KEY``.
 
@@ -205,12 +210,93 @@ async def resolve_job_documents(
                 await lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
 
             await clear_job_document_ids(job_id, redis_client=redis_client)
+            if resolved_ids is not None:
+                resolved_ids.extend(doc_ids)
             return resolved
         finally:
             try:
                 await lock.release()
             except Exception:
                 logger.exception("Failed to release KB lock after job %s", job_id)
+
+
+async def publish_full_kb_snapshot(
+    batch_size: int,
+    session_factory: SessionFactory,
+    *,
+    kb_lock: Any = None,
+    redis_client_factory: RedisClientFactory = RedisAsyncClient,
+) -> None:
+    """Export all KB mentions and entities into the active analytics generation, swapping symlinks atomically.
+
+    Lock ordering invariant: callers holding ``KB_LOCK_KEY`` acquire ``ANALYTICS_LOCK_KEY`` inside this function
+    (``KB_LOCK_KEY -> ANALYTICS_LOCK_KEY``), while post-annotation jobs acquire and release them sequentially.
+    When ``kb_lock`` is provided, it is extended alongside ``ANALYTICS_LOCK_KEY`` after every batch.
+    """
+    root = config.analytics_data_dir
+    generation = await asyncio.to_thread(analytics_generations.current_generation_dir, root)
+    if generation is None:
+        return
+
+    async with redis_client_factory() as client:
+        analytics_lock = client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
+        await analytics_lock.acquire()
+        try:
+            generation = await asyncio.to_thread(analytics_generations.current_generation_dir, root)
+            if generation is None:
+                return
+            mentions_target = await asyncio.to_thread(analytics_snapshots.new_kb_mentions_dir, generation)
+            entities_target = await asyncio.to_thread(analytics_snapshots.new_kb_entities_dir, generation)
+            try:
+                last_doc: str | None = None
+                while True:
+                    async with session_factory() as session:
+                        doc_ids = await document_id_page(session, batch_size, after=last_doc)
+                    if not doc_ids:
+                        break
+                    async with session_factory() as session:
+                        mention_rows = await analytics_export.kb_mention_rows(session, doc_ids)
+                    if mention_rows:
+                        await asyncio.to_thread(
+                            analytics_snapshots.write_kb_mention_rows,
+                            mentions_target / REBUILD_DIR,
+                            mention_rows,
+                        )
+                    await analytics_lock.extend(LOCK_TIMEOUT, replace_ttl=True)
+                    if kb_lock is not None:
+                        await kb_lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
+                    if len(doc_ids) < batch_size:
+                        break
+                    last_doc = doc_ids[-1]
+
+                last_ent: int | None = None
+                while True:
+                    async with session_factory() as session:
+                        ent_ids = await analytics_export.kb_entity_id_page(session, batch_size, after=last_ent)
+                    if not ent_ids:
+                        break
+                    async with session_factory() as session:
+                        ent_rows = await analytics_export.kb_entity_rows(session, ent_ids)
+                    if ent_rows:
+                        await asyncio.to_thread(analytics_snapshots.write_kb_entity_rows, entities_target, ent_rows)
+                    await analytics_lock.extend(LOCK_TIMEOUT, replace_ttl=True)
+                    if kb_lock is not None:
+                        await kb_lock.extend(KB_LOCK_TIMEOUT, replace_ttl=True)
+                    if len(ent_ids) < batch_size:
+                        break
+                    last_ent = ent_ids[-1]
+
+                await asyncio.to_thread(analytics_snapshots.swap_kb_mentions_dir, generation, mentions_target)
+                await asyncio.to_thread(analytics_snapshots.swap_kb_entities_dir, generation, entities_target)
+            except BaseException:
+                await asyncio.to_thread(analytics_snapshots.discard_kb_mentions_dir, generation, mentions_target)
+                await asyncio.to_thread(analytics_snapshots.discard_kb_entities_dir, generation, entities_target)
+                raise
+        finally:
+            try:
+                await analytics_lock.release()
+            except Exception:
+                logger.exception("Failed to release analytics lock after KB rebuild snapshot publish")
 
 
 async def run_kb_rebuild(
@@ -256,6 +342,15 @@ async def run_kb_rebuild(
                 if len(batch_ids) < batch_size:
                     break
                 last_id = batch_ids[-1]
+            try:
+                await publish_full_kb_snapshot(
+                    batch_size,
+                    session_factory,
+                    kb_lock=lock,
+                    redis_client_factory=RedisAsyncClient,
+                )
+            except Exception:
+                logger.exception("Failed to publish KB analytics snapshot after rebuild job %s", job.id)
         except Exception:
             logger.exception("KB rebuild job %s failed", job.id)
             try:

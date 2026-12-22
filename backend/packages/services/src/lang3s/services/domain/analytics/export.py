@@ -13,9 +13,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
+from lang3s.services.domain.kb.models import KBEntityMentionModel, KBEntityModel
 from lang3s.services.domain.topic.models import SentenceTopicModel, TopicModel
 
-from .snapshots import ANNOTATION_SCHEMA, DOCUMENT_SCHEMA, SENTENCE_SCHEMA, SENTENCE_TOPIC_SCHEMA
+from .snapshots import (
+    ANNOTATION_SCHEMA,
+    DOCUMENT_SCHEMA,
+    KB_ENTITY_SCHEMA,
+    KB_MENTION_SCHEMA,
+    SENTENCE_SCHEMA,
+    SENTENCE_TOPIC_SCHEMA,
+)
 
 
 async def document_id_page(session: AsyncSession, batch_size: int, after: str | None = None) -> list[str]:
@@ -128,4 +136,46 @@ async def sentence_topic_rows(session: AsyncSession, document_ids: list[str]) ->
     )
     result = await session.execute(stmt)
     names = SENTENCE_TOPIC_SCHEMA.names
+    return [{name: row[name] for name in names} for row in result.mappings().all()]
+
+
+async def kb_mention_rows(session: AsyncSession, document_ids: list[str]) -> list[dict[str, Any]]:
+    """Return a snapshot row per KB mention of ``document_ids``, keyed by ``KB_MENTION_SCHEMA.names``."""
+    if not document_ids:
+        return []
+    stmt = (
+        select(
+            type_coerce(KBEntityMentionModel.annotation_id, String).label("annotation_id"),
+            type_coerce(KBEntityMentionModel.document_id, String).label("document_id"),
+            type_coerce(TextAnnotationModel.sentence_id, String).label("sentence_id"),
+            KBEntityMentionModel.kb_entity_id.label("kb_entity_id"),
+        )
+        .select_from(KBEntityMentionModel)
+        .join(TextAnnotationModel, TextAnnotationModel.id == KBEntityMentionModel.annotation_id)
+        .where(KBEntityMentionModel.document_id.in_(document_ids))
+    )
+    result = await session.execute(stmt)
+    names = KB_MENTION_SCHEMA.names
+    return [{name: row[name] for name in names} for row in result.mappings().all()]
+
+
+async def kb_entity_id_page(session: AsyncSession, batch_size: int, after: int | None = None) -> list[int]:
+    """Return up to ``batch_size`` KB entity IDs in ascending order, all greater than ``after`` when given."""
+    stmt = select(KBEntityModel.id).order_by(KBEntityModel.id).limit(batch_size)
+    if after is not None:
+        stmt = stmt.where(KBEntityModel.id > after)
+    return [int(i) for i in (await session.scalars(stmt)).all()]
+
+
+async def kb_entity_rows(session: AsyncSession, entity_ids: list[int]) -> list[dict[str, Any]]:
+    """Return a snapshot row per KB entity of ``entity_ids``, keyed by ``KB_ENTITY_SCHEMA.names``."""
+    if not entity_ids:
+        return []
+    stmt = select(
+        KBEntityModel.id.label("kb_entity_id"),
+        type_coerce(KBEntityModel.canonical_name, Text).label("canonical_name"),
+        type_coerce(KBEntityModel.ontology_path, String).label("ontology_path"),
+    ).where(KBEntityModel.id.in_(entity_ids))
+    result = await session.execute(stmt)
+    names = KB_ENTITY_SCHEMA.names
     return [{name: row[name] for name in names} for row in result.mappings().all()]

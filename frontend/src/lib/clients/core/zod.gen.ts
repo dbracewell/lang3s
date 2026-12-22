@@ -120,7 +120,8 @@ export const zEntityCountItem = z.object({
     mention_count: z.int(),
     sentence_count: z.int(),
     document_count: z.int(),
-    mentions_per_document: z.number()
+    mentions_per_document: z.number(),
+    kb_id: z.int().nullish()
 });
 
 export const zEntityCountOrderBy = z.enum([
@@ -964,7 +965,8 @@ export const zEntityCountsQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),
     limit: z.int().gte(5).lte(100).optional().default(25),
     nodes: z.array(zOntologyNodePath).max(25).nullish(),
-    order_by: zEntityCountOrderBy.optional().default('mention_count')
+    order_by: zEntityCountOrderBy.optional().default('mention_count'),
+    use_kb: z.boolean().optional().default(false)
 });
 
 /**
@@ -975,7 +977,8 @@ export const zEntityCountsResponse = zEntityCountResponse;
 export const zEntityCoOccurrenceQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),
     limit: z.int().gte(5).lte(100).optional().default(25),
-    nodes: z.array(zOntologyNodePath).max(25).nullish()
+    nodes: z.array(zOntologyNodePath).max(25).nullish(),
+    use_kb: z.boolean().optional().default(false)
 });
 
 /**

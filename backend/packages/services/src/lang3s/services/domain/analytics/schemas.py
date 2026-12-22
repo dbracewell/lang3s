@@ -82,14 +82,16 @@ class EntityCountQuery(PaginatedQuery):
 
     nodes: list[OntologyNodePath] | None = Field(default=None, max_length=MAX_NODES)
     order_by: EntityCountOrderBy = "mention_count"
+    use_kb: bool = False
 
 
 class EntityCoOccurrenceQuery(PaginatedQuery):
-    """Query parameters of ``GET /analytics/entity_counts``; unknown parameters are rejected."""
+    """Query parameters of ``GET /analytics/entity_co_occurrence``; unknown parameters are rejected."""
 
     model_config = ConfigDict(extra="forbid")
 
     nodes: list[OntologyNodePath] | None = Field(default=None, max_length=MAX_NODES)
+    use_kb: bool = False
 
 
 class EntityCountItem(BaseModel):
@@ -101,6 +103,7 @@ class EntityCountItem(BaseModel):
     sentence_count: int
     document_count: int
     mentions_per_document: float
+    kb_id: int | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class EntityCountResponse(PaginatedResponse[EntityCountItem]):

@@ -11,7 +11,7 @@ from ibis.backends.duckdb import Backend as DuckDBBackend
 from lang3s.core import get_logger
 from lang3s.core.config import config
 
-from . import queries, sources
+from . import generations, queries, sources
 from .runner import DuckDBRunner
 from .schemas import (
     METADATA_CATEGORIES,
@@ -44,10 +44,26 @@ class AnalyticsRepository:
         ontology: Sequence[queries.OntologyRow],
     ) -> EntityCoOccurrenceResponse:
         def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
-            table = sources.annotations(con, config.analytics_data_dir)
+            generation = generations.current_generation_dir(self.root)
+            table = sources.annotations(con, self.root, generation=generation)
             if table is None:
                 return 0, []
-            series = queries.entity_cooccurrence(table, ontology)
+            kb_mentions = (
+                sources.kb_mentions(con, self.root, generation=generation)
+                if query.use_kb and generation is not None
+                else None
+            )
+            kb_entities = (
+                sources.kb_entities(con, self.root, generation=generation)
+                if query.use_kb and generation is not None
+                else None
+            )
+            series = queries.entity_cooccurrence(
+                table,
+                ontology,
+                kb_mentions=kb_mentions,
+                kb_entities=kb_entities,
+            )
             total = int(series.count().to_pyarrow().as_py())
             records = series.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
             return total, records
@@ -81,10 +97,27 @@ class AnalyticsRepository:
         """Return one page of entity count rows ordered by ``query.order_by``, through ``DuckDBRunner``."""
 
         def fn(con: DuckDBBackend) -> tuple[int, list[dict[str, Any]]]:
-            table = sources.annotations(con, self.root)
+            generation = generations.current_generation_dir(self.root)
+            table = sources.annotations(con, self.root, generation=generation)
             if table is None:
                 return 0, []
-            series = queries.entity_counts(table, ontology, query.order_by)
+            kb_mentions = (
+                sources.kb_mentions(con, self.root, generation=generation)
+                if query.use_kb and generation is not None
+                else None
+            )
+            kb_entities = (
+                sources.kb_entities(con, self.root, generation=generation)
+                if query.use_kb and generation is not None
+                else None
+            )
+            series = queries.entity_counts(
+                table,
+                ontology,
+                query.order_by,
+                kb_mentions=kb_mentions,
+                kb_entities=kb_entities,
+            )
             total = int(series.count().to_pyarrow().as_py())
             records = series.limit(query.limit, offset=query.offset).to_pyarrow().to_pylist()
             return total, records
@@ -101,6 +134,7 @@ class AnalyticsRepository:
                     sentence_count=int(r["sentence_count"]),
                     document_count=int(r["document_count"]),
                     mention_count=int(r["mention_count"]),
+                    kb_id=int(r["kb_entity_id"]) if r.get("kb_entity_id") is not None else None,
                 )
                 for r in records
             ],
