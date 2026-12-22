@@ -12,6 +12,7 @@ from lang3s.services.common.adapters import db_to_document
 from lang3s.services.common.exceptions import NotFoundException
 from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel, TextModel
+from lang3s.services.domain.kb.models import KBEntityAliasModel, KBEntityMentionModel, KBEntityModel
 from lang3s.services.domain.topic.models import SentenceTopicModel, TopicModel
 
 from .schemas import DocumentInfo, DocumentListResponse
@@ -27,7 +28,19 @@ class TextRepository:
         ).first()
         if not doc_model:
             raise NotFoundException()
-        return db_to_document(doc_model)
+        doc = db_to_document(doc_model)
+        kb_rows = (
+            await self.session.execute(
+                select(KBEntityMentionModel.annotation_id, KBEntityMentionModel.kb_entity_id).where(
+                    KBEntityMentionModel.document_id == document_id
+                )
+            )
+        ).all()
+        if kb_rows:
+            kb_by_annotation = {str(ann_id): int(kb_id) for ann_id, kb_id in kb_rows}
+            for annotation in doc.text.annotations:
+                annotation.kb_id = kb_by_annotation.get(annotation.id)
+        return doc
 
     async def list_documents(self, query: PaginatedQuery) -> DocumentListResponse:
         if query.cursor == 1:
@@ -80,13 +93,21 @@ class TextRepository:
         return await self.session.scalar(stmt) or 0
 
     async def delete_all_documents(self) -> int:
-        """Delete every document with its texts, annotations, topics and sentence topics; return how many documents.
+        """Delete every document with its texts, annotations, KB rows, topics and sentence topics.
 
-        Children are deleted before the tables they reference. ``topics`` has no foreign key to ``documents``, so it is
-        deleted explicitly. On any error the transaction is rolled back and the error re-raised.
+        Children are deleted before the tables they reference. ``kb_entities`` and ``topics`` have no foreign key
+        to ``documents``, so they are deleted explicitly. On any error the transaction is rolled back and re-raised.
         """
         try:
-            for model in (SentenceTopicModel, TopicModel, TextAnnotationModel, TextModel):
+            for model in (
+                KBEntityMentionModel,
+                KBEntityAliasModel,
+                KBEntityModel,
+                SentenceTopicModel,
+                TopicModel,
+                TextAnnotationModel,
+                TextModel,
+            ):
                 await self.session.execute(delete(model))
             result = await self.session.execute(delete(DocumentModel))
             deleted = typing.cast(CursorResult[typing.Any], result).rowcount

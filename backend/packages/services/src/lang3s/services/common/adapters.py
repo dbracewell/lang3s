@@ -14,7 +14,7 @@ def annotations_to_db(text: Text) -> list[TextAnnotationModel]:
     """
     models = [
         TextAnnotationModel(
-            **annotation.model_dump(exclude_unset=True, exclude={"embedding"}),
+            **annotation.model_dump(exclude_unset=True, exclude={"embedding", "kb_id"}),
             embedding=annotation.embedding,
             cleaned=annotation.cleaned,
             normalized=annotation.normalized,

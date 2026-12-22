@@ -70,7 +70,16 @@ SCHEMAS_MODULE = "lang3s.services.domain.text.schemas"
 CLEANUP_MODULE = "lang3s.services.domain.analytics.cleanup"
 
 LOCK_HELD_MESSAGE = "Another analytics update or document delete is running"
-DELETED_TABLES = {"sentence_topics", "topics", "text_annotations", "texts", "documents"}
+DELETED_TABLES = {
+    "kb_entity_mentions",
+    "kb_entity_aliases",
+    "kb_entities",
+    "sentence_topics",
+    "topics",
+    "text_annotations",
+    "texts",
+    "documents",
+}
 UNTOUCHED_TABLES = {"jobs", "global_metadata", "ontology", "annotation_ontology_mappings"}
 
 # The JWT `permissions` claim better-auth issues for each role (frontend `permissions.ts`), with story 100's grant.
