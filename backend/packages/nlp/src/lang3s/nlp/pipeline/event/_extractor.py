@@ -5,7 +5,7 @@ indexed in a curated event frame lexicon. Traverses dependency trees to bind
 syntactic arguments to semantic roles:
 - Agents: Active subjects (nsubj/csubj), nominal possessors, passive 'by' phrases.
 - Patients: Direct objects (obj/dobj), passive subjects (nsubjpass), frame prepositions.
-- Complements: Clausal and predicative complements (xcomp, acl, advcl, oprd).
+- Complements: Clausal and predicative complements (xcomp, acl, oprd, ccomp).
 - Context: Temporal (time) and spatial (location) entities linked via prepositional phrases.
 """
 
@@ -44,8 +44,9 @@ class EventFrame:
 # Universal Dependency & ClearNLP Role Sets
 AGENT_DEPS = {"nsubj", "poss", "nmod:poss", "csubj"}
 PATIENT_DEPS = {"dobj", "obj", "nsubjpass", "nsubj:pass", "dative"}
-CLAUSAL_COMP_DEPS = {"xcomp", "advcl", "acl", "relcl", "oprd", "ccomp"}
+CLAUSAL_COMP_DEPS = {"xcomp", "acl", "oprd", "ccomp"}
 PREDICATE_ATTR_DEPS = {"attr", "acomp", "oprd"}
+RELATIVE_PRONOUNS = frozenset({"that", "which", "who", "whom"})
 
 # Boundaries where a clean argument NP span should stop expanding
 CLAUSE_BOUNDARY_DEPS = {"prep", "acl", "relcl", "advcl", "xcomp", "ccomp", "rcmod", "punct", "appos"}
@@ -173,12 +174,25 @@ class EventExtractor:
                     if child_lemma in patient_preps and patient is None:
                         patient = self.get_clean_np_span(pobj)
                         patient_head = pobj
-                    elif child_lemma in complement_preps and complement is None:
+                    elif (
+                        child_lemma in complement_preps
+                        and complement is None
+                        and not self._is_temporal_span(pobj)
+                    ):
                         complement = self.get_clean_np_span(pobj)
 
-                # Rule 5: Universal Clausal / Predicative Complement (xcomp, acl, advcl, oprd)
+                # Rule 5: Universal Clausal / Predicative Complement (xcomp, acl, oprd, ccomp)
                 elif dep in CLAUSAL_COMP_DEPS and complement is None:
                     complement = self.resolve_clausal_complement(child)
+
+            # Rule 5a: Relative pronoun subject resolution ("the team that created Macintosh")
+            if (
+                tok.dep == "relcl"
+                and agent is not None
+                and agent.content.strip().lower() in RELATIVE_PRONOUNS
+                and tok.parent is not None
+            ):
+                agent = self.get_clean_np_span(tok.parent)
 
             # Rule 5b: Light-verb subject recovery ("The CEO made a bold decision")
             if tok.value in ("NOUN", "PROPN") and tok.dep in ("dobj", "obj"):
@@ -189,17 +203,9 @@ class EventExtractor:
                         if subj:
                             agent = self.get_clean_np_span(subj)
 
-            # Rule 5c: Infinitival subject recovery ("made a decision to resign")
-            if tok.value == "VERB" and agent is None and tok.dep in ("xcomp", "acl"):
-                visited: set[str] = {tok.id}
-                parent = tok.parent
-                while parent is not None and parent.id not in visited and agent is None:
-                    visited.add(parent.id)
-                    subj = next((c for c in parent.children if c.dep in AGENT_DEPS), None)
-                    if subj:
-                        agent = self.get_clean_np_span(subj)
-                        break
-                    parent = parent.parent
+            # Rule 5c/5d: Inherited agent for infinitival/control verbs (xcomp/acl) and coordinated verbs (conj)
+            if tok.value == "VERB" and agent is None and tok.dep in ("xcomp", "acl", "conj"):
+                agent = self._recover_inherited_agent(tok)
 
             # Rule 6: Fallback Noun-Compound Agent for Nominalizations (e.g., "Senate investigation")
             if tok.value in ("NOUN", "PROPN") and agent is None:
@@ -319,7 +325,9 @@ class EventExtractor:
                 and parent.parent.parent.parent.id in anchor_priorities
             ):
                 allowed = TIME_PREPS if role == "time" else LOC_PREPS
-                if parent.lemma.lower() in allowed:
+                inner_prep = parent.lemma.lower()
+                outer_prep = parent.parent.parent.lemma.lower()
+                if inner_prep in allowed or (role == "time" and inner_prep == "of" and outer_prep in TIME_PREPS):
                     match_key = (anchor_priorities[parent.parent.parent.parent.id], 2)
 
             if match_key is not None:
@@ -329,6 +337,45 @@ class EventExtractor:
             return min(candidates[role], key=lambda candidate: candidate[:3])[3] if candidates[role] else None
 
         return select("time"), select("location")
+
+    def _recover_inherited_agent(self, tok: TextAnnotation) -> TextAnnotation | None:
+        """Recover an implicit agent by climbing governing control (``xcomp``/``acl``) or ``conj`` clauses."""
+        if tok.dep == "conj" and any(c.dep == "auxpass" for c in tok.children):
+            return None
+
+        visited: set[str] = {tok.id}
+        curr = tok
+        parent = tok.parent
+        while parent is not None and parent.id not in visited:
+            visited.add(parent.id)
+            if curr.dep == "xcomp" and parent.value == "VERB":
+                ctrl_obj = next((c for c in parent.children if c.dep in ("dobj", "obj")), None)
+                if ctrl_obj is not None:
+                    return self.get_clean_np_span(ctrl_obj)
+            subj = next((c for c in parent.children if c.dep in AGENT_DEPS), None)
+            if subj is not None:
+                if (
+                    parent.dep == "relcl"
+                    and subj.content.strip().lower() in RELATIVE_PRONOUNS
+                    and parent.parent is not None
+                ):
+                    return self.get_clean_np_span(parent.parent)
+                return self.get_clean_np_span(subj)
+            curr = parent
+            parent = parent.parent
+        return None
+
+    def _is_temporal_span(self, head_tok: TextAnnotation) -> bool:
+        """Return True when ``head_tok`` is covered by a ``Temporal_And_Occurrence`` NER entity."""
+        ontology = get_ontology()
+        for entity in head_tok.entities:
+            if (entity.source or "").startswith("event"):
+                continue
+            if entity.start <= head_tok.start and entity.end >= head_tok.end:
+                concept = ontology.get_ontology_concept_for_mapping(entity.mapping)
+                if concept and Ontology.is_ontology_type(concept, "Temporal_And_Occurrence"):
+                    return True
+        return False
 
     def get_clean_np_span(self, head_tok: TextAnnotation) -> TextAnnotation:
         """
@@ -351,8 +398,9 @@ class EventExtractor:
             [c for c in head_tok.annotations_of_type(AnnotationTypes.PHRASE_CHUNK) if c.value == "NP"],
             head_tok.noun_chunks,
         ):
-            if annotations:
-                return annotations[0]
+            valid = [a for a in annotations if not a.content.lstrip().startswith(("'s", "’s"))]
+            if valid:
+                return valid[0]
 
         included = {head_tok}
         queue = deque(head_tok.children)
@@ -383,7 +431,7 @@ class EventExtractor:
 
     def resolve_clausal_complement(self, comp_tok: TextAnnotation) -> TextAnnotation | None:
         """
-        Universally resolves an xcomp/acl/advcl complement:
+        Universally resolves an xcomp/acl/oprd/ccomp complement:
         - If copular ('to be his chief of staff'), extracts the predicative attribute ('his chief of staff').
         - If a lexical action verb ('to resign immediately'), extracts the non-punct subtree.
         """
