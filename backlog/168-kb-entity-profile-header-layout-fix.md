@@ -1,6 +1,6 @@
-status: draft
-approved_by:
-approved_hash:
+status: approved
+approved_by: David Bracewell
+approved_hash: ac7e30247db2a880deecb9d3e726d6d3fad7b659e2fb467c1c73cfd6060b3bbf
 
 # 168 fix KB Entity Profile header card clipping and alias overflow
 Depends on: 164-kb-explorer-ui
