@@ -93,6 +93,7 @@ def _model_to_candidate(model: KBEntityModel) -> KBCandidate:
         cluster_count=model.cluster_count,
         mention_count=model.mention_count,
         blocking_keys=generate_blocking_keys_for_aliases([model.canonical_name, *aliases]),
+        genders=[str(g) for g in (getattr(model, "genders", None) or [])],
     )
 
 
@@ -249,6 +250,7 @@ class KBRepository:
                         ontology_path=entity.ontology_path,
                         type_counts=dict(entity.type_counts),
                         aliases=list(entity.aliases),
+                        genders=list(entity.genders),
                         embedding=_to_embedding_array(entity.embedding),
                         cluster_count=entity.cluster_count,
                         mention_count=entity.mention_count,
@@ -306,6 +308,7 @@ class KBRepository:
                         ontology_path=entity.ontology_path,
                         type_counts=dict(entity.type_counts),
                         aliases=list(entity.aliases),
+                        genders=list(entity.genders),
                         embedding=_to_embedding_array(entity.embedding),
                         cluster_count=entity.cluster_count,
                         mention_count=entity.mention_count,

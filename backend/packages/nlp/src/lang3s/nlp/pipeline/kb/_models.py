@@ -14,6 +14,7 @@ class DocEntityProfile(BaseModel):
     ontology_path: str
     mention_ids: list[str] = Field(default_factory=list)
     embedding: list[float] = Field(default_factory=list)
+    genders: list[str] = Field(default_factory=list)
 
 
 class KBCandidate(BaseModel):
@@ -28,6 +29,7 @@ class KBCandidate(BaseModel):
     cluster_count: int = 1
     mention_count: int = 0
     blocking_keys: list[str] = Field(default_factory=list)
+    genders: list[str] = Field(default_factory=list)
 
 
 class KBMentionLink(BaseModel):

@@ -492,3 +492,212 @@ def test_kb_package_import_loads_no_heavy_libraries(tmp_path: Path):
     lines = [line for line in proc.stdout.splitlines() if line.startswith("@@LEAKED@@")]
     assert len(lines) == 1, proc.stdout
     assert json.loads(lines[0].removeprefix("@@LEAKED@@")) == []
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 166: Pronoun-only cluster filtering, gender persistence/fallback, and person sieve constraints
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def test_story_166_skips_pronoun_only_clusters_but_keeps_coreferent_pronouns():
+    kb = _kb()
+    ontology = json_ontology_provider()
+    person_path = "ALL.Entity.Physical.Animate.Person"
+
+    # Doc with: (1) a pronoun-only cluster ("he" -> "him"), and (2) a named cluster ("Alice" -> "she").
+    doc = _make_doc(
+        "doc-pronouns",
+        "He told him that Alice said she agreed.",
+        sentences=[(0, 8, "He told him that Alice said she agreed.", [1.0, 0.0, 0.0, 0.0])],
+        entities=[
+            {"id": "p1", "start": 0, "end": 1, "content": "He", "value": person_path},
+            {"id": "p2", "start": 2, "end": 3, "content": "him", "value": person_path, "metadata": {"coref": "p1"}},
+            {"id": "e1", "start": 4, "end": 5, "content": "Alice", "value": person_path},
+            {"id": "e2", "start": 6, "end": 7, "content": "she", "value": person_path, "metadata": {"coref": "e1"}},
+        ],
+    )
+
+    profiles = kb.extract_doc_entity_profiles(doc, ontology)
+    assert len(profiles) == 1
+    assert profiles[0].canonical_name == "Alice"
+    assert set(profiles[0].mention_ids) == {"e1", "e2"}
+
+
+def test_story_166_extract_profiles_reads_gender_metadata_and_falls_back_to_lexicon_and_title():
+    kb = _kb()
+    ontology = json_ontology_provider()
+    person_path = "ALL.Entity.Physical.Animate.Person"
+
+    doc = _make_doc(
+        "doc-gender",
+        "Alex met Mrs. Carter and David.",
+        sentences=[(0, 6, "Alex met Mrs. Carter and David.", [1.0, 0.0, 0.0, 0.0])],
+        entities=[
+            {
+                "id": "e1",
+                "start": 0,
+                "end": 1,
+                "content": "Alex",
+                "value": person_path,
+                "metadata": {"gender": ["Fem"]},
+            },
+            {
+                "id": "e2",
+                "start": 2,
+                "end": 4,
+                "content": "Mrs. Carter",
+                "value": person_path,
+            },
+            {
+                "id": "e3",
+                "start": 5,
+                "end": 6,
+                "content": "David",
+                "value": person_path,
+            },
+        ],
+    )
+
+    profiles = kb.extract_doc_entity_profiles(doc, ontology)
+    by_name = {p.canonical_name: p for p in profiles}
+    assert by_name["Alex"].genders == ["Fem"]
+    assert by_name["Mrs. Carter"].genders == ["Fem"]
+    assert by_name["David"].genders == ["Masc"]
+
+
+def test_story_166_gender_clash_veto_and_narrowing_on_merge():
+    kb = _kb()
+    ontology = json_ontology_provider()
+    person_path = "ALL.Entity.Physical.Animate.Person"
+    resolver = kb.CrossDocResolver(ontology)
+
+    emb = [1.0, 0.0, 0.0, 0.0]
+    p_masc = kb.DocEntityProfile(
+        document_id="d1",
+        canonical_name="Alex Taylor",
+        aliases=["Alex Taylor"],
+        ontology_path=person_path,
+        mention_ids=["m1"],
+        embedding=emb,
+        genders=["Masc"],
+    )
+    c_fem = kb.KBCandidate(
+        id=1,
+        canonical_name="Alex Taylor",
+        ontology_path=person_path,
+        aliases=["Alex Taylor"],
+        type_counts={person_path: 1},
+        embedding=emb,
+        genders=["Fem"],
+    )
+    assert resolver.score_pair(p_masc, c_fem) == 0.0
+
+    # Compatible gender narrowing: ["Fem", "Masc"] + ["Fem"] -> ["Fem"]
+    c_both = kb.KBCandidate(
+        id=2,
+        canonical_name="Alex Taylor",
+        ontology_path=person_path,
+        aliases=["Alex Taylor"],
+        type_counts={person_path: 1},
+        embedding=emb,
+        genders=["Fem", "Masc"],
+    )
+    p_fem = p_masc.model_copy(update={"document_id": "d2", "mention_ids": ["m2"], "genders": ["Fem"]})
+    res = resolver.resolve([p_fem], lookup=lambda _k, _e: [c_both])
+    assert len(res.updated) == 1
+    assert res.updated[0].genders == ["Fem"]
+
+
+def test_story_166_person_name_sieve_vetoes_and_compatible_matches():
+    kb = _kb()
+    ontology = json_ontology_provider()
+    person_path = "ALL.Entity.Physical.Animate.Person"
+    resolver = kb.CrossDocResolver(ontology)
+    same_emb = [1.0, 0.0, 0.0, 0.0]
+
+    # 1. Same surname + different given name, even with shared bare-surname alias "Smith" and identical embedding
+    john = kb.DocEntityProfile(
+        document_id="d1",
+        canonical_name="John Smith",
+        aliases=["John Smith", "Smith"],
+        ontology_path=person_path,
+        mention_ids=["m1"],
+        embedding=same_emb,
+    )
+    jane = kb.KBCandidate(
+        id=1,
+        canonical_name="Jane Smith",
+        ontology_path=person_path,
+        aliases=["Jane Smith", "Smith"],
+        type_counts={person_path: 1},
+        embedding=same_emb,
+    )
+    assert resolver.score_pair(john, jane) == 0.0
+
+    # 2. Conflicting middle initials: George W. Bush vs George H. W. Bush
+    gwb = kb.DocEntityProfile(
+        document_id="d1",
+        canonical_name="George W. Bush",
+        aliases=["George W. Bush", "Bush"],
+        ontology_path=person_path,
+        mention_ids=["m2"],
+        embedding=same_emb,
+    )
+    ghwb = kb.KBCandidate(
+        id=2,
+        canonical_name="George H. W. Bush",
+        ontology_path=person_path,
+        aliases=["George H. W. Bush", "Bush"],
+        type_counts={person_path: 1},
+        embedding=same_emb,
+    )
+    assert resolver.score_pair(gwb, ghwb) == 0.0
+
+    # 3. Disjoint multi-token person names: John Smith vs Mary Jones
+    mary = kb.KBCandidate(
+        id=3,
+        canonical_name="Mary Jones",
+        ontology_path=person_path,
+        aliases=["Mary Jones"],
+        type_counts={person_path: 1},
+        embedding=same_emb,
+    )
+    assert resolver.score_pair(john, mary) == 0.0
+
+    # 4. Compatible initial: J. Smith <-> John Smith
+    j_smith = kb.DocEntityProfile(
+        document_id="d2",
+        canonical_name="J. Smith",
+        aliases=["J. Smith"],
+        ontology_path=person_path,
+        mention_ids=["m3"],
+        embedding=same_emb,
+    )
+    john_cand = kb.KBCandidate(
+        id=4,
+        canonical_name="John Smith",
+        ontology_path=person_path,
+        aliases=["John Smith"],
+        type_counts={person_path: 1},
+        embedding=same_emb,
+    )
+    assert resolver.score_pair(j_smith, john_cand) >= resolver.threshold
+
+    # 5. Compatible sub-name: John Kennedy <-> John F. Kennedy
+    jk = kb.DocEntityProfile(
+        document_id="d3",
+        canonical_name="John Kennedy",
+        aliases=["John Kennedy"],
+        ontology_path=person_path,
+        mention_ids=["m4"],
+        embedding=same_emb,
+    )
+    jfk = kb.KBCandidate(
+        id=5,
+        canonical_name="John F. Kennedy",
+        ontology_path=person_path,
+        aliases=["John F. Kennedy"],
+        type_counts={person_path: 1},
+        embedding=same_emb,
+    )
+    assert resolver.score_pair(jk, jfk) >= resolver.threshold

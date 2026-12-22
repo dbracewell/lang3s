@@ -615,3 +615,60 @@ async def test_kb_repository_lookup_candidates_by_blocking_keys_batches_keys():
     assert [c.id for c in by_key["alice"]] == [1]
     assert [c.id for c in by_key["alice smith"]] == [1]
     assert [c.id for c in by_key["bob"]] == [2]
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 166: Alembic migration 0011 and KBEntityModel genders persistence
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def test_migration_0011_is_single_head_revising_0010():
+    script = _script()
+    rev = script.get_revision("0011_add_kb_entity_genders")
+    assert rev is not None, "missing revision 0011_add_kb_entity_genders"
+    assert rev.down_revision == "0010_add_kb_rebuild_job_type"
+    assert len(script.get_heads()) == 1
+
+
+@pytest.mark.anyio
+async def test_kb_repository_persists_genders_on_create_and_update():
+    repo_mod = _kb_repo_module()
+    models = _kb_models()
+    assert "genders" in models.KBEntityModel.__table__.columns
+
+    session = AsyncMock()
+    executed: list[str] = []
+
+    async def _execute(stmt: Any, *_a: Any, **_kw: Any) -> Any:
+        sql = _sql(stmt)
+        executed.append(sql)
+        if sql.startswith("INSERT INTO kb_entities"):
+            return SimpleNamespace(scalar_one=lambda: 201)
+        return SimpleNamespace(rowcount=1)
+
+    session.execute.side_effect = _execute
+
+    created = KBCandidate(
+        id="new:0",
+        canonical_name="Alice Smith",
+        ontology_path="ALL.Entity.Physical.Animate.Person",
+        aliases=["Alice Smith"],
+        type_counts={"ALL.Entity.Physical.Animate.Person": 1},
+        embedding=[1.0, 0.0, 0.0, 0.0],
+        genders=["Fem"],
+    )
+    updated = KBCandidate(
+        id=7,
+        canonical_name="Bob Jones",
+        ontology_path="ALL.Entity.Physical.Animate.Person",
+        aliases=["Bob Jones"],
+        type_counts={"ALL.Entity.Physical.Animate.Person": 2},
+        embedding=[0.0, 1.0, 0.0, 0.0],
+        genders=["Masc"],
+    )
+    res = KBResolutionResult(created=[created], updated=[updated], links=[])
+    repo = repo_mod.KBRepository(session)
+    await repo.apply_resolution(res, ontology_ids_by_path={"ALL.Entity.Physical.Animate.Person": 11})
+
+    assert any(s.startswith("INSERT INTO kb_entities") and "genders" in s for s in executed), executed
+    assert any(s.startswith("UPDATE kb_entities") and "genders" in s for s in executed), executed

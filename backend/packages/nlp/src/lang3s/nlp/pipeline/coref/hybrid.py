@@ -188,7 +188,12 @@ def _finalize(state: CorefState, text: Text) -> None:
             entity_by_span[name.span] = canonical
         elif not canonical.value:
             canonical.value = entity_type
-        stamps = {Metadata.COREF: canonical.id, Metadata.COREF_TEXT: canonical.normalized}
+        cluster_genders = sorted(cluster.genders)
+        if cluster_genders:
+            canonical[Metadata.GENDER] = cluster_genders
+        stamps: dict[str, object] = {Metadata.COREF: canonical.id, Metadata.COREF_TEXT: canonical.normalized}
+        if cluster_genders:
+            stamps[Metadata.GENDER] = cluster_genders
         for mention in cluster.mentions:
             if (mention.start, mention.end) == name.span:
                 continue
@@ -209,8 +214,8 @@ def _finalize(state: CorefState, text: Text) -> None:
                     entity[key] = value
             if mention.is_pronoun:
                 for token in tokens[mention.start : mention.end]:
-                    for key, value in stamps.items():
-                        token[key] = value
+                    token[Metadata.COREF] = canonical.id
+                    token[Metadata.COREF_TEXT] = canonical.normalized
     text.clear_cache()
 
 

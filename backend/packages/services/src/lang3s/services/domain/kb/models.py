@@ -62,6 +62,12 @@ class KBEntityModel(Base):
         nullable=False,
         server_default="[]",
     )
+    genders: Mapped[list[str]] = mapped_column(
+        "genders",
+        JSONB,
+        nullable=False,
+        server_default="[]",
+    )
     embedding: Mapped[HalfVector] = mapped_column(
         "embedding",
         HALFVEC(config.semantic_embedding_dimension),

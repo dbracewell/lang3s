@@ -145,10 +145,11 @@ function buildSampleText() {
 				type_: "event",
 				value: "ALL.Event.Meet",
 				metadata_json: {
-					A0: ["e-alice"],
-					A1: ["e-bob"],
-					TIME: "e-time",
-					LOC: "e-paris",
+					agent: "e-alice",
+					patient: "e-bob",
+					complement: "e-paris",
+					time: "e-time",
+					loc: "e-paris",
 				},
 			}),
 			// Overlapping span to test tie-break sorting (longer span first when same start) and interleave skipping
@@ -215,7 +216,7 @@ describe("Lang3sTextAnnotation and Lang3sText", () => {
 		expect(new Lang3sText({ content: "empty" }).id).toBe("");
 	});
 
-	it("resolves COREF, getCorefChain, A0, A1, TIME, and LOC", () => {
+	it("resolves COREF, getCorefChain, agent, patient, complement, time, and location", () => {
 		const text = buildSampleText();
 		const alice = text.id2Annotation["e-alice"];
 		const alice2 = text.id2Annotation["e-alice-2"];
@@ -227,15 +228,17 @@ describe("Lang3sTextAnnotation and Lang3sText", () => {
 		expect(alice.getCorefChain()).toEqual([alice2]);
 		expect(alice2.getCorefChain()).toEqual([alice]);
 
-		expect(evt.A0()).toEqual([alice]);
-		expect(evt.A1()).toEqual([bob]);
-		expect(evt.TIME()).toBe(text.id2Annotation["e-time"]);
-		expect(evt.LOC()).toBe(text.id2Annotation["e-paris"]);
+		expect(evt.agent()).toBe(alice);
+		expect(evt.patient()).toBe(bob);
+		expect(evt.complement()).toBe(text.id2Annotation["e-paris"]);
+		expect(evt.time()).toBe(text.id2Annotation["e-time"]);
+		expect(evt.location()).toBe(text.id2Annotation["e-paris"]);
 
-		expect(bob.A0()).toEqual([]);
-		expect(bob.A1()).toEqual([]);
-		expect(bob.TIME()).toBeNull();
-		expect(bob.LOC()).toBeNull();
+		expect(bob.agent()).toBeNull();
+		expect(bob.patient()).toBeNull();
+		expect(bob.complement()).toBeNull();
+		expect(bob.time()).toBeNull();
+		expect(bob.location()).toBeNull();
 	});
 
 	it("computes overlaps, tokens, sentences, annotations, and interleave", () => {

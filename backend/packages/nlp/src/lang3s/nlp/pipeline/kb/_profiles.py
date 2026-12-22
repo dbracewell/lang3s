@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from lang3s.nlp.ontology.core import Ontology
+from lang3s.nlp.pipeline.coref.gender_lexicon import HONORIFICS, get_gender_lexicon
 
 from ._blocking import is_pronoun_surface, select_canonical_name
 from ._models import DocEntityProfile
@@ -17,7 +18,11 @@ if TYPE_CHECKING:
 
 _ENTITY_TYPE = "entity"
 _COREF_KEY = "coref"
+_GENDER_KEY = "gender"
 _PRON_POS = "PRON"
+_VALID_GENDERS = frozenset({"Masc", "Fem", "Neut"})
+_MASCULINE_TITLES = frozenset({"mr", "sir", "lord", "king", "prince", "father", "fr"})
+_FEMININE_TITLES = frozenset({"mrs", "ms", "miss", "lady", "madam", "queen", "princess"})
 
 
 def _to_float_list(vec: Any) -> list[float]:
@@ -73,6 +78,78 @@ def _canonical_ontology_path(ontology: Ontology, value: str) -> str | None:
     if not value or not ontology.is_kb_eligible(value):
         return None
     return ontology[value].path
+
+
+def _parse_gender_value(raw: Any) -> frozenset[str]:
+    if raw is None:
+        return frozenset()
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.replace(",", "|").split("|")]
+        return frozenset(p for p in parts if p in _VALID_GENDERS)
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return frozenset(str(p).strip() for p in raw if str(p).strip() in _VALID_GENDERS)
+    return frozenset()
+
+
+def _narrow_genders(a: frozenset[str], b: frozenset[str]) -> frozenset[str]:
+    if not a:
+        return b
+    if not b:
+        return a
+    overlap = a & b
+    return overlap if overlap else a
+
+
+def _title_gender_from_surface(surface: str) -> str | None:
+    for word in surface.split():
+        cleaned = word.lower().rstrip(".")
+        if cleaned in _MASCULINE_TITLES:
+            return "Masc"
+        if cleaned in _FEMININE_TITLES:
+            return "Fem"
+    return None
+
+
+def _infer_cluster_genders(
+    mentions: Sequence[TextAnnotation],
+    root: TextAnnotation,
+    aliases: Sequence[str],
+    ontology_path: str,
+) -> list[str]:
+    genders: frozenset[str] = _parse_gender_value(root.get(_GENDER_KEY))
+    for mention in mentions:
+        genders = _narrow_genders(genders, _parse_gender_value(mention.get(_GENDER_KEY)))
+    if genders:
+        return sorted(genders)
+
+    # Fallback for documents annotated before gender persistence: check honorific titles and GenderLexicon.
+    for alias in aliases:
+        tg = _title_gender_from_surface(alias)
+        if tg is not None:
+            genders = _narrow_genders(genders, frozenset({tg}))
+    if genders:
+        return sorted(genders)
+
+    if Ontology.is_ontology_type(ontology_path, "person"):
+        lexicon = get_gender_lexicon()
+        surnames: set[str] = set()
+        for alias in aliases:
+            non_honorific = [w.lower().rstrip(".") for w in alias.split() if w.lower().rstrip(".") not in HONORIFICS]
+            if len(non_honorific) > 1:
+                surnames.add(non_honorific[-1])
+        for alias in aliases:
+            non_honorific = [w for w in alias.split() if w.lower().rstrip(".") not in HONORIFICS]
+            if not non_honorific:
+                continue
+            if len(non_honorific) == 1 and non_honorific[0].lower().rstrip(".") in surnames:
+                continue
+            info = lexicon.lookup_name(" ".join(non_honorific))
+            if info is not None and info.gender:
+                valid = info.gender & _VALID_GENDERS
+                if valid:
+                    genders = _narrow_genders(genders, valid)
+
+    return sorted(genders)
 
 
 def extract_doc_entity_profiles(doc: Document, ontology: Ontology) -> list[DocEntityProfile]:
@@ -131,7 +208,10 @@ def extract_doc_entity_profiles(doc: Document, ontology: Ontology) -> list[DocEn
                 seen_aliases.add(surface)
                 aliases.append(surface)
 
-        canonical_name = select_canonical_name(aliases) if aliases else root.content.strip()
+        if not aliases:
+            continue
+
+        canonical_name = select_canonical_name(aliases)
 
         type_counts: Counter[str] = Counter()
         for mention in mentions:
@@ -149,6 +229,7 @@ def extract_doc_entity_profiles(doc: Document, ontology: Ontology) -> list[DocEn
         vectors = [_mention_embedding(m, sentences) for m in mentions]
         fallback_dim = len(_to_float_list(mentions[0].embedding)) if mentions else 0
         embedding = _mean_normalized_embedding(vectors, fallback_dim)
+        genders = _infer_cluster_genders(mentions, root, aliases, ontology_path)
 
         profiles.append(
             DocEntityProfile(
@@ -158,6 +239,7 @@ def extract_doc_entity_profiles(doc: Document, ontology: Ontology) -> list[DocEn
                 ontology_path=ontology_path,
                 mention_ids=mention_ids,
                 embedding=embedding,
+                genders=genders,
             )
         )
 
