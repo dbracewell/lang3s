@@ -33,7 +33,11 @@
 
 	let { kbId }: Props = $props();
 
+	const COMPACT_ALIAS_LIMIT = 10;
+
 	let activeTab = $state("overview");
+	let expandedAliasesForKbId = $state<number | null>(null);
+	const showAllAliases = $derived(expandedAliasesForKbId === kbId);
 
 	const eventsOffset = $derived(
 		sanitizeOffsetParam(page.url.searchParams.get("events_offset")),
@@ -60,7 +64,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
-	<div>
+	<div class="shrink-0">
 		<Button
 			variant="ghost"
 			size="sm"
@@ -103,11 +107,19 @@
 	{:else if profileQuery.data}
 		{@const entity = profileQuery.data}
 		{@const aliases = entity.aliases ?? []}
+		{@const hasMoreAliases = aliases.length > COMPACT_ALIAS_LIMIT}
+		{@const visibleAliases =
+			hasMoreAliases && !showAllAliases
+				? aliases.slice(0, COMPACT_ALIAS_LIMIT)
+				: aliases}
 		{@const coOccurring = entity.co_occurring_entities ?? []}
 		{@const linkedDocs = entity.linked_documents ?? []}
 		{@const sampleSentences = entity.sample_sentences ?? []}
 
-		<Card.Root>
+		<Card.Root
+			class="shrink-0"
+			data-testid="kb-entity-header-card"
+		>
 			<Card.Header>
 				<div class="flex flex-wrap items-center gap-3">
 					<Card.Title>
@@ -142,9 +154,25 @@
 						{#if aliases.length > 0}
 							<span class="flex flex-wrap items-center gap-1.5">
 								<span>Aliases:</span>
-								{#each aliases as alias (alias)}
+								{#each visibleAliases as alias (alias)}
 									<Badge variant="secondary">{alias}</Badge>
 								{/each}
+								{#if hasMoreAliases}
+									<Button
+										variant="ghost"
+										size="sm"
+										type="button"
+										class="h-6 px-2 text-xs"
+										onclick={() => {
+											expandedAliasesForKbId =
+												showAllAliases ? null : kbId;
+										}}
+									>
+										{showAllAliases
+											? "Show fewer"
+											: `Show all ${aliases.length} aliases`}
+									</Button>
+								{/if}
 							</span>
 						{/if}
 					</div>

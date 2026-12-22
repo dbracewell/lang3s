@@ -241,4 +241,52 @@ describe("KbEntityProfileView", () => {
 			.element(page.getByText(SERVER_SECRET))
 			.not.toBeInTheDocument();
 	});
+
+	it("keeps the header card non-shrinking and collapses/expands long alias lists", async () => {
+		const manyAliases = Array.from(
+			{ length: 15 },
+			(_, i) => `Alias ${i + 1}`,
+		);
+		profileResponder = () =>
+			json({
+				...PROFILE_PAYLOAD,
+				aliases: manyAliases,
+			});
+		renderProfile(101);
+
+		await expect
+			.element(page.getByRole("heading", { name: "Acme Corp" }))
+			.toBeVisible();
+
+		const headerCard = document.querySelector(
+			'[data-testid="kb-entity-header-card"]',
+		);
+		expect(headerCard).not.toBeNull();
+		expect(headerCard?.className).toContain("shrink-0");
+
+		// First 10 aliases visible, 11th+ collapsed by default
+		await expect
+			.element(page.getByText("Alias 10", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(page.getByText("Alias 11", { exact: true }))
+			.not.toBeInTheDocument();
+
+		const showAllBtn = page.getByRole("button", {
+			name: /show all 15 aliases/i,
+		});
+		await expect.element(showAllBtn).toBeVisible();
+		await showAllBtn.click();
+
+		await expect
+			.element(page.getByText("Alias 15", { exact: true }))
+			.toBeVisible();
+		const showFewerBtn = page.getByRole("button", { name: /show fewer/i });
+		await expect.element(showFewerBtn).toBeVisible();
+		await showFewerBtn.click();
+
+		await expect
+			.element(page.getByText("Alias 15", { exact: true }))
+			.not.toBeInTheDocument();
+	});
 });
