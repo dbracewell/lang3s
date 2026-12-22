@@ -256,6 +256,7 @@ export const zJobType = z.enum([
     'update',
     'analyticsupdate',
     'reannotation',
+    'kbrebuild',
     'other'
 ]);
 
@@ -310,6 +311,138 @@ export const zJobUpdateRequest = z.object({
     completed: z.int().gte(0).optional().default(0),
     failed: z.int().gte(0).optional().default(0),
     metadata_json: z.record(z.string(), z.unknown()).nullish()
+});
+
+/**
+ * KBCoOccurringEntity
+ *
+ * A KB entity that co-occurs in sentences with the inspected entity.
+ */
+export const zKbCoOccurringEntity = z.object({
+    id: z.int(),
+    canonical_name: z.string(),
+    ontology_path: z.string(),
+    ontology_name: z.string(),
+    color: z.string().nullish(),
+    shared_sentence_count: z.int()
+});
+
+export const zKbEntityOrderBy = z.enum([
+    'mention_count',
+    'document_count',
+    'canonical_name'
+]);
+
+/**
+ * KBEntitySummary
+ *
+ * Summary representation of a Knowledge Base entity returned in list views.
+ */
+export const zKbEntitySummary = z.object({
+    id: z.int(),
+    canonical_name: z.string(),
+    ontology_path: z.string(),
+    ontology_name: z.string(),
+    color: z.string().nullish(),
+    aliases: z.array(z.string()).optional(),
+    mention_count: z.int(),
+    document_count: z.int()
+});
+
+/**
+ * KBEntityListResponse
+ *
+ * Paginated response for ``GET /kb/entities``.
+ */
+export const zKbEntityListResponse = z.object({
+    items: z.array(zKbEntitySummary),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
+
+export const zKbEventRole = z.enum([
+    'agent',
+    'patient',
+    'complement',
+    'location',
+    'time'
+]);
+
+/**
+ * KBEntityEventItem
+ *
+ * An event in which a mention linked to a KB entity participates as an argument.
+ */
+export const zKbEntityEventItem = z.object({
+    event_id: z.string(),
+    predicate: z.string(),
+    event_type: z.string(),
+    role: zKbEventRole,
+    mention_id: z.string(),
+    mention_text: z.string(),
+    sentence_id: z.string(),
+    sentence_content: z.string(),
+    document_id: z.string()
+});
+
+/**
+ * KBEntityEventListResponse
+ *
+ * Paginated response for ``GET /kb/entities/{kb_id}/events``.
+ */
+export const zKbEntityEventListResponse = z.object({
+    items: z.array(zKbEntityEventItem),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
+
+/**
+ * KBLinkedDocument
+ *
+ * A document containing mentions of the inspected KB entity.
+ */
+export const zKbLinkedDocument = z.object({
+    document_id: z.string(),
+    title: z.string(),
+    mention_count: z.int()
+});
+
+export const zKbOntologyNodePath = z.string().min(1).max(255).regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/);
+
+/**
+ * KBSampleSentence
+ *
+ * A sample sentence containing a mention of the inspected KB entity.
+ */
+export const zKbSampleSentence = z.object({
+    sentence_id: z.string(),
+    document_id: z.string(),
+    document_title: z.string(),
+    content: z.string()
+});
+
+/**
+ * KBEntityProfile
+ *
+ * Detailed Knowledge Base entity profile returned by ``GET /kb/entities/{kb_id}``.
+ */
+export const zKbEntityProfile = z.object({
+    id: z.int(),
+    canonical_name: z.string(),
+    ontology_path: z.string(),
+    ontology_name: z.string(),
+    color: z.string().nullish(),
+    aliases: z.array(z.string()).optional(),
+    mention_count: z.int(),
+    document_count: z.int(),
+    type_counts: z.record(z.string(), z.int()).optional(),
+    co_occurring_entities: z.array(zKbCoOccurringEntity).optional(),
+    linked_documents: z.array(zKbLinkedDocument).optional(),
+    sample_sentences: z.array(zKbSampleSentence).optional()
 });
 
 export const zMetadataAggregation = z.enum(['mean', 'sum']);
@@ -534,6 +667,7 @@ export const zTextAnnotation = z.object({
     type_: z.string(),
     value: z.string(),
     source: z.string(),
+    kb_id: z.int().nullish(),
     embedding: zNumpyArray.optional()
 });
 
@@ -869,3 +1003,44 @@ export const zAnalyticsQueryResponse = zAnalyticsResponse;
  * Successful Response
  */
 export const zAnalyticsRebuildResponse = zJob;
+
+export const zKbListEntitiesQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    search: z.string().max(255).nullish(),
+    nodes: z.array(zKbOntologyNodePath).max(25).nullish(),
+    order_by: zKbEntityOrderBy.optional().default('mention_count')
+});
+
+/**
+ * Successful Response
+ */
+export const zKbListEntitiesResponse = zKbEntityListResponse;
+
+export const zKbGetEntityPath = z.object({
+    kb_id: z.int()
+});
+
+/**
+ * Successful Response
+ */
+export const zKbGetEntityResponse = zKbEntityProfile;
+
+export const zKbGetEntityEventsPath = z.object({
+    kb_id: z.int()
+});
+
+export const zKbGetEntityEventsQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25)
+});
+
+/**
+ * Successful Response
+ */
+export const zKbGetEntityEventsResponse = zKbEntityEventListResponse;
+
+/**
+ * Successful Response
+ */
+export const zKbRebuildResponse = zJob;

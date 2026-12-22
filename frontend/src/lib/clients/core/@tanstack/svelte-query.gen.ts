@@ -4,7 +4,7 @@ import { type InfiniteData, infiniteQueryOptions, type MutationOptions, queryOpt
 
 import { client } from '../client.gen';
 import { ApiClient, type Options } from '../sdk.gen';
-import type { AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
+import type { AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -765,6 +765,149 @@ export const analyticsRebuildMutation = (options?: Partial<Options<AnalyticsRebu
     const mutationOptions: MutationOptions<AnalyticsRebuildResponse, AnalyticsRebuildError, Options<AnalyticsRebuildData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await ApiClient.__registry.get().analyticsRebuild({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const kbListEntitiesQueryKey = (options?: Options<KbListEntitiesData>) => createQueryKey('kbListEntities', options);
+
+/**
+ * List Kb Entities
+ *
+ * Return a paginated, filtered, sorted list of Knowledge Base entities.
+ */
+export const kbListEntitiesOptions = (options?: Options<KbListEntitiesData>) => queryOptions<KbListEntitiesResponse, KbListEntitiesError, KbListEntitiesResponse, ReturnType<typeof kbListEntitiesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().kbListEntities({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: kbListEntitiesQueryKey(options)
+});
+
+export const kbListEntitiesInfiniteQueryKey = (options?: Options<KbListEntitiesData>): QueryKey<Options<KbListEntitiesData>> => createQueryKey('kbListEntities', options, true);
+
+/**
+ * List Kb Entities
+ *
+ * Return a paginated, filtered, sorted list of Knowledge Base entities.
+ */
+export const kbListEntitiesInfiniteOptions = (options?: Options<KbListEntitiesData>) => {
+    const opts = infiniteQueryOptions<KbListEntitiesResponse, KbListEntitiesError, InfiniteData<KbListEntitiesResponse>, QueryKey<Options<KbListEntitiesData>>, number | Pick<QueryKey<Options<KbListEntitiesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<KbListEntitiesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await ApiClient.__registry.get().kbListEntities({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: kbListEntitiesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const kbGetEntityQueryKey = (options: Options<KbGetEntityData>) => createQueryKey('kbGetEntity', options);
+
+/**
+ * Get Kb Entity
+ *
+ * Return the detailed profile of a Knowledge Base entity.
+ */
+export const kbGetEntityOptions = (options: Options<KbGetEntityData>) => queryOptions<KbGetEntityResponse, KbGetEntityError, KbGetEntityResponse, ReturnType<typeof kbGetEntityQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().kbGetEntity({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: kbGetEntityQueryKey(options)
+});
+
+export const kbGetEntityEventsQueryKey = (options: Options<KbGetEntityEventsData>) => createQueryKey('kbGetEntityEvents', options);
+
+/**
+ * Get Kb Entity Events
+ *
+ * Return a paginated list of events in which the Knowledge Base entity participates.
+ */
+export const kbGetEntityEventsOptions = (options: Options<KbGetEntityEventsData>) => queryOptions<KbGetEntityEventsResponse, KbGetEntityEventsError, KbGetEntityEventsResponse, ReturnType<typeof kbGetEntityEventsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().kbGetEntityEvents({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: kbGetEntityEventsQueryKey(options)
+});
+
+export const kbGetEntityEventsInfiniteQueryKey = (options: Options<KbGetEntityEventsData>): QueryKey<Options<KbGetEntityEventsData>> => createQueryKey('kbGetEntityEvents', options, true);
+
+/**
+ * Get Kb Entity Events
+ *
+ * Return a paginated list of events in which the Knowledge Base entity participates.
+ */
+export const kbGetEntityEventsInfiniteOptions = (options: Options<KbGetEntityEventsData>) => {
+    const opts = infiniteQueryOptions<KbGetEntityEventsResponse, KbGetEntityEventsError, InfiniteData<KbGetEntityEventsResponse>, QueryKey<Options<KbGetEntityEventsData>>, number | Pick<QueryKey<Options<KbGetEntityEventsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<KbGetEntityEventsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await ApiClient.__registry.get().kbGetEntityEvents({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: kbGetEntityEventsInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Rebuild Kb
+ *
+ * Start rebuilding the Knowledge Base from Postgres as a ``kbrebuild`` job in the background.
+ */
+export const kbRebuildMutation = (options?: Partial<Options<KbRebuildData>>): MutationOptions<KbRebuildResponse, KbRebuildError, Options<KbRebuildData>> => {
+    const mutationOptions: MutationOptions<KbRebuildResponse, KbRebuildError, Options<KbRebuildData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await ApiClient.__registry.get().kbRebuild({
                 ...options,
                 ...fnOptions,
                 throwOnError: true

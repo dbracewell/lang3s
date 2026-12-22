@@ -2,22 +2,36 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from lang3s.core import get_logger
 from lang3s.core.schema import Job, JobCreateRequest, JobType
-from lang3s.services.common.deps import RedisDep
+from lang3s.services.common.deps import DBSessionDep, RedisDep
 from lang3s.services.common.event import EventType, publish_event
 from lang3s.services.common.exceptions import ConflictException, ErrorDetail, ForbiddenException
 from lang3s.services.common.permissions import Permissions
+from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.security import AuthenticatedUserDep
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository
 
 from .rebuild import KB_LOCK_KEY, KB_LOCK_TIMEOUT, KB_REBUILD_JOB_NAME, start_kb_rebuild
+from .repository import KBRepository
+from .schemas import (
+    KBEntityEventListResponse,
+    KBEntityListQuery,
+    KBEntityListResponse,
+    KBEntityProfile,
+)
 
 logger = get_logger(__name__)
 
+
+def get_kb_repository(session: DBSessionDep) -> KBRepository:
+    return KBRepository(session)
+
+
+type KBRepositoryDep = Annotated[KBRepository, Depends(get_kb_repository)]
 type JobRepositoryDep = Annotated[JobRepository, Depends(get_jobs_repository)]
 
 kb_router = APIRouter(
@@ -28,6 +42,51 @@ kb_router = APIRouter(
         400: {"model": ErrorDetail, "description": "Bad Request"},
     },
 )
+
+
+@kb_router.get(
+    "/entities",
+    operation_id="kbListEntities",
+    response_model=KBEntityListResponse,
+)
+async def list_kb_entities(
+    query: Annotated[KBEntityListQuery, Query()],
+    repository: KBRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> KBEntityListResponse:
+    """Return a paginated, filtered, sorted list of Knowledge Base entities."""
+    return await repository.list_entities(query)
+
+
+@kb_router.get(
+    "/entities/{kb_id}",
+    operation_id="kbGetEntity",
+    response_model=KBEntityProfile,
+    responses={404: {"model": ErrorDetail, "description": "KB entity not found"}},
+)
+async def get_kb_entity(
+    kb_id: int,
+    repository: KBRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> KBEntityProfile:
+    """Return the detailed profile of a Knowledge Base entity."""
+    return await repository.get_entity_profile(kb_id)
+
+
+@kb_router.get(
+    "/entities/{kb_id}/events",
+    operation_id="kbGetEntityEvents",
+    response_model=KBEntityEventListResponse,
+    responses={404: {"model": ErrorDetail, "description": "KB entity not found"}},
+)
+async def get_kb_entity_events(
+    kb_id: int,
+    query: Annotated[PaginatedQuery, Query()],
+    repository: KBRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> KBEntityEventListResponse:
+    """Return a paginated list of events in which the Knowledge Base entity participates."""
+    return await repository.get_entity_events(kb_id, query)
 
 
 @kb_router.post(

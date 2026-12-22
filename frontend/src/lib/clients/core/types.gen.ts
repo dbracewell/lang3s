@@ -742,7 +742,7 @@ export type JobStatus = 'waiting' | 'running' | 'completed' | 'cancelled' | 'fai
 /**
  * JobType
  */
-export type JobType = 'annotation' | 'update' | 'analyticsupdate' | 'reannotation' | 'other';
+export type JobType = 'annotation' | 'update' | 'analyticsupdate' | 'reannotation' | 'kbrebuild' | 'other';
 
 /**
  * JobUpdateRequest
@@ -771,6 +771,283 @@ export type JobUpdateRequest = {
     metadata_json?: {
         [key: string]: unknown;
     } | null;
+};
+
+/**
+ * KBCoOccurringEntity
+ *
+ * A KB entity that co-occurs in sentences with the inspected entity.
+ */
+export type KbCoOccurringEntity = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Canonical Name
+     */
+    canonical_name: string;
+    /**
+     * Ontology Path
+     */
+    ontology_path: string;
+    /**
+     * Ontology Name
+     */
+    ontology_name: string;
+    /**
+     * Color
+     */
+    color?: string | null;
+    /**
+     * Shared Sentence Count
+     */
+    shared_sentence_count: number;
+};
+
+/**
+ * KBEntityEventItem
+ *
+ * An event in which a mention linked to a KB entity participates as an argument.
+ */
+export type KbEntityEventItem = {
+    /**
+     * Event Id
+     */
+    event_id: string;
+    /**
+     * Predicate
+     */
+    predicate: string;
+    /**
+     * Event Type
+     */
+    event_type: string;
+    role: KbEventRole;
+    /**
+     * Mention Id
+     */
+    mention_id: string;
+    /**
+     * Mention Text
+     */
+    mention_text: string;
+    /**
+     * Sentence Id
+     */
+    sentence_id: string;
+    /**
+     * Sentence Content
+     */
+    sentence_content: string;
+    /**
+     * Document Id
+     */
+    document_id: string;
+};
+
+/**
+ * KBEntityEventListResponse
+ *
+ * Paginated response for ``GET /kb/entities/{kb_id}/events``.
+ */
+export type KbEntityEventListResponse = {
+    /**
+     * Items
+     */
+    items: Array<KbEntityEventItem>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
+/**
+ * KBEntityListResponse
+ *
+ * Paginated response for ``GET /kb/entities``.
+ */
+export type KbEntityListResponse = {
+    /**
+     * Items
+     */
+    items: Array<KbEntitySummary>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
+export type KbEntityOrderBy = 'mention_count' | 'document_count' | 'canonical_name';
+
+/**
+ * KBEntityProfile
+ *
+ * Detailed Knowledge Base entity profile returned by ``GET /kb/entities/{kb_id}``.
+ */
+export type KbEntityProfile = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Canonical Name
+     */
+    canonical_name: string;
+    /**
+     * Ontology Path
+     */
+    ontology_path: string;
+    /**
+     * Ontology Name
+     */
+    ontology_name: string;
+    /**
+     * Color
+     */
+    color?: string | null;
+    /**
+     * Aliases
+     */
+    aliases?: Array<string>;
+    /**
+     * Mention Count
+     */
+    mention_count: number;
+    /**
+     * Document Count
+     */
+    document_count: number;
+    /**
+     * Type Counts
+     */
+    type_counts?: {
+        [key: string]: number;
+    };
+    /**
+     * Co Occurring Entities
+     */
+    co_occurring_entities?: Array<KbCoOccurringEntity>;
+    /**
+     * Linked Documents
+     */
+    linked_documents?: Array<KbLinkedDocument>;
+    /**
+     * Sample Sentences
+     */
+    sample_sentences?: Array<KbSampleSentence>;
+};
+
+/**
+ * KBEntitySummary
+ *
+ * Summary representation of a Knowledge Base entity returned in list views.
+ */
+export type KbEntitySummary = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Canonical Name
+     */
+    canonical_name: string;
+    /**
+     * Ontology Path
+     */
+    ontology_path: string;
+    /**
+     * Ontology Name
+     */
+    ontology_name: string;
+    /**
+     * Color
+     */
+    color?: string | null;
+    /**
+     * Aliases
+     */
+    aliases?: Array<string>;
+    /**
+     * Mention Count
+     */
+    mention_count: number;
+    /**
+     * Document Count
+     */
+    document_count: number;
+};
+
+export type KbEventRole = 'agent' | 'patient' | 'complement' | 'location' | 'time';
+
+/**
+ * KBLinkedDocument
+ *
+ * A document containing mentions of the inspected KB entity.
+ */
+export type KbLinkedDocument = {
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Mention Count
+     */
+    mention_count: number;
+};
+
+export type KbOntologyNodePath = string;
+
+/**
+ * KBSampleSentence
+ *
+ * A sample sentence containing a mention of the inspected KB entity.
+ */
+export type KbSampleSentence = {
+    /**
+     * Sentence Id
+     */
+    sentence_id: string;
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Document Title
+     */
+    document_title: string;
+    /**
+     * Content
+     */
+    content: string;
 };
 
 export type MetadataAggregation = 'mean' | 'sum';
@@ -1034,6 +1311,10 @@ export type TextAnnotation = {
      * Source
      */
     source: string;
+    /**
+     * Kb Id
+     */
+    kb_id?: number | null;
     embedding?: NumpyArray;
 };
 
@@ -2428,3 +2709,200 @@ export type AnalyticsRebuildResponses = {
 };
 
 export type AnalyticsRebuildResponse = AnalyticsRebuildResponses[keyof AnalyticsRebuildResponses];
+
+export type KbListEntitiesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Search
+         */
+        search?: string | null;
+        /**
+         * Nodes
+         */
+        nodes?: Array<KbOntologyNodePath> | null;
+        order_by?: KbEntityOrderBy;
+    };
+    url: '/kb/entities';
+};
+
+export type KbListEntitiesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type KbListEntitiesError = KbListEntitiesErrors[keyof KbListEntitiesErrors];
+
+export type KbListEntitiesResponses = {
+    /**
+     * Successful Response
+     */
+    200: KbEntityListResponse;
+};
+
+export type KbListEntitiesResponse = KbListEntitiesResponses[keyof KbListEntitiesResponses];
+
+export type KbGetEntityData = {
+    body?: never;
+    path: {
+        /**
+         * Kb Id
+         */
+        kb_id: number;
+    };
+    query?: never;
+    url: '/kb/entities/{kb_id}';
+};
+
+export type KbGetEntityErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * KB entity not found
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type KbGetEntityError = KbGetEntityErrors[keyof KbGetEntityErrors];
+
+export type KbGetEntityResponses = {
+    /**
+     * Successful Response
+     */
+    200: KbEntityProfile;
+};
+
+export type KbGetEntityResponse = KbGetEntityResponses[keyof KbGetEntityResponses];
+
+export type KbGetEntityEventsData = {
+    body?: never;
+    path: {
+        /**
+         * Kb Id
+         */
+        kb_id: number;
+    };
+    query?: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/kb/entities/{kb_id}/events';
+};
+
+export type KbGetEntityEventsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * KB entity not found
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type KbGetEntityEventsError = KbGetEntityEventsErrors[keyof KbGetEntityEventsErrors];
+
+export type KbGetEntityEventsResponses = {
+    /**
+     * Successful Response
+     */
+    200: KbEntityEventListResponse;
+};
+
+export type KbGetEntityEventsResponse = KbGetEntityEventsResponses[keyof KbGetEntityEventsResponses];
+
+export type KbRebuildData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/kb/rebuild';
+};
+
+export type KbRebuildErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * A KB rebuild or incremental resolution holds the KB lock
+     */
+    409: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type KbRebuildError = KbRebuildErrors[keyof KbRebuildErrors];
+
+export type KbRebuildResponses = {
+    /**
+     * Successful Response
+     */
+    202: Job;
+};
+
+export type KbRebuildResponse = KbRebuildResponses[keyof KbRebuildResponses];
