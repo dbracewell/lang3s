@@ -117,15 +117,27 @@
 		const groupName = getGroupName(annotation, isEventAttr);
 		blurSentence();
 		highlightGroup(attrName, groupName);
-
-		for (const arg of annotation.A0()) {
-			highlightGroup(attrName, getGroupName(arg, true), "A0");
-		}
-		for (const arg of annotation.A1()) {
-			highlightGroup(attrName, getGroupName(arg, true), "A1");
-		}
-		highlightGroup(attrName, getGroupName(annotation.TIME(), true), "TIME");
-		highlightGroup(attrName, getGroupName(annotation.LOC(), true), "LOC");
+		highlightGroup(
+			attrName,
+			getGroupName(annotation.agent(), true),
+			"Agent",
+		);
+		highlightGroup(
+			attrName,
+			getGroupName(annotation.patient(), true),
+			"Patient",
+		);
+		highlightGroup(
+			attrName,
+			getGroupName(annotation.complement(), true),
+			"Complement",
+		);
+		highlightGroup(attrName, getGroupName(annotation.time(), true), "Time");
+		highlightGroup(
+			attrName,
+			getGroupName(annotation.location(), true),
+			"Location",
+		);
 	};
 
 	const handleMouseLeave = () => {
@@ -134,15 +146,11 @@
 		const groupName = getGroupName(annotation, isEventAttr);
 		unblurSentence();
 		unhighlightGroup(attrName, groupName);
-
-		for (const arg of annotation.A0()) {
-			unhighlightGroup(attrName, getGroupName(arg, true));
-		}
-		for (const arg of annotation.A1()) {
-			unhighlightGroup(attrName, getGroupName(arg, true));
-		}
-		unhighlightGroup(attrName, getGroupName(annotation.TIME(), true));
-		unhighlightGroup(attrName, getGroupName(annotation.LOC(), true));
+		unhighlightGroup(attrName, getGroupName(annotation.agent(), true));
+		unhighlightGroup(attrName, getGroupName(annotation.patient(), true));
+		unhighlightGroup(attrName, getGroupName(annotation.complement(), true));
+		unhighlightGroup(attrName, getGroupName(annotation.time(), true));
+		unhighlightGroup(attrName, getGroupName(annotation.location(), true));
 	};
 </script>
 
