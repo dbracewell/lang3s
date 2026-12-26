@@ -6,12 +6,14 @@
 	import {
 		analyticsOverviewOptions,
 		analyticsQueryOptions,
+		analyticsTypeBreakdownOptions,
 		kbListEntitiesOptions,
 	} from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
 	import {
 		BarChart,
 		ChartPanel,
 		StatTile,
+		Treemap,
 	} from "#lib/components/charts/index.ts";
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import * as Empty from "#lib/components/ui/empty/index.ts";
@@ -22,6 +24,7 @@
 		entityItems,
 		panelStatus,
 		topicItems,
+		typeNodes,
 	} from "#lib/features/overview/overview.ts";
 
 	const user = getUserContext();
@@ -39,6 +42,12 @@
 			query: { order_by: "mention_count", limit: 10 },
 		}),
 	);
+	const entityTypesQuery = createQuery(() =>
+		analyticsTypeBreakdownOptions({ client, query: { kind: "entity" } }),
+	);
+	const eventTypesQuery = createQuery(() =>
+		analyticsTypeBreakdownOptions({ client, query: { kind: "event" } }),
+	);
 
 	const totals = $derived(totalsQuery.data);
 	// A corpus without documents replaces the whole page, so these panels are never empty.
@@ -53,6 +62,13 @@
 			resolve("/(main)/kb/[id]", { id: String(id) }),
 		),
 	);
+	const entityTypes = $derived(
+		typeNodes(entityTypesQuery.data ?? [], (path) => {
+			const nodes = encodeURIComponent(JSON.stringify([path]));
+			return resolve(`/(main)/kb?nodes=${nodes}`);
+		}),
+	);
+	const eventTypes = $derived(typeNodes(eventTypesQuery.data ?? []));
 </script>
 
 <!-- For "Corpus size", which the tiles replace once the totals are loaded. -->
@@ -145,6 +161,38 @@
 				<BarChart
 					items={entities}
 					label="Top entities"
+				/>
+			</ChartPanel>
+			<ChartPanel
+				title="Entity types"
+				description="By number of mentions"
+				status={panelStatus(
+					entityTypesQuery,
+					(nodes) => nodes.length === 0,
+				)}
+				emptyMessage="No entity types yet."
+				errorMessage="Could not load entity types."
+				onRetry={() => entityTypesQuery.refetch()}
+			>
+				<Treemap
+					nodes={entityTypes}
+					label="Entity types"
+				/>
+			</ChartPanel>
+			<ChartPanel
+				title="Event types"
+				description="Mapped events, by number of mentions"
+				status={panelStatus(
+					eventTypesQuery,
+					(nodes) => nodes.length === 0,
+				)}
+				emptyMessage="No mapped events yet."
+				errorMessage="Could not load event types."
+				onRetry={() => eventTypesQuery.refetch()}
+			>
+				<Treemap
+					nodes={eventTypes}
+					label="Event types"
 				/>
 			</ChartPanel>
 			<div class="@[49rem]:col-span-2">

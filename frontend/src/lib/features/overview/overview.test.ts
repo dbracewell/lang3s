@@ -5,6 +5,7 @@ import {
 	entityItems,
 	panelStatus,
 	topicItems,
+	typeNodes,
 } from "#lib/features/overview/overview.ts";
 
 const kbHref = (id: number) => `/kb/${id}`;
@@ -134,6 +135,57 @@ describe("entityItems", () => {
 		);
 
 		expect(item).toMatchObject({ label: "Acme", group: "Organization" });
+	});
+});
+
+describe("typeNodes", () => {
+	const organization = {
+		path: "ALL.Entity.Organization",
+		parent_path: "ALL.Entity",
+		name: "Organization",
+		color: "SKYBLUE",
+		mention_count: 14,
+	};
+
+	it("maps path, parent, name, colour and mentions, keeping nodes without mentions", () => {
+		const entityNode = {
+			path: "ALL.Entity",
+			parent_path: null,
+			name: "Entity",
+			color: "GREEN",
+			mention_count: 0,
+		};
+
+		expect(typeNodes([entityNode, organization])).toEqual([
+			{
+				id: "ALL.Entity",
+				parentId: null,
+				label: "Entity",
+				color: "var(--color-green-500)",
+				value: 0,
+			},
+			{
+				id: "ALL.Entity.Organization",
+				parentId: "ALL.Entity",
+				label: "Organization",
+				color: "var(--color-sky-500)",
+				value: 14,
+			},
+		]);
+	});
+
+	it("links each node by its path when given a link", () => {
+		const [node] = typeNodes([organization], (path) => `/types/${path}`);
+
+		expect(node.href).toBe("/types/ALL.Entity.Organization");
+	});
+
+	it("strips control and bidi characters from the name", () => {
+		const [node] = typeNodes([
+			{ ...organization, name: "Organ\u202Eization\u0000" },
+		]);
+
+		expect(node.label).toBe("Organization");
 	});
 });
 

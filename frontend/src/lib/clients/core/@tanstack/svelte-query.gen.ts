@@ -4,7 +4,7 @@ import { type InfiniteData, infiniteQueryOptions, type MutationOptions, queryOpt
 
 import { client } from '../client.gen';
 import { ApiClient, type Options } from '../sdk.gen';
-import type { AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
+import type { AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -618,6 +618,28 @@ export const analyticsOverviewOptions = (options?: Options<AnalyticsOverviewData
         return data;
     },
     queryKey: analyticsOverviewQueryKey(options)
+});
+
+export const analyticsTypeBreakdownQueryKey = (options: Options<AnalyticsTypeBreakdownData>) => createQueryKey('analyticsTypeBreakdown', options);
+
+/**
+ * Type Breakdown
+ *
+ * Return the ontology nodes that annotations are mapped to, with their ancestors. Parents come first.
+ *
+ * ``entity`` covers the entity nodes. ``event`` covers annotations of type ``event``, under any node.
+ */
+export const analyticsTypeBreakdownOptions = (options: Options<AnalyticsTypeBreakdownData>) => queryOptions<AnalyticsTypeBreakdownResponse, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, ReturnType<typeof analyticsTypeBreakdownQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().analyticsTypeBreakdown({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: analyticsTypeBreakdownQueryKey(options)
 });
 
 export const entityCountsQueryKey = (options?: Options<EntityCountsData>) => createQueryKey('entityCounts', options);

@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import type {
@@ -31,10 +39,33 @@ const SERVER_SECRET = "sqlalchemy.exc.OperationalError: secret dsn";
 const TOTALS = "/analytics/overview";
 const TOPICS = "/analytics/query";
 const ENTITIES = "/kb/entities";
-type Path = typeof TOTALS | typeof TOPICS | typeof ENTITIES;
+const ENTITY_TYPES = "/analytics/type_breakdown?kind=entity";
+const EVENT_TYPES = "/analytics/type_breakdown?kind=event";
+/** The requests, by path and, where both panels use the same path, their `kind`. */
+type Path =
+	| typeof TOTALS
+	| typeof TOPICS
+	| typeof ENTITIES
+	| typeof ENTITY_TYPES
+	| typeof EVENT_TYPES;
+
+// Tailwind is not loaded in component tests. A treemap needs a height, and may take it from these.
+const HEIGHT_CSS = `
+	.h-64 { height: 16rem; }
+	.h-72 { height: 18rem; }
+	.h-80 { height: 20rem; }
+	.h-96 { height: 24rem; }
+`;
 
 const TILES = ["Documents", "Sentences", "Entities", "Events"];
-const PANELS = ["Corpus size", "Top topics", "Top entities", "Coverage"];
+const PANELS = [
+	"Corpus size",
+	"Top topics",
+	"Top entities",
+	"Entity types",
+	"Event types",
+	"Coverage",
+];
 
 const TOTALS_BODY: AnalyticsOverview = {
 	document_count: 1200,
@@ -63,6 +94,39 @@ const ENTITIES_BODY: KbEntityListResponse = {
 		entity(103, "John Roe", "Person", "GREEN", 3),
 	],
 };
+
+const ENTITY_TYPES_BODY = [
+	typeNode("ALL.Entity", null, "Entity", 0),
+	typeNode("ALL.Entity.Organization", "ALL.Entity", "Organization", 3000),
+	typeNode(
+		"ALL.Entity.Organization.Company",
+		"ALL.Entity.Organization",
+		"Company",
+		2000,
+	),
+];
+
+const EVENT_TYPES_BODY = [
+	typeNode("ALL", null, "ALL", 0),
+	typeNode("ALL.Event", "ALL", "Event", 0),
+	typeNode("ALL.Event.Attack", "ALL.Event", "Attack", 4000),
+	typeNode("ALL.Event.Meeting", "ALL.Event", "Meeting", 1000),
+];
+
+function typeNode(
+	path: string,
+	parent: string | null,
+	name: string,
+	mentions: number,
+) {
+	return {
+		path,
+		parent_path: parent,
+		name,
+		color: "GREEN",
+		mention_count: mentions,
+	};
+}
 
 function entity(
 	id: number,
@@ -98,6 +162,8 @@ const respondOk = () => ({
 	[TOTALS]: () => json(TOTALS_BODY),
 	[TOPICS]: () => json(TOPICS_BODY),
 	[ENTITIES]: () => json(ENTITIES_BODY),
+	[ENTITY_TYPES]: () => json(ENTITY_TYPES_BODY),
+	[EVENT_TYPES]: () => json(EVENT_TYPES_BODY),
 });
 
 function renderOverview(permissions: readonly Permission[] = []): Element {
@@ -113,7 +179,7 @@ function renderOverview(permissions: readonly Permission[] = []): Element {
 		props: { client: queryClient, children: CorpusOverview as never },
 		context: new Map([[USER_CONTEXT_KEY, user]]),
 	});
-	// LayerChart sizes itself from its parent.
+	// The charts size themselves from their parent.
 	(container as HTMLElement).style.width = "360px";
 	return container;
 }
@@ -155,6 +221,8 @@ const LOADED = {
 	"Corpus size": "absent",
 	"Top topics": "ready",
 	"Top entities": "ready",
+	"Entity types": "ready",
+	"Event types": "ready",
 	Coverage: "ready",
 };
 
@@ -169,6 +237,8 @@ function pageStateWhen(path: Path, state: "loading" | "error") {
 		},
 		[TOPICS]: { ...LOADED, "Top topics": state },
 		[ENTITIES]: { ...LOADED, "Top entities": state },
+		[ENTITY_TYPES]: { ...LOADED, "Entity types": state },
+		[EVENT_TYPES]: { ...LOADED, "Event types": state },
 	}[path];
 }
 
@@ -188,6 +258,12 @@ const tooltipText = () =>
 	text(document.querySelector('[data-slot="tooltip-content"]'));
 
 describe("CorpusOverview", () => {
+	beforeAll(() => {
+		const style = document.createElement("style");
+		style.textContent = HEIGHT_CSS;
+		document.head.append(style);
+	});
+
 	beforeEach(() => {
 		requests = [];
 		responders = respondOk();
@@ -195,7 +271,10 @@ describe("CorpusOverview", () => {
 			"fetch",
 			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 				const url = new URL(new Request(input, init).url);
-				const path = url.pathname.replace("/api/py", "");
+				const kind = url.searchParams.get("kind");
+				const path =
+					url.pathname.replace("/api/py", "") +
+					(kind === null ? "" : `?kind=${kind}`);
 				requests.push({ path, params: [...url.searchParams] });
 				return (responders[path as Path] ?? fail)();
 			}),
@@ -309,6 +388,54 @@ describe("CorpusOverview", () => {
 			.toEqual([green, amber, green]);
 	});
 
+	it("links each entity type to the KB filtered to that type, also from a general cell", async () => {
+		renderOverview();
+
+		await expect
+			.poll(() => rows("Entity types").elements())
+			.toHaveLength(2);
+		for (const [label, count, path] of [
+			["Organization (general)", "3,000", "ALL.Entity.Organization"],
+			["Company", "2,000", "ALL.Entity.Organization.Company"],
+		]) {
+			const link = rows("Entity types").getByRole("link", {
+				name: label,
+			});
+			await expect
+				.element(link)
+				.toHaveAccessibleName(expect.stringContaining(count));
+			const url = new URL(
+				link.element().getAttribute("href")!,
+				"http://localhost",
+			);
+			expect(url.pathname).toBe("/kb");
+			// The KB page reads `nodes` as a JSON array.
+			expect([...url.searchParams.keys()]).toEqual(["nodes"]);
+			expect(JSON.parse(url.searchParams.get("nodes")!)).toEqual([path]);
+		}
+	});
+
+	it("shows the mapped event types without links", async () => {
+		renderOverview();
+
+		await expect.poll(() => rows("Event types").elements()).toHaveLength(2);
+		for (const [label, count] of [
+			["Attack", "4,000"],
+			["Meeting", "1,000"],
+		]) {
+			await expect
+				.element(
+					rows("Event types").getByRole("button", { name: label }),
+				)
+				.toHaveAccessibleName(expect.stringContaining(count));
+		}
+		expect(rows("Event types").getByRole("link").elements()).toEqual([]);
+		// The "Events" tile also counts unmapped events, so the panel says that it doesn't.
+		expect(text(panel("Event types"))).toContain(
+			"Mapped events, by number of mentions",
+		);
+	});
+
 	it.each<[string, Partial<AnalyticsOverview>, string[], string[]]>([
 		[
 			"both percentages with their counts",
@@ -372,6 +499,8 @@ describe("CorpusOverview", () => {
 					),
 				[TOPICS]: () => json({ items: [] }),
 				[ENTITIES]: () => json({ items: [] }),
+				[ENTITY_TYPES]: () => json([]),
+				[EVENT_TYPES]: () => json([]),
 			};
 			const container = renderOverview(permissions);
 
@@ -383,6 +512,8 @@ describe("CorpusOverview", () => {
 				"Corpus size": "absent",
 				"Top topics": "absent",
 				"Top entities": "absent",
+				"Entity types": "absent",
+				"Event types": "absent",
 				Coverage: "absent",
 			});
 			expect(
@@ -393,13 +524,15 @@ describe("CorpusOverview", () => {
 		},
 	);
 
-	it.each<[string, Path, string]>([
-		["Top topics", TOPICS, "No topics yet."],
-		["Top entities", ENTITIES, "No KB entities yet."],
+	it.each<[string, Path, unknown, string]>([
+		["Top topics", TOPICS, { items: [] }, "No topics yet."],
+		["Top entities", ENTITIES, { items: [] }, "No KB entities yet."],
+		["Entity types", ENTITY_TYPES, [], "No entity types yet."],
+		["Event types", EVENT_TYPES, [], "No mapped events yet."],
 	])(
 		"shows an empty message only in %s when it has no items",
-		async (title, path, message) => {
-			responders[path] = () => json({ items: [] });
+		async (title, path, body, message) => {
+			responders[path] = () => json(body);
 			renderOverview();
 
 			await expect
@@ -409,7 +542,7 @@ describe("CorpusOverview", () => {
 		},
 	);
 
-	it.each<Path>([TOTALS, TOPICS, ENTITIES])(
+	it.each<Path>([TOTALS, TOPICS, ENTITIES, ENTITY_TYPES, EVENT_TYPES])(
 		"shows everything else while %s is still loading",
 		async (path) => {
 			responders[path] = () => new Promise<Response>(() => {});
@@ -426,6 +559,8 @@ describe("CorpusOverview", () => {
 		["Coverage", TOTALS],
 		["Top topics", TOPICS],
 		["Top entities", ENTITIES],
+		["Entity types", ENTITY_TYPES],
+		["Event types", EVENT_TYPES],
 	])(
 		"limits a failure to its panels and recovers with Retry in %s",
 		async (title, path) => {
@@ -452,14 +587,20 @@ describe("CorpusOverview", () => {
 		const container = renderOverview();
 		await expect.poll(pageState).toEqual(LOADED);
 
-		responders = { [TOTALS]: fail, [TOPICS]: fail, [ENTITIES]: fail };
+		responders = {
+			[TOTALS]: fail,
+			[TOPICS]: fail,
+			[ENTITIES]: fail,
+			[ENTITY_TYPES]: fail,
+			[EVENT_TYPES]: fail,
+		};
 		await queryClient.invalidateQueries();
 		expect(
 			queryClient
 				.getQueryCache()
 				.getAll()
 				.map((query) => query.state.status),
-		).toEqual(["error", "error", "error"]);
+		).toEqual(Array(5).fill("error"));
 		// Nothing should change, so give a wrong update time to reach the page.
 		await new Promise((resolve) => setTimeout(resolve, 100));
 

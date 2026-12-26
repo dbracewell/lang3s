@@ -1,7 +1,7 @@
 """Read-only analytics queries over the published annotation Parquet snapshots, using Ibis with DuckDB."""
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,6 +25,7 @@ from .schemas import (
     EntityCountItem,
     EntityCountQuery,
     EntityCountResponse,
+    TypeBreakdownKind,
 )
 
 logger = get_logger(__name__)
@@ -92,6 +93,24 @@ class AnalyticsRepository:
                 kb_eligible_mention_count=count("mention", eligible),
                 kb_linked_mention_count=count("mention", linked),
             )
+
+        return await DuckDBRunner(logger=logger).run(fn)
+
+    async def type_counts(self, kind: TypeBreakdownKind, mappings: Mapping[str, str]) -> dict[str, int]:
+        """Return the number of mentions mapped directly to each ontology node, by node path. Zeros are left out.
+
+        Args:
+            kind: ``event`` counts only annotations of type ``event``, and ``entity`` those of any type.
+            mappings: The node path of each lower-case mapping to count.
+        """
+
+        def fn(con: DuckDBBackend) -> dict[str, int]:
+            annotations = sources.annotations(con, self.root)
+            if annotations is None:
+                return {}
+            mentions = queries.event_mentions(annotations) if kind == "event" else annotations
+            records = queries.mention_counts_by_path(mentions, mappings).to_pyarrow().to_pylist()
+            return {str(r["path"]): int(r["mention_count"]) for r in records}
 
         return await DuckDBRunner(logger=logger).run(fn)
 

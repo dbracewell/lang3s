@@ -1363,6 +1363,34 @@ export type TextAnnotation = {
 };
 
 /**
+ * TypeBreakdownNode
+ *
+ * One ontology node of ``GET /analytics/type_breakdown``, with the mentions mapped directly to it.
+ */
+export type TypeBreakdownNode = {
+    /**
+     * Path
+     */
+    path: string;
+    /**
+     * Parent Path
+     */
+    parent_path: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Color
+     */
+    color: string;
+    /**
+     * Mention Count
+     */
+    mention_count: number;
+};
+
+/**
  * OntologyMapping
  *
  * External tag or alias mapping associated with an ontology entry.
@@ -2584,6 +2612,50 @@ export type AnalyticsOverviewResponses = {
 };
 
 export type AnalyticsOverviewResponse = AnalyticsOverviewResponses[keyof AnalyticsOverviewResponses];
+
+export type AnalyticsTypeBreakdownData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Kind
+         */
+        kind: 'entity' | 'event';
+    };
+    url: '/analytics/type_breakdown';
+};
+
+export type AnalyticsTypeBreakdownErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type AnalyticsTypeBreakdownError = AnalyticsTypeBreakdownErrors[keyof AnalyticsTypeBreakdownErrors];
+
+export type AnalyticsTypeBreakdownResponses = {
+    /**
+     * Response Analyticstypebreakdown
+     *
+     * Successful Response
+     */
+    200: Array<TypeBreakdownNode>;
+};
+
+export type AnalyticsTypeBreakdownResponse = AnalyticsTypeBreakdownResponses[keyof AnalyticsTypeBreakdownResponses];
 
 export type EntityCountsData = {
     body?: never;
