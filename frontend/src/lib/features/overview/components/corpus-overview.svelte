@@ -1,0 +1,159 @@
+<script lang="ts">
+	import FileTextIcon from "@lucide/svelte/icons/file-text";
+	import { createQuery } from "@tanstack/svelte-query";
+	import { resolve } from "$app/paths";
+	import { client } from "#lib/api.ts";
+	import {
+		analyticsOverviewOptions,
+		analyticsQueryOptions,
+		kbListEntitiesOptions,
+	} from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
+	import {
+		BarChart,
+		ChartPanel,
+		StatTile,
+	} from "#lib/components/charts/index.ts";
+	import { Button } from "#lib/components/ui/button/index.ts";
+	import * as Empty from "#lib/components/ui/empty/index.ts";
+	import { getUserContext } from "#lib/features/auth/user-context.ts";
+	import CoverageList from "#lib/features/overview/components/coverage-list.svelte";
+	import {
+		entityItems,
+		panelStatus,
+		topicItems,
+	} from "#lib/features/overview/overview.ts";
+
+	const user = getUserContext();
+
+	const totalsQuery = createQuery(() => analyticsOverviewOptions({ client }));
+	const topicsQuery = createQuery(() =>
+		analyticsQueryOptions({
+			client,
+			query: { category: "topic", value: "sentence_count", limit: 10 },
+		}),
+	);
+	const entitiesQuery = createQuery(() =>
+		kbListEntitiesOptions({
+			client,
+			query: { order_by: "mention_count", limit: 10 },
+		}),
+	);
+
+	const totals = $derived(totalsQuery.data);
+	// A corpus without documents replaces the whole page, so these panels are never empty.
+	const totalsStatus = $derived(panelStatus(totalsQuery, () => false));
+	const topics = $derived(topicItems(topicsQuery.data?.items ?? []));
+	const entities = $derived(
+		entityItems(entitiesQuery.data?.items ?? [], (id) =>
+			resolve("/(main)/kb/[id]", { id: String(id) }),
+		),
+	);
+</script>
+
+<!-- For "Corpus size", which the tiles replace once the totals are loaded. -->
+{#snippet noContent()}{/snippet}
+
+<div class="@container flex flex-1 flex-col gap-4">
+	<h1 class="text-2xl font-bold tracking-tight">Corpus overview</h1>
+
+	{#if totals?.document_count === 0}
+		<Empty.Root>
+			<Empty.Header>
+				<Empty.Media variant="icon"><FileTextIcon /></Empty.Media>
+				<Empty.Title>No analysed documents yet</Empty.Title>
+				<Empty.Description>
+					Topics, entities and events appear here once documents have
+					been analysed.
+				</Empty.Description>
+			</Empty.Header>
+			{#if user.can("job:create")}
+				<Empty.Content>
+					<Button href={resolve("/(main)/system/jobs")}>
+						Add documents
+					</Button>
+				</Empty.Content>
+			{/if}
+		</Empty.Root>
+	{:else}
+		{#if totals}
+			<div
+				class="grid grid-cols-1 gap-4 @[19rem]:grid-cols-2 @[49rem]:grid-cols-4"
+			>
+				<StatTile
+					label="Documents"
+					value={totals.document_count}
+					href={resolve("/(main)/documents")}
+				/>
+				<StatTile
+					label="Sentences"
+					value={totals.sentence_count}
+				/>
+				<StatTile
+					label="Entities"
+					value={totals.kb_entity_count}
+					secondary={`${totals.entity_mention_count.toLocaleString()} mentions`}
+					href={resolve("/(main)/kb")}
+				/>
+				<StatTile
+					label="Events"
+					value={totals.event_mention_count}
+				/>
+			</div>
+		{:else}
+			<ChartPanel
+				title="Corpus size"
+				status={totalsStatus}
+				errorMessage="Could not load the corpus size."
+				onRetry={() => totalsQuery.refetch()}
+				children={noContent}
+			/>
+		{/if}
+
+		<div class="grid grid-cols-1 items-start gap-4 @[49rem]:grid-cols-2">
+			<ChartPanel
+				title="Top topics"
+				description="By number of sentences"
+				status={panelStatus(
+					topicsQuery,
+					({ items }) => items.length === 0,
+				)}
+				emptyMessage="No topics yet."
+				errorMessage="Could not load topics."
+				onRetry={() => topicsQuery.refetch()}
+			>
+				<BarChart
+					items={topics}
+					label="Top topics"
+				/>
+			</ChartPanel>
+			<ChartPanel
+				title="Top entities"
+				description="By number of mentions"
+				status={panelStatus(
+					entitiesQuery,
+					({ items }) => items.length === 0,
+				)}
+				emptyMessage="No KB entities yet."
+				errorMessage="Could not load KB entities."
+				onRetry={() => entitiesQuery.refetch()}
+			>
+				<BarChart
+					items={entities}
+					label="Top entities"
+				/>
+			</ChartPanel>
+			<div class="@[49rem]:col-span-2">
+				<ChartPanel
+					title="Coverage"
+					status={totalsStatus}
+					errorMessage="Could not load coverage."
+					onRetry={() => totalsQuery.refetch()}
+				>
+					{#if totals}
+						<CoverageList {totals} />
+					{/if}
+				</ChartPanel>
+			</div>
+		</div>
+	{/if}
+</div>
