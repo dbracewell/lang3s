@@ -1,8 +1,12 @@
 import type {
 	AnalyticsItem,
 	KbEntitySummary,
+	TypeBreakdownNode,
 } from "#lib/clients/core/types.gen.ts";
-import type { BarChartItem } from "#lib/components/charts/index.ts";
+import type {
+	BarChartItem,
+	TreemapNode,
+} from "#lib/components/charts/index.ts";
 import { conceptColor } from "#lib/features/common/concept-colors.ts";
 import { topicFilterSchema } from "#lib/features/common/document-filters.ts";
 import { sanitizeText } from "#lib/features/common/sanitizers.ts";
@@ -37,6 +41,21 @@ export function entityItems(
 		color: conceptColor(entity.color),
 		value: entity.mention_count,
 		href: href(entity.id),
+	}));
+}
+
+/** One treemap node per ontology node, linked to `href(path)` when given. */
+export function typeNodes(
+	nodes: TypeBreakdownNode[],
+	href?: (path: string) => string,
+): TreemapNode[] {
+	return nodes.map((node) => ({
+		id: node.path,
+		parentId: node.parent_path,
+		label: sanitizeText(node.name),
+		color: conceptColor(node.color),
+		value: node.mention_count,
+		href: href?.(node.path),
 	}));
 }
 

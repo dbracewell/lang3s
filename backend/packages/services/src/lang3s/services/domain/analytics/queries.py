@@ -1,6 +1,6 @@
 """Pure Ibis query builders for analytics. They return expressions and do no I/O."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import ibis
 import ibis.expr.datatypes as dt
@@ -409,6 +409,21 @@ def mentions_with_mapping(table: ir.Table, mappings: Sequence[str]) -> ir.Table:
 def event_mentions(table: ir.Table) -> ir.Table:
     """Return the annotation rows of type ``event``, whether or not they are mapped to the ontology."""
     return table.filter(table["type"] == "event")
+
+
+def mention_counts_by_path(table: ir.Table, mappings: Mapping[str, str]) -> ir.Table:
+    """Return ``(path, mention_count)`` of the ontology nodes that annotations are mapped to directly.
+
+    ``mappings`` holds the node path of each mapping. Annotations with another or no ``mapping``, or without an
+    ``annotation_id``, are left out.
+    """
+    nodes = ibis.memtable(
+        {"node_mapping": list(mappings.keys()), "path": list(mappings.values())},
+        schema={"node_mapping": "string", "path": "string"},
+    )
+    mentions = table.drop_null(_UNIT_ID_COLUMNS["mention"])
+    joined = mentions.inner_join(nodes, mentions["mapping"] == nodes["node_mapping"])
+    return joined.group_by("path").aggregate(mention_count=joined["annotation_id"].nunique())
 
 
 def kb_linked_mentions(table: ir.Table, kb_mentions: ir.Table) -> ir.Table:

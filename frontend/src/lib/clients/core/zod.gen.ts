@@ -727,6 +727,19 @@ export const zDocument = z.object({
 });
 
 /**
+ * TypeBreakdownNode
+ *
+ * One ontology node of ``GET /analytics/type_breakdown``, with the mentions mapped directly to it.
+ */
+export const zTypeBreakdownNode = z.object({
+    path: z.string(),
+    parent_path: z.string().nullable(),
+    name: z.string(),
+    color: z.string(),
+    mention_count: z.int()
+});
+
+/**
  * OntologyMapping
  *
  * External tag or alias mapping associated with an ontology entry.
@@ -983,6 +996,17 @@ export const zJobsAnnotateUploadResponse = zJob;
  * Successful Response
  */
 export const zAnalyticsOverviewResponse = zAnalyticsOverview;
+
+export const zAnalyticsTypeBreakdownQuery = z.object({
+    kind: z.enum(['entity', 'event'])
+});
+
+/**
+ * Response Analyticstypebreakdown
+ *
+ * Successful Response
+ */
+export const zAnalyticsTypeBreakdownResponse = z.array(zTypeBreakdownNode);
 
 export const zEntityCountsQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),

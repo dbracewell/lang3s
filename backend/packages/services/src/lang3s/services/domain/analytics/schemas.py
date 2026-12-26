@@ -48,6 +48,9 @@ type MetadataAggregation = Literal["mean", "sum"]
 type EntityCountOrderBy = Literal["mention_count", "sentence_count", "document_count", "mentions_per_document"]
 """What metric is used to order the entity counts in ``GET /analytics/entity_counts``."""
 
+type TypeBreakdownKind = Literal["entity", "event"]
+"""Which annotations ``GET /analytics/type_breakdown`` counts."""
+
 QUERY_CATEGORY_DISPLAYS: dict[str, tuple[str, ...]] = {
     "annotation": ("ontology_node", "ontology_node_content", "normalized_content"),
     "topic": ("topic_name",),
@@ -188,3 +191,13 @@ class AnalyticsOverview(BaseModel):
     topic_sentence_count: int
     kb_eligible_mention_count: int
     kb_linked_mention_count: int
+
+
+class TypeBreakdownNode(BaseModel):
+    """One ontology node of ``GET /analytics/type_breakdown``, with the mentions mapped directly to it."""
+
+    path: str
+    parent_path: str | None
+    name: str
+    color: str
+    mention_count: int

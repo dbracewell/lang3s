@@ -32,6 +32,8 @@ from .schemas import (
     EntityCoOccurrenceResponse,
     EntityCountQuery,
     EntityCountResponse,
+    TypeBreakdownKind,
+    TypeBreakdownNode,
 )
 
 logger = get_logger(__name__)
@@ -57,6 +59,11 @@ _ENTITY_PATH = "ALL.Entity"
 """Ontology path of the node that all entity nodes descend from."""
 
 
+def _is_within(path: str, root: str) -> bool:
+    """Whether the ontology node ``path`` is ``root`` or one of its descendants."""
+    return path == root or path.startswith(f"{root}.")
+
+
 @analytics_router.get(
     "/overview",
     operation_id="analyticsOverview",
@@ -69,13 +76,41 @@ async def overview(
 ) -> AnalyticsOverview:
     """Return the size of the corpus and how much of it is annotated. Without a snapshot, every count is ``0``."""
     ontology = await ontology_repository.get_ontology()
-    entity_mappings = {
-        mapping: path
-        for mapping, path in ontology.mappings.items()
-        if path == _ENTITY_PATH or path.startswith(f"{_ENTITY_PATH}.")
-    }
+    entity_mappings = {mapping: path for mapping, path in ontology.mappings.items() if _is_within(path, _ENTITY_PATH)}
     kb_eligible_mappings = [mapping for mapping, path in entity_mappings.items() if ontology.is_kb_eligible(path)]
     return await repository.overview(list(entity_mappings), kb_eligible_mappings)
+
+
+@analytics_router.get(
+    "/type_breakdown",
+    operation_id="analyticsTypeBreakdown",
+    response_model=list[TypeBreakdownNode],
+)
+async def type_breakdown(
+    kind: TypeBreakdownKind,
+    repository: AnalyticsRepositoryDep,
+    ontology_repository: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> list[TypeBreakdownNode]:
+    """Return the ontology nodes that annotations are mapped to, with their ancestors. Parents come first.
+
+    ``entity`` covers the entity nodes. ``event`` covers annotations of type ``event``, under any node.
+    """
+    ontology = await ontology_repository.get_ontology()
+    root = _ENTITY_PATH if kind == "entity" else ontology.root.path
+    mappings = {mapping: path for mapping, path in ontology.mappings.items() if _is_within(path, root)}
+    counts = await repository.type_counts(kind, mappings)
+    return [
+        TypeBreakdownNode(
+            path=node.path,
+            parent_path=node.path.rpartition(".")[0] if node.path != root else None,
+            name=node.name,
+            color=node.color,
+            mention_count=counts.get(node.path, 0),
+        )
+        for node in ontology.nodes
+        if _is_within(node.path, root) and any(_is_within(path, node.path) for path in counts)
+    ]
 
 
 @analytics_router.get(
