@@ -18,7 +18,7 @@
 		<Card.Header>
 			<Card.Description class="wrap-anywhere">{label}</Card.Description>
 			<Card.Title
-				class="text-xl font-semibold tabular-nums @[8rem]/card-header:text-2xl"
+				class="text-xl font-semibold wrap-anywhere tabular-nums @[8rem]/card-header:text-2xl"
 			>
 				{value.toLocaleString()}
 			</Card.Title>
