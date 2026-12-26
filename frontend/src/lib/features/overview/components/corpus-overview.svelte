@@ -4,6 +4,7 @@
 	import { resolve } from "$app/paths";
 	import { client } from "#lib/api.ts";
 	import {
+		analyticsKbNetworkOptions,
 		analyticsOverviewOptions,
 		analyticsQueryOptions,
 		analyticsTypeBreakdownOptions,
@@ -12,6 +13,7 @@
 	import {
 		BarChart,
 		ChartPanel,
+		NetworkGraph,
 		StatTile,
 		Treemap,
 	} from "#lib/components/charts/index.ts";
@@ -22,6 +24,8 @@
 	import CoverageList from "#lib/features/overview/components/coverage-list.svelte";
 	import {
 		entityItems,
+		networkEdges,
+		networkNodes,
 		panelStatus,
 		topicItems,
 		typeNodes,
@@ -48,6 +52,9 @@
 	const eventTypesQuery = createQuery(() =>
 		analyticsTypeBreakdownOptions({ client, query: { kind: "event" } }),
 	);
+	const networkQuery = createQuery(() =>
+		analyticsKbNetworkOptions({ client }),
+	);
 
 	const totals = $derived(totalsQuery.data);
 	// A corpus without documents replaces the whole page, so these panels are never empty.
@@ -57,10 +64,10 @@
 			resolve(`/(main)/documents${documentFilterQuery({ topic })}`),
 		),
 	);
+	const entityHref = (id: number) =>
+		resolve("/(main)/kb/[id]", { id: String(id) });
 	const entities = $derived(
-		entityItems(entitiesQuery.data?.items ?? [], (id) =>
-			resolve("/(main)/kb/[id]", { id: String(id) }),
-		),
+		entityItems(entitiesQuery.data?.items ?? [], entityHref),
 	);
 	const entityTypes = $derived(
 		typeNodes(entityTypesQuery.data ?? [], (path) => {
@@ -69,6 +76,10 @@
 		}),
 	);
 	const eventTypes = $derived(typeNodes(eventTypesQuery.data ?? []));
+	const entityNodes = $derived(
+		networkNodes(networkQuery.data?.nodes ?? [], entityHref),
+	);
+	const entityEdges = $derived(networkEdges(networkQuery.data?.edges ?? []));
 </script>
 
 <!-- For "Corpus size", which the tiles replace once the totals are loaded. -->
@@ -195,6 +206,25 @@
 					label="Event types"
 				/>
 			</ChartPanel>
+			<div class="@[49rem]:col-span-2">
+				<ChartPanel
+					title="Entity network"
+					description="Top KB entities, joined when they share at least 2 sentences"
+					status={panelStatus(
+						networkQuery,
+						({ edges }) => edges.length === 0,
+					)}
+					emptyMessage="No connected entities yet."
+					errorMessage="Could not load the entity network."
+					onRetry={() => networkQuery.refetch()}
+				>
+					<NetworkGraph
+						nodes={entityNodes}
+						edges={entityEdges}
+						label="Entity network"
+					/>
+				</ChartPanel>
+			</div>
 			<div class="@[49rem]:col-span-2">
 				<ChartPanel
 					title="Coverage"

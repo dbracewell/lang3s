@@ -32,6 +32,8 @@ from .schemas import (
     EntityCoOccurrenceResponse,
     EntityCountQuery,
     EntityCountResponse,
+    KbNetwork,
+    KbNetworkQuery,
     TypeBreakdownKind,
     TypeBreakdownNode,
 )
@@ -111,6 +113,26 @@ async def type_breakdown(
         for node in ontology.nodes
         if _is_within(node.path, root) and any(_is_within(path, node.path) for path in counts)
     ]
+
+
+@analytics_router.get(
+    "/kb_network",
+    operation_id="analyticsKbNetwork",
+    response_model=KbNetwork,
+)
+async def kb_network(
+    query: Annotated[KbNetworkQuery, Query()],
+    repository: AnalyticsRepositoryDep,
+    ontology_repository: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> KbNetwork:
+    """Return the most mentioned KB entities, and which of them share at least 2 sentences.
+
+    At most 100 edges are returned, those with the most shared sentences. Without a snapshot or KB files, both lists
+    are empty.
+    """
+    ontology = await ontology_repository.get_ontology()
+    return await repository.kb_network(query.limit, {node.path: (node.name, node.color) for node in ontology.nodes})
 
 
 @analytics_router.get(

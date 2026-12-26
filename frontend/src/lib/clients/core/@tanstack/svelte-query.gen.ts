@@ -4,7 +4,7 @@ import { type InfiniteData, infiniteQueryOptions, type MutationOptions, queryOpt
 
 import { client } from '../client.gen';
 import { ApiClient, type Options } from '../sdk.gen';
-import type { AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
+import type { AnalyticsKbNetworkData, AnalyticsKbNetworkError, AnalyticsKbNetworkResponse, AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -640,6 +640,29 @@ export const analyticsTypeBreakdownOptions = (options: Options<AnalyticsTypeBrea
         return data;
     },
     queryKey: analyticsTypeBreakdownQueryKey(options)
+});
+
+export const analyticsKbNetworkQueryKey = (options?: Options<AnalyticsKbNetworkData>) => createQueryKey('analyticsKbNetwork', options);
+
+/**
+ * Kb Network
+ *
+ * Return the most mentioned KB entities, and which of them share at least 2 sentences.
+ *
+ * At most 100 edges are returned, those with the most shared sentences. Without a snapshot or KB files, both lists
+ * are empty.
+ */
+export const analyticsKbNetworkOptions = (options?: Options<AnalyticsKbNetworkData>) => queryOptions<AnalyticsKbNetworkResponse, AnalyticsKbNetworkError, AnalyticsKbNetworkResponse, ReturnType<typeof analyticsKbNetworkQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().analyticsKbNetwork({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: analyticsKbNetworkQueryKey(options)
 });
 
 export const entityCountsQueryKey = (options?: Options<EntityCountsData>) => createQueryKey('entityCounts', options);

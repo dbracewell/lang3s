@@ -14,7 +14,9 @@ from lang3s.core.config import config
 from . import generations, queries, sources
 from .runner import DuckDBRunner
 from .schemas import (
+    MAX_NETWORK_EDGES,
     METADATA_CATEGORIES,
+    MIN_SHARED_SENTENCES,
     AnalyticsItem,
     AnalyticsOverview,
     AnalyticsQuery,
@@ -25,6 +27,9 @@ from .schemas import (
     EntityCountItem,
     EntityCountQuery,
     EntityCountResponse,
+    KbNetwork,
+    KbNetworkEdge,
+    KbNetworkNode,
     TypeBreakdownKind,
 )
 
@@ -111,6 +116,45 @@ class AnalyticsRepository:
             mentions = queries.event_mentions(annotations) if kind == "event" else annotations
             records = queries.mention_counts_by_path(mentions, mappings).to_pyarrow().to_pylist()
             return {str(r["path"]): int(r["mention_count"]) for r in records}
+
+        return await DuckDBRunner(logger=logger).run(fn)
+
+    async def kb_network(self, limit: int, types: Mapping[str, tuple[str, str]]) -> KbNetwork:
+        """Return the most mentioned KB entities of one snapshot generation and the edges between them.
+
+        Args:
+            limit: The most entities to return.
+            types: The name and colour of each ontology node, by path.
+        """
+
+        def fn(con: DuckDBBackend) -> KbNetwork:
+            # Resolved once, so that nodes and edges are of one generation.
+            generation = generations.current_generation_dir(self.root)
+            if generation is None:
+                return KbNetwork(nodes=[], edges=[])
+            kb_mentions = sources.kb_mentions(con, self.root, generation=generation)
+            kb_entities = sources.kb_entities(con, self.root, generation=generation)
+            if kb_mentions is None or kb_entities is None:
+                return KbNetwork(nodes=[], edges=[])
+            nodes: list[KbNetworkNode] = []
+            for r in queries.most_mentioned_kb_entities(kb_mentions, kb_entities, limit).to_pyarrow().to_pylist():
+                path = str(r["ontology_path"])
+                type_name, color = types.get(path, (path.rpartition(".")[2], None))
+                nodes.append(
+                    KbNetworkNode(
+                        kb_id=int(r["kb_entity_id"]),
+                        name=str(r["canonical_name"]),
+                        ontology_name=type_name,
+                        color=color,
+                        mention_count=int(r["mention_count"]),
+                    )
+                )
+            if not nodes:
+                return KbNetwork(nodes=[], edges=[])
+            pairs = queries.kb_entity_pairs(
+                kb_mentions, [node.kb_id for node in nodes], MIN_SHARED_SENTENCES, MAX_NETWORK_EDGES
+            )
+            return KbNetwork(nodes=nodes, edges=[KbNetworkEdge(**r) for r in pairs.to_pyarrow().to_pylist()])
 
         return await DuckDBRunner(logger=logger).run(fn)
 

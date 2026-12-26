@@ -462,6 +462,40 @@ export const zKbEntityProfile = z.object({
     sample_sentences: z.array(zKbSampleSentence).optional()
 });
 
+/**
+ * KbNetworkEdge
+ *
+ * Two KB entities that share sentences, by ``kb_id``. ``source`` is the lower id.
+ */
+export const zKbNetworkEdge = z.object({
+    source: z.int(),
+    target: z.int(),
+    shared_sentence_count: z.int()
+});
+
+/**
+ * KbNetworkNode
+ *
+ * One KB entity of ``GET /analytics/kb_network``.
+ */
+export const zKbNetworkNode = z.object({
+    kb_id: z.int(),
+    name: z.string(),
+    ontology_name: z.string(),
+    color: z.string().nullable(),
+    mention_count: z.int()
+});
+
+/**
+ * KbNetwork
+ *
+ * The most mentioned KB entities of one snapshot generation, returned by ``GET /analytics/kb_network``.
+ */
+export const zKbNetwork = z.object({
+    nodes: z.array(zKbNetworkNode),
+    edges: z.array(zKbNetworkEdge)
+});
+
 export const zMetadataAggregation = z.enum(['mean', 'sum']);
 
 export const zMetadataKey = z.string().min(1).max(255);
@@ -1007,6 +1041,15 @@ export const zAnalyticsTypeBreakdownQuery = z.object({
  * Successful Response
  */
 export const zAnalyticsTypeBreakdownResponse = z.array(zTypeBreakdownNode);
+
+export const zAnalyticsKbNetworkQuery = z.object({
+    limit: z.int().gte(5).lte(50).optional().default(30)
+});
+
+/**
+ * Successful Response
+ */
+export const zAnalyticsKbNetworkResponse = zKbNetwork;
 
 export const zEntityCountsQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),
