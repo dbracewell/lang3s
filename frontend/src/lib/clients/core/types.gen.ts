@@ -23,6 +23,46 @@ export type AnalyticsItem = {
 };
 
 /**
+ * AnalyticsOverview
+ *
+ * Corpus totals of one snapshot generation, returned by ``GET /analytics/overview``.
+ */
+export type AnalyticsOverview = {
+    /**
+     * Document Count
+     */
+    document_count: number;
+    /**
+     * Sentence Count
+     */
+    sentence_count: number;
+    /**
+     * Entity Mention Count
+     */
+    entity_mention_count: number;
+    /**
+     * Event Mention Count
+     */
+    event_mention_count: number;
+    /**
+     * Kb Entity Count
+     */
+    kb_entity_count: number;
+    /**
+     * Topic Sentence Count
+     */
+    topic_sentence_count: number;
+    /**
+     * Kb Eligible Mention Count
+     */
+    kb_eligible_mention_count: number;
+    /**
+     * Kb Linked Mention Count
+     */
+    kb_linked_mention_count: number;
+};
+
+/**
  * AnalyticsResponse
  */
 export type AnalyticsResponse = {
@@ -2503,6 +2543,39 @@ export type JobsAnnotateUploadResponses = {
 };
 
 export type JobsAnnotateUploadResponse = JobsAnnotateUploadResponses[keyof JobsAnnotateUploadResponses];
+
+export type AnalyticsOverviewData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/analytics/overview';
+};
+
+export type AnalyticsOverviewErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type AnalyticsOverviewError = AnalyticsOverviewErrors[keyof AnalyticsOverviewErrors];
+
+export type AnalyticsOverviewResponses = {
+    /**
+     * Successful Response
+     */
+    200: AnalyticsOverview;
+};
+
+export type AnalyticsOverviewResponse = AnalyticsOverviewResponses[keyof AnalyticsOverviewResponses];
 
 export type EntityCountsData = {
     body?: never;

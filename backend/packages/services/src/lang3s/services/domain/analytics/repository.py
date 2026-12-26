@@ -3,7 +3,7 @@
 import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import ibis.expr.types as ir
 from ibis.backends.duckdb import Backend as DuckDBBackend
@@ -16,6 +16,7 @@ from .runner import DuckDBRunner
 from .schemas import (
     METADATA_CATEGORIES,
     AnalyticsItem,
+    AnalyticsOverview,
     AnalyticsQuery,
     AnalyticsResponse,
     EntityCoOccurrenceItem,
@@ -29,6 +30,12 @@ from .schemas import (
 logger = get_logger(__name__)
 
 
+class _Source(Protocol):
+    """A snapshot table reader of ``sources``."""
+
+    def __call__(self, con: DuckDBBackend, root: Path, *, generation: Path | None = None) -> ir.Table | None: ...
+
+
 class AnalyticsRepository:
     """Runs analytics queries against the published Parquet files under ``<root>/<gen>/annotations/``.
 
@@ -37,6 +44,56 @@ class AnalyticsRepository:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+
+    async def overview(
+        self,
+        entity_mappings: Sequence[str],
+        kb_eligible_mappings: Sequence[str],
+    ) -> AnalyticsOverview:
+        """Return the corpus totals of one snapshot generation. Counts whose files are missing are ``0``.
+
+        Args:
+            entity_mappings: Lower-case mappings of the entity nodes of the ontology.
+            kb_eligible_mappings: The ``entity_mappings`` whose node is KB-eligible.
+        """
+
+        def fn(con: DuckDBBackend) -> AnalyticsOverview:
+            # Resolved once and passed to every source, so all counts are of one generation. This is the root itself
+            # for the layout without ``CURRENT``.
+            annotations_dir = generations.current_annotations_dir(self.root)
+            generation = annotations_dir.parent if annotations_dir is not None else None
+
+            def read(source: _Source) -> ir.Table | None:
+                return source(con, self.root, generation=generation) if generation is not None else None
+
+            def count(unit: str, *tables: ir.Table | None) -> int:
+                present = [t for t in tables if t is not None]
+                return int(queries.distinct_unit_count(present, unit).to_pyarrow().as_py()) if present else 0
+
+            annotations = read(sources.annotations)
+            kb_mentions = read(sources.kb_mentions)
+            kb_entities = read(sources.kb_entities)
+            entities = events = eligible = linked = None
+            if annotations is not None:
+                entities = queries.mentions_with_mapping(annotations, entity_mappings)
+                events = queries.event_mentions(annotations)
+                eligible = queries.mentions_with_mapping(annotations, kb_eligible_mappings)
+                if kb_mentions is not None:
+                    linked = queries.kb_linked_mentions(eligible, kb_mentions)
+            return AnalyticsOverview(
+                document_count=count("document", read(sources.documents), annotations),
+                sentence_count=count("sentence", read(sources.sentences), annotations),
+                entity_mention_count=count("mention", entities),
+                event_mention_count=count("mention", events),
+                kb_entity_count=(
+                    int(queries.kb_entity_count(kb_entities).to_pyarrow().as_py()) if kb_entities is not None else 0
+                ),
+                topic_sentence_count=count("sentence", read(sources.sentence_topics)),
+                kb_eligible_mention_count=count("mention", eligible),
+                kb_linked_mention_count=count("mention", linked),
+            )
+
+        return await DuckDBRunner(logger=logger).run(fn)
 
     async def entity_co_occurrence(
         self,

@@ -36,8 +36,12 @@ def annotations(con: DuckDBBackend, root: Path, *, generation: Path | None = Non
     return t
 
 
-def _job_subdir_table(con: DuckDBBackend, root: Path, subdir: str) -> ir.Table | None:
-    annotations_dir = generations.current_annotations_dir(root)
+def _job_subdir_table(
+    con: DuckDBBackend, root: Path, subdir: str, *, generation: Path | None = None
+) -> ir.Table | None:
+    annotations_dir = (
+        generation / "annotations" if generation is not None else generations.current_annotations_dir(root)
+    )
     if annotations_dir is None or not any(annotations_dir.glob(f"*/{subdir}/*.parquet")):
         return None
     return con.read_parquet(
@@ -45,43 +49,47 @@ def _job_subdir_table(con: DuckDBBackend, root: Path, subdir: str) -> ir.Table |
     )
 
 
-def documents(con: DuckDBBackend, root: Path) -> ir.Table | None:
+def documents(con: DuckDBBackend, root: Path, *, generation: Path | None = None) -> ir.Table | None:
     """Return the document rows (``DOCUMENT_SCHEMA``) of the current snapshot generation as one table.
 
     Reads ``<annotations dir>/*/documents/*.parquet`` of the directory ``annotations`` reads.
+    ``<root>/CURRENT`` finds the generation, unless ``generation`` is supplied, which is then read directly.
 
     Returns:
         The table, or ``None`` when there are no document files (as in generations published before story 076), or
         when ``CURRENT`` is invalid or names a missing generation directory.
     """
-    return _job_subdir_table(con, root, generations.DOCUMENTS_DIR)
+    return _job_subdir_table(con, root, generations.DOCUMENTS_DIR, generation=generation)
 
 
-def sentences(con: DuckDBBackend, root: Path) -> ir.Table | None:
+def sentences(con: DuckDBBackend, root: Path, *, generation: Path | None = None) -> ir.Table | None:
     """Return the sentence rows (``SENTENCE_SCHEMA``) of the current snapshot generation as one table.
 
     Reads ``<annotations dir>/*/sentences/*.parquet`` of the directory ``annotations`` reads.
+    ``<root>/CURRENT`` finds the generation, unless ``generation`` is supplied, which is then read directly.
 
     Returns:
         The table, or ``None`` when there are no sentence files (as in generations published before story 076), or
         when ``CURRENT`` is invalid or names a missing generation directory.
     """
-    return _job_subdir_table(con, root, generations.SENTENCES_DIR)
+    return _job_subdir_table(con, root, generations.SENTENCES_DIR, generation=generation)
 
 
-def sentence_topics(con: DuckDBBackend, root: Path) -> ir.Table | None:
+def sentence_topics(con: DuckDBBackend, root: Path, *, generation: Path | None = None) -> ir.Table | None:
     """Return the sentence topic rows (``SENTENCE_TOPIC_SCHEMA``) of the current snapshot generation as one table.
 
     Reads ``<root>/<gen>/topics/*.parquet``, following the ``topics`` symlink (see ``snapshots.replace_topics_dir``).
+    The symlink is resolved once, so a concurrent swap can't change the directory between the check and the read.
+    ``<root>/CURRENT`` finds the generation, unless ``generation`` is supplied, which is then read directly.
 
     Returns:
         The table, or ``None`` when there are no topic files, when there is no ``CURRENT``, or when ``CURRENT`` is
         invalid or names a missing generation directory.
     """
-    generation = generations.current_generation_dir(root)
-    if generation is None:
+    resolved_gen = generation if generation is not None else generations.current_generation_dir(root)
+    if resolved_gen is None:
         return None
-    topics_dir = generation / generations.TOPICS_DIR
+    topics_dir = (resolved_gen / generations.TOPICS_DIR).resolve()
     if not any(topics_dir.glob("*.parquet")):
         return None
     return con.read_parquet(str(topics_dir / "*.parquet"), hive_partitioning=False, union_by_name=True)

@@ -175,3 +175,16 @@ class AnalyticsItem(BaseModel):
 
 class AnalyticsResponse(PaginatedResponse[AnalyticsItem]):
     pass
+
+
+class AnalyticsOverview(BaseModel):
+    """Corpus totals of one snapshot generation, returned by ``GET /analytics/overview``."""
+
+    document_count: int
+    sentence_count: int
+    entity_mention_count: int
+    event_mention_count: int
+    kb_entity_count: int
+    topic_sentence_count: int
+    kb_eligible_mention_count: int
+    kb_linked_mention_count: int
