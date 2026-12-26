@@ -16,6 +16,7 @@
 	import { Button } from "#lib/components/ui/button/index.ts";
 	import * as Empty from "#lib/components/ui/empty/index.ts";
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
+	import { documentFilterQuery } from "#lib/features/common/document-filters.ts";
 	import CoverageList from "#lib/features/overview/components/coverage-list.svelte";
 	import {
 		entityItems,
@@ -42,7 +43,11 @@
 	const totals = $derived(totalsQuery.data);
 	// A corpus without documents replaces the whole page, so these panels are never empty.
 	const totalsStatus = $derived(panelStatus(totalsQuery, () => false));
-	const topics = $derived(topicItems(topicsQuery.data?.items ?? []));
+	const topics = $derived(
+		topicItems(topicsQuery.data?.items ?? [], (topic) =>
+			resolve(`/(main)/documents${documentFilterQuery({ topic })}`),
+		),
+	);
 	const entities = $derived(
 		entityItems(entitiesQuery.data?.items ?? [], (id) =>
 			resolve("/(main)/kb/[id]", { id: String(id) }),

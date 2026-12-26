@@ -4,14 +4,24 @@ import type {
 } from "#lib/clients/core/types.gen.ts";
 import type { BarChartItem } from "#lib/components/charts/index.ts";
 import { conceptColor } from "#lib/features/common/concept-colors.ts";
+import { topicFilterSchema } from "#lib/features/common/document-filters.ts";
 import { sanitizeText } from "#lib/features/common/sanitizers.ts";
 
-/** One bar per topic. The raw name is the id, because sanitized names may no longer be unique. */
-export function topicItems(topics: AnalyticsItem[]): BarChartItem[] {
+/**
+ * One bar per topic, linked to `href(name)` unless documents can't be filtered by the name. The raw
+ * name is the id, because sanitized names may no longer be unique.
+ */
+export function topicItems(
+	topics: AnalyticsItem[],
+	href: (topic: string) => string,
+): BarChartItem[] {
 	return topics.map(({ display, value }) => ({
 		id: display,
 		label: sanitizeText(display),
 		value,
+		href: topicFilterSchema.safeParse(display).success
+			? href(display)
+			: undefined,
 	}));
 }
 

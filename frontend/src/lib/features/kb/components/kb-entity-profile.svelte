@@ -13,6 +13,7 @@
 	import * as Table from "#lib/components/ui/table/index.ts";
 	import * as Tabs from "#lib/components/ui/tabs/index.ts";
 	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
+	import { documentFilterQuery } from "#lib/features/common/document-filters.ts";
 	import { isNotFoundError } from "#lib/features/common/errors.ts";
 	import {
 		sanitizeOffsetParam,
@@ -257,6 +258,17 @@
 							<Card.Description>
 								Documents mentioning this entity
 							</Card.Description>
+							<Card.Action>
+								<Button
+									variant="outline"
+									size="sm"
+									href={resolve(
+										`/(main)/documents${documentFilterQuery({ kbId })}`,
+									)}
+								>
+									View all documents
+								</Button>
+							</Card.Action>
 						</Card.Header>
 						<Card.Content>
 							{#if linkedDocs.length === 0}

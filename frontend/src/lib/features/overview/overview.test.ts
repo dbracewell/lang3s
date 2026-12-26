@@ -8,6 +8,7 @@ import {
 } from "#lib/features/overview/overview.ts";
 
 const kbHref = (id: number) => `/kb/${id}`;
+const topicHref = (topic: string) => `/topic/${topic}`;
 
 function entity(
 	id: number,
@@ -27,32 +28,53 @@ function entity(
 }
 
 describe("topicItems", () => {
-	it("keeps the order and gives each topic only an id, label and value", () => {
+	it("keeps the order and gives each topic an id, label, value and link", () => {
 		expect(
-			topicItems([
-				{ display: "Trade", value: 3 },
-				{ display: "Climate", value: 40 },
-			]),
+			topicItems(
+				[
+					{ display: "Trade", value: 3 },
+					{ display: "Climate", value: 40 },
+				],
+				topicHref,
+			),
 		).toEqual([
-			{ id: "Trade", label: "Trade", value: 3 },
-			{ id: "Climate", label: "Climate", value: 40 },
+			{ id: "Trade", label: "Trade", value: 3, href: "/topic/Trade" },
+			{
+				id: "Climate",
+				label: "Climate",
+				value: 40,
+				href: "/topic/Climate",
+			},
 		]);
 	});
 
-	it("keeps ids unique when topics differ only in stripped characters", () => {
+	it("keeps ids and links unique when topics differ only in stripped characters", () => {
 		expect(
-			topicItems([
-				{ display: "Climate", value: 2 },
-				{ display: "Cli\u202Emate\u0007", value: 1 },
-			]),
+			topicItems(
+				[
+					{ display: "Climate", value: 2 },
+					{ display: "Cli\u202Emate\u0007", value: 1 },
+				],
+				topicHref,
+			),
 		).toEqual([
-			{ id: "Climate", label: "Climate", value: 2 },
-			{ id: "Cli\u202Emate\u0007", label: "Climate", value: 1 },
+			{
+				id: "Climate",
+				label: "Climate",
+				value: 2,
+				href: "/topic/Climate",
+			},
+			{
+				id: "Cli\u202Emate\u0007",
+				label: "Climate",
+				value: 1,
+				href: "/topic/Cli\u202Emate\u0007",
+			},
 		]);
 	});
 
 	it("returns no items for no topics", () => {
-		expect(topicItems([])).toEqual([]);
+		expect(topicItems([], topicHref)).toEqual([]);
 	});
 });
 

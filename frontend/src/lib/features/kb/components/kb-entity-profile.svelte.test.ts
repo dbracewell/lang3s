@@ -218,6 +218,19 @@ describe("KbEntityProfileView", () => {
 			.toBeVisible();
 	});
 
+	it("links to all documents that mention the entity", async () => {
+		renderProfile(101);
+
+		await expect
+			.element(
+				page.getByRole("link", {
+					name: "View all documents",
+					exact: true,
+				}),
+			)
+			.toHaveAttribute("href", "/documents?kb_id=101");
+	});
+
 	it("renders a clean 404 not-found state without exposing raw backend errors", async () => {
 		profileResponder = () =>
 			json({ code: 404, reason: SERVER_SECRET }, 404);

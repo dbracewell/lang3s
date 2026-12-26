@@ -124,6 +124,7 @@ async function renderList(
 	permissions: readonly Permission[],
 	documents = DOCUMENTS,
 	total = TOTAL,
+	filtered?: boolean,
 ) {
 	queryClient = new QueryClient({
 		defaultOptions: {
@@ -134,7 +135,7 @@ async function renderList(
 	await render(
 		DocumentList,
 		{
-			props: { documents, total },
+			props: { documents, total, filtered },
 			context: new Map([[USER_CONTEXT_KEY, userContext(permissions)]]),
 		},
 		{ wrapper: QueryClientProvider, wrapperProps: { client: queryClient } },
@@ -319,6 +320,25 @@ describe("DocumentList buttons (criteria 1, 2)", () => {
 		await expect
 			.element(dialog().getByText(new RegExp(`\\b${TOTAL} documents\\b`)))
 			.toBeVisible();
+	});
+});
+
+describe("DocumentList of filtered documents", () => {
+	it("hides 'Reannotate all' and still reannotates the selection", async () => {
+		await renderList(ALLOWED, DOCUMENTS, TOTAL, true);
+		await expect.element(selectedButton()).toBeVisible();
+		expect(allButton().elements()).toHaveLength(0);
+
+		await checkbox("Beta memo").click();
+		await selectedButton().click();
+		await chooseReason("Other");
+		await confirm();
+
+		await vi.waitFor(() => expect(reannotateRequests()).toHaveLength(1));
+		expect(reannotateRequests()[0]!.body).toMatchObject({
+			document_ids: ["doc-2"],
+		});
+		await waitForMutationsToSettle();
 	});
 });
 
