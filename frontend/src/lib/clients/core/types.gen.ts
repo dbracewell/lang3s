@@ -1094,6 +1094,78 @@ export type KbSampleSentence = {
     content: string;
 };
 
+/**
+ * KbNetwork
+ *
+ * The most mentioned KB entities of one snapshot generation, returned by ``GET /analytics/kb_network``.
+ */
+export type KbNetwork = {
+    /**
+     * Nodes
+     *
+     * Most mentions first, including entities without edges.
+     */
+    nodes: Array<KbNetworkNode>;
+    /**
+     * Edges
+     *
+     * Most shared sentences first, only between returned nodes.
+     */
+    edges: Array<KbNetworkEdge>;
+};
+
+/**
+ * KbNetworkEdge
+ *
+ * Two KB entities that share sentences, by ``kb_id``. ``source`` is the lower id.
+ */
+export type KbNetworkEdge = {
+    /**
+     * Source
+     */
+    source: number;
+    /**
+     * Target
+     */
+    target: number;
+    /**
+     * Shared Sentence Count
+     */
+    shared_sentence_count: number;
+};
+
+/**
+ * KbNetworkNode
+ *
+ * One KB entity of ``GET /analytics/kb_network``.
+ */
+export type KbNetworkNode = {
+    /**
+     * Kb Id
+     */
+    kb_id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Ontology Name
+     *
+     * Name of its type, or the last part of the path of a type that is gone.
+     */
+    ontology_name: string;
+    /**
+     * Color
+     *
+     * Colour name of its type, or null when the type is gone.
+     */
+    color: string | null;
+    /**
+     * Mention Count
+     */
+    mention_count: number;
+};
+
 export type MetadataAggregation = 'mean' | 'sum';
 
 export type MetadataKey = string;
@@ -2656,6 +2728,50 @@ export type AnalyticsTypeBreakdownResponses = {
 };
 
 export type AnalyticsTypeBreakdownResponse = AnalyticsTypeBreakdownResponses[keyof AnalyticsTypeBreakdownResponses];
+
+export type AnalyticsKbNetworkData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         *
+         * The most KB entities to return.
+         */
+        limit?: number;
+    };
+    url: '/analytics/kb_network';
+};
+
+export type AnalyticsKbNetworkErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type AnalyticsKbNetworkError = AnalyticsKbNetworkErrors[keyof AnalyticsKbNetworkErrors];
+
+export type AnalyticsKbNetworkResponses = {
+    /**
+     * Successful Response
+     */
+    200: KbNetwork;
+};
+
+export type AnalyticsKbNetworkResponse = AnalyticsKbNetworkResponses[keyof AnalyticsKbNetworkResponses];
 
 export type EntityCountsData = {
     body?: never;

@@ -51,6 +51,12 @@ type EntityCountOrderBy = Literal["mention_count", "sentence_count", "document_c
 type TypeBreakdownKind = Literal["entity", "event"]
 """Which annotations ``GET /analytics/type_breakdown`` counts."""
 
+MIN_SHARED_SENTENCES = 2
+"""The fewest sentences that two entities of ``GET /analytics/kb_network`` must share to be joined."""
+
+MAX_NETWORK_EDGES = 100
+"""The most edges that ``GET /analytics/kb_network`` returns."""
+
 QUERY_CATEGORY_DISPLAYS: dict[str, tuple[str, ...]] = {
     "annotation": ("ontology_node", "ontology_node_content", "normalized_content"),
     "topic": ("topic_name",),
@@ -201,3 +207,36 @@ class TypeBreakdownNode(BaseModel):
     name: str
     color: str
     mention_count: int
+
+
+class KbNetworkQuery(BaseModel):
+    """Query parameters of ``GET /analytics/kb_network``; unknown parameters are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=30, ge=5, le=50, description="The most KB entities to return.")
+
+
+class KbNetworkNode(BaseModel):
+    """One KB entity of ``GET /analytics/kb_network``."""
+
+    kb_id: int
+    name: str
+    ontology_name: str = Field(description="Name of its type, or the last part of the path of a type that is gone.")
+    color: str | None = Field(description="Colour name of its type, or null when the type is gone.")
+    mention_count: int
+
+
+class KbNetworkEdge(BaseModel):
+    """Two KB entities that share sentences, by ``kb_id``. ``source`` is the lower id."""
+
+    source: int
+    target: int
+    shared_sentence_count: int
+
+
+class KbNetwork(BaseModel):
+    """The most mentioned KB entities of one snapshot generation, returned by ``GET /analytics/kb_network``."""
+
+    nodes: list[KbNetworkNode] = Field(description="Most mentions first, including entities without edges.")
+    edges: list[KbNetworkEdge] = Field(description="Most shared sentences first, only between returned nodes.")

@@ -3,6 +3,8 @@ import type { KbEntitySummary } from "#lib/clients/core/types.gen.ts";
 import {
 	coverage,
 	entityItems,
+	networkEdges,
+	networkNodes,
 	panelStatus,
 	topicItems,
 	typeNodes,
@@ -186,6 +188,75 @@ describe("typeNodes", () => {
 		]);
 
 		expect(node.label).toBe("Organization");
+	});
+});
+
+describe("networkNodes", () => {
+	const acme = {
+		kb_id: 5,
+		name: "Acme",
+		ontology_name: "Organization",
+		color: "SKYBLUE",
+		mention_count: 14,
+	};
+
+	it("keeps the order and maps id, name, type, colour, mentions and link", () => {
+		const jane = {
+			kb_id: 7,
+			name: "Jane Doe",
+			ontology_name: "Person",
+			// The type is no longer in the ontology.
+			color: null,
+			mention_count: 3,
+		};
+
+		expect(networkNodes([jane, acme], kbHref)).toEqual([
+			{
+				id: "7",
+				label: "Jane Doe",
+				group: "Person",
+				color: "var(--color-yellow-500)",
+				value: 3,
+				href: "/kb/7",
+			},
+			{
+				id: "5",
+				label: "Acme",
+				group: "Organization",
+				color: "var(--color-sky-500)",
+				value: 14,
+				href: "/kb/5",
+			},
+		]);
+	});
+
+	it("strips control and bidi characters from the name and type", () => {
+		const [node] = networkNodes(
+			[
+				{
+					...acme,
+					name: "Ac\u2066me\u0007",
+					ontology_name: "Organ\u202Eization\u0000",
+				},
+			],
+			kbHref,
+		);
+
+		expect(node).toMatchObject({ label: "Acme", group: "Organization" });
+	});
+});
+
+describe("networkEdges", () => {
+	it("keeps the order and maps both ids and the shared sentences", () => {
+		expect(
+			networkEdges([
+				{ source: 5, target: 7, shared_sentence_count: 9 },
+				{ source: 1, target: 12, shared_sentence_count: 2 },
+			]),
+		).toEqual([
+			{ source: "5", target: "7", weight: 9 },
+			{ source: "1", target: "12", weight: 2 },
+		]);
 	});
 });
 

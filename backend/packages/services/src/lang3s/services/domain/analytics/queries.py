@@ -434,3 +434,38 @@ def kb_linked_mentions(table: ir.Table, kb_mentions: ir.Table) -> ir.Table:
 def kb_entity_count(kb_entities: ir.Table) -> ir.IntegerScalar:
     """Count the distinct KB entities."""
     return kb_entities["kb_entity_id"].nunique()
+
+
+def most_mentioned_kb_entities(kb_mentions: ir.Table, kb_entities: ir.Table, limit: int) -> ir.Table:
+    """Return the ``limit`` KB entities with the most distinct mentions, most first and then by lowest id.
+
+    Entities without mentions, and mentions of entities that are not in ``kb_entities``, are left out.
+    """
+    mentions = kb_mentions.drop_null(_UNIT_ID_COLUMNS["mention"])
+    counts = mentions.group_by("kb_entity_id").aggregate(mention_count=mentions["annotation_id"].nunique())
+    return (
+        kb_entities.inner_join(counts, "kb_entity_id")
+        .order_by([ibis.desc("mention_count"), ibis.asc("kb_entity_id")])
+        .limit(limit)
+    )
+
+
+def kb_entity_pairs(kb_mentions: ir.Table, entity_ids: Sequence[int], min_shared: int, limit: int) -> ir.Table:
+    """Return the ``limit`` pairs of ``entity_ids`` that share the most sentences, and at least ``min_shared``.
+
+    Each ``(source, target, shared_sentence_count)`` row has the lower id as ``source``. Most shared sentences come
+    first, then the lowest ids. ``entity_ids`` must not be empty.
+    """
+    mentions = kb_mentions.filter(kb_mentions["kb_entity_id"].isin(entity_ids)).drop_null(_UNIT_ID_COLUMNS["sentence"])
+    # An entity counts once per sentence, however often the sentence mentions it.
+    entities = mentions.select(kb_entity_id=mentions["kb_entity_id"], sentence=sentence_key(mentions)).distinct()
+    a, b = entities.view(), entities.view()
+    pairs = a.join(b, [a["sentence"] == b["sentence"], a["kb_entity_id"] < b["kb_entity_id"]]).select(
+        source=a["kb_entity_id"], target=b["kb_entity_id"]
+    )
+    counts = pairs.group_by(["source", "target"]).aggregate(shared_sentence_count=pairs.count())
+    return (
+        counts.filter(ibis._["shared_sentence_count"] >= min_shared)
+        .order_by([ibis.desc("shared_sentence_count"), ibis.asc("source"), ibis.asc("target")])
+        .limit(limit)
+    )

@@ -41,13 +41,15 @@ const TOPICS = "/analytics/query";
 const ENTITIES = "/kb/entities";
 const ENTITY_TYPES = "/analytics/type_breakdown?kind=entity";
 const EVENT_TYPES = "/analytics/type_breakdown?kind=event";
+const NETWORK = "/analytics/kb_network";
 /** The requests, by path and, where both panels use the same path, their `kind`. */
 type Path =
 	| typeof TOTALS
 	| typeof TOPICS
 	| typeof ENTITIES
 	| typeof ENTITY_TYPES
-	| typeof EVENT_TYPES;
+	| typeof EVENT_TYPES
+	| typeof NETWORK;
 
 // Tailwind is not loaded in component tests. A treemap needs a height, and may take it from these.
 const HEIGHT_CSS = `
@@ -64,6 +66,7 @@ const PANELS = [
 	"Top entities",
 	"Entity types",
 	"Event types",
+	"Entity network",
 	"Coverage",
 ];
 
@@ -112,6 +115,25 @@ const EVENT_TYPES_BODY = [
 	typeNode("ALL.Event.Attack", "ALL.Event", "Attack", 4000),
 	typeNode("ALL.Event.Meeting", "ALL.Event", "Meeting", 1000),
 ];
+
+const NETWORK_BODY = {
+	nodes: [
+		networkNode(101, "Acme Corp", "Organization", 1400),
+		networkNode(102, "Jane Doe", "Person", 70),
+		networkNode(103, "John Roe", "Person", 30),
+	],
+	edges: [{ source: 101, target: 102, shared_sentence_count: 12 }],
+};
+
+function networkNode(id: number, name: string, type: string, mentions: number) {
+	return {
+		kb_id: id,
+		name,
+		ontology_name: type,
+		color: "GREEN",
+		mention_count: mentions,
+	};
+}
 
 function typeNode(
 	path: string,
@@ -164,6 +186,7 @@ const respondOk = () => ({
 	[ENTITIES]: () => json(ENTITIES_BODY),
 	[ENTITY_TYPES]: () => json(ENTITY_TYPES_BODY),
 	[EVENT_TYPES]: () => json(EVENT_TYPES_BODY),
+	[NETWORK]: () => json(NETWORK_BODY),
 });
 
 function renderOverview(permissions: readonly Permission[] = []): Element {
@@ -223,6 +246,7 @@ const LOADED = {
 	"Top entities": "ready",
 	"Entity types": "ready",
 	"Event types": "ready",
+	"Entity network": "ready",
 	Coverage: "ready",
 };
 
@@ -239,6 +263,7 @@ function pageStateWhen(path: Path, state: "loading" | "error") {
 		[ENTITIES]: { ...LOADED, "Top entities": state },
 		[ENTITY_TYPES]: { ...LOADED, "Entity types": state },
 		[EVENT_TYPES]: { ...LOADED, "Event types": state },
+		[NETWORK]: { ...LOADED, "Entity network": state },
 	}[path];
 }
 
@@ -436,6 +461,30 @@ describe("CorpusOverview", () => {
 		);
 	});
 
+	it("shows the entity network above coverage and links each node to its KB page", async () => {
+		renderOverview();
+
+		await expect.poll(pageState).toEqual(LOADED);
+		const titles = [
+			...document.querySelectorAll('[data-slot="card-title"]'),
+		].map(text);
+		expect(titles.slice(-2)).toEqual(["Entity network", "Coverage"]);
+		const inNetwork = (slot: string) => [
+			...panel("Entity network")!.querySelectorAll(
+				`[data-slot="${slot}"]`,
+			),
+		];
+		await expect
+			.poll(() =>
+				inNetwork("network-node")
+					.map((node) => node.closest("a") ?? node.querySelector("a"))
+					.map((link) => link?.getAttribute("href"))
+					.sort(),
+			)
+			.toEqual(["/kb/101", "/kb/102", "/kb/103"]);
+		expect(inNetwork("network-edge")).toHaveLength(1);
+	});
+
 	it.each<[string, Partial<AnalyticsOverview>, string[], string[]]>([
 		[
 			"both percentages with their counts",
@@ -501,6 +550,7 @@ describe("CorpusOverview", () => {
 				[ENTITIES]: () => json({ items: [] }),
 				[ENTITY_TYPES]: () => json([]),
 				[EVENT_TYPES]: () => json([]),
+				[NETWORK]: () => json({ nodes: [], edges: [] }),
 			};
 			const container = renderOverview(permissions);
 
@@ -514,6 +564,7 @@ describe("CorpusOverview", () => {
 				"Top entities": "absent",
 				"Entity types": "absent",
 				"Event types": "absent",
+				"Entity network": "absent",
 				Coverage: "absent",
 			});
 			expect(
@@ -529,8 +580,15 @@ describe("CorpusOverview", () => {
 		["Top entities", ENTITIES, { items: [] }, "No KB entities yet."],
 		["Entity types", ENTITY_TYPES, [], "No entity types yet."],
 		["Event types", EVENT_TYPES, [], "No mapped events yet."],
+		// Entities without connections are not a network.
+		[
+			"Entity network",
+			NETWORK,
+			{ ...NETWORK_BODY, edges: [] },
+			"No connected entities yet.",
+		],
 	])(
-		"shows an empty message only in %s when it has no items",
+		"shows an empty message only in %s when it has nothing to show",
 		async (title, path, body, message) => {
 			responders[path] = () => json(body);
 			renderOverview();
@@ -542,17 +600,19 @@ describe("CorpusOverview", () => {
 		},
 	);
 
-	it.each<Path>([TOTALS, TOPICS, ENTITIES, ENTITY_TYPES, EVENT_TYPES])(
-		"shows everything else while %s is still loading",
-		async (path) => {
-			responders[path] = () => new Promise<Response>(() => {});
-			renderOverview();
+	it.each<Path>([
+		TOTALS,
+		TOPICS,
+		ENTITIES,
+		ENTITY_TYPES,
+		EVENT_TYPES,
+		NETWORK,
+	])("shows everything else while %s is still loading", async (path) => {
+		responders[path] = () => new Promise<Response>(() => {});
+		renderOverview();
 
-			await expect
-				.poll(pageState)
-				.toEqual(pageStateWhen(path, "loading"));
-		},
-	);
+		await expect.poll(pageState).toEqual(pageStateWhen(path, "loading"));
+	});
 
 	it.each<[string, Path]>([
 		["Corpus size", TOTALS],
@@ -561,6 +621,7 @@ describe("CorpusOverview", () => {
 		["Top entities", ENTITIES],
 		["Entity types", ENTITY_TYPES],
 		["Event types", EVENT_TYPES],
+		["Entity network", NETWORK],
 	])(
 		"limits a failure to its panels and recovers with Retry in %s",
 		async (title, path) => {
@@ -593,6 +654,7 @@ describe("CorpusOverview", () => {
 			[ENTITIES]: fail,
 			[ENTITY_TYPES]: fail,
 			[EVENT_TYPES]: fail,
+			[NETWORK]: fail,
 		};
 		await queryClient.invalidateQueries();
 		expect(
@@ -600,7 +662,7 @@ describe("CorpusOverview", () => {
 				.getQueryCache()
 				.getAll()
 				.map((query) => query.state.status),
-		).toEqual(Array(5).fill("error"));
+		).toEqual(Array(6).fill("error"));
 		// Nothing should change, so give a wrong update time to reach the page.
 		await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -627,8 +689,17 @@ describe("CorpusOverview", () => {
 					),
 				],
 			});
+		responders[NETWORK] = () =>
+			json({
+				...NETWORK_BODY,
+				nodes: [
+					networkNode(101, "Ac\u2066me", "Organ\u202Eization", 5),
+					networkNode(102, "Jane\u0007", "Per\u0000son", 5),
+				],
+			});
 		const container = renderOverview();
 
+		await expect.poll(() => panelState("Entity network")).toBe("ready");
 		await expect.poll(() => rowTexts("Top topics")).toEqual(["Climate 2"]);
 		await expect.poll(() => rowTexts("Top entities")).toEqual(["Acme 5"]);
 		expect(text(legend("Top entities"))).toBe("Organization");

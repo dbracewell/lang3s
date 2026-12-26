@@ -1,10 +1,14 @@
 import type {
 	AnalyticsItem,
 	KbEntitySummary,
+	KbNetworkEdge,
+	KbNetworkNode,
 	TypeBreakdownNode,
 } from "#lib/clients/core/types.gen.ts";
 import type {
 	BarChartItem,
+	NetworkEdge,
+	NetworkNode,
 	TreemapNode,
 } from "#lib/components/charts/index.ts";
 import { conceptColor } from "#lib/features/common/concept-colors.ts";
@@ -56,6 +60,30 @@ export function typeNodes(
 		color: conceptColor(node.color),
 		value: node.mention_count,
 		href: href?.(node.path),
+	}));
+}
+
+/** One network node per KB entity, linked to `href(id)`. */
+export function networkNodes(
+	nodes: KbNetworkNode[],
+	href: (id: number) => string,
+): NetworkNode[] {
+	return nodes.map((node) => ({
+		id: String(node.kb_id),
+		label: sanitizeText(node.name),
+		group: sanitizeText(node.ontology_name),
+		color: conceptColor(node.color),
+		value: node.mention_count,
+		href: href(node.kb_id),
+	}));
+}
+
+/** One network edge per pair of KB entities, weighted by the sentences they share. */
+export function networkEdges(edges: KbNetworkEdge[]): NetworkEdge[] {
+	return edges.map((edge) => ({
+		source: String(edge.source),
+		target: String(edge.target),
+		weight: edge.shared_sentence_count,
 	}));
 }
 
