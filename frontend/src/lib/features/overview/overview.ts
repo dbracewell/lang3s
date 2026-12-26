@@ -1,0 +1,52 @@
+import type {
+	AnalyticsItem,
+	KbEntitySummary,
+} from "#lib/clients/core/types.gen.ts";
+import type { BarChartItem } from "#lib/components/charts/index.ts";
+import { conceptColor } from "#lib/features/common/concept-colors.ts";
+import { sanitizeText } from "#lib/features/common/sanitizers.ts";
+
+/** One bar per topic. The raw name is the id, because sanitized names may no longer be unique. */
+export function topicItems(topics: AnalyticsItem[]): BarChartItem[] {
+	return topics.map(({ display, value }) => ({
+		id: display,
+		label: sanitizeText(display),
+		value,
+	}));
+}
+
+/** One bar per KB entity, grouped by type and linked to `href(id)`. */
+export function entityItems(
+	entities: KbEntitySummary[],
+	href: (id: number) => string,
+): BarChartItem[] {
+	return entities.map((entity) => ({
+		id: String(entity.id),
+		label: sanitizeText(entity.canonical_name),
+		group: sanitizeText(entity.ontology_name),
+		color: conceptColor(entity.color),
+		value: entity.mention_count,
+		href: href(entity.id),
+	}));
+}
+
+/**
+ * `part` of `total` as a whole percentage, or `null` when `total` is 0. Only exact values read as
+ * "0%" or "100%".
+ */
+export function coverage(part: number, total: number): string | null {
+	if (total === 0) return null;
+	const percent = (part / total) * 100;
+	if (percent > 0 && percent < 1) return "<1%";
+	if (percent > 99 && percent < 100) return ">99%";
+	return `${Math.round(percent)}%`;
+}
+
+/** The `ChartPanel` status of a query. Loaded data stays visible when a later refetch fails. */
+export function panelStatus<T>(
+	{ data, isError }: { data: T | undefined; isError: boolean },
+	isEmpty: (data: T) => boolean,
+): "loading" | "empty" | "error" | "ready" {
+	if (data === undefined) return isError ? "error" : "loading";
+	return isEmpty(data) ? "empty" : "ready";
+}

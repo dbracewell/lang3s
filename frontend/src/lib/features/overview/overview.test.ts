@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import type { KbEntitySummary } from "#lib/clients/core/types.gen.ts";
+import {
+	coverage,
+	entityItems,
+	panelStatus,
+	topicItems,
+} from "#lib/features/overview/overview.ts";
+
+const kbHref = (id: number) => `/kb/${id}`;
+
+function entity(
+	id: number,
+	extra: Partial<KbEntitySummary> = {},
+): KbEntitySummary {
+	return {
+		id,
+		canonical_name: `Entity ${id}`,
+		ontology_path: "ALL.Entity.Physical.Person",
+		ontology_name: "Person",
+		color: "GREEN",
+		aliases: [],
+		mention_count: 1,
+		document_count: 99,
+		...extra,
+	};
+}
+
+describe("topicItems", () => {
+	it("keeps the order and gives each topic only an id, label and value", () => {
+		expect(
+			topicItems([
+				{ display: "Trade", value: 3 },
+				{ display: "Climate", value: 40 },
+			]),
+		).toEqual([
+			{ id: "Trade", label: "Trade", value: 3 },
+			{ id: "Climate", label: "Climate", value: 40 },
+		]);
+	});
+
+	it("keeps ids unique when topics differ only in stripped characters", () => {
+		expect(
+			topicItems([
+				{ display: "Climate", value: 2 },
+				{ display: "Cli\u202Emate\u0007", value: 1 },
+			]),
+		).toEqual([
+			{ id: "Climate", label: "Climate", value: 2 },
+			{ id: "Cli\u202Emate\u0007", label: "Climate", value: 1 },
+		]);
+	});
+
+	it("returns no items for no topics", () => {
+		expect(topicItems([])).toEqual([]);
+	});
+});
+
+describe("entityItems", () => {
+	it("keeps the order and maps name, type, colour, mentions and link", () => {
+		expect(
+			entityItems(
+				[
+					entity(7, { canonical_name: "Jane Doe", mention_count: 3 }),
+					entity(5, {
+						canonical_name: "Acme",
+						ontology_name: "Organization",
+						color: "SKYBLUE",
+						mention_count: 14,
+					}),
+				],
+				kbHref,
+			),
+		).toEqual([
+			{
+				id: "7",
+				label: "Jane Doe",
+				group: "Person",
+				color: "var(--color-green-500)",
+				value: 3,
+				href: "/kb/7",
+			},
+			{
+				id: "5",
+				label: "Acme",
+				group: "Organization",
+				color: "var(--color-sky-500)",
+				value: 14,
+				href: "/kb/5",
+			},
+		]);
+	});
+
+	it.each([null, undefined])(
+		"uses the default ontology colour when the colour is %j",
+		(color) => {
+			expect(entityItems([entity(1, { color })], kbHref)[0].color).toBe(
+				"var(--color-yellow-500)",
+			);
+		},
+	);
+
+	it("strips control and bidi characters from the name and type", () => {
+		const [item] = entityItems(
+			[
+				entity(1, {
+					canonical_name: "Ac\u2066me\u0007",
+					ontology_name: "Organ\u202Eization\u0000",
+				}),
+			],
+			kbHref,
+		);
+
+		expect(item).toMatchObject({ label: "Acme", group: "Organization" });
+	});
+});
+
+describe("coverage", () => {
+	it.each<[number, number, string | null]>([
+		[0, 0, null],
+		[0, 1000, "0%"],
+		[1, 1000, "<1%"],
+		[6, 1000, "<1%"],
+		[1, 100, "1%"],
+		[1, 3, "33%"],
+		[2, 3, "67%"],
+		[820, 1000, "82%"],
+		[99, 100, "99%"],
+		[991, 1000, ">99%"],
+		[999, 1000, ">99%"],
+		[1000, 1000, "100%"],
+	])("%d of %d is %j", (part, total, expected) => {
+		expect(coverage(part, total)).toBe(expected);
+	});
+});
+
+describe("panelStatus", () => {
+	it.each<[string[] | undefined, boolean, string]>([
+		[undefined, false, "loading"],
+		[undefined, true, "error"],
+		[[], false, "empty"],
+		[["a"], false, "ready"],
+		// A failed background refresh keeps the loaded data.
+		[[], true, "empty"],
+		[["a"], true, "ready"],
+	])("with data %j and isError %j is %s", (data, isError, expected) => {
+		expect(
+			panelStatus({ data, isError }, (items) => items.length === 0),
+		).toBe(expected);
+	});
+});

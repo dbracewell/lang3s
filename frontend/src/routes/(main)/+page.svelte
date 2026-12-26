@@ -1,9 +1,12 @@
 <script lang="ts">
-	import { getUserContext } from "#lib/features/auth/user-context.ts";
-
-	const user = getUserContext(); // access user.current
+	import { CorpusOverview } from "#lib/features/overview/index.ts";
 </script>
 
-<div class="flex items-center justify-between gap-4 pb-4">
-	<h1>Hello {user.current.name} ({user.current.role})</h1>
+<svelte:head>
+	<title>Corpus overview | Lang3s</title>
+</svelte:head>
+
+<!-- Fills the layout's padding, so the scrollbar sits at the edge and focus rings are not clipped. -->
+<div class="scrollable relative -m-4 flex flex-1 flex-col p-4">
+	<CorpusOverview />
 </div>
