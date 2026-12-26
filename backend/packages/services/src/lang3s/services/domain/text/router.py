@@ -1,7 +1,7 @@
 import asyncio
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.exc import IntegrityError
 
 from lang3s.core import config
@@ -17,7 +17,6 @@ from lang3s.services.common.exceptions import (
     NotFoundException,
 )
 from lang3s.services.common.permissions import Permissions
-from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.security import AuthenticatedUserDep
 from lang3s.services.domain.analytics.cleanup import clear_analytics_data
 from lang3s.services.domain.analytics.rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT
@@ -27,7 +26,7 @@ from lang3s.services.domain.topic.reset import delete_reducer_file, request_topi
 
 from .reannotation import start_reannotation
 from .repository import TextRepository
-from .schemas import DocumentListResponse, DocumentsDeleteAllResponse, ReannotateRequest
+from .schemas import DocumentListQuery, DocumentListResponse, DocumentsDeleteAllResponse, ReannotateRequest
 
 logger = get_logger(__name__)
 
@@ -38,7 +37,6 @@ def get_text_repository(session: DBSessionDep):
 
 type TextRepositoryDep = Annotated[TextRepository, Depends(get_text_repository)]
 type JobRepositoryDep = Annotated[JobRepository, Depends(get_jobs_repository)]
-type PaginatedQueryDep = Annotated[PaginatedQuery, Depends(PaginatedQuery)]
 
 document_router = APIRouter(
     prefix="/doc",
@@ -60,7 +58,7 @@ document_router = APIRouter(
     },
 )
 async def list_documents(
-    query: PaginatedQueryDep,
+    query: Annotated[DocumentListQuery, Query()],
     repository: TextRepositoryDep,
     _: AuthenticatedUserDep,
 ) -> DocumentListResponse:

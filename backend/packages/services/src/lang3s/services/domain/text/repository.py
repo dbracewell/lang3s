@@ -2,7 +2,7 @@ import datetime
 import typing
 
 import numpy as np
-from sqlalchemy import Boolean, cast, delete, func, not_, select, text
+from sqlalchemy import Boolean, ColumnElement, cast, delete, func, not_, select, text
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,12 +10,13 @@ from lang3s.nlp.schema import Document as DocumentSchema
 from lang3s.nlp.schema import TextAnnotation as TextAnnotationSchema
 from lang3s.services.common.adapters import db_to_document
 from lang3s.services.common.exceptions import NotFoundException
-from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel, TextModel
 from lang3s.services.domain.kb.models import KBEntityAliasModel, KBEntityMentionModel, KBEntityModel
 from lang3s.services.domain.topic.models import SentenceTopicModel, TopicModel
 
-from .schemas import DocumentInfo, DocumentListResponse
+from .schemas import DocumentInfo, DocumentListQuery, DocumentListResponse
+
+_POSTGRES_INTEGER_MAX = 2_147_483_647
 
 
 class TextRepository:
@@ -42,15 +43,39 @@ class TextRepository:
                 annotation.kb_id = kb_by_annotation.get(annotation.id)
         return doc
 
-    async def list_documents(self, query: PaginatedQuery) -> DocumentListResponse:
+    async def list_documents(self, query: DocumentListQuery) -> DocumentListResponse:
+        """Return a page of the documents that match every filter in ``query``, ordered by id."""
+        # Postgres rejects these values with an error, so no stored row can match them.
+        if (query.topic is not None and "\x00" in query.topic) or (
+            query.kb_id is not None and query.kb_id > _POSTGRES_INTEGER_MAX
+        ):
+            return DocumentListResponse(items=[])
+
+        filters: list[ColumnElement[bool]] = []
+        if query.topic is not None:
+            filters.append(
+                DocumentModel.id.in_(
+                    select(SentenceTopicModel.document_id)
+                    .join(TopicModel, TopicModel.id == SentenceTopicModel.topic_id)
+                    .where(TopicModel.name == query.topic)
+                )
+            )
+        if query.kb_id is not None:
+            filters.append(
+                DocumentModel.id.in_(
+                    select(KBEntityMentionModel.document_id).where(KBEntityMentionModel.kb_entity_id == query.kb_id)
+                )
+            )
+
         if query.cursor == 1:
-            total_docs = await self.session.scalar(select(func.count(DocumentModel.id))) or 0
+            total_docs = await self.session.scalar(select(func.count(DocumentModel.id)).where(*filters)) or 0
         else:
             total_docs = 0
 
         stmt = (
             select(DocumentModel.id, DocumentModel.title, TextModel.content)
             .join(TextModel)
+            .where(*filters)
             .order_by(DocumentModel.id)
             .offset(query.offset)
             .limit(query.limit + 1)

@@ -10,10 +10,13 @@
 	let {
 		documents,
 		total,
+		filtered = false,
 	}: {
 		documents: readonly DocumentInfo[];
 		/** Number of stored documents, used for "Reannotate all". */
 		total: number;
+		/** Hides "Reannotate all", which reannotates every stored document, not only the listed ones. */
+		filtered?: boolean;
 	} = $props();
 
 	const user = getUserContext();
@@ -48,15 +51,17 @@
 		>
 			Reannotate selected
 		</Button>
-		<Button
-			type="button"
-			variant="outline"
-			size="sm"
-			disabled={total === 0}
-			onclick={() => openDialog(true)}
-		>
-			Reannotate all
-		</Button>
+		{#if !filtered}
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				disabled={total === 0}
+				onclick={() => openDialog(true)}
+			>
+				Reannotate all
+			</Button>
+		{/if}
 	</div>
 	<ReannotateDialog
 		bind:open={dialogOpen}

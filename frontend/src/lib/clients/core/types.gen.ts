@@ -1926,6 +1926,14 @@ export type DocumentsGetAllData = {
          * Limit
          */
         limit?: number;
+        /**
+         * Topic
+         */
+        topic?: string | null;
+        /**
+         * Kb Id
+         */
+        kb_id?: number | null;
     };
     url: '/doc';
 };

@@ -244,7 +244,39 @@ describe("CorpusOverview", () => {
 		expect(paramsOf(TOPICS)).toEqual([
 			{ category: "topic", value: "sentence_count", limit: "10" },
 		]);
-		expect(rows("Top topics").getByRole("link").elements()).toEqual([]);
+	});
+
+	it("links each topic to its documents by its raw name, unless the name is too long to filter by", async () => {
+		// Two UTF-16 units each, but the API counts characters.
+		const longest = "\u{1D11E}".repeat(255);
+		const names = [
+			"Trade",
+			"R&D #1 a+b 50%",
+			"Cli\u202Emate\u0007",
+			longest,
+		];
+		responders[TOPICS] = () =>
+			json({
+				items: [...names, "x".repeat(256)].map((display) => ({
+					display,
+					value: 1,
+				})),
+			});
+		renderOverview();
+
+		await expect.poll(() => rowTexts("Top topics")).toHaveLength(5);
+		const targets = rows("Top topics")
+			.elements()
+			.map((row) => {
+				const href = row.querySelector("a")?.getAttribute("href");
+				if (!href) return null;
+				const url = new URL(href, "http://localhost");
+				return [url.pathname, [...url.searchParams], url.hash];
+			});
+		expect(targets).toEqual([
+			...names.map((name) => ["/documents", [["topic", name]], ""]),
+			null,
+		]);
 	});
 
 	it("requests the top 10 KB entities by mentions and links, groups and colours them", async () => {

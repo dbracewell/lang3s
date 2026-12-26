@@ -1,18 +1,8 @@
-import { z } from "zod";
+import { kbEntityIdSchema } from "#lib/features/common/schemas.ts";
+
+export { kbEntityIdSchema };
 
 export const MAX_KB_PAGE = 10_000;
-
-export const kbEntityIdSchema = z
-	.string()
-	.regex(/^\d+$/)
-	.transform(Number)
-	.pipe(
-		z
-			.number()
-			.int()
-			.positive()
-			.refine((n) => Number.isSafeInteger(n)),
-	);
 
 export function parseKbEntityId(raw: string): number | null {
 	const parsed = kbEntityIdSchema.safeParse(raw);
