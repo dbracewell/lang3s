@@ -26,6 +26,22 @@ export const zAnalyticsItem = z.object({
 });
 
 /**
+ * AnalyticsOverview
+ *
+ * Corpus totals of one snapshot generation, returned by ``GET /analytics/overview``.
+ */
+export const zAnalyticsOverview = z.object({
+    document_count: z.int(),
+    sentence_count: z.int(),
+    entity_mention_count: z.int(),
+    event_mention_count: z.int(),
+    kb_entity_count: z.int(),
+    topic_sentence_count: z.int(),
+    kb_eligible_mention_count: z.int(),
+    kb_linked_mention_count: z.int()
+});
+
+/**
  * AnalyticsResponse
  */
 export const zAnalyticsResponse = z.object({
@@ -960,6 +976,11 @@ export const zJobsAnnotateUploadBody = zBodyJobsAnnotateUpload;
  * Successful Response
  */
 export const zJobsAnnotateUploadResponse = zJob;
+
+/**
+ * Successful Response
+ */
+export const zAnalyticsOverviewResponse = zAnalyticsOverview;
 
 export const zEntityCountsQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),

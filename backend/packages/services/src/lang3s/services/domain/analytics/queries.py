@@ -382,3 +382,40 @@ def metadata_value_series(table: ir.Table, keys: Sequence[str], display: str, ag
     agg = num_col.mean() if aggregation == "mean" else num_col.sum()
     grouped = combined.group_by("display").aggregate(value=agg)
     return grouped.order_by([ibis.desc("value"), ibis.asc("display")])
+
+
+_UNIT_ID_COLUMNS: dict[str, list[str]] = {
+    "mention": ["annotation_id"],
+    "sentence": ["document_id", "sentence_id"],
+    "document": ["document_id"],
+}
+"""The columns that make up each unit's id."""
+
+
+def distinct_unit_count(tables: Sequence[ir.Table], unit: str) -> ir.IntegerScalar:
+    """Count the distinct ``unit`` ids (see ``unit_id``) over all ``tables`` together. Rows with a null id are skipped.
+
+    ``tables`` must not be empty.
+    """
+    parts = [t.drop_null(_UNIT_ID_COLUMNS[unit]).select(unit=lambda t: unit_id(t, unit)) for t in tables]
+    return ibis.union(*parts)["unit"].nunique()
+
+
+def mentions_with_mapping(table: ir.Table, mappings: Sequence[str]) -> ir.Table:
+    """Return the annotation rows whose ``mapping`` is one of ``mappings``; no rows when ``mappings`` is empty."""
+    return table.filter(table["mapping"].isin(mappings) if mappings else ibis.literal(False))
+
+
+def event_mentions(table: ir.Table) -> ir.Table:
+    """Return the annotation rows of type ``event``, whether or not they are mapped to the ontology."""
+    return table.filter(table["type"] == "event")
+
+
+def kb_linked_mentions(table: ir.Table, kb_mentions: ir.Table) -> ir.Table:
+    """Return the annotation rows that have a KB entity, without repeating a row that has several links."""
+    return table.semi_join(kb_mentions.filter(kb_mentions["kb_entity_id"].notnull()), "annotation_id")
+
+
+def kb_entity_count(kb_entities: ir.Table) -> ir.IntegerScalar:
+    """Count the distinct KB entities."""
+    return kb_entities["kb_entity_id"].nunique()

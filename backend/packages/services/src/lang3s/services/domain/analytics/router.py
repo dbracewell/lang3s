@@ -25,6 +25,7 @@ from .rebuild import ANALYTICS_LOCK_KEY, LOCK_TIMEOUT, REBUILD_JOB_NAME, start_r
 from .repository import AnalyticsRepository, get_analytics_repository
 from .schemas import (
     METADATA_CATEGORIES,
+    AnalyticsOverview,
     AnalyticsQuery,
     AnalyticsResponse,
     EntityCoOccurrenceQuery,
@@ -50,6 +51,31 @@ analytics_router = APIRouter(
 
 _NUMERIC_OR_BOOLEAN_TYPES = frozenset({DataType.int, DataType.float, DataType.boolean})
 """Metadata data types eligible for ``value=metadata_value`` aggregation."""
+
+
+_ENTITY_PATH = "ALL.Entity"
+"""Ontology path of the node that all entity nodes descend from."""
+
+
+@analytics_router.get(
+    "/overview",
+    operation_id="analyticsOverview",
+    response_model=AnalyticsOverview,
+)
+async def overview(
+    repository: AnalyticsRepositoryDep,
+    ontology_repository: OntologyRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> AnalyticsOverview:
+    """Return the size of the corpus and how much of it is annotated. Without a snapshot, every count is ``0``."""
+    ontology = await ontology_repository.get_ontology()
+    entity_mappings = {
+        mapping: path
+        for mapping, path in ontology.mappings.items()
+        if path == _ENTITY_PATH or path.startswith(f"{_ENTITY_PATH}.")
+    }
+    kb_eligible_mappings = [mapping for mapping, path in entity_mappings.items() if ontology.is_kb_eligible(path)]
+    return await repository.overview(list(entity_mappings), kb_eligible_mappings)
 
 
 @analytics_router.get(
