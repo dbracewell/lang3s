@@ -1,5 +1,13 @@
 import { rmSync } from "node:fs";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 
 // Story 044-rate-limit-client-keying, criterion 4: better-auth's own client IP detection (`advanced.ipAddress`)
 // trusts the same proxy header SvelteKit's adapter-node uses for `getClientAddress()` (`ADDRESS_HEADER`), and
@@ -53,6 +61,10 @@ async function ipAddressOptions(
 		{ ipAddress?: IpAddressOptions } | undefined;
 	return advanced?.ipAddress;
 }
+
+// The first import loads better-auth and better-sqlite3, which can take over 5s on a busy machine, so it runs here
+// and not inside a test's time limit.
+beforeAll(() => ipAddressOptions(undefined), 60_000);
 
 afterEach(() => {
 	env.ADDRESS_HEADER = undefined;
