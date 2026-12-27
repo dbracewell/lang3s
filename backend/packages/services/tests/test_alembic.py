@@ -186,6 +186,14 @@ def test_c1_migrations_have_exactly_one_head():
     assert len(heads) == 1, heads
 
 
+def test_179_c2_revision_ids_fit_the_alembic_version_column():
+    """story 179, criterion 2: Alembic can only record a revision id that fits its varchar(32) version column. The one
+    exception is an existing migration whose id is already too long."""
+    known_too_long = {"0008_backfill_ontology_include_in_kb"}
+    too_long = {r.revision for r in _script().walk_revisions() if len(r.revision) > 32}
+    assert too_long <= known_too_long, sorted(too_long - known_too_long)
+
+
 @pytest.mark.parametrize(
     ("url", "expected"),
     [
