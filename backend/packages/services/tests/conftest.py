@@ -1,6 +1,40 @@
 import sys
+from collections.abc import Iterator
 
 import pytest
+
+_REAL_REDIS_MESSAGE = (
+    "This test tried to connect to a real Redis. Use a fake instead: inject a mock client, or patch the function "
+    "or RedisClient/RedisAsyncClient name that the code under test uses."
+)
+
+
+@pytest.fixture(autouse=True)
+def _refuse_real_redis(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Fail any test that opens a real Redis connection, before redis-py touches the network (story 194).
+
+    ``connect_check_health`` is the one method that every redis-py connect path goes through. ``pytest.fail`` raises
+    a BaseException, so redis-py does not retry it and ``except Exception`` in the code under test does not catch it.
+    Attempts are also recorded, because the exception can still get lost in a thread or a background task.
+    """
+    attempts: list[str] = []
+
+    def refuse(connection: object, *_args: object, **_kwargs: object) -> None:
+        attempts.append(repr(connection))
+        pytest.fail(_REAL_REDIS_MESSAGE)
+
+    async def refuse_async(connection: object, *_args: object, **_kwargs: object) -> None:
+        refuse(connection)
+
+    failed_before = request.session.testsfailed
+    # A private MonkeyPatch, so that a test calling monkeypatch.undo() keeps the guard.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("redis.connection.AbstractConnection.connect_check_health", refuse)
+        patch.setattr("redis.asyncio.connection.AbstractConnection.connect_check_health", refuse_async)
+        yield
+    # A test that already failed needs no second report.
+    if attempts and request.session.testsfailed == failed_before:
+        pytest.fail(f"{_REAL_REDIS_MESSAGE} Refused: {', '.join(attempts)}")
 
 
 def pytest_collectstart(collector: pytest.Collector) -> None:
