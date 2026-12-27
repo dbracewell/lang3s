@@ -471,7 +471,7 @@ class Config(BaseSettings):
     """Number of documents to process before performing a topic merge operation."""
 
     topic_model_finalize_timeout: float = Field(
-        default=300.0, gt=0, allow_inf_nan=False, validation_alias="TOPIC_MODEL_FINALIZE_TIMEOUT"
+        default=3000.0, gt=0, allow_inf_nan=False, validation_alias="TOPIC_MODEL_FINALIZE_TIMEOUT"
     )
     """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
 

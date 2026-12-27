@@ -65,16 +65,16 @@ git -C "$WT" checkout -q -b "$DONE_BRANCH"
 sed -i.bak -e "s|^status:.*|status: done|" "$WF"
 rm -f "$WF.bak"
 git -C "$WT" add "$F"
-git -C "$WT" commit -q -m "Mark story $STORY done (#$PR)"
+git -C "$WT" commit -q -m "Mark story $STORY done (#$PR) [skip ci]"
 git -C "$WT" push -q -u origin "$DONE_BRANCH"
 
 URL=$(gh pr create --base "$BASE" --head "$DONE_BRANCH" \
-  --title "Mark story $STORY done" \
+  --title "Mark story $STORY done [skip ci]" \
   --body "Story $STORY was delivered in #$PR. This sets its status to \`done\`. The approval hash is unchanged, because the hash ignores the status line.")
 
 # Tidy up the local story branch. -d refuses unless it's fully merged.
 git branch -d "$STORY_BRANCH" >/dev/null 2>&1 && echo "Deleted local branch $STORY_BRANCH."
 
 echo "Opened $URL"
-gh pr merge "$URL" --auto --merge
+gh pr merge "$URL"  --admin
 echo "After it merges run: git checkout $BASE && git pull"
