@@ -3,10 +3,13 @@ import type {
 	KbEntitySummary,
 	KbNetworkEdge,
 	KbNetworkNode,
+	TopicEntityMatrix,
 	TypeBreakdownNode,
 } from "#lib/clients/core/types.gen.ts";
 import type {
 	BarChartItem,
+	HeatmapAxisItem,
+	HeatmapCell,
 	NetworkEdge,
 	NetworkNode,
 	TreemapNode,
@@ -14,6 +17,14 @@ import type {
 import { conceptColor } from "#lib/features/common/concept-colors.ts";
 import { topicFilterSchema } from "#lib/features/common/document-filters.ts";
 import { sanitizeText } from "#lib/features/common/sanitizers.ts";
+
+/** `href(topic)`, or nothing when documents can't be filtered by the topic. */
+function topicHref(
+	topic: string,
+	href: (topic: string) => string,
+): string | undefined {
+	return topicFilterSchema.safeParse(topic).success ? href(topic) : undefined;
+}
 
 /**
  * One bar per topic, linked to `href(name)` unless documents can't be filtered by the name. The raw
@@ -27,9 +38,7 @@ export function topicItems(
 		id: display,
 		label: sanitizeText(display),
 		value,
-		href: topicFilterSchema.safeParse(display).success
-			? href(display)
-			: undefined,
+		href: topicHref(display, href),
 	}));
 }
 
@@ -84,6 +93,42 @@ export function networkEdges(edges: KbNetworkEdge[]): NetworkEdge[] {
 		source: String(edge.source),
 		target: String(edge.target),
 		weight: edge.shared_sentence_count,
+	}));
+}
+
+/**
+ * One heatmap row per topic and one column per KB entity. The raw topic name is the id, because
+ * sanitized names may no longer be unique.
+ */
+export function matrixAxes({ topics, entities }: TopicEntityMatrix): {
+	rows: HeatmapAxisItem[];
+	columns: HeatmapAxisItem[];
+} {
+	return {
+		rows: topics.map((topic) => ({
+			id: topic,
+			label: sanitizeText(topic),
+		})),
+		columns: entities.map((entity) => ({
+			id: String(entity.kb_id),
+			label: sanitizeText(entity.name),
+		})),
+	};
+}
+
+/**
+ * One heatmap cell per topic and KB entity that share sentences, linked to `href(topic, id)` unless
+ * documents can't be filtered by the topic.
+ */
+export function matrixCells(
+	{ cells }: TopicEntityMatrix,
+	href: (topic: string, kbId: number) => string,
+): HeatmapCell[] {
+	return cells.map((cell) => ({
+		row: cell.topic,
+		column: String(cell.kb_id),
+		value: cell.sentence_count,
+		href: topicHref(cell.topic, (topic) => href(topic, cell.kb_id)),
 	}));
 }
 

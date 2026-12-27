@@ -450,15 +450,19 @@ def most_mentioned_kb_entities(kb_mentions: ir.Table, kb_entities: ir.Table, lim
     )
 
 
+def _kb_entity_sentences(kb_mentions: ir.Table, entity_ids: Sequence[int]) -> ir.Table:
+    """Return one ``(kb_entity_id, sentence)`` row per sentence that mentions one of ``entity_ids``, however often."""
+    mentions = kb_mentions.filter(kb_mentions["kb_entity_id"].isin(entity_ids)).drop_null(_UNIT_ID_COLUMNS["sentence"])
+    return mentions.select(kb_entity_id=mentions["kb_entity_id"], sentence=sentence_key(mentions)).distinct()
+
+
 def kb_entity_pairs(kb_mentions: ir.Table, entity_ids: Sequence[int], min_shared: int, limit: int) -> ir.Table:
     """Return the ``limit`` pairs of ``entity_ids`` that share the most sentences, and at least ``min_shared``.
 
     Each ``(source, target, shared_sentence_count)`` row has the lower id as ``source``. Most shared sentences come
     first, then the lowest ids. ``entity_ids`` must not be empty.
     """
-    mentions = kb_mentions.filter(kb_mentions["kb_entity_id"].isin(entity_ids)).drop_null(_UNIT_ID_COLUMNS["sentence"])
-    # An entity counts once per sentence, however often the sentence mentions it.
-    entities = mentions.select(kb_entity_id=mentions["kb_entity_id"], sentence=sentence_key(mentions)).distinct()
+    entities = _kb_entity_sentences(kb_mentions, entity_ids)
     a, b = entities.view(), entities.view()
     pairs = a.join(b, [a["sentence"] == b["sentence"], a["kb_entity_id"] < b["kb_entity_id"]]).select(
         source=a["kb_entity_id"], target=b["kb_entity_id"]
@@ -469,3 +473,21 @@ def kb_entity_pairs(kb_mentions: ir.Table, entity_ids: Sequence[int], min_shared
         .order_by([ibis.desc("shared_sentence_count"), ibis.asc("source"), ibis.asc("target")])
         .limit(limit)
     )
+
+
+def topic_entity_counts(
+    sentence_topics: ir.Table, kb_mentions: ir.Table, topics: Sequence[str], entity_ids: Sequence[int]
+) -> ir.Table:
+    """Return how many sentences have each of ``topics`` and mention each of ``entity_ids``.
+
+    There is a ``(topic, kb_id, sentence_count)`` row per pair that shares a sentence, most sentences first and then by
+    topic and id. ``topics`` are topic names. Neither sequence may be empty.
+    """
+    assigned = sentence_topics.filter(sentence_topics["topic_name"].isin(topics)).drop_null(
+        _UNIT_ID_COLUMNS["sentence"]
+    )
+    # Several topics may have the same name, and count as one.
+    named = assigned.select(topic=assigned["topic_name"], sentence=sentence_key(assigned)).distinct()
+    pairs = named.inner_join(_kb_entity_sentences(kb_mentions, entity_ids), "sentence")
+    counts = pairs.group_by(["topic", pairs["kb_entity_id"].name("kb_id")]).aggregate(sentence_count=pairs.count())
+    return counts.order_by([ibis.desc("sentence_count"), ibis.asc("topic"), ibis.asc("kb_id")])

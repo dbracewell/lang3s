@@ -7,12 +7,14 @@
 		analyticsKbNetworkOptions,
 		analyticsOverviewOptions,
 		analyticsQueryOptions,
+		analyticsTopicEntityMatrixOptions,
 		analyticsTypeBreakdownOptions,
 		kbListEntitiesOptions,
 	} from "#lib/clients/core/@tanstack/svelte-query.gen.ts";
 	import {
 		BarChart,
 		ChartPanel,
+		Heatmap,
 		NetworkGraph,
 		StatTile,
 		Treemap,
@@ -24,6 +26,8 @@
 	import CoverageList from "#lib/features/overview/components/coverage-list.svelte";
 	import {
 		entityItems,
+		matrixAxes,
+		matrixCells,
 		networkEdges,
 		networkNodes,
 		panelStatus,
@@ -55,6 +59,9 @@
 	const networkQuery = createQuery(() =>
 		analyticsKbNetworkOptions({ client }),
 	);
+	const matrixQuery = createQuery(() =>
+		analyticsTopicEntityMatrixOptions({ client }),
+	);
 
 	const totals = $derived(totalsQuery.data);
 	// A corpus without documents replaces the whole page, so these panels are never empty.
@@ -80,6 +87,15 @@
 		networkNodes(networkQuery.data?.nodes ?? [], entityHref),
 	);
 	const entityEdges = $derived(networkEdges(networkQuery.data?.edges ?? []));
+	const matrix = $derived(
+		matrixQuery.data ?? { topics: [], entities: [], cells: [] },
+	);
+	const { rows, columns } = $derived(matrixAxes(matrix));
+	const sharedSentences = $derived(
+		matrixCells(matrix, (topic, kbId) =>
+			resolve(`/(main)/documents${documentFilterQuery({ topic, kbId })}`),
+		),
+	);
 </script>
 
 <!-- For "Corpus size", which the tiles replace once the totals are loaded. -->
@@ -222,6 +238,27 @@
 						nodes={entityNodes}
 						edges={entityEdges}
 						label="Entity network"
+					/>
+				</ChartPanel>
+			</div>
+			<div class="@[49rem]:col-span-2">
+				<ChartPanel
+					title="Topics and entities"
+					description="Number of sentences that mention the entity and have the topic"
+					status={panelStatus(
+						matrixQuery,
+						({ cells }) => cells.length === 0,
+					)}
+					emptyMessage="No topics with KB entities yet."
+					errorMessage="Could not load topics and entities."
+					onRetry={() => matrixQuery.refetch()}
+				>
+					<Heatmap
+						{rows}
+						{columns}
+						cells={sharedSentences}
+						label="Topics and entities"
+						emptyLabel="No shared sentences"
 					/>
 				</ChartPanel>
 			</div>

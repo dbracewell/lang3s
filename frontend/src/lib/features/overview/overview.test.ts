@@ -3,6 +3,8 @@ import type { KbEntitySummary } from "#lib/clients/core/types.gen.ts";
 import {
 	coverage,
 	entityItems,
+	matrixAxes,
+	matrixCells,
 	networkEdges,
 	networkNodes,
 	panelStatus,
@@ -256,6 +258,64 @@ describe("networkEdges", () => {
 		).toEqual([
 			{ source: "5", target: "7", weight: 9 },
 			{ source: "1", target: "12", weight: 2 },
+		]);
+	});
+});
+
+describe("matrixAxes", () => {
+	it("keeps the order and gives topics their raw name and entities their id as id, with safe labels", () => {
+		expect(
+			matrixAxes({
+				topics: ["Trade", "Climate", "Cli\u202Emate\u0007"],
+				entities: [
+					{ kb_id: 7, name: "Jane Doe" },
+					{ kb_id: 5, name: "Ac\u2066me\u0000" },
+				],
+				cells: [],
+			}),
+		).toEqual({
+			rows: [
+				{ id: "Trade", label: "Trade" },
+				{ id: "Climate", label: "Climate" },
+				{ id: "Cli\u202Emate\u0007", label: "Climate" },
+			],
+			columns: [
+				{ id: "7", label: "Jane Doe" },
+				{ id: "5", label: "Acme" },
+			],
+		});
+	});
+});
+
+describe("matrixCells", () => {
+	it("maps each cell by its axis ids, linked unless documents can't be filtered by the topic", () => {
+		// Two UTF-16 units each, but the API counts characters.
+		const longest = "\u{1D11E}".repeat(255);
+		const tooLong = "x".repeat(256);
+		const topics = ["Cli\u202Emate\u0007", longest, tooLong];
+
+		expect(
+			matrixCells(
+				{
+					topics,
+					entities: [{ kb_id: 7, name: "Jane Doe" }],
+					cells: topics.map((topic, index) => ({
+						topic,
+						kb_id: 7,
+						sentence_count: index + 3,
+					})),
+				},
+				(topic, kbId) => `/${topic}/${kbId}`,
+			),
+		).toEqual([
+			{
+				row: "Cli\u202Emate\u0007",
+				column: "7",
+				value: 3,
+				href: "/Cli\u202Emate\u0007/7",
+			},
+			{ row: longest, column: "7", value: 4, href: `/${longest}/7` },
+			{ row: tooLong, column: "7", value: 5 },
 		]);
 	});
 });

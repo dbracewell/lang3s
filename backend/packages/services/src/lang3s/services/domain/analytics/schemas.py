@@ -240,3 +240,35 @@ class KbNetwork(BaseModel):
 
     nodes: list[KbNetworkNode] = Field(description="Most mentions first, including entities without edges.")
     edges: list[KbNetworkEdge] = Field(description="Most shared sentences first, only between returned nodes.")
+
+
+class TopicEntityMatrixQuery(BaseModel):
+    """Query parameters of ``GET /analytics/topic_entity_matrix``; unknown parameters are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    topics: int = Field(default=10, ge=5, le=20, description="The most topics to return.")
+    entities: int = Field(default=10, ge=5, le=20, description="The most KB entities to return.")
+
+
+class TopicEntityMatrixEntity(BaseModel):
+    """One KB entity of ``GET /analytics/topic_entity_matrix``."""
+
+    kb_id: int
+    name: str
+
+
+class TopicEntityMatrixCell(BaseModel):
+    """The number of distinct sentences that have a topic and mention a KB entity."""
+
+    topic: str
+    kb_id: int
+    sentence_count: int
+
+
+class TopicEntityMatrix(BaseModel):
+    """Top topics and KB entities of one snapshot generation, returned by ``GET /analytics/topic_entity_matrix``."""
+
+    topics: list[str] = Field(description="Topic names, most sentences first.")
+    entities: list[TopicEntityMatrixEntity] = Field(description="Most mentions first.")
+    cells: list[TopicEntityMatrixCell] = Field(description="Only pairs that share a sentence, most sentences first.")
