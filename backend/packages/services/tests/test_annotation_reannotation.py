@@ -1570,6 +1570,7 @@ class _WorkerHarness:
         self.snapshot = MagicMock(name="write_batch_snapshot")
         self.topic = AsyncMock(name="send_to_topic_model")
         self.publish = AsyncMock(name="publish_event", return_value=1)
+        self.record_ids = AsyncMock(name="record_job_document_ids")
         self.logger = MagicMock(name="logger")
         self.redis = _FakeRedis(_LockState([]))
         self.repo = AsyncMock(name="JobRepository")
@@ -1600,6 +1601,7 @@ class _WorkerHarness:
         if patch_topic:
             monkeypatch.setattr(annotation_app, "send_to_topic_model", self.topic)
         monkeypatch.setattr(annotation_app, "publish_event", self.publish)
+        monkeypatch.setattr(annotation_app, "record_job_document_ids", self.record_ids)
         monkeypatch.setattr(annotation_app, "RedisAsyncClient", lambda *_a, **_kw: self.redis)
         monkeypatch.setattr(annotation_app, "get_local_logger", lambda: self.logger)
 

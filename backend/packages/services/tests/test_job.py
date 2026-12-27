@@ -629,6 +629,7 @@ async def test_annotation_worker_flattens_pipeline_batches_and_handles_empty_top
     monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
     monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
     monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
+    monkeypatch.setattr(annotation_app, "record_job_document_ids", AsyncMock())
 
     fake_session = AsyncMock()
 
@@ -871,6 +872,7 @@ async def test_ac3_annotation_worker_never_enqueues_on_analytics_update_queue(mo
     snapshot_mock = MagicMock(name="write_batch_snapshot")
     monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
     monkeypatch.setattr(annotation_app, "publish_event", AsyncMock(return_value=1))
+    monkeypatch.setattr(annotation_app, "record_job_document_ids", AsyncMock())
 
     @asynccontextmanager
     async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
@@ -963,6 +965,7 @@ async def test_ac6_worker_snapshot_failure_keeps_docs_saved_and_completed(monkey
     monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
     publish_mock = AsyncMock(return_value=1)
     monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
+    monkeypatch.setattr(annotation_app, "record_job_document_ids", AsyncMock())
     logger = MagicMock(name="logger")
     monkeypatch.setattr(annotation_app, "get_local_logger", lambda: logger)
 
