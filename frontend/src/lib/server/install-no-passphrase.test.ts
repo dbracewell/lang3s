@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // input passphrase (an empty buffer compares equal to an empty buffer).
 
 const mocks = vi.hoisted(() => ({
+	configured: undefined as string | undefined,
 	createUser: vi.fn(),
 	signInEmail: vi.fn(),
 	hasUsers: vi.fn(() => false),
@@ -12,7 +13,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("$app/env/private", () => ({
 	ORIGIN: "http://localhost:5173",
-	ADMIN_PASSPHRASE: "",
+	get ADMIN_PASSPHRASE() {
+		return mocks.configured;
+	},
 }));
 
 vi.mock("#lib/server/auth.ts", () => ({
@@ -34,11 +37,14 @@ afterEach(() => {
 
 describe("install with no ADMIN_PASSPHRASE configured", () => {
 	it.each([
-		["an empty passphrase", ""],
-		["a non-empty passphrase", "anything"],
+		["unset", undefined, "an empty passphrase", ""],
+		["unset", undefined, "a non-empty passphrase", "anything"],
+		["empty", "", "an empty passphrase", ""],
+		["empty", "", "a non-empty passphrase", "anything"],
 	])(
-		"returns the passphrase field error for %s and creates no user",
-		async (_label, passphrase) => {
+		"when it is %s (%j), returns the passphrase field error for %s and creates no user",
+		async (_state, configured, _label, passphrase) => {
+			mocks.configured = configured;
 			const result = await installAdmin({
 				name: "Admin",
 				email: "admin@example.com",

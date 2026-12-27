@@ -30,13 +30,26 @@ The variables are declared in [`src/env.ts`](src/env.ts):
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `AUTH_DATABASE_URL`  | SQLite file for better-auth (for example `local.db`). It's named apart from the backend's Postgres `DATABASE_URL` so a shell export can't feed one app's database to the other.                                                                                                                              |
 | `ORIGIN`             | The app's public base URL                                                                                                                                                                                                                                                                                    |
-| `BETTER_AUTH_SECRET` | Token signing secret. Use 32+ high-entropy characters in production                                                                                                                                                                                                                                          |
-| `ADMIN_PASSPHRASE`   | Unlocks `/install`                                                                                                                                                                                                                                                                                           |
+| `BETTER_AUTH_SECRET` | Token signing secret. Use 32+ high-entropy characters in production. Required in production, optional in development                                                                                                                                                                                         |
+| `ADMIN_PASSPHRASE`   | Unlocks `/install`. Optional: without it, `/install` stays locked                                                                                                                                                                                                                                            |
 | `SYSTEM_KEY`         | Sent by the backend in the `x-lang3s-system-key` header so `/api/verify` trusts the caller's IP in `x-lang3s-client-ip`, counting its 100-per-minute limit per client. Must equal the backend's `SYSTEM_KEY`. When empty or unset, `/api/verify` ignores that header and limits by the backend's own address |
 | `REDIS_HOST`         | Hostname or IP address of the Redis server used for event pub/sub. Matches the backend's `REDIS_HOST` (defaults to `localhost`)                                                                                                                                                                              |
 | `EVENTS_CHANNEL`     | Redis pub/sub channel for backend-to-frontend live events. Matches the backend's `EVENTS_CHANNEL` (defaults to `lang3s-events`)                                                                                                                                                                              |
 | `ADDRESS_HEADER`     | Client IP header set by a trusted reverse proxy (for example `x-real-ip`). Must match adapter-node's `ADDRESS_HEADER`; better-auth trusts no IP header when it's unset                                                                                                                                       |
 | `PUBLIC_BACKEND_URL` | Base URL of the backend API, exposed to the browser                                                                                                                                                                                                                                                          |
+
+`AUTH_DATABASE_URL`, `ORIGIN` and `PUBLIC_BACKEND_URL` are required to run the app. When `BETTER_AUTH_SECRET`, `ADMIN_PASSPHRASE` or `SYSTEM_KEY` is empty or unset, it is read from the file of that name in `/run/secrets`.
+
+## Running in production
+
+```bash
+pnpm --filter @lang3s/frontend build   # needs no settings or secrets
+cd frontend && node build              # listens on HOST:PORT, by default 0.0.0.0:3000
+```
+
+`node build` needs `build/`, `package.json` and the production dependencies. It takes its settings from the environment and `/run/secrets`, and does not read `.env`.
+
+Before it accepts requests, the server creates or migrates the auth database, and exits with an error if it can't. On `SIGTERM` it ends open `/api/stream` connections and exits within 10 seconds.
 
 ## How it fits together
 
@@ -86,11 +99,11 @@ This reads `http://localhost:23000/api/py/openapi.json` (configured in `openapi-
 | Type check               | `pnpm check` (svelte-check)                         |
 | Import boundaries        | `pnpm check-deps` (dependency-cruiser)              |
 | Mutation testing         | `pnpm test:mutation` (Stryker)                      |
-| Production build         | `pnpm build`, then `pnpm preview`                   |
+| Production build         | `pnpm build`, then `node build`                     |
 
 Run these from this folder, or from the root with `pnpm --filter @lang3s/frontend <script>`.
 
-- **Tests sit next to the code they cover:** `*.test.ts` runs in Node, `*.svelte.test.ts` runs in a headless Chromium browser, and `*.e2e.ts` runs under Playwright against a production build.
+- **Tests sit next to the code they cover:** `*.test.ts` runs in Node, `*.svelte.test.ts` runs in a headless Chromium browser, and `*.e2e.ts` runs under Playwright. `src/node-server.e2e.ts` builds the app and starts the production server itself.
 - **Import boundaries** are defined in [`.dependency-cruiser.cjs`](.dependency-cruiser.cjs):
     - Client code can't import `src/lib/server`.
     - `src/lib` can't import routes.

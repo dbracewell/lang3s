@@ -24,7 +24,10 @@ async function withInstallLock<T>(fn: () => Promise<T>): Promise<T> {
 	}
 }
 
-function verifyPassphrase(input: string, expected: string): boolean {
+function verifyPassphrase(
+	input: string,
+	expected: string | undefined,
+): boolean {
 	if (!expected) return false;
 	// Compare fixed-length digests so the comparison does not leak the passphrase length.
 	const a = createHash("sha256").update(input).digest();
