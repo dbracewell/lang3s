@@ -761,6 +761,38 @@ export const zDocument = z.object({
 });
 
 /**
+ * TopicEntityMatrixCell
+ *
+ * The number of distinct sentences that have a topic and mention a KB entity.
+ */
+export const zTopicEntityMatrixCell = z.object({
+    topic: z.string(),
+    kb_id: z.int(),
+    sentence_count: z.int()
+});
+
+/**
+ * TopicEntityMatrixEntity
+ *
+ * One KB entity of ``GET /analytics/topic_entity_matrix``.
+ */
+export const zTopicEntityMatrixEntity = z.object({
+    kb_id: z.int(),
+    name: z.string()
+});
+
+/**
+ * TopicEntityMatrix
+ *
+ * Top topics and KB entities of one snapshot generation, returned by ``GET /analytics/topic_entity_matrix``.
+ */
+export const zTopicEntityMatrix = z.object({
+    topics: z.array(z.string()),
+    entities: z.array(zTopicEntityMatrixEntity),
+    cells: z.array(zTopicEntityMatrixCell)
+});
+
+/**
  * TypeBreakdownNode
  *
  * One ontology node of ``GET /analytics/type_breakdown``, with the mentions mapped directly to it.
@@ -1050,6 +1082,16 @@ export const zAnalyticsKbNetworkQuery = z.object({
  * Successful Response
  */
 export const zAnalyticsKbNetworkResponse = zKbNetwork;
+
+export const zAnalyticsTopicEntityMatrixQuery = z.object({
+    topics: z.int().gte(5).lte(20).optional().default(10),
+    entities: z.int().gte(5).lte(20).optional().default(10)
+});
+
+/**
+ * Successful Response
+ */
+export const zAnalyticsTopicEntityMatrixResponse = zTopicEntityMatrix;
 
 export const zEntityCountsQuery = z.object({
     cursor: z.int().gte(1).lte(1000000).optional().default(1),

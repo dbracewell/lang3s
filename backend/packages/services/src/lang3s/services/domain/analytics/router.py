@@ -34,6 +34,8 @@ from .schemas import (
     EntityCountResponse,
     KbNetwork,
     KbNetworkQuery,
+    TopicEntityMatrix,
+    TopicEntityMatrixQuery,
     TypeBreakdownKind,
     TypeBreakdownNode,
 )
@@ -133,6 +135,23 @@ async def kb_network(
     """
     ontology = await ontology_repository.get_ontology()
     return await repository.kb_network(query.limit, {node.path: (node.name, node.color) for node in ontology.nodes})
+
+
+@analytics_router.get(
+    "/topic_entity_matrix",
+    operation_id="analyticsTopicEntityMatrix",
+    response_model=TopicEntityMatrix,
+)
+async def topic_entity_matrix(
+    query: Annotated[TopicEntityMatrixQuery, Query()],
+    repository: AnalyticsRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> TopicEntityMatrix:
+    """Return the largest topics, the most mentioned KB entities, and how many sentences each pair shares.
+
+    All lists are empty without a snapshot, without named topics, or without mentioned KB entities.
+    """
+    return await repository.topic_entity_matrix(query.topics, query.entities)
 
 
 @analytics_router.get(

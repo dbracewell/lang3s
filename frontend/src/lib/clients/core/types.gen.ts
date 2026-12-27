@@ -1435,6 +1435,68 @@ export type TextAnnotation = {
 };
 
 /**
+ * TopicEntityMatrix
+ *
+ * Top topics and KB entities of one snapshot generation, returned by ``GET /analytics/topic_entity_matrix``.
+ */
+export type TopicEntityMatrix = {
+    /**
+     * Topics
+     *
+     * Topic names, most sentences first.
+     */
+    topics: Array<string>;
+    /**
+     * Entities
+     *
+     * Most mentions first.
+     */
+    entities: Array<TopicEntityMatrixEntity>;
+    /**
+     * Cells
+     *
+     * Only pairs that share a sentence, most sentences first.
+     */
+    cells: Array<TopicEntityMatrixCell>;
+};
+
+/**
+ * TopicEntityMatrixCell
+ *
+ * The number of distinct sentences that have a topic and mention a KB entity.
+ */
+export type TopicEntityMatrixCell = {
+    /**
+     * Topic
+     */
+    topic: string;
+    /**
+     * Kb Id
+     */
+    kb_id: number;
+    /**
+     * Sentence Count
+     */
+    sentence_count: number;
+};
+
+/**
+ * TopicEntityMatrixEntity
+ *
+ * One KB entity of ``GET /analytics/topic_entity_matrix``.
+ */
+export type TopicEntityMatrixEntity = {
+    /**
+     * Kb Id
+     */
+    kb_id: number;
+    /**
+     * Name
+     */
+    name: string;
+};
+
+/**
  * TypeBreakdownNode
  *
  * One ontology node of ``GET /analytics/type_breakdown``, with the mentions mapped directly to it.
@@ -2772,6 +2834,56 @@ export type AnalyticsKbNetworkResponses = {
 };
 
 export type AnalyticsKbNetworkResponse = AnalyticsKbNetworkResponses[keyof AnalyticsKbNetworkResponses];
+
+export type AnalyticsTopicEntityMatrixData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Topics
+         *
+         * The most topics to return.
+         */
+        topics?: number;
+        /**
+         * Entities
+         *
+         * The most KB entities to return.
+         */
+        entities?: number;
+    };
+    url: '/analytics/topic_entity_matrix';
+};
+
+export type AnalyticsTopicEntityMatrixErrors = {
+    /**
+     * Bad Request
+     */
+    400: ErrorDetail;
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type AnalyticsTopicEntityMatrixError = AnalyticsTopicEntityMatrixErrors[keyof AnalyticsTopicEntityMatrixErrors];
+
+export type AnalyticsTopicEntityMatrixResponses = {
+    /**
+     * Successful Response
+     */
+    200: TopicEntityMatrix;
+};
+
+export type AnalyticsTopicEntityMatrixResponse = AnalyticsTopicEntityMatrixResponses[keyof AnalyticsTopicEntityMatrixResponses];
 
 export type EntityCountsData = {
     body?: never;

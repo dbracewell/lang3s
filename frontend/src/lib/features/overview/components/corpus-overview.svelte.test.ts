@@ -42,6 +42,7 @@ const ENTITIES = "/kb/entities";
 const ENTITY_TYPES = "/analytics/type_breakdown?kind=entity";
 const EVENT_TYPES = "/analytics/type_breakdown?kind=event";
 const NETWORK = "/analytics/kb_network";
+const MATRIX = "/analytics/topic_entity_matrix";
 /** The requests, by path and, where both panels use the same path, their `kind`. */
 type Path =
 	| typeof TOTALS
@@ -49,14 +50,38 @@ type Path =
 	| typeof ENTITIES
 	| typeof ENTITY_TYPES
 	| typeof EVENT_TYPES
-	| typeof NETWORK;
+	| typeof NETWORK
+	| typeof MATRIX;
 
 // Tailwind is not loaded in component tests. A treemap needs a height, and may take it from these.
-const HEIGHT_CSS = `
+// The others place the panels, and let a wide chart scroll inside its own.
+const LAYOUT_CSS = `
 	.h-64 { height: 16rem; }
 	.h-72 { height: 18rem; }
 	.h-80 { height: 20rem; }
 	.h-96 { height: 24rem; }
+	.grid { display: grid; }
+	.grid-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+	.\\@container { container-type: inline-size; }
+	@container (min-width: 49rem) {
+		.\\@\\[49rem\\]\\:grid-cols-2 {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.\\@\\[49rem\\]\\:col-span-2 { grid-column: span 2 / span 2; }
+	}
+	.relative { position: relative; }
+	.sticky { position: sticky; }
+	.left-0 { left: 0; }
+	.w-full { width: 100%; }
+	.max-w-full { max-width: 100%; }
+	.overflow-hidden { overflow: hidden; }
+	.overflow-auto { overflow: auto; }
+	.overflow-x-auto { overflow-x: auto; }
+	.whitespace-nowrap { white-space: nowrap; }
+	.sr-only {
+		position: absolute; width: 1px; height: 1px; margin: -1px;
+		overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+	}
 `;
 
 const TILES = ["Documents", "Sentences", "Entities", "Events"];
@@ -67,6 +92,7 @@ const PANELS = [
 	"Entity types",
 	"Event types",
 	"Entity network",
+	"Topics and entities",
 	"Coverage",
 ];
 
@@ -123,6 +149,19 @@ const NETWORK_BODY = {
 		networkNode(103, "John Roe", "Person", 30),
 	],
 	edges: [{ source: 101, target: 102, shared_sentence_count: 12 }],
+};
+
+const MATRIX_BODY = {
+	topics: ["Trade", "Climate"],
+	entities: [
+		{ kb_id: 102, name: "Jane Doe" },
+		{ kb_id: 101, name: "Acme Corp" },
+	],
+	cells: [
+		{ topic: "Climate", kb_id: 101, sentence_count: 1200 },
+		{ topic: "Trade", kb_id: 102, sentence_count: 5 },
+		{ topic: "Trade", kb_id: 101, sentence_count: 31 },
+	],
 };
 
 function networkNode(id: number, name: string, type: string, mentions: number) {
@@ -187,6 +226,7 @@ const respondOk = () => ({
 	[ENTITY_TYPES]: () => json(ENTITY_TYPES_BODY),
 	[EVENT_TYPES]: () => json(EVENT_TYPES_BODY),
 	[NETWORK]: () => json(NETWORK_BODY),
+	[MATRIX]: () => json(MATRIX_BODY),
 });
 
 function renderOverview(permissions: readonly Permission[] = []): Element {
@@ -247,6 +287,7 @@ const LOADED = {
 	"Entity types": "ready",
 	"Event types": "ready",
 	"Entity network": "ready",
+	"Topics and entities": "ready",
 	Coverage: "ready",
 };
 
@@ -264,6 +305,7 @@ function pageStateWhen(path: Path, state: "loading" | "error") {
 		[ENTITY_TYPES]: { ...LOADED, "Entity types": state },
 		[EVENT_TYPES]: { ...LOADED, "Event types": state },
 		[NETWORK]: { ...LOADED, "Entity network": state },
+		[MATRIX]: { ...LOADED, "Topics and entities": state },
 	}[path];
 }
 
@@ -279,13 +321,21 @@ const paramsOf = (path: Path) =>
 const legend = (title: string) =>
 	panel(title)?.querySelector('[data-slot="bar-chart-legend"]');
 
+/** The cells of the topic and entity table, by row. */
+const matrixRows = () =>
+	[...(panel("Topics and entities")?.querySelectorAll("tr") ?? [])]
+		.map((row) => [
+			...row.querySelectorAll<HTMLElement>('[data-slot="heatmap-cell"]'),
+		])
+		.filter((cells) => cells.length > 0);
+
 const tooltipText = () =>
 	text(document.querySelector('[data-slot="tooltip-content"]'));
 
 describe("CorpusOverview", () => {
 	beforeAll(() => {
 		const style = document.createElement("style");
-		style.textContent = HEIGHT_CSS;
+		style.textContent = LAYOUT_CSS;
 		document.head.append(style);
 	});
 
@@ -461,14 +511,18 @@ describe("CorpusOverview", () => {
 		);
 	});
 
-	it("shows the entity network above coverage and links each node to its KB page", async () => {
+	it("shows the entity network, then topics and entities, then coverage, and links each node to its KB page", async () => {
 		renderOverview();
 
 		await expect.poll(pageState).toEqual(LOADED);
 		const titles = [
 			...document.querySelectorAll('[data-slot="card-title"]'),
 		].map(text);
-		expect(titles.slice(-2)).toEqual(["Entity network", "Coverage"]);
+		expect(titles.slice(-3)).toEqual([
+			"Entity network",
+			"Topics and entities",
+			"Coverage",
+		]);
 		const inNetwork = (slot: string) => [
 			...panel("Entity network")!.querySelectorAll(
 				`[data-slot="${slot}"]`,
@@ -483,6 +537,124 @@ describe("CorpusOverview", () => {
 			)
 			.toEqual(["/kb/101", "/kb/102", "/kb/103"]);
 		expect(inNetwork("network-edge")).toHaveLength(1);
+	});
+
+	it("shows the shared sentences of the top 10 topics and entities, over the full width", async () => {
+		const container = renderOverview();
+		(container as HTMLElement).style.width = "1000px";
+
+		await expect.poll(pageState).toEqual(LOADED);
+		const [request, ...others] = paramsOf(MATRIX);
+		expect(others).toEqual([]);
+		// 10 is also the default.
+		expect({ topics: "10", entities: "10", ...request }).toEqual({
+			topics: "10",
+			entities: "10",
+		});
+		const widthOf = (title: string) =>
+			panel(title)!.getBoundingClientRect().width;
+		await expect
+			.poll(() => widthOf("Topics and entities"))
+			.toBeGreaterThan(1.5 * widthOf("Top topics"));
+
+		const heatmap = page.getByRole("table", {
+			name: "Topics and entities",
+			exact: true,
+		});
+		const headers = (role: "rowheader" | "columnheader") =>
+			heatmap.getByRole(role).elements().map(text).slice(-2);
+		expect(headers("rowheader")).toEqual(["Trade", "Climate"]);
+		expect(headers("columnheader")).toEqual(["Jane Doe", "Acme Corp"]);
+		for (const [row, names] of [
+			["5", "31"],
+			["No shared sentences", "1,200"],
+		].entries()) {
+			for (const [column, name] of names.entries()) {
+				await expect
+					.element(matrixRows()[row][column])
+					.toHaveAccessibleName(expect.stringContaining(name));
+			}
+		}
+	});
+
+	it("links each pair to the documents with both, unless the topic is too long to filter by", async () => {
+		const topics = [
+			"R&D #1 a+b 50%",
+			"Cli\u202Emate\u0007",
+			"x".repeat(256),
+		];
+		responders[MATRIX] = () =>
+			json({
+				topics,
+				entities: [{ kb_id: 101, name: "Acme Corp" }],
+				cells: topics.map((topic) => ({
+					topic,
+					kb_id: 101,
+					sentence_count: 1,
+				})),
+			});
+		renderOverview();
+
+		await expect.poll(matrixRows).toHaveLength(3);
+		const targets = matrixRows().map(([cell]) => {
+			const href = cell.getAttribute("href");
+			if (!href) return null;
+			const url = new URL(href, "http://localhost");
+			return [
+				url.pathname,
+				Object.fromEntries(url.searchParams),
+				url.hash,
+			];
+		});
+		expect(targets).toEqual([
+			["/documents", { topic: topics[0], kb_id: "101" }, ""],
+			["/documents", { topic: topics[1], kb_id: "101" }, ""],
+			null,
+		]);
+	});
+
+	it("scrolls a wide topic and entity table inside its panel on a narrow screen", async () => {
+		const name = (kind: string, index: number) =>
+			`${kind} ${index} ${"with a long name ".repeat(4)}`;
+		const indexes = Array.from({ length: 20 }, (_, index) => index);
+		const topics = indexes.map((index) => name("Topic", index));
+		responders[MATRIX] = () =>
+			json({
+				topics,
+				entities: indexes.map((index) => ({
+					kb_id: index,
+					name: name("Entity", index),
+				})),
+				cells: topics.map((topic, index) => ({
+					topic,
+					kb_id: index,
+					sentence_count: 1 + index,
+				})),
+			});
+		await page.viewport(375, 800);
+		try {
+			const container = renderOverview() as HTMLElement;
+			container.style.width = "auto";
+
+			await expect.poll(pageState).toEqual(LOADED);
+			const element = panel("Topics and entities")!;
+			const scrolls = () =>
+				[...element.querySelectorAll("*")].some(
+					(item) =>
+						item.scrollWidth > item.clientWidth + 1 &&
+						["auto", "scroll"].includes(
+							getComputedStyle(item).overflowX,
+						),
+				);
+			await expect.poll(scrolls).toBe(true);
+			const root = document.documentElement;
+			expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+			expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(
+				root.clientWidth,
+			);
+		} finally {
+			await page.viewport(414, 896);
+		}
 	});
 
 	it.each<[string, Partial<AnalyticsOverview>, string[], string[]]>([
@@ -551,6 +723,7 @@ describe("CorpusOverview", () => {
 				[ENTITY_TYPES]: () => json([]),
 				[EVENT_TYPES]: () => json([]),
 				[NETWORK]: () => json({ nodes: [], edges: [] }),
+				[MATRIX]: () => json({ topics: [], entities: [], cells: [] }),
 			};
 			const container = renderOverview(permissions);
 
@@ -565,6 +738,7 @@ describe("CorpusOverview", () => {
 				"Entity types": "absent",
 				"Event types": "absent",
 				"Entity network": "absent",
+				"Topics and entities": "absent",
 				Coverage: "absent",
 			});
 			expect(
@@ -587,6 +761,13 @@ describe("CorpusOverview", () => {
 			{ ...NETWORK_BODY, edges: [] },
 			"No connected entities yet.",
 		],
+		// Topics and entities that share no sentence make an empty table.
+		[
+			"Topics and entities",
+			MATRIX,
+			{ ...MATRIX_BODY, cells: [] },
+			"No topics with KB entities yet.",
+		],
 	])(
 		"shows an empty message only in %s when it has nothing to show",
 		async (title, path, body, message) => {
@@ -607,6 +788,7 @@ describe("CorpusOverview", () => {
 		ENTITY_TYPES,
 		EVENT_TYPES,
 		NETWORK,
+		MATRIX,
 	])("shows everything else while %s is still loading", async (path) => {
 		responders[path] = () => new Promise<Response>(() => {});
 		renderOverview();
@@ -614,21 +796,23 @@ describe("CorpusOverview", () => {
 		await expect.poll(pageState).toEqual(pageStateWhen(path, "loading"));
 	});
 
-	it.each<[string, Path]>([
-		["Corpus size", TOTALS],
-		["Coverage", TOTALS],
-		["Top topics", TOPICS],
-		["Top entities", ENTITIES],
-		["Entity types", ENTITY_TYPES],
-		["Event types", EVENT_TYPES],
-		["Entity network", NETWORK],
+	it.each<[string, Path, string]>([
+		["Corpus size", TOTALS, "Could not load the corpus size."],
+		["Coverage", TOTALS, "Could not load coverage."],
+		["Top topics", TOPICS, "Could not load topics."],
+		["Top entities", ENTITIES, "Could not load KB entities."],
+		["Entity types", ENTITY_TYPES, "Could not load entity types."],
+		["Event types", EVENT_TYPES, "Could not load event types."],
+		["Entity network", NETWORK, "Could not load the entity network."],
+		["Topics and entities", MATRIX, "Could not load topics and entities."],
 	])(
 		"limits a failure to its panels and recovers with Retry in %s",
-		async (title, path) => {
+		async (title, path, message) => {
 			responders[path] = fail;
 			const container = renderOverview();
 
 			await expect.poll(pageState).toEqual(pageStateWhen(path, "error"));
+			expect(text(panel(title))).toContain(message);
 			expect(container.textContent).not.toContain(SERVER_SECRET);
 
 			responders[path] = respondOk()[path];
@@ -655,6 +839,7 @@ describe("CorpusOverview", () => {
 			[ENTITY_TYPES]: fail,
 			[EVENT_TYPES]: fail,
 			[NETWORK]: fail,
+			[MATRIX]: fail,
 		};
 		await queryClient.invalidateQueries();
 		expect(
@@ -662,7 +847,7 @@ describe("CorpusOverview", () => {
 				.getQueryCache()
 				.getAll()
 				.map((query) => query.state.status),
-		).toEqual(Array(6).fill("error"));
+		).toEqual(Array(7).fill("error"));
 		// Nothing should change, so give a wrong update time to reach the page.
 		await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -697,13 +882,29 @@ describe("CorpusOverview", () => {
 					networkNode(102, "Jane\u0007", "Per\u0000son", 5),
 				],
 			});
+		responders[MATRIX] = () =>
+			json({
+				topics: ["Cli\u202Emate\u0007"],
+				entities: [{ kb_id: 1, name: "Ac\u2066me" }],
+				cells: [
+					{
+						topic: "Cli\u202Emate\u0007",
+						kb_id: 1,
+						sentence_count: 2,
+					},
+				],
+			});
 		const container = renderOverview();
 
 		await expect.poll(() => panelState("Entity network")).toBe("ready");
+		await expect.poll(matrixRows).toHaveLength(1);
 		await expect.poll(() => rowTexts("Top topics")).toEqual(["Climate 2"]);
 		await expect.poll(() => rowTexts("Top entities")).toEqual(["Acme 5"]);
 		expect(text(legend("Top entities"))).toBe("Organization");
 		expect(unsafeIn(container.textContent)).toEqual([]);
+		expect(unsafeIn(matrixRows()[0][0].getAttribute("aria-label"))).toEqual(
+			[],
+		);
 
 		for (const [title, label, shown] of [
 			["Top topics", "Climate", ["Climate"]],

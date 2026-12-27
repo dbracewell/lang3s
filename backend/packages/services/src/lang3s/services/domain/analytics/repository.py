@@ -30,6 +30,9 @@ from .schemas import (
     KbNetwork,
     KbNetworkEdge,
     KbNetworkNode,
+    TopicEntityMatrix,
+    TopicEntityMatrixCell,
+    TopicEntityMatrixEntity,
     TypeBreakdownKind,
 )
 
@@ -155,6 +158,42 @@ class AnalyticsRepository:
                 kb_mentions, [node.kb_id for node in nodes], MIN_SHARED_SENTENCES, MAX_NETWORK_EDGES
             )
             return KbNetwork(nodes=nodes, edges=[KbNetworkEdge(**r) for r in pairs.to_pyarrow().to_pylist()])
+
+        return await DuckDBRunner(logger=logger).run(fn)
+
+    async def topic_entity_matrix(self, topic_limit: int, entity_limit: int) -> TopicEntityMatrix:
+        """Return the top topics and KB entities of one snapshot generation and the sentences that each pair shares.
+
+        Args:
+            topic_limit: The most topics to return.
+            entity_limit: The most entities to return.
+        """
+
+        def fn(con: DuckDBBackend) -> TopicEntityMatrix:
+            empty = TopicEntityMatrix(topics=[], entities=[], cells=[])
+            # Resolved once, so that both axes and the cells are of one generation.
+            generation = generations.current_generation_dir(self.root)
+            if generation is None:
+                return empty
+            sentence_topics = sources.sentence_topics(con, self.root, generation=generation)
+            kb_mentions = sources.kb_mentions(con, self.root, generation=generation)
+            kb_entities = sources.kb_entities(con, self.root, generation=generation)
+            if sentence_topics is None or kb_mentions is None or kb_entities is None:
+                return empty
+            top_topics = queries.topic_series(sentence_topics, "sentence_count").limit(topic_limit)
+            topics = [str(r["display"]) for r in top_topics.to_pyarrow().to_pylist()]
+            top_entities = queries.most_mentioned_kb_entities(kb_mentions, kb_entities, entity_limit)
+            entities = [
+                TopicEntityMatrixEntity(kb_id=int(r["kb_entity_id"]), name=str(r["canonical_name"]))
+                for r in top_entities.to_pyarrow().to_pylist()
+            ]
+            if not topics or not entities:
+                return empty
+            counts = queries.topic_entity_counts(
+                sentence_topics, kb_mentions, topics, [entity.kb_id for entity in entities]
+            )
+            cells = [TopicEntityMatrixCell(**r) for r in counts.to_pyarrow().to_pylist()]
+            return TopicEntityMatrix(topics=topics, entities=entities, cells=cells)
 
         return await DuckDBRunner(logger=logger).run(fn)
 
