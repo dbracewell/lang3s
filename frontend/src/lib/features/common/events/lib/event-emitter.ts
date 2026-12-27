@@ -9,6 +9,7 @@ type MessageListener = (data: EventMessage) => void;
 const globalWithEmitter = globalThis as typeof globalThis & {
 	sseEmitter?: EventEmitter;
 	sseUserCounts?: Map<string, number>;
+	sseClosers?: Set<() => void>;
 };
 
 if (!globalWithEmitter.sseEmitter) {
@@ -18,13 +19,22 @@ if (!globalWithEmitter.sseEmitter) {
 if (!globalWithEmitter.sseUserCounts) {
 	globalWithEmitter.sseUserCounts = new Map<string, number>();
 }
+if (!globalWithEmitter.sseClosers) {
+	globalWithEmitter.sseClosers = new Set();
+}
 
 export const sseEmitter = globalWithEmitter.sseEmitter;
 const sseUserCounts = globalWithEmitter.sseUserCounts;
+const sseClosers = globalWithEmitter.sseClosers;
 
+/**
+ * Adds a stream's message listener. `onClose` must end that stream; `closeSseStreams` calls it. Returns a function
+ * that removes both, or null when the server or the user has too many streams.
+ */
 export function subscribeSse(
 	listener: MessageListener,
 	userId?: string,
+	onClose?: () => void,
 ): (() => void) | null {
 	if (sseEmitter.listenerCount("message") >= MAX_SSE_LISTENERS) return null;
 	if (userId) {
@@ -33,11 +43,13 @@ export function subscribeSse(
 		sseUserCounts.set(userId, currentForUser + 1);
 	}
 	sseEmitter.on("message", listener);
+	if (onClose) sseClosers.add(onClose);
 	let active = true;
 	return () => {
 		if (!active) return;
 		active = false;
 		sseEmitter.off("message", listener);
+		if (onClose) sseClosers.delete(onClose);
 		if (userId) {
 			const remaining = (sseUserCounts.get(userId) ?? 1) - 1;
 			if (remaining <= 0) {
@@ -56,7 +68,13 @@ export function sseListenerCount(userId?: string): number {
 	return sseEmitter.listenerCount("message");
 }
 
+/** Ends every open stream, for a server that is shutting down. */
+export function closeSseStreams(): void {
+	for (const close of [...sseClosers]) close();
+}
+
 export function resetSseListenersForTests(): void {
 	sseEmitter.removeAllListeners("message");
 	sseUserCounts.clear();
+	sseClosers.clear();
 }

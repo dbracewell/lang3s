@@ -121,7 +121,7 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 			};
 
 			try {
-				unsubscribe = subscribeSse(onMessage, user.id);
+				unsubscribe = subscribeSse(onMessage, user.id, cleanup);
 				if (!unsubscribe) {
 					cleanup();
 					return;

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	closeSseStreams,
 	MAX_SSE_LISTENERS,
 	MAX_SSE_LISTENERS_PER_USER,
 	resetSseListenersForTests,
@@ -928,4 +929,38 @@ describe("GET /api/stream re-check failure modes (story 027 criterion 1, fail cl
 			expect(sibling.response.status).toBe(200);
 		},
 	);
+});
+
+// Story 180-frontend-node-server, criterion 8: an open stream must not keep the server from shutting down.
+describe("closeSseStreams", () => {
+	it("ends every open stream and releases its listener and timers", async () => {
+		vi.useFakeTimers();
+		const readers = await Promise.all(
+			[USER_ID, USER_ID, OTHER_USER_ID].map(async (id) =>
+				reader((await get({ user: { id } })).response),
+			),
+		);
+		expect(sseListenerCount()).toBe(3);
+
+		closeSseStreams();
+
+		expect(sseListenerCount()).toBe(0);
+		expect(sseListenerCount(USER_ID)).toBe(0);
+		expect(sseListenerCount(OTHER_USER_ID)).toBe(0);
+		expect(vi.getTimerCount()).toBe(0);
+		for (const r of readers) {
+			expect(await drain(r)).toEqual({
+				texts: [CONNECTED_CHUNK],
+				done: true,
+			});
+		}
+	});
+
+	it("forgets a stream that has already ended", () => {
+		const onClose = vi.fn();
+		const unsubscribe = subscribeSse(() => {}, USER_ID, onClose);
+		unsubscribe!();
+		closeSseStreams();
+		expect(onClose).not.toHaveBeenCalled();
+	});
 });

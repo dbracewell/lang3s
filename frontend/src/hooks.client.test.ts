@@ -62,6 +62,13 @@ describe("hooks.client handleError", () => {
 				auth: { api: {} },
 				hasUsers: () => true,
 			}));
+			// Imported by hooks.server.ts for its `init` hook; the real ones load the auth and Redis settings.
+			vi.doMock("#lib/server/auth-migrate.ts", () => ({
+				migrateAuthDatabase: vi.fn(),
+			}));
+			vi.doMock("#lib/server/shutdown.ts", () => ({
+				registerShutdown: vi.fn(),
+			}));
 			vi.doMock("better-auth/svelte-kit", () => ({
 				svelteKitHandler: vi.fn(),
 			}));
@@ -74,6 +81,8 @@ describe("hooks.client handleError", () => {
 				expect(await handle(new Error(SECRET))).toEqual(serverResult);
 			} finally {
 				vi.doUnmock("#lib/server/auth.ts");
+				vi.doUnmock("#lib/server/auth-migrate.ts");
+				vi.doUnmock("#lib/server/shutdown.ts");
 				vi.doUnmock("better-auth/svelte-kit");
 			}
 		});

@@ -1,8 +1,31 @@
 import { auth, hasUsers } from "#lib/server/auth.ts";
+import { migrateAuthDatabase } from "#lib/server/auth-migrate.ts";
+import { registerShutdown } from "#lib/server/shutdown.ts";
 import { building, dev } from "$app/env";
 import { redirect } from "@sveltejs/kit";
-import type { Handle, HandleServerError } from "@sveltejs/kit/hooks";
+import type {
+	Handle,
+	HandleServerError,
+	ServerInit,
+} from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
+
+/**
+ * Prepares the production server. adapter-node awaits this before it accepts requests, so a server whose auth
+ * database cannot be migrated exits without serving any.
+ */
+export const init: ServerInit = async () => {
+	if (dev || building) return;
+	try {
+		await migrateAuthDatabase();
+	} catch (error) {
+		console.error(
+			`Could not migrate the auth database: ${error instanceof Error ? error.message : "unknown error"}`,
+		);
+		process.exit(1);
+	}
+	registerShutdown();
+};
 
 const PUBLIC_PATHS = [
 	"/auth",

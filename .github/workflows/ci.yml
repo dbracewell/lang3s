@@ -233,8 +233,8 @@ jobs:
         run: pnpm exec playwright install-deps
         working-directory: frontend
 
-      # The Playwright web server builds the app, and SvelteKit's env validation
-      # (frontend/src/env.ts) requires these. Random per-run values, so no secret lives in the repo.
+      # Let a test load the real settings (frontend/src/env.ts). None needs them today: the end-to-end
+      # tests set their own. Random per-run values, so no secret lives in the repo.
       - name: Generate throwaway auth values for the test build
         if: steps.changes.outputs.code == 'true'
         run: |

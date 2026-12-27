@@ -10,6 +10,7 @@ import {
 	RATE_LIMIT_MESSAGE,
 } from "#lib/server/rate-limit.ts";
 import { roleHasPermissions } from "#lib/server/role-permissions.ts";
+import { building } from "$app/env";
 import {
 	ADDRESS_HEADER,
 	AUTH_DATABASE_URL,
@@ -23,9 +24,15 @@ import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { admin as adminPlugin, jwt } from "better-auth/plugins";
 import { sveltekitCookies } from "better-auth/svelte-kit";
 import Database from "better-sqlite3";
-if (!AUTH_DATABASE_URL) throw new Error("AUTH_DATABASE_URL is not set");
 
-export const db = new Database(AUTH_DATABASE_URL);
+if (!building && !AUTH_DATABASE_URL) {
+	throw new Error("AUTH_DATABASE_URL is not set");
+}
+
+// `vite build` loads this module to analyse the routes, with no settings and without serving requests. While
+// `building`, the database is in memory and the base URL and secret below are placeholders, as better-auth
+// refuses to start without a secret.
+export const db = new Database(building ? ":memory:" : AUTH_DATABASE_URL);
 
 export function hasUsers(): boolean {
 	const row = db.prepare("SELECT 1 FROM user LIMIT 1").get();
@@ -116,8 +123,10 @@ const addressHeader = ADDRESS_HEADER?.trim().toLowerCase();
 const ipAddressHeaders = addressHeader ? [addressHeader] : [];
 
 export const auth = betterAuth({
-	baseURL: ORIGIN,
-	secret: BETTER_AUTH_SECRET,
+	baseURL: building ? "http://localhost" : ORIGIN,
+	secret: building
+		? "placeholder-used-only-while-building"
+		: BETTER_AUTH_SECRET,
 	database: db,
 	user: {
 		additionalFields: {

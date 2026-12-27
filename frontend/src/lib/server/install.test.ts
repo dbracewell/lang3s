@@ -119,7 +119,7 @@ function install(
 ) {
 	return installAdmin({
 		...ADMIN,
-		passphrase: ADMIN_PASSPHRASE,
+		passphrase: ADMIN_PASSPHRASE!,
 		...overrides,
 	});
 }
