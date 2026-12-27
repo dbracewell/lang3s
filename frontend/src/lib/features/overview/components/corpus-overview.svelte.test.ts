@@ -87,6 +87,7 @@ const LAYOUT_CSS = `
 const TILES = ["Documents", "Sentences", "Entities", "Events"];
 const PANELS = [
 	"Corpus size",
+	"Start here",
 	"Top topics",
 	"Top entities",
 	"Entity types",
@@ -269,6 +270,14 @@ function panelState(title: string): string {
 	return "ready";
 }
 
+/** The suggestions in "Start here", in order: the sentence of each link, or "loading". */
+const suggestions = () =>
+	[
+		...(panel("Start here")?.querySelectorAll(
+			'a, [data-slot="skeleton"]',
+		) ?? []),
+	].map((element) => (element.matches("a") ? text(element) : "loading"));
+
 /** The state of the page: "Corpus size" is only there while the tiles are not. */
 function pageState(): Record<string, unknown> {
 	return {
@@ -276,12 +285,28 @@ function pageState(): Record<string, unknown> {
 		...Object.fromEntries(
 			PANELS.map((title) => [title, panelState(title)]),
 		),
+		suggestions: suggestions(),
 	};
 }
+
+/** The suggestions in order, by the request each one takes its data from. */
+const SUGGESTIONS: [Path, string][] = [
+	[TOPICS, "The largest topic is Climate, with 450 sentences."],
+	[ENTITIES, "The most mentioned entity is Acme Corp, with 1,400 mentions."],
+	[
+		NETWORK,
+		"Among the top entities, Acme Corp and Jane Doe share the most sentences: 12.",
+	],
+	[
+		ENTITY_TYPES,
+		"The most common entity type is Organization, with 3,000 direct mentions.",
+	],
+];
 
 const LOADED = {
 	tiles: 4,
 	"Corpus size": "absent",
+	"Start here": "ready",
 	"Top topics": "ready",
 	"Top entities": "ready",
 	"Entity types": "ready",
@@ -289,11 +314,20 @@ const LOADED = {
 	"Entity network": "ready",
 	"Topics and entities": "ready",
 	Coverage: "ready",
+	suggestions: SUGGESTIONS.map(([, sentence]) => sentence),
 };
+
+/** The suggestions when only the request to `path` is loading, or gives nothing to suggest. */
+const suggestionsWhen = (path: Path, state: "loading" | "error" | "empty") =>
+	SUGGESTIONS.flatMap(([source, sentence]) => {
+		if (source !== path) return [sentence];
+		return state === "loading" ? ["loading"] : [];
+	});
 
 /** The page when only the request to `path` is still loading or failed. */
 function pageStateWhen(path: Path, state: "loading" | "error") {
-	return {
+	const suggestions = suggestionsWhen(path, state);
+	const panels = {
 		[TOTALS]: {
 			...LOADED,
 			tiles: 0,
@@ -307,6 +341,11 @@ function pageStateWhen(path: Path, state: "loading" | "error") {
 		[NETWORK]: { ...LOADED, "Entity network": state },
 		[MATRIX]: { ...LOADED, "Topics and entities": state },
 	}[path];
+	return {
+		...panels,
+		"Start here": suggestions.includes("loading") ? "loading" : "ready",
+		suggestions,
+	};
 }
 
 const rows = (title: string) =>
@@ -387,6 +426,118 @@ describe("CorpusOverview", () => {
 			["Events", "6,789", undefined],
 		]);
 		expect(text(tile("Entities"))).toMatch(/54,321.*mentions/);
+	});
+
+	it("suggests where to start between the tiles and the charts, over the full width, without extra requests", async () => {
+		const container = renderOverview();
+		(container as HTMLElement).style.width = "1000px";
+
+		await expect.poll(pageState).toEqual(LOADED);
+		const titles = [
+			...document.querySelectorAll('[data-slot="card-title"]'),
+		].map(text);
+		// The title of a tile is its value.
+		expect(titles.slice(3, 6)).toEqual([
+			"6,789",
+			"Start here",
+			"Top topics",
+		]);
+		const widthOf = (title: string) =>
+			panel(title)!.getBoundingClientRect().width;
+		await expect
+			.poll(() => widthOf("Start here"))
+			.toBeGreaterThan(1.5 * widthOf("Top topics"));
+
+		// Each list item is one link, with nothing around it.
+		expect(rowTexts("Start here")).toEqual(LOADED.suggestions);
+		const targets = rows("Start here")
+			.getByRole("link")
+			.elements()
+			.map((link) => {
+				const url = new URL(
+					link.getAttribute("href")!,
+					"http://localhost",
+				);
+				return [url.pathname, Object.fromEntries(url.searchParams)];
+			});
+		expect(targets).toEqual([
+			["/documents", { topic: "Climate" }],
+			["/kb/101", {}],
+			["/kb/101", {}],
+			["/kb", { nodes: '["ALL.Entity.Organization"]' }],
+		]);
+		expect(requests.map(({ path }) => path).sort()).toEqual(
+			Object.keys(respondOk()).sort(),
+		);
+	});
+
+	it("hides the suggestions only once all their requests have finished with nothing to suggest", async () => {
+		let finish = (_response: Response) => {};
+		responders[TOPICS] = fail;
+		responders[ENTITIES] = () => json({ items: [] });
+		responders[NETWORK] = () => json({ ...NETWORK_BODY, edges: [] });
+		responders[ENTITY_TYPES] = () =>
+			new Promise<Response>((resolve) => (finish = resolve));
+		renderOverview();
+
+		const nothing = {
+			...LOADED,
+			"Top topics": "error",
+			"Top entities": "empty",
+			"Entity network": "empty",
+		};
+		await expect.poll(pageState).toEqual({
+			...nothing,
+			"Entity types": "loading",
+			"Start here": "loading",
+			suggestions: ["loading"],
+		});
+
+		finish(json([]));
+		await expect.poll(pageState).toEqual({
+			...nothing,
+			"Entity types": "empty",
+			"Start here": "absent",
+			suggestions: [],
+		});
+	});
+
+	it("shows markup in the suggested names as text, and links the exact topic", async () => {
+		const markup = (name: string) =>
+			`<img src=x onerror="alert(1)"> R&D #1 a+b 50% ${name}`;
+		responders[TOPICS] = () =>
+			json({ items: [{ display: markup("Topic"), value: 2 }] });
+		responders[ENTITIES] = () =>
+			json({ items: [entity(1, markup("Entity"), "Person", "RED", 2)] });
+		responders[NETWORK] = () =>
+			json({
+				nodes: [
+					networkNode(1, markup("First"), "Person", 3),
+					networkNode(2, markup("Second"), "Person", 2),
+				],
+				edges: [{ source: 1, target: 2, shared_sentence_count: 2 }],
+			});
+		responders[ENTITY_TYPES] = () =>
+			json([typeNode("ALL.Type", null, markup("Type"), 2)]);
+		renderOverview();
+
+		await expect
+			.poll(suggestions)
+			.toEqual([
+				`The largest topic is ${markup("Topic")}, with 2 sentences.`,
+				`The most mentioned entity is ${markup("Entity")}, with 2 mentions.`,
+				`Among the top entities, ${markup("First")} and ${markup("Second")} share the most sentences: 2.`,
+				`The most common entity type is ${markup("Type")}, with 2 direct mentions.`,
+			]);
+		expect(panel("Start here")?.querySelector("img")).toBeNull();
+		const href = panel("Start here")!
+			.querySelector("a")!
+			.getAttribute("href")!;
+		const { searchParams, hash } = new URL(href, "http://localhost");
+		expect([[...searchParams], hash]).toEqual([
+			[["topic", markup("Topic")]],
+			"",
+		]);
 	});
 
 	it("requests the top 10 topics by sentence count and keeps their order", async () => {
@@ -711,20 +862,13 @@ describe("CorpusOverview", () => {
 	])(
 		"replaces all tiles and panels when there are no documents, %s",
 		async (_name, permissions, hrefs) => {
-			responders = {
-				[TOTALS]: () =>
-					json(
-						Object.fromEntries(
-							Object.keys(TOTALS_BODY).map((key) => [key, 0]),
-						),
+			// The other requests still give data, so a panel outside the replaced part would show.
+			responders[TOTALS] = () =>
+				json(
+					Object.fromEntries(
+						Object.keys(TOTALS_BODY).map((key) => [key, 0]),
 					),
-				[TOPICS]: () => json({ items: [] }),
-				[ENTITIES]: () => json({ items: [] }),
-				[ENTITY_TYPES]: () => json([]),
-				[EVENT_TYPES]: () => json([]),
-				[NETWORK]: () => json({ nodes: [], edges: [] }),
-				[MATRIX]: () => json({ topics: [], entities: [], cells: [] }),
-			};
+				);
 			const container = renderOverview(permissions);
 
 			await expect
@@ -733,6 +877,7 @@ describe("CorpusOverview", () => {
 			expect(pageState()).toEqual({
 				tiles: 0,
 				"Corpus size": "absent",
+				"Start here": "absent",
 				"Top topics": "absent",
 				"Top entities": "absent",
 				"Entity types": "absent",
@@ -740,6 +885,7 @@ describe("CorpusOverview", () => {
 				"Entity network": "absent",
 				"Topics and entities": "absent",
 				Coverage: "absent",
+				suggestions: [],
 			});
 			expect(
 				[...container.querySelectorAll("a")].map((link) =>
@@ -774,9 +920,11 @@ describe("CorpusOverview", () => {
 			responders[path] = () => json(body);
 			renderOverview();
 
-			await expect
-				.poll(pageState)
-				.toEqual({ ...LOADED, [title]: "empty" });
+			await expect.poll(pageState).toEqual({
+				...LOADED,
+				[title]: "empty",
+				suggestions: suggestionsWhen(path, "empty"),
+			});
 			expect(text(panel(title))).toContain(message);
 		},
 	);
