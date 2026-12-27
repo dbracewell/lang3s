@@ -3,6 +3,7 @@
 Meant for new or development databases. It creates what is missing and never migrates or drops anything, then
 stamps the database at the Alembic head so ``alembic upgrade head`` has nothing to apply.
 ``push`` also loads the default ontology; ``seed-ontology`` loads only the ontology.
+``prepare`` creates an empty database or migrates an existing one, so it can run on every start (see ``prepare.py``).
 ``nuke --yes`` drops and recreates the ``public`` schema, deleting every table and row in it, then deletes the
 analytics data directory.
 """
@@ -18,7 +19,7 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, make_url, text
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from lang3s.core import config, get_logger
@@ -36,6 +37,7 @@ NUKE_STATEMENTS = (
     "GRANT ALL ON SCHEMA public TO CURRENT_USER",
     "GRANT ALL ON SCHEMA public TO PUBLIC",
 )
+PREPARE_CONNECT_TIMEOUT = 5
 ALEMBIC_INI = Path(__file__).resolve().parents[4] / "alembic.ini"
 
 logger = get_logger(__name__)
@@ -141,6 +143,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lang3s.services.db")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("push", help="create the extensions, tables and partitions, then load the ontology")
+    commands.add_parser("prepare", help="create an empty database, or apply the missing migrations to an existing one")
     commands.add_parser("seed-ontology", help="load the missing default ontology nodes and mappings")
     nuke_parser = commands.add_parser(
         "nuke", help="drop and recreate the public schema and delete the analytics data directory"
@@ -149,6 +152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "push":
         return _run_push()
+    if args.command == "prepare":
+        return _run_prepare()
     if args.command == "seed-ontology":
         return _run_seed()
     if args.command == "nuke":
@@ -166,14 +171,18 @@ def _log_seed_error(error: OntologySeedError) -> None:
     logger.error("Could not load the ontology: %s. Nothing was loaded.", error)
 
 
-def _create_engine() -> Engine | None:
+def _create_engine(connect_timeout: int | None = None) -> Engine | None:
     """Build the sync engine, or log that the database URL is invalid and return ``None``.
+
+    ``connect_timeout`` limits each connection attempt, in seconds, unless the URL sets its own.
 
     The URL and the parser's message are never logged, since either may contain credentials. SQLAlchemy raises
     ``ArgumentError`` for an unparseable URL and ``ValueError`` for some malformed parts, such as a non-numeric port.
     """
     url = sync_database_url(config.require_database_url())
     try:
+        if connect_timeout is not None and "connect_timeout" not in make_url(url).query:
+            return create_engine(url, connect_args={"connect_timeout": connect_timeout})
         return create_engine(url)
     except (ArgumentError, ValueError):
         logger.error("The database URL is invalid. Check DATABASE_URL. Nothing was changed.")
@@ -189,12 +198,28 @@ _STEP_ACTIONS = {
 }
 
 
-def _log_step_error(step: str, error: SQLAlchemyError) -> None:
+def _log_step_error(step: str, error: Exception) -> None:
     """Log that ``step`` failed, naming only the step and the error's class.
 
     The error itself is never logged, since its message may hold the database URL.
     """
     logger.error("Could not %s: %s. Nothing was changed.", _STEP_ACTIONS[step], type(error).__name__)
+
+
+def log_push_error(step: str, error: Exception) -> None:
+    """Log why creating the database failed at ``step`` (a ``_STEP_ACTIONS`` key), without revealing the URL."""
+    if isinstance(error, ExtensionError):
+        logger.error(
+            "Could not create the %s extension. It must be installed on the server and usually needs a superuser. "
+            "Nothing was created.",
+            error.extension,
+        )
+    elif isinstance(error, SchemaStepError):
+        logger.error("Could not create the %s: %s. Nothing was created.", error.step, error.error_class)
+    elif isinstance(error, OntologySeedError):
+        _log_seed_error(error)
+    else:
+        _log_step_error(step, error)
 
 
 def _run_push() -> int:
@@ -209,26 +234,25 @@ def _run_push() -> int:
             step = "stamp"
             stamp_head(conn)
             step = "commit"
-    except ExtensionError as error:
-        logger.error(
-            "Could not create the %s extension. It must be installed on the server and usually needs a superuser. "
-            "Nothing was created.",
-            error.extension,
-        )
-        return 1
-    except SchemaStepError as error:
-        logger.error("Could not create the %s: %s. Nothing was created.", error.step, error.error_class)
-        return 1
-    except OntologySeedError as error:
-        _log_seed_error(error)
-        return 1
-    except SQLAlchemyError as error:
-        _log_step_error(step, error)
+    except (ExtensionError, SchemaStepError, OntologySeedError, SQLAlchemyError) as error:
+        log_push_error(step, error)
         return 1
     finally:
         engine.dispose()
     logger.info("Database schema is up to date")
     return 0
+
+
+def _run_prepare() -> int:
+    from .prepare import run_prepare  # prepare.py imports this package
+
+    engine = _create_engine(connect_timeout=PREPARE_CONNECT_TIMEOUT)
+    if engine is None:
+        return 1
+    try:
+        return run_prepare(engine)
+    finally:
+        engine.dispose()
 
 
 def _run_seed() -> int:

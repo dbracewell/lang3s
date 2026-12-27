@@ -84,6 +84,14 @@ The first migration is a baseline that builds the same schema as `db:push`. It d
 
 A database built by an older `db:push`, from before the migrations existed, isn't stamped, so `db:revision` fails with "Target database is not up to date". Run `pnpm db:update` once to stamp it at the head. The baseline only creates what is missing, so it keeps your data.
 
+`python -m lang3s.services.db prepare` brings the backend database at `DATABASE_URL` up to date whatever its state, so it is safe to run on every start:
+
+- An empty database is created and stamped, as with `db:push`.
+- A stamped database gets the migrations it is missing, one at a time. If one fails, the migrations before it are kept and the next run continues from there. At the head, nothing changes, and deleted ontology entries stay deleted.
+- A database with Lang3s tables but no Alembic revision is refused: stamp it by hand first. So is a database at a revision this version doesn't know, since it belongs to a newer version.
+
+It upgrades databases from revision `0009` onwards. Older ones fail because of known problems in migrations `0008` and `0009`. It waits up to 60 seconds for the database to become reachable, and copies that run at the same time wait for each other. It doesn't migrate the frontend's better-auth tables.
+
 To write a migration, change the models, then run `pnpm db:revision -m "add widgets"` from the repo root. It runs `alembic revision --autogenerate`, which compares the models with the database and writes a new file to `packages/services/migrations/versions/`. Autogenerate ignores the `text_annotations_part_N` partitions, the per-partition foreign keys that refer to them, and objects owned by extensions.
 
 Review the generated file before you commit it. Autogenerate misses some changes, such as renames (it sees a drop and an add), server defaults, and custom DDL, so edit the file by hand when it does.
