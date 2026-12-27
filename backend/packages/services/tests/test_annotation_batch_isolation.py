@@ -597,6 +597,7 @@ class _WorkerHarness:
         self.snapshot = MagicMock(name="write_batch_snapshot")
         self.topic = AsyncMock(name="send_to_topic_model")
         self.publish = AsyncMock(name="publish_event", return_value=1)
+        self.record_ids = AsyncMock(name="record_job_document_ids")
         self.logger = MagicMock(name="logger")
         self.repo = AsyncMock(name="JobRepository")
         self.repo.get.return_value = _make_job(job_id=30, user_id="u-owner")
@@ -624,6 +625,7 @@ class _WorkerHarness:
         monkeypatch.setattr(annotation_app, "write_batch_snapshot", self.snapshot)
         monkeypatch.setattr(annotation_app, "send_to_topic_model", self.topic)
         monkeypatch.setattr(annotation_app, "publish_event", self.publish)
+        monkeypatch.setattr(annotation_app, "record_job_document_ids", self.record_ids)
         monkeypatch.setattr(annotation_app, "get_local_logger", lambda: self.logger)
 
     async def run(self, files: list[File]) -> Any:
