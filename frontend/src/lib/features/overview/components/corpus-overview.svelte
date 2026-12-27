@@ -24,6 +24,7 @@
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
 	import { documentFilterQuery } from "#lib/features/common/document-filters.ts";
 	import CoverageList from "#lib/features/overview/components/coverage-list.svelte";
+	import StartHere from "#lib/features/overview/components/start-here.svelte";
 	import {
 		entityItems,
 		matrixAxes,
@@ -31,6 +32,7 @@
 		networkEdges,
 		networkNodes,
 		panelStatus,
+		startingPoints,
 		topicItems,
 		typeNodes,
 	} from "#lib/features/overview/overview.ts";
@@ -66,21 +68,22 @@
 	const totals = $derived(totalsQuery.data);
 	// A corpus without documents replaces the whole page, so these panels are never empty.
 	const totalsStatus = $derived(panelStatus(totalsQuery, () => false));
+	const topicHref = (topic: string) =>
+		resolve(`/(main)/documents${documentFilterQuery({ topic })}`);
 	const topics = $derived(
-		topicItems(topicsQuery.data?.items ?? [], (topic) =>
-			resolve(`/(main)/documents${documentFilterQuery({ topic })}`),
-		),
+		topicItems(topicsQuery.data?.items ?? [], topicHref),
 	);
 	const entityHref = (id: number) =>
 		resolve("/(main)/kb/[id]", { id: String(id) });
 	const entities = $derived(
 		entityItems(entitiesQuery.data?.items ?? [], entityHref),
 	);
+	const entityTypeHref = (path: string) => {
+		const nodes = encodeURIComponent(JSON.stringify([path]));
+		return resolve(`/(main)/kb?nodes=${nodes}`);
+	};
 	const entityTypes = $derived(
-		typeNodes(entityTypesQuery.data ?? [], (path) => {
-			const nodes = encodeURIComponent(JSON.stringify([path]));
-			return resolve(`/(main)/kb?nodes=${nodes}`);
-		}),
+		typeNodes(entityTypesQuery.data ?? [], entityTypeHref),
 	);
 	const eventTypes = $derived(typeNodes(eventTypesQuery.data ?? []));
 	const entityNodes = $derived(
@@ -95,6 +98,35 @@
 		matrixCells(matrix, (topic, kbId) =>
 			resolve(`/(main)/documents${documentFilterQuery({ topic, kbId })}`),
 		),
+	);
+	const points = $derived(
+		startingPoints(
+			{
+				topics: topicsQuery.data?.items,
+				entities: entitiesQuery.data?.items,
+				network: networkQuery.data,
+				entityTypes: entityTypesQuery.data,
+			},
+			{
+				topic: topicHref,
+				entity: entityHref,
+				entityType: entityTypeHref,
+			},
+		),
+	);
+	const suggestions = $derived(
+		(
+			[
+				["topic", topicsQuery],
+				["entity", entitiesQuery],
+				["pair", networkQuery],
+				["type", entityTypesQuery],
+			] as const
+		).map(([id, { data, isError }]) => ({
+			id,
+			point: points.find((point) => point.id === id),
+			loading: panelStatus({ data, isError }, () => false) === "loading",
+		})),
 	);
 </script>
 
@@ -156,6 +188,8 @@
 				children={noContent}
 			/>
 		{/if}
+
+		<StartHere {suggestions} />
 
 		<div class="grid grid-cols-1 items-start gap-4 @[49rem]:grid-cols-2">
 			<ChartPanel

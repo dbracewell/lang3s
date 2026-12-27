@@ -8,6 +8,7 @@ import {
 	networkEdges,
 	networkNodes,
 	panelStatus,
+	startingPoints,
 	topicItems,
 	typeNodes,
 } from "#lib/features/overview/overview.ts";
@@ -317,6 +318,214 @@ describe("matrixCells", () => {
 			{ row: longest, column: "7", value: 4, href: `/${longest}/7` },
 			{ row: tooLong, column: "7", value: 5 },
 		]);
+	});
+});
+
+describe("startingPoints", () => {
+	type Data = Parameters<typeof startingPoints>[0];
+
+	const hrefs = {
+		topic: topicHref,
+		entity: kbHref,
+		entityType: (path: string) => `/types/${path}`,
+	};
+	const node = (kb_id: number, name: string, mention_count: number) => ({
+		kb_id,
+		name,
+		ontology_name: "Person",
+		color: "GREEN",
+		mention_count,
+	});
+	const edge = (
+		source: number,
+		target: number,
+		shared_sentence_count: number,
+	) => ({ source, target, shared_sentence_count });
+	const type = (name: string, mention_count: number) => ({
+		path: `ALL.${name}`,
+		parent_path: "ALL",
+		name,
+		color: "GREEN",
+		mention_count,
+	});
+
+	// The highest value is never the first or the last.
+	const data = {
+		topics: [
+			{ display: "Trade", value: 300 },
+			{ display: "Climate", value: 4500 },
+			{ display: "Health", value: 70 },
+		],
+		entities: [
+			entity(7, { canonical_name: "Jane Doe", mention_count: 30 }),
+			entity(5, { canonical_name: "Acme Corp", mention_count: 1400 }),
+			entity(9, { canonical_name: "John Roe", mention_count: 3 }),
+		],
+		network: {
+			nodes: [
+				node(7, "Jane Doe", 30),
+				node(9, "John Roe", 40),
+				node(5, "Acme Corp", 1400),
+			],
+			edges: [edge(5, 7, 2), edge(7, 9, 1200), edge(5, 9, 11)],
+		},
+		entityTypes: [
+			type("Entity", 0),
+			type("Organization", 3000),
+			type("Person", 2000),
+		],
+	} satisfies Data;
+
+	it("picks the highest value of each source, in a fixed order, with its numbers and link", () => {
+		const [topic, mentions, shared, direct] = [4500, 1400, 1200, 3000].map(
+			(value) => value.toLocaleString(),
+		);
+
+		expect(startingPoints(data, hrefs)).toEqual([
+			{
+				id: "topic",
+				text: `The largest topic is Climate, with ${topic} sentences.`,
+				href: "/topic/Climate",
+			},
+			{
+				id: "entity",
+				text: `The most mentioned entity is Acme Corp, with ${mentions} mentions.`,
+				href: "/kb/5",
+			},
+			{
+				// The entity with more mentions comes first, whichever end of the edge it is.
+				id: "pair",
+				text: `Among the top entities, John Roe and Jane Doe share the most sentences: ${shared}.`,
+				href: "/kb/9",
+			},
+			{
+				id: "type",
+				text: `The most common entity type is Organization, with ${direct} direct mentions.`,
+				href: "/types/ALL.Organization",
+			},
+		]);
+	});
+
+	it("picks the first one listed on a tie, and uses the singular for 1", () => {
+		const points = startingPoints(
+			{
+				topics: [
+					{ display: "Trade", value: 1 },
+					{ display: "Climate", value: 1 },
+				],
+				entities: [
+					entity(7, { canonical_name: "Jane Doe" }),
+					entity(5, { canonical_name: "Acme Corp" }),
+				],
+				network: {
+					nodes: [
+						node(9, "John Roe", 1),
+						node(7, "Jane Doe", 1),
+						node(5, "Acme Corp", 1),
+					],
+					// The order of the nodes decides which entity is first, not the edge.
+					edges: [edge(5, 7, 1), edge(9, 7, 1)],
+				},
+				entityTypes: [type("Person", 1), type("Organization", 1)],
+			},
+			hrefs,
+		);
+
+		expect(points.map(({ text, href }) => [text, href])).toEqual([
+			["The largest topic is Trade, with 1 sentence.", "/topic/Trade"],
+			["The most mentioned entity is Jane Doe, with 1 mention.", "/kb/7"],
+			[
+				"Among the top entities, Jane Doe and Acme Corp share the most sentences: 1.",
+				"/kb/7",
+			],
+			[
+				"The most common entity type is Person, with 1 direct mention.",
+				"/types/ALL.Person",
+			],
+		]);
+	});
+
+	it.each<[string, string, Data]>([
+		["topic", "not loaded", { topics: undefined }],
+		["topic", "empty", { topics: [] }],
+		["topic", "0", { topics: [{ display: "Trade", value: 0 }] }],
+		[
+			"topic",
+			"too long to filter by, even with a smaller topic",
+			{
+				topics: [
+					{ display: "Trade", value: 1 },
+					{ display: "x".repeat(256), value: 2 },
+				],
+			},
+		],
+		["entity", "not loaded", { entities: undefined }],
+		["entity", "empty", { entities: [] }],
+		["entity", "0", { entities: [entity(7, { mention_count: 0 })] }],
+		["pair", "not loaded", { network: undefined }],
+		["pair", "empty", { network: { ...data.network, edges: [] } }],
+		["pair", "0", { network: { ...data.network, edges: [edge(5, 7, 0)] } }],
+		[
+			"pair",
+			"from an unknown entity",
+			{ network: { ...data.network, edges: [edge(99, 7, 2)] } },
+		],
+		[
+			"pair",
+			"to an unknown entity",
+			{ network: { ...data.network, edges: [edge(7, 99, 2)] } },
+		],
+		["type", "not loaded", { entityTypes: undefined }],
+		["type", "empty", { entityTypes: [] }],
+		["type", "0", { entityTypes: [type("Person", 0)] }],
+	])("leaves out only the %s when it is %s", (id, _reason, change) => {
+		const points = startingPoints({ ...data, ...change }, hrefs);
+
+		expect(points.map((point) => point.id)).toEqual(
+			["topic", "entity", "pair", "type"].filter((other) => other !== id),
+		);
+	});
+
+	it("keeps the longest topic that documents can be filtered by", () => {
+		// Two UTF-16 units each, but the API counts characters.
+		const longest = "\u{1D11E}".repeat(255);
+
+		expect(
+			startingPoints({ topics: [{ display: longest, value: 2 }] }, hrefs),
+		).toMatchObject([{ id: "topic", href: `/topic/${longest}` }]);
+	});
+
+	it("strips control and bidi characters from the names, but links the raw topic", () => {
+		const points = startingPoints(
+			{
+				topics: [{ display: "Cli\u202Emate\u0007", value: 2 }],
+				entities: [
+					entity(5, {
+						canonical_name: "Ac\u2066me\u0000",
+						mention_count: 2,
+					}),
+				],
+				network: {
+					nodes: [
+						node(5, "Ac\u2066me\u0000", 3),
+						node(7, "Jane\u0007 Doe", 2),
+					],
+					edges: [edge(5, 7, 2)],
+				},
+				entityTypes: [
+					{ ...type("Person", 2), name: "Per\u202Eson\u0000" },
+				],
+			},
+			hrefs,
+		);
+
+		expect(points.map(({ text }) => text)).toEqual([
+			"The largest topic is Climate, with 2 sentences.",
+			"The most mentioned entity is Acme, with 2 mentions.",
+			"Among the top entities, Acme and Jane Doe share the most sentences: 2.",
+			"The most common entity type is Person, with 2 direct mentions.",
+		]);
+		expect(points[0].href).toBe("/topic/Cli\u202Emate\u0007");
 	});
 });
 
