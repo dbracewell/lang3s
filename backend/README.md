@@ -39,6 +39,21 @@ cp .env.example .env                     # one .env for both apps; set DATABASE_
 
 Run `python -m lang3s.nlp download --help` for language and model options.
 
+### Using an NVIDIA GPU on Linux
+
+On Linux, `uv.lock` installs the CPU build of `torch`, without the CUDA packages. To use a GPU locally, replace it with the CUDA build of the same version after the sync above:
+
+```bash
+pnpm uv pip install --torch-backend cu132 "torch==2.15.0+cu132"
+export UV_NO_SYNC=1                      # keep uv run from restoring the CPU build
+```
+
+This installs from `https://download.pytorch.org/whl/cu132`. Keep the `+cu132` suffix: without it, uv treats the installed CPU build as a match and changes nothing. If `uv.lock` has a newer `torch`, use that version instead.
+
+`uv run` syncs the environment with the lockfile, and so do the `pnpm` scripts that call it, such as `pnpm dev`. Set `UV_NO_SYNC=1` in every shell you use, or pass `--no-sync` to a single `uv run`. After a `pnpm uv sync`, install the CUDA build again.
+
+Then set `NER_INFERENCE_DEVICE`, `TAGGER_INFERENCE_DEVICE`, and `EMBEDDER_INFERENCE_DEVICE` to `cuda` in `.env`. To train models on the GPU (`event-trigger-train` in `lang3s.training`), set `TRAINING_DEVICE` too. They all default to `cpu`.
+
 ## Creating the database
 
 ```bash
