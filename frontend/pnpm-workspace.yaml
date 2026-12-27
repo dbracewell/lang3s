@@ -11,3 +11,7 @@ overrides:
     minimatch: 11.0.12
     # Clears GHSA-rj75-hqrm-r3gf (via @tailwindcss/typography); leaves svelte-eslint-parser's 7.x copy untouched.
     "@tailwindcss/typography>postcss-selector-parser": 6.1.6
+    # Clears GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (cross-spawn command and argument injection on Windows, via @hey-api/openapi-ts).
+    "@hey-api/shared>cross-spawn": 7.1.2
+    # Clears GHSA-rfgr-cjwv-66j6 (semver ReDoS, via @hey-api/openapi-ts).
+    "@hey-api/shared>semver": 7.8.6
