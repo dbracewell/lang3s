@@ -1369,10 +1369,12 @@ dependencies = [
     { name = "lang3s-ml" },
     { name = "lang3s-nlp" },
     { name = "nltk" },
+    { name = "numpy" },
     { name = "pydantic" },
     { name = "spacy" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
+    { name = "transformers" },
 ]
 
 [package.metadata]
@@ -1383,10 +1385,12 @@ requires-dist = [
     { name = "lang3s-ml", editable = "packages/ml" },
     { name = "lang3s-nlp", editable = "packages/nlp" },
     { name = "nltk", specifier = ">=3.10.4" },
+    { name = "numpy", specifier = ">=2.4.6" },
     { name = "pydantic", specifier = ">=2.14.2" },
     { name = "spacy", specifier = ">=3.8.18" },
     { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.8.0" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.8.0", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "transformers", specifier = ">=4.51.3" },
 ]
 
 [[package]]

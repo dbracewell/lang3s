@@ -13,9 +13,11 @@ dependencies = [
     "lang3s-ml",
     "lang3s-nlp",
     "nltk>=3.10.4",
+    "numpy>=2.4.6",
     "pydantic>=2.14.2",
     "spacy>=3.8.18",
     "torch>=2.8.0",
+    "transformers>=4.51.3",
 ]
 
 [tool.uv.sources]

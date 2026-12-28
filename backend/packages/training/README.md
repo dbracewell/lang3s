@@ -44,6 +44,33 @@ skipped, and an interrupted run loses at most one article. `wikinews_coref.jsonl
 revision, dump date, license, seed, sample rate, model, and counts (articles, sampled, duplicates, already done, too
 long, written, rejected per reason, and total records).
 
+# Build the embedding training data
+
+`embedding-build-data` collects unique English, Spanish and Japanese texts and stores the teacher model's vector for each
+(`sentence-transformers/paraphrase-multilingual-mpnet-base-v2`, Apache 2.0). Run it from the repo root:
+
+```
+pnpm uv run python -m lang3s.training embedding-build-data --output-dir <data_dir>/embedding
+```
+
+| Source | Languages | License |
+| --- | --- | --- |
+| Wikipedia (`wikimedia/wikipedia`, dump of 2023-11-01) | en, es, ja | CC BY-SA 3.0 and GFDL |
+| Wikinews (`izumi-lab/wikinews-en-20230728`, `izumi-lab/wikinews-ja-20230728`, `Fumika/Wikinews-multilingual`) | en, es, ja | CC BY 2.5 |
+| Tatoeba (`sentence-transformers/parallel-sentences-tatoeba`) | es, ja | CC BY 2.0 |
+| all-nli (`sentence-transformers/all-nli`) | en | SNLI: CC BY-SA 4.0; MultiNLI: CC BY 3.0, CC BY-SA 3.0, MIT and other |
+
+Every dataset and the teacher are pinned to a revision. Wikinews, Tatoeba and all-nli each give at most 30% of a
+language's texts, and Wikipedia fills the rest. `--help` lists the options for size, text length, held-out part and seed.
+
+The output directory must not exist yet, and it appears only when the build is complete:
+- `train.jsonl` and `heldout.jsonl`: one `text`, `language` and `source` per line. The two files share no text.
+- `train.npy` and `heldout.npy`: float16 vectors, one row per line of the JSONL file, not normalized to unit length
+- `manifest.json`: the settings, and the name, revision, license and text count of each source and the teacher
+
+The data is not committed to the repository. Anyone who shares it must attribute the Wikipedia, Wikinews and Tatoeba
+contributors under the licenses above.
+
 # Evaluate coreference
 
 The benchmark, CoNLL metrics, and corpus evaluation code live in `lang3s.training.coref.eval`:
