@@ -71,6 +71,33 @@ The output directory must not exist yet, and it appears only when the build is c
 The data is not committed to the repository. Anyone who shares it must attribute the Wikipedia, Wikinews and Tatoeba
 contributors under the licenses above.
 
+# Train and compare the embedding model
+
+`embedding-train` trains the model on that data. It starts from XLM-RoBERTa base (MIT, pinned revision) and trains the
+last two layers and a compression to 384 values. Everything below stays as it is in the base model, because the event
+and phrase adapters read those layers. Run it from the repo root:
+
+```
+pnpm uv run python -m lang3s.training embedding-train --data-dir <data_dir>/embedding --output-dir <data_dir>/embedding-model
+```
+
+`--help` lists the options for epochs, batch size, learning rate and seed. Neither output may exist yet, and both appear
+only when the training is complete:
+- `<output-dir>`: the encoder, its tokenizer, `nli_compressed.pt` (the compression), and a `README.md` that lists the
+  base model, the teacher and the training sources with their licenses
+- `<output-dir>-expansion.pt`: the layer that rebuilds the teacher's 768 values. Only training uses it.
+
+`embedding-compare` scores two model directories and the teacher on human-rated sentence pairs in English, Spanish,
+Japanese and English-Spanish. It also prints the share of pairs above each configured topic threshold:
+
+```
+pnpm uv run python -m lang3s.training embedding-compare <ROOT_DIR>/models/embedding <data_dir>/embedding-model
+```
+
+To use the new model, replace `<ROOT_DIR>/models/embedding` with a copy of the output directory. Vectors of different
+models cannot be compared, so all stored embeddings must then be computed again. Check the `TOPIC_MODEL_*_THRESHOLD`
+settings too: if the shares differ between the two models, the thresholds need to change.
+
 # Evaluate coreference
 
 The benchmark, CoNLL metrics, and corpus evaluation code live in `lang3s.training.coref.eval`:
