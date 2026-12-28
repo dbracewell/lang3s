@@ -10,6 +10,7 @@ from lang3s.training.coref.coref_benchmark import coref_eval_cli
 from lang3s.training.event.build_verb_ontology import build_verb_ontology_cli
 
 _LAZY_SUBCOMMANDS: dict[str, tuple[str, str]] = {
+    "embedding-build-data": ("lang3s.training.embedding.build_data", "embedding_build_data_cli"),
     "event-distill-llm": ("lang3s.training.event.distill_llm", "event_distill_llm_cli"),
     "event-eval-e2e": ("lang3s.training.event.eval_end_to_end", "event_eval_e2e_cli"),
     "event-trigger-train": ("lang3s.training.event.train_trigger_classifier", "event_trigger_train_cli"),
