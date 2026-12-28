@@ -6,7 +6,7 @@ import numpy as np
 from more_itertools import flatten
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-from lang3s.core import get_logger
+from lang3s.core import config, get_logger
 from lang3s.core.parallel import async_task_runner
 from lang3s.ml.agent import get_agent
 from lang3s.nlp.schema import AnnotationTypes
@@ -111,12 +111,23 @@ async def _generate_topic_name_from_agent(
                         Sentences:
                         {"\n".join(sentences)}
                     """).strip()  # noqa: E501
-        agent = get_agent()
-        response = await agent.run(prompt)
-        topic.name = response.output.strip().title()
-        logger.info("GENERATED TOPIC NAME: " + topic.name)
     except Exception:
-        logger.exception("Failed to generate topic name from agent")
+        logger.exception("Failed to collect sentences for the topic name")
+        return
+
+    try:
+        response = await get_agent().run(prompt)
+    except Exception as exc:
+        # Log neither the message nor the traceback: the endpoint's error message may echo the API key.
+        status_code = getattr(exc, "status_code", None)
+        status = f" (status {status_code})" if status_code is not None else ""
+        logger.warning(f"LLM topic naming failed, keeping the keyword name: {type(exc).__name__}{status}")
+        return
+
+    name = response.output.strip().title()
+    if name:
+        topic.name = name
+        logger.info("GENERATED TOPIC NAME: " + topic.name)
 
 
 async def generate_topic_names(
@@ -131,6 +142,9 @@ async def generate_topic_names(
     """
     logger.info(f"Generating keyword names for {len(topics)} topics...")
     await _generate_topic_keyword_names(topics, search)
+    if not config.agent_base_url:
+        logger.info("LLM naming is off because AGENT_BASE_URL is not set; topics keep their keyword names")
+        return
     logger.info(f"Generating agent names for {len(topics)} topics...")
 
     try:
