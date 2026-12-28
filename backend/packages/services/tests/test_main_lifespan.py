@@ -1,8 +1,20 @@
 """Tests for the ``lifespan`` in services/apps/main.py (story 033): the topic worker task is kept, cancelled on
 shutdown and awaited to completion before the database session manager is closed. The DB, ontology and the worker
-are all mocked."""
+are all mocked.
+
+The process-level tests at the end (story 183-backend-image) start the API's real ``main.run()`` in a subprocess and
+send it SIGTERM."""
 
 import asyncio
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -213,3 +225,143 @@ async def test_outer_cancellation_during_worker_cleanup_propagates_and_closes_se
     assert lifespan_task in done
     assert lifespan_task.cancelled(), "lifespan swallowed the outer cancellation"
     assert "session_manager.close" in call_log
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 183-backend-image, criterion 7: the API process exits within 30 seconds of SIGTERM
+# --------------------------------------------------------------------------------------------------------------------
+
+_STARTUP_TIMEOUT = 120
+# Well above the shortened limits in the script, well below its 120 s of blocking work and the default limits.
+_EXIT_TIMEOUT = 9
+
+_API_SCRIPT = """
+import asyncio
+import sys
+import time
+
+from fastapi import Request
+
+from lang3s.services.apps import main
+
+
+class FakeSessionManager:
+    is_initialized = True
+
+    def init(self):
+        pass
+
+    async def close(self):
+        print("@@SESSIONS_CLOSED", flush=True)
+
+
+async def worker():
+    print("@@WORKER_STARTED", flush=True)
+    if sys.argv[1] == "stuck":
+        await asyncio.to_thread(time.sleep, 120)
+    await asyncio.Event().wait()
+
+
+@main.app.post("/__test_183/upload")
+async def upload(request: Request):
+    print("@@UPLOAD_STARTED", flush=True)
+    await request.body()
+
+
+main.session_manager = FakeSessionManager()
+main.register_ontology_provider = lambda provider: None
+main.get_ontology = lambda *args, **kwargs: None
+main.topic_model_worker = worker
+main.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS = 1
+main.FORCED_EXIT_TIMEOUT_SECONDS = 3
+main.run()
+"""
+
+
+class _ApiProcess:
+    def __init__(self, process: subprocess.Popen[bytes], port: int, log: Path) -> None:
+        self.process = process
+        self.port = port
+        self._log = log
+
+    def output(self) -> str:
+        return self._log.read_text(encoding="utf-8", errors="replace")
+
+    def wait_until(self, condition: Callable[[], bool], what: str) -> None:
+        deadline = time.monotonic() + _STARTUP_TIMEOUT
+        while not condition():
+            if self.process.poll() is not None:
+                pytest.fail(f"API exited ({self.process.returncode}) before {what}:\n{self.output()[-4000:]}")
+            if time.monotonic() > deadline:
+                pytest.fail(f"Timed out waiting for {what}:\n{self.output()[-4000:]}")
+            time.sleep(0.05)
+
+    def accepts_connections(self) -> bool:
+        try:
+            socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
+        except OSError:
+            return False
+        return True
+
+
+@contextmanager
+def _running_api(tmp_path: Path, mode: str) -> Iterator[_ApiProcess]:
+    """Run ``main.run()`` in a subprocess that has started its worker and accepts connections; always kill it."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = dict(os.environ)
+    env.pop("LANG3S_ENV_FILE", None)
+    env["MAIN_API_PORT"] = str(port)
+    env["ROOT_DIR"] = str(tmp_path / "filestore")
+    log = tmp_path / "api.log"
+    with log.open("wb") as log_file:
+        process = subprocess.Popen(
+            [sys.executable, "-c", _API_SCRIPT, mode],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            env=env,
+            cwd=tmp_path,
+        )
+    api = _ApiProcess(process, port, log)
+    try:
+        api.wait_until(lambda: "@@WORKER_STARTED" in api.output(), "the topic worker started")
+        api.wait_until(api.accepts_connections, "it accepted connections")
+        yield api
+    finally:
+        process.kill()
+        process.wait(timeout=10)
+
+
+def _terminate(api: _ApiProcess) -> int:
+    """Send SIGTERM and return the exit code."""
+    api.process.send_signal(signal.SIGTERM)
+    try:
+        return api.process.wait(timeout=_EXIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"API still running {_EXIT_TIMEOUT} s after SIGTERM:\n{api.output()[-4000:]}")
+
+
+def test_sigterm_with_nothing_running_closes_sessions_and_exits_with_code_zero(tmp_path: Path):
+    with _running_api(tmp_path, "idle") as api:
+        exit_code = _terminate(api)
+
+    assert "@@SESSIONS_CLOSED" in api.output()
+    assert exit_code == 0
+
+
+def test_sigterm_ends_the_process_despite_an_unfinished_upload_and_a_blocked_worker_thread(tmp_path: Path):
+    """Neither the open request nor the thread, which cannot be cancelled, keeps the process alive. The normal
+    shutdown still runs first, so the sessions are closed."""
+    with _running_api(tmp_path, "stuck") as api:
+        with socket.create_connection(("127.0.0.1", api.port), timeout=5) as upload:
+            upload.sendall(b"POST /__test_183/upload HTTP/1.1\r\nHost: test\r\nContent-Length: 1000\r\n\r\npartial")
+            api.wait_until(lambda: "@@UPLOAD_STARTED" in api.output(), "the upload started")
+            _terminate(api)
+
+    assert "@@SESSIONS_CLOSED" in api.output()
+
+
+def test_default_shutdown_limits_end_the_process_within_30_seconds():
+    """The forced exit counts from SIGTERM; it leaves time for the graceful part and a margin before 30 seconds."""
+    assert 0 < main.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS < main.FORCED_EXIT_TIMEOUT_SECONDS <= 25

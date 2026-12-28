@@ -104,7 +104,34 @@ pnpm --filter @lang3s/backend dev        # or `pnpm dev` from the root to start 
 
 The service listens on `MAIN_API_PORT` (default `23000`) under `/api/py`. The interactive docs are at `/api/py/docs`, and the OpenAPI schema, which the frontend generates its client from, is at `/api/py/openapi.json`.
 
-Every route needs a bearer JWT issued by the frontend's better-auth server. The service verifies tokens against `${AUTH_URL}/api/auth/jwks` and checks per-route permissions from the token's role.
+`GET /health` returns 200 when Postgres and Redis both respond, and 503 otherwise. The reason for a 503 is only in the log. It needs no sign-in.
+
+Every other route needs a bearer JWT issued by the frontend's better-auth server. The service verifies tokens against `${AUTH_URL}/api/auth/jwks` and checks per-route permissions from the token's role.
+
+## Docker image
+
+One image runs the API, the annotation worker and the database migrations. Build it from the repo root:
+
+```bash
+docker build -f docker/backend/Dockerfile -t lang3s-backend .
+```
+
+| Role | Command |
+| --- | --- |
+| API (the default) | `python -m lang3s.services.apps.main` |
+| Annotation worker | `python -m lang3s.services.apps.annotation` |
+| Create or migrate the database | `python -m lang3s.services.db prepare` |
+
+For example, to start the worker, with the settings below in `lang3s.env`:
+
+```bash
+docker run --env-file lang3s.env -v lang3s-filestore:/filestore lang3s-backend python -m lang3s.services.apps.annotation
+```
+
+- **Storage:** mount one volume at `/filestore` in both the API and the worker. It holds the analytics files and the models. The processes run as user `10001`, which must be able to write to it. They write nowhere else except `/tmp`, so the container also runs with `--read-only --tmpfs /tmp`.
+- **Models:** the English, Spanish and Japanese spaCy models are in the image. The Hugging Face models are read from the cache at `/filestore/huggingface`, and nothing is downloaded. To use another `NER_MODEL`, add it to that cache, or set `HF_HUB_OFFLINE=0` to download it when it is first used.
+- **Memory:** each annotation worker process needs about 2.6 GB. Allow for that before you raise `ANNOTATION_NUM_WORKERS`.
+- **Stopping:** after `SIGTERM`, the API gives open requests 10 seconds and exits within about 20 seconds, even if a topic job is still running.
 
 ## Configuration
 
@@ -118,6 +145,7 @@ All settings live in `lang3s.core.config`. They come from environment variables,
 | `CORS_ALLOWED_ORIGINS` | Allowed browser origins (default `http://localhost:5173`) |
 | `MAIN_API_PORT` | API port (default `23000`) |
 | `REDIS_HOST` | Redis host (default `localhost`) |
+| `ANNOTATION_NUM_WORKERS` | Annotation worker processes (default `1`). `--num-workers` overrides it, and `pnpm dev` passes `3` |
 | `AGENT_BASE_URL` | Base URL of the OpenAI-compatible LLM endpoint that names topics. Optional: when unset, topics get keyword names. For OpenAI itself, set `https://api.openai.com/v1` |
 | `AGENT_MODEL` | Model the LLM endpoint should use (default `google/gemma-4-E2B-it`) |
 | `AGENT_API_KEY` | API key for the LLM endpoint. Leave it unset when the endpoint needs none. In containers, mount it as the Docker secret `/run/secrets/AGENT_API_KEY`. The environment variable, or the `LANG3S_ENV_FILE` file, wins over the secret |

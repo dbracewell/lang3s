@@ -18,6 +18,12 @@ dev = [
   "ruff>=0.14.3",
   "tach>=0.35.0",
 ]
+# spaCy models for the backend image; `python -m lang3s.nlp download` installs them in development.
+models = [
+  "en-core-web-sm",
+  "es-core-news-sm",
+  "ja-core-news-sm",
+]
 
 [tool.uv]
 package = false
@@ -38,6 +44,8 @@ explicit = true
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+es-core-news-sm = { url = "https://github.com/explosion/spacy-models/releases/download/es_core_news_sm-3.8.0/es_core_news_sm-3.8.0-py3-none-any.whl" }
+ja-core-news-sm = { url = "https://github.com/explosion/spacy-models/releases/download/ja_core_news_sm-3.8.0/ja_core_news_sm-3.8.0-py3-none-any.whl" }
 
 [tool.uv.workspace]
 members = ["packages/*"]

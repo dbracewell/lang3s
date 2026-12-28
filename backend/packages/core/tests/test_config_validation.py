@@ -15,6 +15,7 @@ POSITIVE_INT_FIELDS = (
     "analytics_max_concurrent_queries",
     "analytics_rebuild_batch_size",
     "kb_rebuild_batch_size",
+    "annotation_num_workers",
     "keyword_extraction_keyword_count",
     "tagger_inference_batch_size",
     "embedder_inference_batch_size",
@@ -69,6 +70,24 @@ def test_positive_int_fields_accept_one(field: str):
 def test_positive_int_fields_reject_non_positive(field: str, value: int):
     with pytest.raises(ValidationError):
         _make_config(**{field: value})
+
+
+@pytest.mark.parametrize(("value", "expected"), [(None, 1), ("3", 3)])
+def test_annotation_num_workers_defaults_to_one_and_reads_the_environment(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, expected: int
+):
+    """Story 183-backend-image, criterion 8."""
+    monkeypatch.delenv("ANNOTATION_NUM_WORKERS", raising=False)
+    if value is not None:
+        monkeypatch.setenv("ANNOTATION_NUM_WORKERS", value)
+    assert _make_config().annotation_num_workers == expected
+
+
+@pytest.mark.parametrize("value", ["1.5", "two"])
+def test_annotation_num_workers_rejects_non_integers(monkeypatch: pytest.MonkeyPatch, value: str):
+    monkeypatch.setenv("ANNOTATION_NUM_WORKERS", value)
+    with pytest.raises(ValidationError):
+        _make_config()
 
 
 @pytest.mark.parametrize("port", [1, 23000, 65535])

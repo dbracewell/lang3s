@@ -1,0 +1,22 @@
+# Allow-list: only what the image needs reaches the build context.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/packages/core/pyproject.toml
+!backend/packages/core/README.md
+!backend/packages/core/src
+!backend/packages/ml/pyproject.toml
+!backend/packages/ml/README.md
+!backend/packages/ml/src
+!backend/packages/nlp/pyproject.toml
+!backend/packages/nlp/README.md
+!backend/packages/nlp/src
+!backend/packages/services/pyproject.toml
+!backend/packages/services/README.md
+!backend/packages/services/src
+!backend/packages/services/alembic.ini
+!backend/packages/services/migrations
+
+**/.env*
+**/__pycache__
+**/.DS_Store
