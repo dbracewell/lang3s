@@ -79,7 +79,7 @@ Language-specific linguistic knowledge:
 - **`get_language(code)`**: Language provider factory.
 
 ### 4. Neural Embeddings (`lang3s.nlp.embedding`)
-- **`Lang3sMultiObjectiveEmbeddingModel`**: Shared trunk transformer encoder with task-specific upper layers (NLI and Search spaces).
+- **`Lang3sEmbeddingModel`**: Transformer encoder split into lower layers and a semantic head with a compression layer.
 - **`Embedder`**: Sliding window tokenizer, chunking engine, batch encoder, and subword-to-word pooling (`EmbeddingResult`).
 
 ### 5. Linguistic Preprocessing (`lang3s.nlp.pipeline.spacy`)

@@ -1,15 +1,13 @@
-"""Multi-objective neural text embedding model and chunked sequence encoder.
+"""Neural text embedding model and chunked sequence encoder.
 
 Provides tokenization, chunking with sliding window stride, subword aggregation,
-word-level pooling, and task-specific projection heads (NLI and Search semantic
-spaces). Produces aligned token, word, and sentence embeddings for downstream
-NER, coreference, and multitask tagging.
+word-level pooling, and projection into a compressed semantic space. Produces
+aligned token, word, and sentence embeddings for downstream NER, coreference,
+and multitask tagging.
 """
 
-import copy
 import math
 import os
-import sys
 from dataclasses import dataclass
 from typing import (
     Literal,
@@ -33,27 +31,31 @@ embedding_dtype = np.float32
 # Note: This model works around an MPS bug which tries to optimize the ops in
 # the AutoModel, but has instability.
 
-TASK_MODELS = {
-    "nli": {"compression": "nli_compressed.pt"},
-    "search": {"layers": "search_layers.pt", "compression": "search_compressed.pt"},
-}
 
-
-class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
-    """Transformer with a shared encoder and task-specific semantic heads."""
+class Lang3sEmbeddingModel(nn.Module):
+    """Transformer split into lower encoder layers and a semantic head with a compression layer."""
 
     def __init__(
         self,
         base_model_name: str | os.PathLike,
         unfreeze_last_n: int = 2,
     ) -> None:
-        """Initialize the shared trunk encoder and task-specific upper layers.
+        """Load the encoder and the compression layer from a model directory.
 
         Args:
-            base_model_name: HuggingFace model repo ID or directory containing weights.
-            unfreeze_last_n: Number of upper encoder layers allocated to task-specific heads.
+            base_model_name: Directory containing the transformer weights and `nli_compressed.pt`.
+            unfreeze_last_n: Number of upper encoder layers that form the semantic head.
+
+        Raises:
+            FileNotFoundError: If `nli_compressed.pt` is not in the directory.
         """
         super().__init__()
+        # Read first, so that a missing file fails before the large transformer weights are loaded.
+        compression_weights = torch.load(
+            os.path.join(base_model_name, "nli_compressed.pt"),
+            map_location="cpu",
+            weights_only=True,
+        )
         config = AutoConfig.from_pretrained(base_model_name)
         total_layers = config.num_hidden_layers
         full_model = AutoModel.from_pretrained(
@@ -64,34 +66,9 @@ class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
         split_layer = total_layers - unfreeze_last_n
         self.embeddings = full_model.embeddings
         self.shared_encoder = nn.ModuleList(full_model.encoder.layer[:split_layer])
-
-        self.tasks = nn.ModuleDict(
-            {
-                "nli": nn.ModuleDict(
-                    {
-                        "layers": nn.ModuleList(full_model.encoder.layer[split_layer:]),
-                        "compression": nn.Linear(config.hidden_size, 384),
-                    }
-                ),
-                "search": nn.ModuleDict(
-                    {
-                        "layers": copy.deepcopy(nn.ModuleList(full_model.encoder.layer[split_layer:])),
-                        "compression": nn.Linear(config.hidden_size, 384),
-                    }
-                ),
-            }
-        )
-        for task, layer2model in TASK_MODELS.items():
-            for key, value in layer2model.items():
-                model_file = os.path.join(base_model_name, value)
-                if os.path.exists(model_file):
-                    self.tasks[task][key].load_state_dict(torch.load(model_file, map_location="cpu", weights_only=True))  # type:ignore
-                else:
-                    print(
-                        f"Warning could not find {key} layer for {task}, using random weights",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+        self.semantic_layers = nn.ModuleList(full_model.encoder.layer[split_layer:])
+        self.compression = nn.Linear(config.hidden_size, 384)
+        self.compression.load_state_dict(compression_weights)
 
     def forward_trunk(self, input_ids, attention_mask):
         """Runs the shared bottom layers"""
@@ -110,21 +87,18 @@ class Lang3sMultiObjectiveEmbeddingModel(nn.Module):
             hidden_states.append(x)
         return hidden_states, extended_mask
 
-    def forward(self, input_ids, attention_mask, task="nli"):
-        """Run the shared encoder and the selected task head."""
+    def forward(self, input_ids, attention_mask):
+        """Run the shared encoder and the semantic head."""
         lower_states, mask = self.forward_trunk(input_ids, attention_mask)
 
-        layers = self.tasks[task]["layers"]  # type:ignore
-        compressor = self.tasks[task]["compression"]  # type:ignore
-
         hidden_state = lower_states[-1].contiguous()
-        for layer in layers:
+        for layer in self.semantic_layers:
             hidden_state = layer(hidden_state, mask)
 
         return {
             "hidden_states": lower_states,
             "semantic_head": hidden_state,
-            "compressor": compressor,
+            "compressor": self.compression,
         }
 
 
@@ -273,7 +247,7 @@ class Embedder(metaclass=SingletonMeta):
         self,
     ) -> None:
         self.tokenizer = AutoTokenizer.from_pretrained(config.models_dir / "embedding")
-        self.model = Lang3sMultiObjectiveEmbeddingModel(config.models_dir / "embedding")
+        self.model = Lang3sEmbeddingModel(config.models_dir / "embedding")
         self.model.eval()
         self._device = "cpu"
         for p in self.model.parameters():
@@ -287,7 +261,6 @@ class Embedder(metaclass=SingletonMeta):
         texts: list[str] | list[list[str]],
         is_split_into_words: bool = False,
         batch_size: Optional[int] = None,
-        task: Literal["nli", "search"] = "nli",
     ) -> EmbeddingResult:
         if config.embedder_inference_device != self._device:
             self._device = config.embedder_inference_device
@@ -300,17 +273,11 @@ class Embedder(metaclass=SingletonMeta):
                 mapping=[],
             )
 
-        if task == "search":
-            if isinstance(texts[0], list):
-                texts = [[t.lower() for t in text] for text in texts]
-            else:
-                texts = [t.lower() for t in texts]  # type: ignore
-
         chunk_result = self._chunk(
             texts,
             is_split_into_words=is_split_into_words,
         )
-        return self._encode(chunk_result, batch_size=batch_size, task=task)
+        return self._encode(chunk_result, batch_size=batch_size)
 
     def _chunk(
         self,
@@ -383,7 +350,6 @@ class Embedder(metaclass=SingletonMeta):
         self,
         chunk_result: ChunkResult,
         batch_size: Optional[int] = None,
-        task: Literal["nli", "search"] = "nli",
     ) -> EmbeddingResult:
         chunks = chunk_result.chunks
         if not chunks:
@@ -409,7 +375,7 @@ class Embedder(metaclass=SingletonMeta):
                 batch_chunks = chunks[i : i + bs]
                 batch_inputs = self._build_batch_inputs(batch_chunks)
 
-                outputs = self.model(**batch_inputs, task=task)
+                outputs = self.model(**batch_inputs)
 
                 last_hidden_state = outputs["semantic_head"]
 

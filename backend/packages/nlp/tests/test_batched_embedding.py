@@ -76,7 +76,7 @@ class _DummyModel(torch.nn.Module):
         self.embedding = torch.nn.Embedding(1024, token_dim, padding_idx=0)
         self.compressor = torch.nn.Linear(token_dim, semantic_dim, bias=False)
 
-    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, task: str = "nli"):
+    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor):
         # Position-wise deterministic projection masked by attention_mask so padding has zero effect
         mask = attention_mask.unsqueeze(-1).float()
         base = self.embedding(input_ids) * mask
