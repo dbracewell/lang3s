@@ -1,1 +1,1 @@
-"""Training data for the embedding model."""
+"""Training data, training and comparison of the embedding model."""

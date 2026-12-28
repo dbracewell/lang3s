@@ -15,10 +15,13 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import click
 import numpy as np
+
+if TYPE_CHECKING:
+    import torch
 
 logger = logging.getLogger(__name__)
 
@@ -213,19 +216,25 @@ def split_held_out(texts: Iterable[Text], held_out: float, seed: int) -> dict[st
 # --- vectors -----------------------------------------------------------------------------------------------------
 
 
-def load_teacher(batch_size: int) -> Embed:
-    """Load the teacher and return a function from texts to float32 mean-pooled vectors, one row per text."""
+def pick_device() -> str:
     import torch
-    from transformers import AutoModel, AutoTokenizer
 
     if torch.cuda.is_available():
-        device = "cuda"
-    elif torch.backends.mps.is_available():
-        device = "mps"
-    else:
-        device = "cpu"
-    tokenizer = AutoTokenizer.from_pretrained(TEACHER_NAME, revision=TEACHER_REVISION)
-    model = AutoModel.from_pretrained(TEACHER_NAME, revision=TEACHER_REVISION).to(device).eval()
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
+def mean_pool(hidden: "torch.Tensor", attention_mask: "torch.Tensor") -> "torch.Tensor":
+    """The mean of each text's token vectors, without the padding."""
+    mask = attention_mask.unsqueeze(-1)
+    return (hidden * mask).sum(dim=1) / mask.sum(dim=1)
+
+
+def batched_embed(
+    tokenizer: Any, encode: "Callable[[Any], torch.Tensor]", device: str, batch_size: int, max_tokens: int
+) -> Embed:
+    """Return a function from texts to float32 vectors, one row per text. ``encode`` gets one tokenized batch."""
+    import torch
 
     def embed(texts: Sequence[str]) -> np.ndarray:
         # Texts of similar length share a batch, so little work is spent on padding.
@@ -237,15 +246,27 @@ def load_teacher(batch_size: int) -> Embed:
                     [texts[i] for i in order[start : start + batch_size]],
                     padding=True,
                     truncation=True,
-                    max_length=TEACHER_MAX_TOKENS,
+                    max_length=max_tokens,
                     return_tensors="pt",
                 ).to(device)
-                hidden = model(**batch).last_hidden_state
-                mask = batch["attention_mask"].unsqueeze(-1)
-                batches.append(((hidden * mask).sum(dim=1) / mask.sum(dim=1)).float().cpu().numpy())
+                batches.append(encode(batch).float().cpu().numpy())
         return np.concatenate(batches)[np.argsort(order)]
 
     return embed
+
+
+def load_teacher(batch_size: int) -> Embed:
+    """Load the teacher and return a function from texts to float32 mean-pooled vectors, one row per text."""
+    from transformers import AutoModel, AutoTokenizer
+
+    device = pick_device()
+    tokenizer = AutoTokenizer.from_pretrained(TEACHER_NAME, revision=TEACHER_REVISION)
+    model = AutoModel.from_pretrained(TEACHER_NAME, revision=TEACHER_REVISION).to(device).eval()
+
+    def encode(batch: Any) -> "torch.Tensor":
+        return mean_pool(model(**batch).last_hidden_state, batch["attention_mask"])
+
+    return batched_embed(tokenizer, encode, device, batch_size, TEACHER_MAX_TOKENS)
 
 
 # --- output files ------------------------------------------------------------------------------------------------
