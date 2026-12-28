@@ -351,6 +351,9 @@ class Config(BaseSettings):
     ####################################################################################
     # Annotation settings
     ####################################################################################
+    annotation_num_workers: int = Field(default=1, gt=0, validation_alias="ANNOTATION_NUM_WORKERS")
+    """Number of annotation worker processes, unless ``--num-workers`` is given. Must be positive."""
+
     annotation_job_idle_timeout: float = Field(
         default=1800.0, gt=0, allow_inf_nan=False, validation_alias="ANNOTATION_JOB_IDLE_TIMEOUT"
     )

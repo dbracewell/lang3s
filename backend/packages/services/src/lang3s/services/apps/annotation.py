@@ -1041,7 +1041,7 @@ def main() -> None:
     parser.add_argument(
         "--num-workers",
         help="The number of worker processes to use",
-        default=1,
+        default=config.annotation_num_workers,
         type=int,
     )
     parser.add_argument(

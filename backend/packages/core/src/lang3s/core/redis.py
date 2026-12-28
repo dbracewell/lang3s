@@ -151,6 +151,10 @@ class RedisAsyncClient:
         """Exit the async context manager and close the client connection."""
         await self.close()
 
+    async def ping(self) -> None:
+        """Check that the server responds; raises a ``redis.exceptions.RedisError`` when it does not."""
+        await self._client.ping()  # type: ignore[misc]
+
     async def flush_all(self) -> None:
         """Delete all keys across all Redis databases on the connected server."""
         await self._client.flushall()

@@ -1,5 +1,12 @@
 import asyncio
-from contextlib import asynccontextmanager
+import os
+import signal
+import sys
+import time
+from contextlib import asynccontextmanager, suppress
+from queue import SimpleQueue
+from threading import Thread
+from types import FrameType
 
 import uvicorn
 from fastapi import (
@@ -11,9 +18,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+from uvicorn.config import STARTUP_FAILURE
 
 from lang3s.core import config, get_logger
 from lang3s.nlp.ontology import get_ontology, register_ontology_provider
+from lang3s.services.apps.health import health_router
 from lang3s.services.common.db import session_manager
 from lang3s.services.common.errors import UnhandledExceptionMiddleware
 from lang3s.services.common.exceptions import CodedException, ErrorDetail
@@ -29,6 +38,10 @@ from lang3s.services.domain.topic.worker import topic_model_worker
 logger = get_logger(__name__)
 
 OPENAPI_OPERATION_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
+
+# After SIGTERM: how long open requests may take, and when the process exits even if the shutdown has not finished.
+GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS = 10
+FORCED_EXIT_TIMEOUT_SECONDS = 20
 
 
 @asynccontextmanager
@@ -170,11 +183,52 @@ app.include_router(documents_router)
 app.include_router(jobs_router)
 app.include_router(analytics_router)
 app.include_router(kb_router)
+app.include_router(health_router)
+
+
+class _Server(uvicorn.Server):
+    """A uvicorn server that ends the process if shutting down after SIGTERM takes too long.
+
+    The time limit covers what cannot be cancelled, such as a topic job running in a thread.
+    """
+
+    def __init__(self, server_config: uvicorn.Config, forced_exit_timeout: float) -> None:
+        super().__init__(server_config)
+        self._forced_exit_timeout = forced_exit_timeout
+        # SimpleQueue.put is safe to call from a signal handler, unlike starting a thread or setting an Event.
+        self._sigterm_received: SimpleQueue[None] = SimpleQueue()
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        if sig == signal.SIGTERM:
+            self._sigterm_received.put(None)
+        super().handle_exit(sig, frame)
+
+    def force_exit_after_sigterm(self) -> None:
+        self._sigterm_received.get()
+        time.sleep(self._forced_exit_timeout)
+        logger.warning("Shutdown did not finish within %s seconds, forcing exit", self._forced_exit_timeout)
+        os._exit(1)
+
+
+def run() -> None:
+    """Serve the API until SIGTERM or Ctrl+C. A clean stop after SIGTERM exits with code 0."""
+    server = _Server(
+        uvicorn.Config(
+            app,
+            host="0.0.0.0",
+            port=config.main_api_port,
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS,
+        ),
+        FORCED_EXIT_TIMEOUT_SECONDS,
+    )
+    # uvicorn restores this handler after its shutdown and raises the signal again, which would kill the process.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    Thread(target=server.force_exit_after_sigterm, daemon=True).start()
+    with suppress(KeyboardInterrupt):
+        server.run()
+    if not server.started:
+        sys.exit(STARTUP_FAILURE)
+
 
 if __name__ == "__main__":
-    uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=config.main_api_port,
-        # access_log=False,
-    )
+    run()
