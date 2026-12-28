@@ -118,7 +118,9 @@ All settings live in `lang3s.core.config`. They come from environment variables,
 | `CORS_ALLOWED_ORIGINS` | Allowed browser origins (default `http://localhost:5173`) |
 | `MAIN_API_PORT` | API port (default `23000`) |
 | `REDIS_HOST` | Redis host (default `localhost`) |
-| `AGENT_BASE_URL`, `AGENT_MODEL`, `OPENAI_API_KEY` | OpenAI-compatible endpoint and model for the chat agent |
+| `AGENT_BASE_URL` | Base URL of the OpenAI-compatible LLM endpoint that names topics. Optional: when unset, topics get keyword names. For OpenAI itself, set `https://api.openai.com/v1` |
+| `AGENT_MODEL` | Model the LLM endpoint should use (default `google/gemma-4-E2B-it`) |
+| `AGENT_API_KEY` | API key for the LLM endpoint. Leave it unset when the endpoint needs none. In containers, mount it as the Docker secret `/run/secrets/AGENT_API_KEY`. The environment variable, or the `LANG3S_ENV_FILE` file, wins over the secret |
 | `NER_MODEL`, `NER_INFERENCE_DEVICE`, `TAGGER_INFERENCE_DEVICE` | Model choice and device (`cpu`, `cuda`, `mps`) |
 
 See `packages/core/src/lang3s/core/config.py` for the full list, including the topic-model thresholds.

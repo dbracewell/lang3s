@@ -14,6 +14,10 @@ from ._local_models import get_local_model
 
 os.environ["PYDANTIC_AI_NO_BANNER"] = "1"
 
+# Sent when AGENT_API_KEY is empty: the OpenAI client rejects an empty key, and without one the provider would
+# send OPENAI_API_KEY to AGENT_BASE_URL.
+_NO_API_KEY = "no-api-key"
+
 
 @overload
 def get_agent(
@@ -45,7 +49,8 @@ def get_agent[R: BaseModel](
     context_window = None
     output_model = NativeOutput(output_type) if output_type else str
     if config.agent_base_url:
-        provider = OpenAIProvider(base_url=config.agent_base_url, api_key=config.agent_api_key)
+        api_key = config.agent_api_key.get_secret_value() or _NO_API_KEY
+        provider = OpenAIProvider(base_url=config.agent_base_url, api_key=api_key)
         model = OpenAIChatModel(config.agent_model, provider=provider)
         context_window = model.context_window or config.agent_model_context_window
 

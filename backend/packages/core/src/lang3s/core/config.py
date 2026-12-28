@@ -497,13 +497,18 @@ class Config(BaseSettings):
     """Name of agent model to use for reasoning and decision-making tasks."""
 
     agent_base_url: str | None = Field(default=None, validation_alias="AGENT_BASE_URL")
-    """Base URL for the OpenAI-compatible agent model provider, or None to use the default provider."""
+    """Base URL of the OpenAI-compatible agent model provider. Topic naming uses the LLM only when it is set."""
 
     agent_model_context_window: int = Field(default=9186, gt=0, validation_alias="AGENT_MODEL_CONTEXT_WINDOW")
     """Context window size for the agent model."""
 
-    agent_api_key: str = Field(default="", validation_alias="AGENT_API_KEY")
-    """API key for the agent model provider, if required."""
+    # Agent API key, loaded by default from Docker secret /run/secrets/AGENT_API_KEY if present, else empty.
+    agent_api_key: SecretStr = Field(
+        default_factory=lambda: SecretStr(_file_secret("AGENT_API_KEY")),
+        validate_default=True,
+        validation_alias="AGENT_API_KEY",
+    )
+    """API key for the agent model provider, masked as a SecretStr. Empty when the provider needs no key."""
 
     ####################################################################################
     # Local LoRA agent settings

@@ -26,6 +26,7 @@ MANAGED_NAMES = (
     "LANG3S_ENV_FILE",
     "REDIS_HOST",
     "SYSTEM_KEY",
+    "AGENT_API_KEY",
     "DATABASE_URL",
     "MAIN_API_PORT",
     "CORS_ALLOWED_ORIGINS",
@@ -344,3 +345,30 @@ def test_s023_c5_real_system_key_passes_runtime_validation(ws: Workspace):
     """story 023 criterion 5 (control): a non-placeholder secret passes validation."""
     cfg = Config(system_key=RAW_SYSTEM_KEY)
     assert cfg.system_key.get_secret_value() == RAW_SYSTEM_KEY
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 182-optional-llm, criteria 4 and 5: agent_api_key is loaded like system_key and is masked
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("source", ["keyword", "env", "file", "secret", None])
+def test_s182_agent_api_key_precedence_and_masking(ws: Workspace, monkeypatch: pytest.MonkeyPatch, source: str | None):
+    """story 182 criteria 4 and 5: keyword > environment > LANG3S_ENV_FILE > /run/secrets > empty, always masked.
+
+    Each case sets ``source`` and every source of lower precedence.
+    """
+    order = ["keyword", "env", "file", "secret"]
+    active = order[order.index(source) :] if source else []
+    if "secret" in active:
+        ws.secret("AGENT_API_KEY", "raw-agent-key-secret")
+    if "file" in active:
+        monkeypatch.setenv("LANG3S_ENV_FILE", str(ws.env_file("AGENT_API_KEY=raw-agent-key-file\n")))
+    if "env" in active:
+        monkeypatch.setenv("AGENT_API_KEY", "raw-agent-key-env")
+    cfg = Config(agent_api_key="raw-agent-key-keyword") if "keyword" in active else Config()
+
+    assert isinstance(cfg.agent_api_key, SecretStr)
+    assert cfg.agent_api_key.get_secret_value() == (f"raw-agent-key-{source}" if source else "")
+    for printed in (repr(cfg), str(cfg), str(cfg.model_dump()), cfg.model_dump_json(), str(cfg.agent_api_key)):
+        assert "raw-agent-key" not in printed
