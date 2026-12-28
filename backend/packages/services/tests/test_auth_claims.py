@@ -20,6 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from lang3s.core.config import Config
 from lang3s.services.apps.main import global_coded_exception_handler
 from lang3s.services.common import security
 from lang3s.services.common.deps import get_redis_client
@@ -222,6 +223,43 @@ def test_ac1_app_accepts_jwt_with_future_exp() -> None:
     response = _auth_app().get("/whoami", headers=_bearer(_token()))
     assert response.status_code == 200
     assert response.json() == {"user_id": "user-023"}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Story 181-multi-host-auth, criteria 4 and 5: the issuer and audience are JWT_ISSUER, separate from AUTH_URL
+# --------------------------------------------------------------------------------------------------------------------
+
+_AUTH_URL = "http://lang3s_frontend:3000"
+_JWT_ISSUER = "https://lang3s.example.com"
+
+
+@pytest.fixture
+def jwt_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings where JWT_ISSUER differs from AUTH_URL, as in containers."""
+    monkeypatch.setenv("JWT_ISSUER", _JWT_ISSUER)
+    settings = Config(_env_file=None, auth_url=_AUTH_URL)  # pyright: ignore[reportCallIssue]
+    monkeypatch.setattr(security, "config", settings)
+
+
+@pytest.mark.usefixtures("jwt_issuer")
+def test_s181_jwt_from_jwt_issuer_is_accepted() -> None:
+    response = _auth_app().get("/whoami", headers=_bearer(_token(iss=_JWT_ISSUER, aud=_JWT_ISSUER)))
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.usefixtures("jwt_issuer")
+@pytest.mark.parametrize(
+    ("iss", "aud"),
+    [
+        pytest.param("https://evil.example.com", _JWT_ISSUER, id="wrong-issuer"),
+        pytest.param(_JWT_ISSUER, "https://evil.example.com", id="wrong-audience"),
+        pytest.param(_AUTH_URL, _AUTH_URL, id="auth-url"),
+        pytest.param(f"{_JWT_ISSUER}/", f"{_JWT_ISSUER}/", id="trailing-slash"),
+    ],
+)
+def test_s181_jwt_with_another_issuer_or_audience_gets_401(iss: str, aud: str) -> None:
+    token = _token(iss=iss, aud=aud)
+    _assert_clean_401(_auth_app().get("/whoami", headers=_bearer(token)), token)
 
 
 # --------------------------------------------------------------------------------------------------------------------

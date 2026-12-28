@@ -1,6 +1,6 @@
 import { installSchema } from "#lib/features/auth/schemas.ts";
-import { auth, hasUsers } from "#lib/server/auth.ts";
-import { ADMIN_PASSPHRASE, ORIGIN } from "$app/env/private";
+import { auth, currentOrigin, hasUsers } from "#lib/server/auth.ts";
+import { ADMIN_PASSPHRASE } from "$app/env/private";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 export type InstallResult =
@@ -88,7 +88,7 @@ export async function installAdmin(input: {
 			userId = created.user.id;
 			// sveltekitCookies sets the session cookie on the current request event.
 			await auth.api.signInEmail({
-				body: { email, password, callbackURL: ORIGIN },
+				body: { email, password, callbackURL: currentOrigin() },
 			});
 			return { ok: true };
 		} catch (err) {

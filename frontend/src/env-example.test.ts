@@ -78,9 +78,12 @@ beforeAll(() => {
 
 beforeEach(() => {
 	Object.assign(state, MODES.production);
+	// ORIGIN is optional when this is set, so an inherited value must not reach the tests.
+	vi.stubEnv("ALLOWED_ORIGINS", undefined);
 });
 
 afterAll(() => {
+	vi.unstubAllEnvs();
 	rmSync(state.secretsDir, { recursive: true, force: true });
 });
 
@@ -94,6 +97,10 @@ describe("src/env.ts runtime schema validation", () => {
 		["EVENTS_CHANNEL", "custom-events", "custom-events"],
 		["ADDRESS_HEADER", undefined, undefined],
 		["ADDRESS_HEADER", "x-real-ip", "x-real-ip"],
+		["ALLOWED_ORIGINS", undefined, undefined],
+		["ALLOWED_ORIGINS", "http://localhost", "http://localhost"],
+		["JWT_ISSUER", undefined, undefined],
+		["JWT_ISSUER", "lang3s", "lang3s"],
 	])("%s set to %j is %j", async (name, input, value) => {
 		expect(await validate(name, input)).toEqual({ value });
 	});
@@ -143,6 +150,12 @@ describe("src/env.ts runtime schema validation", () => {
 		["SYSTEM_KEY", "building"],
 	])("accepts a missing %s in %s", async (name, mode) => {
 		expect((await validate(name, undefined, mode)).issues).toBeUndefined();
+	});
+
+	// Story 181-multi-host-auth, criterion 1.
+	it("accepts a missing ORIGIN when ALLOWED_ORIGINS is set", async () => {
+		vi.stubEnv("ALLOWED_ORIGINS", "http://localhost");
+		expect((await validate("ORIGIN", undefined)).issues).toBeUndefined();
 	});
 
 	describe.each(["AUTH_DATABASE_URL", "ORIGIN", "PUBLIC_BACKEND_URL"])(

@@ -193,6 +193,12 @@ class Config(BaseSettings):
         """Validate that auth_url is an HTTP(S) URL without a trailing slash."""
         return _validate_http_url(value, "auth_url", allow_trailing_slash=False)
 
+    @field_validator("jwt_issuer")
+    @classmethod
+    def _default_jwt_issuer(cls, value: str, info: ValidationInfo) -> str:
+        """Fall back to auth_url when empty. A set value is kept exactly, as tokens must match it exactly."""
+        return value or info.data.get("auth_url", "")
+
     @field_validator("lora_agent_base_url")
     @classmethod
     def _check_lora_agent_base_url(cls, value: str) -> str:
@@ -258,7 +264,10 @@ class Config(BaseSettings):
     """System API key sent to the frontend /api/verify endpoint, masked as a SecretStr."""
 
     auth_url: str = Field(default="http://lang3s_frontend:3000", validation_alias="AUTH_URL")
-    """Base URL of the frontend auth service (without trailing slash) used for JWKS and token verification."""
+    """Base URL of the frontend auth service (without trailing slash) used for JWKS and API key verification."""
+
+    jwt_issuer: str = Field(default="", validate_default=True, validation_alias="JWT_ISSUER")
+    """Issuer and audience every JWT must carry; must equal the frontend's ``JWT_ISSUER``. Defaults to ``auth_url``."""
 
     @computed_field
     @property

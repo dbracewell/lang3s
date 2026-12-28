@@ -1,12 +1,12 @@
-import type { auth } from "#lib/server/auth.ts";
+import type { Auth } from "#lib/server/auth.ts";
 
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
 declare global {
 	namespace App {
 		interface Locals {
-			user?: typeof auth.$Infer.Session.user;
-			session?: typeof auth.$Infer.Session.session;
+			user?: Auth["$Infer"]["Session"]["user"];
+			session?: Auth["$Infer"]["Session"]["session"];
 		}
 
 		interface Error {

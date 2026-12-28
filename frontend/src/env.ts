@@ -24,8 +24,28 @@ export const variables = defineEnvVars({
 		schema: required("AUTH_DATABASE_URL"),
 	},
 	ORIGIN: {
-		description: "The app origin (base URL), e.g. `http://localhost:5173`.",
-		schema: required("ORIGIN"),
+		description:
+			"The app origin (base URL), e.g. `http://localhost:5173`. Required unless `ALLOWED_ORIGINS` is set; in production, set only one of the two.",
+		// A schema sees only its own value, so the other setting comes from the environment.
+		schema: (value) =>
+			process.env.ALLOWED_ORIGINS
+				? (value ?? "")
+				: required("ORIGIN")(value),
+	},
+	ALLOWED_ORIGINS: {
+		description:
+			"Comma-separated origins the app is reached at behind a proxy, e.g. `http://localhost,https://lang3s.example.com`. Replaces `ORIGIN` and needs `PROTOCOL_HEADER`. Requests that change data at any other origin are refused.",
+		schema: (value) => value,
+	},
+	PROTOCOL_HEADER: {
+		description:
+			"Header the reverse proxy sets to the scheme of the request, e.g. `x-forwarded-proto`. Read by adapter-node; the app only checks that it is set when `ALLOWED_ORIGINS` is. The proxy must overwrite any value the client sent.",
+		schema: (value) => value,
+	},
+	JWT_ISSUER: {
+		description:
+			"Issuer and audience of the JWTs, whichever origin the user signed in at. Must equal the backend's `JWT_ISSUER`. When empty or unset, it is the first of `ALLOWED_ORIGINS`, or else `ORIGIN`.",
+		schema: (value) => value,
 	},
 	BETTER_AUTH_SECRET: {
 		description:

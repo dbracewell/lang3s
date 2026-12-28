@@ -1,7 +1,9 @@
-import { auth, hasUsers } from "#lib/server/auth.ts";
+import { auth, hasUsers, isAllowedOrigin } from "#lib/server/auth.ts";
 import { migrateAuthDatabase } from "#lib/server/auth-migrate.ts";
+import { checkOriginSettings } from "#lib/server/origins.ts";
 import { registerShutdown } from "#lib/server/shutdown.ts";
 import { building, dev } from "$app/env";
+import { ALLOWED_ORIGINS, ORIGIN, PROTOCOL_HEADER } from "$app/env/private";
 import { redirect } from "@sveltejs/kit";
 import type {
 	Handle,
@@ -11,11 +13,23 @@ import type {
 import { svelteKitHandler } from "better-auth/svelte-kit";
 
 /**
- * Prepares the production server. adapter-node awaits this before it accepts requests, so a server whose auth
- * database cannot be migrated exits without serving any.
+ * Prepares the production server. adapter-node awaits this before it accepts requests, so a server with
+ * contradictory origin settings, or whose auth database cannot be migrated, exits without serving any.
  */
 export const init: ServerInit = async () => {
 	if (dev || building) return;
+	try {
+		checkOriginSettings({
+			allowedOrigins: ALLOWED_ORIGINS,
+			origin: ORIGIN,
+			protocolHeader: PROTOCOL_HEADER,
+		});
+	} catch (error) {
+		console.error(
+			`Invalid settings: ${error instanceof Error ? error.message : "unknown error"}`,
+		);
+		process.exit(1);
+	}
 	try {
 		await migrateAuthDatabase();
 	} catch (error) {
@@ -42,8 +56,20 @@ function matchesPath(pathname: string, paths: string[]): boolean {
 	);
 }
 
+const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
+
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
-	const { pathname } = event.url;
+	const { pathname, origin } = event.url;
+
+	// Reads stay possible at other addresses, as the backend fetches the JWKS at an internal one.
+	if (
+		ALLOWED_ORIGINS &&
+		!building &&
+		!SAFE_METHODS.includes(event.request.method) &&
+		!isAllowedOrigin(origin)
+	) {
+		return new Response("Forbidden", { status: 403 });
+	}
 
 	const session = await auth.api.getSession({
 		headers: event.request.headers,
@@ -66,6 +92,11 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 		} else if (!matchesPath(pathname, PUBLIC_PATHS)) {
 			redirect(302, "/auth");
 		}
+	}
+
+	// `svelteKitHandler` answers these only at the base URL, not at the internal address the backend uses.
+	if (!building && matchesPath(pathname, ["/api/auth"])) {
+		return auth.handler(event.request);
 	}
 
 	return svelteKitHandler({ event, resolve, auth, building });

@@ -41,6 +41,8 @@ vi.mock("$app/env/private", async () => {
 		AUTH_DATABASE_URL: join(dir, "auth.db"),
 		BETTER_AUTH_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
 		ORIGIN: "http://localhost:5173",
+		ALLOWED_ORIGINS: undefined,
+		JWT_ISSUER: undefined,
 		ADMIN_PASSPHRASE: "correct-horse-battery-staple",
 		ADDRESS_HEADER: undefined,
 	};
@@ -52,6 +54,8 @@ const requestEvent = vi.hoisted(() => ({
 	current: undefined as
 		| undefined
 		| {
+				url: URL;
+				request: Request;
 				cookies: { set: (...args: unknown[]) => void };
 				getClientAddress: () => string;
 		  },
@@ -204,6 +208,8 @@ describe("criterion 2: install creates exactly one admin in one step", () => {
 		const set = vi.fn();
 		// A real request event always provides the client IP, which the sign-in rate limit requires (story 025).
 		requestEvent.current = {
+			url: new URL(ORIGIN),
+			request: new Request(ORIGIN),
 			cookies: { set },
 			getClientAddress: () => "127.0.0.1",
 		};

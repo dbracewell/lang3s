@@ -1,8 +1,7 @@
-import { auth } from "#lib/server/auth.ts";
+import { auth, currentOrigin } from "#lib/server/auth.ts";
 import { installAdmin } from "#lib/server/install.ts";
 import { installLimiter, RATE_LIMIT_MESSAGE } from "#lib/server/rate-limit.ts";
 import { roleHasPermissions } from "#lib/server/role-permissions.ts";
-import { ORIGIN } from "$app/env/private";
 import { command, form, getRequestEvent, query } from "$app/server";
 import { error, invalid, redirect } from "@sveltejs/kit";
 import { APIError } from "better-auth";
@@ -65,7 +64,7 @@ function apiErrorMessage(
 
 export const logout = command(async () => {
 	const { headers } = requireUser();
-	await auth.api.signOut({ headers, body: { callbackURL: ORIGIN } });
+	await auth.api.signOut({ headers, body: { callbackURL: currentOrigin() } });
 });
 
 export const login = form(userLoginSchema, async ({ email, password }) => {
@@ -74,7 +73,7 @@ export const login = form(userLoginSchema, async ({ email, password }) => {
 			body: {
 				email,
 				password,
-				callbackURL: ORIGIN,
+				callbackURL: currentOrigin(),
 			},
 		});
 	} catch (err) {

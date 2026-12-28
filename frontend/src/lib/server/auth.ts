@@ -4,6 +4,7 @@ import {
 	resolveRole,
 	RoleObjects,
 } from "#lib/features/auth/permissions.ts";
+import { parseAllowedOrigins } from "#lib/server/origins.ts";
 import {
 	loginEmailLimiter,
 	loginIpLimiter,
@@ -13,8 +14,10 @@ import { roleHasPermissions } from "#lib/server/role-permissions.ts";
 import { building } from "$app/env";
 import {
 	ADDRESS_HEADER,
+	ALLOWED_ORIGINS,
 	AUTH_DATABASE_URL,
 	BETTER_AUTH_SECRET,
+	JWT_ISSUER,
 	ORIGIN,
 } from "$app/env/private";
 import { getRequestEvent } from "$app/server";
@@ -68,17 +71,21 @@ function emailLimitKey(body: unknown): string | undefined {
 	return `email:${normalized}`;
 }
 
+/** The current SvelteKit request event, or undefined outside a request (a script or test). */
+function currentEvent(): ReturnType<typeof getRequestEvent> | undefined {
+	try {
+		return getRequestEvent();
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * The `loginIpLimiter` key for the current SvelteKit request. Only a missing request event (a script or test)
  * skips it; inside a request `getClientAddress()` errors propagate, so a sign-in with an unknown IP fails closed.
  */
 function ipLimitKey(): string | undefined {
-	let event: ReturnType<typeof getRequestEvent> | undefined;
-	try {
-		event = getRequestEvent();
-	} catch {
-		return undefined;
-	}
+	const event = currentEvent();
 	if (!event) return undefined;
 	return `ip:${event.getClientAddress()}`;
 }
@@ -122,116 +129,168 @@ const signInReservations = new WeakMap<object, () => void>();
 const addressHeader = ADDRESS_HEADER?.trim().toLowerCase();
 const ipAddressHeaders = addressHeader ? [addressHeader] : [];
 
-export const auth = betterAuth({
-	baseURL: building ? "http://localhost" : ORIGIN,
-	secret: building
-		? "placeholder-used-only-while-building"
-		: BETTER_AUTH_SECRET,
-	database: db,
-	user: {
-		additionalFields: {
-			role: {
-				type: "string",
-				input: false,
-				required: false,
-				defaultValue: "user",
+/** The origins the app is reached at. The first one stands in when the current request has none of them. */
+const allowedOrigins = building
+	? ["http://localhost"]
+	: parseAllowedOrigins(ALLOWED_ORIGINS, ORIGIN);
+
+/** One issuer and audience for every origin, as the backend checks for a single value. */
+const jwtIssuer = JWT_ISSUER || URL.parse(allowedOrigins[0])?.origin;
+
+/** A better-auth instance for one origin: its base URL decides the cookie names, `Secure`, and trusted origins. */
+function createAuth(origin: string) {
+	const instance = betterAuth({
+		baseURL: origin,
+		secret: building
+			? "placeholder-used-only-while-building"
+			: BETTER_AUTH_SECRET,
+		database: db,
+		user: {
+			additionalFields: {
+				role: {
+					type: "string",
+					input: false,
+					required: false,
+					defaultValue: "user",
+				},
 			},
 		},
-	},
-	// better-auth's own limiter (on in production, 3 per 10s per IP for sign-in) would refuse sign-ins before
-	// the story 025 limit above, with another message, so it is off for that path.
-	rateLimit: {
-		customRules: { [SIGN_IN_PATH]: false },
-	},
-	advanced: {
-		ipAddress: { ipAddressHeaders },
-	},
-	emailAndPassword: {
-		enabled: true,
-		disableSignUp: true,
-		minPasswordLength: 8,
-		maxPasswordLength: 128,
-	},
-	hooks: {
-		// Refuses api-key create, update and delete for roles without the matching permission, using the same
-		// `roleHasPermissions` as `requirePermission` in `auth.remote.ts`. Top-level hooks run before plugin hooks,
-		// so the session is resolved through `auth.api.getSession`, which also runs the api-key plugin's hook and
-		// so covers sessions authenticated by the `lang3s-api-key` header. With no session the plugin responds.
-		//
-		// Also refuses email sign-ins once the email or client IP has 5 failed attempts in a minute (story 025).
-		// Top-level hooks run for `auth.api.signInEmail` as well as the HTTP handler, so both paths are limited.
-		// Each attempt reserves its hits here, before the password check, so parallel attempts cannot all pass.
-		before: createAuthMiddleware(async (ctx): Promise<void> => {
-			if (ctx.path === SIGN_IN_PATH) {
-				const release = acquireSignIn(ctx.body);
-				if (!release) {
-					throw new APIError("TOO_MANY_REQUESTS", {
-						message: RATE_LIMIT_MESSAGE,
-					});
+		// better-auth's own limiter (on in production, 3 per 10s per IP for sign-in) would refuse sign-ins before
+		// the story 025 limit above, with another message, so it is off for that path.
+		rateLimit: {
+			customRules: { [SIGN_IN_PATH]: false },
+		},
+		advanced: {
+			ipAddress: { ipAddressHeaders },
+		},
+		emailAndPassword: {
+			enabled: true,
+			disableSignUp: true,
+			minPasswordLength: 8,
+			maxPasswordLength: 128,
+		},
+		hooks: {
+			// Refuses api-key create, update and delete for roles without the matching permission, using the same
+			// `roleHasPermissions` as `requirePermission` in `auth.remote.ts`. Top-level hooks run before plugin hooks,
+			// so the session is resolved through `api.getSession`, which also runs the api-key plugin's hook and
+			// so covers sessions authenticated by the `lang3s-api-key` header. With no session the plugin responds.
+			//
+			// Also refuses email sign-ins once the email or client IP has 5 failed attempts in a minute (story 025).
+			// Top-level hooks run for `auth.api.signInEmail` as well as the HTTP handler, so both paths are limited.
+			// Each attempt reserves its hits here, before the password check, so parallel attempts cannot all pass.
+			before: createAuthMiddleware(async (ctx): Promise<void> => {
+				if (ctx.path === SIGN_IN_PATH) {
+					const release = acquireSignIn(ctx.body);
+					if (!release) {
+						throw new APIError("TOO_MANY_REQUESTS", {
+							message: RATE_LIMIT_MESSAGE,
+						});
+					}
+					signInReservations.set(ctx.context, release);
+					return;
 				}
-				signInReservations.set(ctx.context, release);
-				return;
-			}
-			const permission = apiKeyRoutePermissions.get(ctx.path);
-			if (!permission || !ctx.headers) return;
-			const session = await auth.api.getSession({
-				headers: ctx.headers,
-				query: { disableCookieCache: true, disableRefresh: true },
-			});
-			if (!session) return;
-			const role = session.user.role;
-			if (!roleHasPermissions({ role, permissions: [permission] })) {
-				throw new APIError("FORBIDDEN", { message: "Forbidden" });
-			}
-		}),
-		// The before hook reserved a hit on the email and IP; a successful sign-in gives it back, a failed one
-		// (its `APIError` is in `ctx.context.returned`) keeps it. A sign-in refused by the before hook never
-		// reaches this hook.
-		after: createAuthMiddleware(async (ctx): Promise<void> => {
-			if (ctx.path !== SIGN_IN_PATH) return;
-			const release = signInReservations.get(ctx.context);
-			signInReservations.delete(ctx.context);
-			if (!isAPIError(ctx.context.returned)) release?.();
-		}),
+				const permission = apiKeyRoutePermissions.get(ctx.path);
+				if (!permission || !ctx.headers) return;
+				const session = await instance.api.getSession({
+					headers: ctx.headers,
+					query: { disableCookieCache: true, disableRefresh: true },
+				});
+				if (!session) return;
+				const role = session.user.role;
+				if (!roleHasPermissions({ role, permissions: [permission] })) {
+					throw new APIError("FORBIDDEN", { message: "Forbidden" });
+				}
+			}),
+			// The before hook reserved a hit on the email and IP; a successful sign-in gives it back, a failed one
+			// (its `APIError` is in `ctx.context.returned`) keeps it. A sign-in refused by the before hook never
+			// reaches this hook.
+			after: createAuthMiddleware(async (ctx): Promise<void> => {
+				if (ctx.path !== SIGN_IN_PATH) return;
+				const release = signInReservations.get(ctx.context);
+				signInReservations.delete(ctx.context);
+				if (!isAPIError(ctx.context.returned)) release?.();
+			}),
+		},
+		plugins: [
+			jwt({
+				jwt: {
+					issuer: jwtIssuer,
+					audience: jwtIssuer,
+					definePayload: ({ user }) => {
+						return {
+							id: user.id,
+							role: user.role,
+							permissions: getPermissionsForRole(user.role),
+						};
+					},
+				},
+				jwks: {
+					rotationInterval: 60 * 60 * 24 * 30,
+					gracePeriod: 60 * 60 * 24 * 2,
+					keyPairConfig: {
+						alg: "RS256",
+					},
+				},
+			}),
+			apiKey({
+				requireName: true,
+				minimumNameLength: 1,
+				maximumNameLength: 64,
+				enableSessionForAPIKeys: true,
+				apiKeyHeaders: ["lang3s-api-key"],
+				defaultPrefix: "lang3s-api-key-",
+				rateLimit: {
+					enabled: false,
+					timeWindow: 1000 * 60,
+					maxRequests: 100,
+				},
+			}),
+			adminPlugin({
+				ac: ac,
+				roles: RoleObjects,
+				defaultRole: "user",
+				adminRoles: ["admin"],
+			}),
+			sveltekitCookies(getRequestEvent), // make sure this is the last plugin in the array
+		],
+	});
+	return instance;
+}
+
+export type Auth = ReturnType<typeof createAuth>;
+
+const instances = new Map(
+	allowedOrigins.map((origin) => [origin, createAuth(origin)]),
+);
+
+export function isAllowedOrigin(origin: string): boolean {
+	return instances.has(origin);
+}
+
+/** The origin of the current request, or the first allowed one outside a request or at an unlisted address. */
+export function currentOrigin(): string {
+	const event = currentEvent();
+	// Not `event.url`, which SvelteKit makes unreadable in a remote `query`.
+	const origin = event && new URL(event.request.url).origin;
+	return origin && isAllowedOrigin(origin) ? origin : allowedOrigins[0];
+}
+
+function currentAuth(): Auth {
+	return instances.get(currentOrigin())!;
+}
+
+/** better-auth for the origin of the current request. All origins share the database and the secret. */
+export const auth: Pick<Auth, "api" | "handler" | "options" | "$context"> = {
+	get api() {
+		return currentAuth().api;
 	},
-	plugins: [
-		jwt({
-			jwt: {
-				definePayload: ({ user }) => {
-					return {
-						id: user.id,
-						role: user.role,
-						permissions: getPermissionsForRole(user.role),
-					};
-				},
-			},
-			jwks: {
-				rotationInterval: 60 * 60 * 24 * 30,
-				gracePeriod: 60 * 60 * 24 * 2,
-				keyPairConfig: {
-					alg: "RS256",
-				},
-			},
-		}),
-		apiKey({
-			requireName: true,
-			minimumNameLength: 1,
-			maximumNameLength: 64,
-			enableSessionForAPIKeys: true,
-			apiKeyHeaders: ["lang3s-api-key"],
-			defaultPrefix: "lang3s-api-key-",
-			rateLimit: {
-				enabled: false,
-				timeWindow: 1000 * 60,
-				maxRequests: 100,
-			},
-		}),
-		adminPlugin({
-			ac: ac,
-			roles: RoleObjects,
-			defaultRole: "user",
-			adminRoles: ["admin"],
-		}),
-		sveltekitCookies(getRequestEvent), // make sure this is the last plugin in the array
-	],
-});
+	get handler() {
+		return currentAuth().handler;
+	},
+	get options() {
+		return currentAuth().options;
+	},
+	get $context() {
+		return currentAuth().$context;
+	},
+};
