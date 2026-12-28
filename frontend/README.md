@@ -52,7 +52,27 @@ cd frontend && node build              # listens on HOST:PORT, by default 0.0.0.
 
 `node build` needs `build/`, `package.json` and the production dependencies. It takes its settings from the environment and `/run/secrets`, and does not read `.env`.
 
+Add packages the app imports to `devDependencies`: the build bundles those, so production doesn't install them or their peers, such as Vite. Only native packages, such as `better-sqlite3`, can't be bundled and belong in `dependencies`.
+
 Before it accepts requests, the server creates or migrates the auth database, and exits with an error if it can't. On `SIGTERM` it ends open `/api/stream` connections and exits within 10 seconds.
+
+### Docker image
+
+Build it from the repo root:
+
+```bash
+docker build -f docker/frontend/Dockerfile -t lang3s-frontend .
+```
+
+Run it with the [settings](#configuration) in `lang3s.env`:
+
+```bash
+docker run --env-file lang3s.env -v lang3s-auth:/data -p 3000:3000 lang3s-frontend
+```
+
+- **Settings:** they are read when the container starts, so one image fits every install. The secrets can be files in `/run/secrets` instead.
+- **Storage:** mount a volume at `/data`. It holds the auth database (`AUTH_DATABASE_URL` is already set to `/data/auth.db`), so accounts survive when the container is replaced. The server runs as user `1000`, which must be able to write to it. It writes nowhere else, so the container also runs with `--read-only`.
+- **Health check:** the container is healthy once the home page responds with a success or a redirect (status 200-399), with or without an admin account.
 
 ### Several addresses
 

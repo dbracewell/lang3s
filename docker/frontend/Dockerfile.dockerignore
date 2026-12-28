@@ -1,0 +1,17 @@
+# Allow-list: only what the image needs reaches the build context.
+*
+!package.json
+!frontend/package.json
+!frontend/pnpm-lock.yaml
+!frontend/pnpm-workspace.yaml
+!frontend/vite.config.ts
+!frontend/tsconfig.json
+!frontend/src
+!frontend/static
+
+**/*.test.ts
+**/*.spec.ts
+**/*.e2e.ts
+**/*.db*
+**/.env*
+**/.DS_Store
