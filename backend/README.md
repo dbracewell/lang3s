@@ -113,7 +113,8 @@ All settings live in `lang3s.core.config`. They come from environment variables,
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string, including credentials. **Required** by the API, and there is no default. In containers, mount it as the Docker secret `/run/secrets/DATABASE_URL`. The environment variable, or the `LANG3S_ENV_FILE` file, wins over the secret. |
-| `AUTH_URL` | Base URL of the frontend, used to fetch the JWKS |
+| `AUTH_URL` | Base URL at which the backend reaches the frontend, used to fetch the JWKS and check API keys. May be an internal address |
+| `JWT_ISSUER` | Issuer and audience every JWT must carry (default `AUTH_URL`). Must equal the frontend's `JWT_ISSUER`; set it when `AUTH_URL` differs from the frontend's first origin |
 | `CORS_ALLOWED_ORIGINS` | Allowed browser origins (default `http://localhost:5173`) |
 | `MAIN_API_PORT` | API port (default `23000`) |
 | `REDIS_HOST` | Redis host (default `localhost`) |

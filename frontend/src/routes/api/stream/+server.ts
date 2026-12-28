@@ -6,9 +6,8 @@ import {
 } from "#lib/features/common/events/lib/event-emitter.ts";
 import { SESSION_RECHECK_MS } from "#lib/features/common/events/lib/sse-session.ts";
 import type { EventMessage } from "#lib/features/common/events/schemas.ts";
-import { auth } from "#lib/server/auth.ts";
+import { auth, currentOrigin } from "#lib/server/auth.ts";
 import { ensureRedisEventSubscriber } from "#lib/server/redis-events.ts";
-import { ORIGIN } from "$app/env/private";
 import type { RequestHandler } from "./$types";
 
 export const OPTIONS: RequestHandler = async () => {
@@ -16,7 +15,7 @@ export const OPTIONS: RequestHandler = async () => {
 		{},
 		{
 			headers: {
-				"Access-Control-Allow-Origin": ORIGIN,
+				"Access-Control-Allow-Origin": currentOrigin(),
 				"Access-Control-Allow-Methods": "GET, OPTIONS",
 				"Access-Control-Allow-Headers": "*",
 			},
@@ -63,6 +62,9 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 
 	ensureRedisEventSubscriber();
 
+	// `auth` depends on the current request's origin, so choose it now rather than in the timer below.
+	const { api } = auth;
+
 	let cleanup = () => {};
 	const stream = new ReadableStream({
 		start(controller) {
@@ -99,7 +101,7 @@ export const GET: RequestHandler = async ({ request, locals }) => {
 			// Fail closed: a missing, revoked, or banned session, or a failed check, ends the stream.
 			const recheckSession = async () => {
 				try {
-					const current = await auth.api.getSession({
+					const current = await api.getSession({
 						headers: request.headers,
 						query: {
 							disableCookieCache: true,

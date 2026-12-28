@@ -1,5 +1,5 @@
 import { isRedirect } from "@sveltejs/kit";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as hooks from "./hooks.server.ts";
 
 // Story 180-frontend-node-server, criteria 6 and 7: the `init` hook, which adapter-node awaits before it listens.
@@ -7,6 +7,8 @@ import * as hooks from "./hooks.server.ts";
 
 const mocks = vi.hoisted(() => ({
 	env: { dev: false, building: false },
+	settings: {} as Record<string, string | undefined>,
+	authHandler: vi.fn(),
 	getSession: vi.fn(),
 	hasUsers: vi.fn(),
 	migrateAuthDatabase: vi.fn(),
@@ -22,9 +24,24 @@ vi.mock("$app/env", () => ({
 		return mocks.env.building;
 	},
 }));
+vi.mock("$app/env/private", () => ({
+	get ALLOWED_ORIGINS() {
+		return mocks.settings.ALLOWED_ORIGINS;
+	},
+	get ORIGIN() {
+		return mocks.settings.ORIGIN;
+	},
+	get PROTOCOL_HEADER() {
+		return mocks.settings.PROTOCOL_HEADER;
+	},
+}));
 vi.mock("#lib/server/auth.ts", () => ({
-	auth: { api: { getSession: mocks.getSession } },
+	auth: {
+		api: { getSession: mocks.getSession },
+		handler: mocks.authHandler,
+	},
 	hasUsers: mocks.hasUsers,
+	isAllowedOrigin: (origin: string) => origin === "https://listed.example",
 }));
 vi.mock("#lib/server/auth-migrate.ts", () => ({
 	migrateAuthDatabase: mocks.migrateAuthDatabase,
@@ -38,8 +55,23 @@ vi.mock("better-auth/svelte-kit", () => ({
 
 const SESSION = { session: { id: "s1" }, user: { id: "u1" } };
 
+/** Sets the origin settings where the server may read them: SvelteKit's env module and the environment. */
+function configure(settings: Record<string, string>) {
+	mocks.settings = settings;
+	for (const name of ["ALLOWED_ORIGINS", "ORIGIN", "PROTOCOL_HEADER"]) {
+		vi.stubEnv(name, settings[name]);
+	}
+}
+
+const ORIGIN = "http://localhost";
+const ALLOWED_ORIGINS = "https://listed.example";
+
+afterAll(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
 	vi.restoreAllMocks();
+	configure({ ORIGIN });
+	mocks.authHandler.mockReset().mockResolvedValue("handled");
 	mocks.env.dev = false;
 	mocks.env.building = false;
 	mocks.getSession.mockReset().mockResolvedValue(null);
@@ -60,9 +92,44 @@ describe("init", () => {
 		["building", { dev: false, building: true }],
 	])("does nothing when %s", async (_label, env) => {
 		Object.assign(mocks.env, env);
+		// Settings that production refuses (story 181).
+		configure({ ORIGIN, ALLOWED_ORIGINS });
+		const exitSpy = exit();
 		await init();
+		expect(exitSpy).not.toHaveBeenCalled();
 		expect(mocks.migrateAuthDatabase).not.toHaveBeenCalled();
 		expect(mocks.registerShutdown).not.toHaveBeenCalled();
+	});
+
+	// Story 181-multi-host-auth, criterion 6.
+	it.each([
+		["ORIGIN", { ALLOWED_ORIGINS, ORIGIN, PROTOCOL_HEADER: "x-proto" }],
+		["PROTOCOL_HEADER", { ALLOWED_ORIGINS }],
+	])(
+		"in production names %s and exits with code 1 when it conflicts with ALLOWED_ORIGINS",
+		async (name, settings: Record<string, string>) => {
+			configure(settings);
+			// The real `process.exit` does not return.
+			const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+				throw new Error("exited");
+			});
+
+			await expect(init()).rejects.toThrow("exited");
+
+			expect(exitSpy).toHaveBeenCalledWith(1);
+			expect(String(vi.mocked(console.error).mock.calls[0][0])).toContain(
+				name,
+			);
+			expect(mocks.migrateAuthDatabase).not.toHaveBeenCalled();
+		},
+	);
+
+	it("in production starts with ALLOWED_ORIGINS and PROTOCOL_HEADER", async () => {
+		const exitSpy = exit();
+		configure({ ALLOWED_ORIGINS, PROTOCOL_HEADER: "x-proto" });
+		await init();
+		expect(exitSpy).not.toHaveBeenCalled();
+		expect(mocks.registerShutdown).toHaveBeenCalledTimes(1);
 	});
 
 	it("in production waits for the migration and registers the shutdown", async () => {
@@ -102,10 +169,13 @@ describe("init", () => {
 describe("handle", () => {
 	type HandleInput = Parameters<typeof hooks.handle>[0];
 
-	async function handle(pathname: string) {
+	async function handle(
+		pathname: string,
+		{ origin = "http://localhost", method = "GET" } = {},
+	) {
 		const event = {
-			url: new URL(`http://localhost${pathname}`),
-			request: new Request(`http://localhost${pathname}`),
+			url: new URL(`${origin}${pathname}`),
+			request: new Request(`${origin}${pathname}`, { method }),
 			locals: {},
 		} as unknown as HandleInput["event"];
 		const input = { event, resolve: vi.fn() } as unknown as HandleInput;
@@ -160,6 +230,53 @@ describe("handle", () => {
 		expect(mocks.svelteKitHandler).toHaveBeenCalledWith(
 			expect.objectContaining({ ...input, building: false }),
 		);
+	});
+
+	// Story 181-multi-host-auth, criteria 1, 2 and 8.
+	it.each([
+		["POST", "https://listed.example", true, 200],
+		["POST", "http://listed.example", true, 403],
+		["PUT", "https://other.example", true, 403],
+		["PATCH", "https://other.example", true, 403],
+		["DELETE", "https://other.example", true, 403],
+		["GET", "https://other.example", true, 200],
+		["HEAD", "https://other.example", true, 200],
+		["OPTIONS", "https://other.example", true, 200],
+		["POST", "https://other.example", false, 200],
+	])(
+		"%s at %s with ALLOWED_ORIGINS set: %s gives %i",
+		async (method, origin, listed, status) => {
+			if (listed) {
+				configure({ ALLOWED_ORIGINS, PROTOCOL_HEADER: "x-proto" });
+			}
+			const ok = new Response("ok");
+			mocks.svelteKitHandler.mockResolvedValue(ok);
+			mocks.authHandler.mockResolvedValue(ok);
+
+			const { result } = await handle("/api/auth/sign-in/email", {
+				method,
+				origin,
+			});
+
+			expect(result).toBeInstanceOf(Response);
+			expect(result!.status).toBe(status);
+			expect(result!.headers.has("set-cookie")).toBe(false);
+			if (status === 403) {
+				expect(mocks.getSession).not.toHaveBeenCalled();
+				expect(mocks.svelteKitHandler).not.toHaveBeenCalled();
+				expect(mocks.authHandler).not.toHaveBeenCalled();
+			}
+		},
+	);
+
+	// Story 181, criterion 4: better-auth's own SvelteKit handler skips requests at other addresses than its base URL.
+	it("lets better-auth answer /api/auth at an internal address", async () => {
+		configure({ ALLOWED_ORIGINS, PROTOCOL_HEADER: "x-proto" });
+		const { event, result } = await handle("/api/auth/jwks", {
+			origin: "http://lang3s_frontend:3000",
+		});
+		expect(result).toBe("handled");
+		expect(mocks.authHandler).toHaveBeenCalledWith(event.request);
 	});
 
 	it("does not redirect while building", async () => {

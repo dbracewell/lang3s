@@ -156,6 +156,28 @@ def test_auth_url_rejects_invalid_or_trailing_slash_urls(url: str):
         _make_config(auth_url=url)
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(None, "http://lang3s_frontend:3000", id="unset"),
+        pytest.param("", "http://lang3s_frontend:3000", id="empty"),
+        pytest.param("https://lang3s.example.com", "https://lang3s.example.com", id="set"),
+        pytest.param("https://lang3s.example.com/", "https://lang3s.example.com/", id="kept-exactly"),
+    ],
+)
+def test_jwt_issuer_defaults_to_auth_url_and_does_not_change_jwks_url(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, expected: str
+):
+    """Story 181-multi-host-auth, criteria 4 and 8."""
+    if value is None:
+        monkeypatch.delenv("JWT_ISSUER", raising=False)
+    else:
+        monkeypatch.setenv("JWT_ISSUER", value)
+    cfg = _make_config(auth_url="http://lang3s_frontend:3000")
+    assert cfg.jwt_issuer == expected
+    assert cfg.jwks_url == "http://lang3s_frontend:3000/api/auth/jwks"
+
+
 @pytest.mark.parametrize("url", ["http://localhost:8000", "https://lora.example.com/v1/"])
 def test_lora_agent_base_url_accepts_valid_http_urls(url: str):
     cfg = _make_config(lora_agent_base_url=url)

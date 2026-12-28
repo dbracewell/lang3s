@@ -29,16 +29,19 @@ The variables are declared in [`src/env.ts`](src/env.ts):
 | Variable             | Purpose                                                                                                                                                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `AUTH_DATABASE_URL`  | SQLite file for better-auth (for example `local.db`). It's named apart from the backend's Postgres `DATABASE_URL` so a shell export can't feed one app's database to the other.                                                                                                                              |
-| `ORIGIN`             | The app's public base URL                                                                                                                                                                                                                                                                                    |
+| `ORIGIN`             | The app's public base URL. Required unless `ALLOWED_ORIGINS` is set                                                                                                                                                                                                                                          |
+| `ALLOWED_ORIGINS`    | Comma-separated origins the app is reached at behind a proxy. Replaces `ORIGIN`; see [Several addresses](#several-addresses)                                                                                                                                                                                 |
+| `PROTOCOL_HEADER`    | Header the proxy sets to the request's scheme. Required in production with `ALLOWED_ORIGINS`                                                                                                                                                                                                                 |
+| `JWT_ISSUER`         | Issuer and audience of the JWTs. Must equal the backend's `JWT_ISSUER`. When empty or unset, it is the first allowed origin, or else `ORIGIN`                                                                                                                                                                |
 | `BETTER_AUTH_SECRET` | Token signing secret. Use 32+ high-entropy characters in production. Required in production, optional in development                                                                                                                                                                                         |
 | `ADMIN_PASSPHRASE`   | Unlocks `/install`. Optional: without it, `/install` stays locked                                                                                                                                                                                                                                            |
 | `SYSTEM_KEY`         | Sent by the backend in the `x-lang3s-system-key` header so `/api/verify` trusts the caller's IP in `x-lang3s-client-ip`, counting its 100-per-minute limit per client. Must equal the backend's `SYSTEM_KEY`. When empty or unset, `/api/verify` ignores that header and limits by the backend's own address |
 | `REDIS_HOST`         | Hostname or IP address of the Redis server used for event pub/sub. Matches the backend's `REDIS_HOST` (defaults to `localhost`)                                                                                                                                                                              |
 | `EVENTS_CHANNEL`     | Redis pub/sub channel for backend-to-frontend live events. Matches the backend's `EVENTS_CHANNEL` (defaults to `lang3s-events`)                                                                                                                                                                              |
 | `ADDRESS_HEADER`     | Client IP header set by a trusted reverse proxy (for example `x-real-ip`). Must match adapter-node's `ADDRESS_HEADER`; better-auth trusts no IP header when it's unset                                                                                                                                       |
-| `PUBLIC_BACKEND_URL` | Base URL of the backend API, exposed to the browser                                                                                                                                                                                                                                                          |
+| `PUBLIC_BACKEND_URL` | Base URL of the backend API, exposed to the browser. A path such as `/api/py` works when a proxy serves the API on the app's own origins                                                                                                                                                                     |
 
-`AUTH_DATABASE_URL`, `ORIGIN` and `PUBLIC_BACKEND_URL` are required to run the app. When `BETTER_AUTH_SECRET`, `ADMIN_PASSPHRASE` or `SYSTEM_KEY` is empty or unset, it is read from the file of that name in `/run/secrets`.
+`AUTH_DATABASE_URL`, `PUBLIC_BACKEND_URL` and either `ORIGIN` or `ALLOWED_ORIGINS` are required to run the app. When `BETTER_AUTH_SECRET`, `ADMIN_PASSPHRASE` or `SYSTEM_KEY` is empty or unset, it is read from the file of that name in `/run/secrets`.
 
 ## Running in production
 
@@ -50,6 +53,24 @@ cd frontend && node build              # listens on HOST:PORT, by default 0.0.0.
 `node build` needs `build/`, `package.json` and the production dependencies. It takes its settings from the environment and `/run/secrets`, and does not read `.env`.
 
 Before it accepts requests, the server creates or migrates the auth database, and exits with an error if it can't. On `SIGTERM` it ends open `/api/stream` connections and exits within 10 seconds.
+
+### Several addresses
+
+Behind a reverse proxy, one install can be reached at several addresses, for example on this machine, on the network and on a domain:
+
+```bash
+ALLOWED_ORIGINS=http://localhost,http://192.168.1.20,https://lang3s.example.com
+PROTOCOL_HEADER=x-forwarded-proto
+JWT_ISSUER=https://lang3s.example.com   # the same value for the backend
+PUBLIC_BACKEND_URL=/api/py              # the proxy serves the API at this path
+```
+
+- Leave `ORIGIN` unset, not empty. The server does not start with both, or with `ALLOWED_ORIGINS` but no `PROTOCOL_HEADER`.
+- The app trusts the protocol and host headers. The proxy must overwrite any value the client sent, not pass it through, and the app must be reachable only through the proxy.
+- The public host comes from the `Host` header. If the proxy changes it, set `HOST_HEADER` to the header that carries the original host.
+- Requests other than `GET`, `HEAD` and `OPTIONS` get a 403 at an origin that is not listed.
+- Each address has its own session. Its cookie is `Secure` only on HTTPS.
+- Set the same `JWT_ISSUER` for both apps. The backend needs it whenever its `AUTH_URL` is not the first origin, because it otherwise expects `AUTH_URL` as the issuer.
 
 ## How it fits together
 

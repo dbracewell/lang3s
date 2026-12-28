@@ -34,6 +34,8 @@ vi.mock("$app/env/private", async () => {
 		AUTH_DATABASE_URL: join(dir, "auth.db"),
 		BETTER_AUTH_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
 		ORIGIN: "http://localhost:5173",
+		ALLOWED_ORIGINS: undefined,
+		JWT_ISSUER: undefined,
 		ADMIN_PASSPHRASE: "correct-horse-battery-staple",
 		ADDRESS_HEADER: undefined,
 	};

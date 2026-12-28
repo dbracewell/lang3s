@@ -182,8 +182,8 @@ def verify_jwks_token(token: str) -> AuthedUser:
             token,
             signing_key.key,
             algorithms=["RS256"],
-            audience=config.auth_url,
-            issuer=config.auth_url,
+            audience=config.jwt_issuer,
+            issuer=config.jwt_issuer,
             options={"require": ["exp", "aud", "iss"]},
         )
         user_id = payload.get("id")

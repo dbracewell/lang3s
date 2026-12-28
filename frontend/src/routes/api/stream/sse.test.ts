@@ -13,7 +13,8 @@ import { GET, OPTIONS } from "./+server.ts";
 
 // Story 005-stream-route-sse-tests: GET (SSE subscribe) and OPTIONS handlers of /api/stream.
 
-const MOCK_ORIGIN = "https://lang3s.test.example";
+// The origin of the current request, which is not ORIGIN (story 181).
+const CURRENT_ORIGIN = "https://second.test.example";
 
 vi.mock("$app/env/private", () => ({
 	ORIGIN: "https://lang3s.test.example",
@@ -30,6 +31,7 @@ const redisMock = vi.hoisted(() => ({
 
 vi.mock("#lib/server/auth.ts", () => ({
 	auth: { api: { getSession: authMock.getSession } },
+	currentOrigin: () => "https://second.test.example",
 }));
 
 vi.mock("#lib/server/redis-events.ts", () => ({
@@ -157,13 +159,13 @@ afterEach(async () => {
 });
 
 describe("OPTIONS /api/stream (criterion 1)", () => {
-	it("criterion 1: OPTIONS returns 200 with CORS headers using the mocked ORIGIN", async () => {
+	it("criterion 1: OPTIONS returns 200 with CORS headers for the current origin", async () => {
 		const { event } = makeEvent({});
 		const response = (await OPTIONS(event)) as Response;
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
-			MOCK_ORIGIN,
+			CURRENT_ORIGIN,
 		);
 		expect(response.headers.get("Access-Control-Allow-Methods")).toBe(
 			"GET, OPTIONS",

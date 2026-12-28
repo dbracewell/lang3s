@@ -23,6 +23,8 @@ vi.mock("$app/env/private", () => ({
 	},
 	BETTER_AUTH_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
 	ORIGIN: "http://localhost:5173",
+	ALLOWED_ORIGINS: undefined,
+	JWT_ISSUER: undefined,
 	ADDRESS_HEADER: undefined,
 }));
 

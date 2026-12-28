@@ -26,7 +26,8 @@ import type { z } from "zod";
 // controllable request event. `error`, `invalid` and `redirect` are the real ones from @sveltejs/kit, so the
 // tests assert on what they throw.
 
-const ORIGIN = "http://localhost:5173";
+// The origin of the current request, which is not the first allowed one (story 181).
+const CURRENT_ORIGIN = "https://lang3s.example.com";
 
 /** The parts of `#lib/server/rate-limit.ts` these tests use (story 025-auth-rate-limits). */
 type RateLimitModule = {
@@ -79,7 +80,10 @@ vi.mock("$app/server", () => {
 	};
 });
 
-vi.mock("#lib/server/auth.ts", () => ({ auth: { api: mocks.api } }));
+vi.mock("#lib/server/auth.ts", () => ({
+	auth: { api: mocks.api },
+	currentOrigin: () => "https://lang3s.example.com",
+}));
 
 vi.mock("#lib/server/install.ts", () => ({
 	installAdmin: mocks.installAdmin,
@@ -244,7 +248,7 @@ describe("logout", () => {
 		expect(mocks.api.signOut).not.toHaveBeenCalled();
 	});
 
-	it("signs out with the request headers and the ORIGIN callback", async () => {
+	it("signs out with the request headers and a callback to the current origin", async () => {
 		const headers = signedInAs("user");
 		mocks.api.signOut.mockResolvedValue({ success: true });
 
@@ -253,7 +257,7 @@ describe("logout", () => {
 		expect(mocks.api.signOut).toHaveBeenCalledTimes(1);
 		expect(mocks.api.signOut).toHaveBeenCalledWith({
 			headers,
-			body: { callbackURL: ORIGIN },
+			body: { callbackURL: CURRENT_ORIGIN },
 		});
 	});
 });
@@ -265,14 +269,14 @@ describe("login", () => {
 		expect(remote(login).schema).toBe(userLoginSchema);
 	});
 
-	it("signs in with the credentials and the ORIGIN callback, then redirects 303 to /", async () => {
+	it("signs in with the credentials and a callback to the current origin, then redirects 303 to /", async () => {
 		mocks.api.signInEmail.mockResolvedValue({});
 
 		await expectRedirect(remote(login).fn(input), 303, "/");
 
 		expect(mocks.api.signInEmail).toHaveBeenCalledTimes(1);
 		expect(mocks.api.signInEmail).toHaveBeenCalledWith({
-			body: { ...input, callbackURL: ORIGIN },
+			body: { ...input, callbackURL: CURRENT_ORIGIN },
 		});
 	});
 
