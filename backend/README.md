@@ -24,7 +24,7 @@ training ─┘
 
 - Python 3.12 (uv installs it from `.python-version`)
 - uv
-- PostgreSQL with the `pgvector`, `pgroonga`, and `ltree` extensions, for the services package
+- PostgreSQL with the `pgvector`, `pgroonga`, and `ltree` extensions, for the services package. The [Postgres image](#postgres-image) has all three
 - Redis, for topic-model jobs and the queue-backed parallel runners
 
 ## Setup
@@ -132,6 +132,25 @@ docker run --env-file lang3s.env -v lang3s-filestore:/filestore lang3s-backend p
 - **Models:** the English, Spanish and Japanese spaCy models are in the image. The Hugging Face models are read from the cache at `/filestore/huggingface`, and nothing is downloaded. To use another `NER_MODEL`, add it to that cache, or set `HF_HUB_OFFLINE=0` to download it when it is first used.
 - **Memory:** each annotation worker process needs about 2.6 GB. Allow for that before you raise `ANNOTATION_NUM_WORKERS`.
 - **Stopping:** after `SIGTERM`, the API gives open requests 10 seconds and exits within about 20 seconds, even if a topic job is still running.
+
+## Postgres image
+
+Postgres with the extensions Lang3s needs. Build it from the repo root:
+
+```bash
+docker build -f docker/postgres/Dockerfile -t lang3s-postgres .
+```
+
+Run it with the password in the file `postgres_password`:
+
+```bash
+docker run -v lang3s-postgres:/var/lib/postgresql/data -v "$PWD/postgres_password:/run/secrets/POSTGRES_PASSWORD:ro" -p 127.0.0.1:5432:5432 lang3s-postgres
+```
+
+- **Contents:** Postgres 17.12, PGroonga 4.1.1 and pgvector 0.8.7, with an empty database named `lang3s`. `python -m lang3s.services.db prepare` creates the extensions and tables in it.
+- **Password:** it is read only from the file, and the user is `postgres`. User `999` must be able to read the file, and the container does not start without it. The password is set when a new database is created, so changing the file later does not change it.
+- **Memory:** `MAINTENANCE_WORK_MEM` (default `256MB`) and `MAX_PARALLEL_MAINTENANCE_WORKERS` (default `2`) control how fast indexes are built. Write units as Postgres does, such as `MB` or `GB`: they are case-sensitive. To change any other setting, add `-c name=value` after the image name.
+- **Storage:** mount a volume at `/var/lib/postgresql/data`, so that the data survives when the container is replaced. A host folder used instead of a volume must be owned by user `999`.
 
 ## Configuration
 
