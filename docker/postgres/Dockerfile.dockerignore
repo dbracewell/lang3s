@@ -1,0 +1,3 @@
+# Allow-list: only what the image needs reaches the build context.
+*
+!docker/postgres/entrypoint.sh
