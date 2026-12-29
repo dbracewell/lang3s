@@ -4,9 +4,10 @@
 
 Please **do not** open public GitHub issues for security vulnerabilities.
 
-Instead, report vulnerabilities privately to:
+Instead, report them privately in one of these ways:
 
-- david@davidbracewell.com
+- On GitHub: open the repository's **Security** tab and choose **Report a vulnerability**.
+- By email: david@davidbracewell.com
 
 Please include:
 
