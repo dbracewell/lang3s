@@ -139,6 +139,42 @@ Some trees are wrong, and so are the labels derived from them.
 The data is not committed to the repository. Anyone who shares it must name GUM and its annotators, cite the paper in
 `manifest.json`, attribute the texts to their sources, and follow the share-alike terms of the CC BY-SA texts.
 
+# Train and compare the phrase chunker
+
+`phrase-chunk-train` trains the `phrase_chunk` adapter on that data, with the settings of the adapter in use. The
+embedding model must be installed in `<ROOT_DIR>/models/embedding`. The adapter reads only the layers that are unchanged
+from XLM-RoBERTa base (MIT). Run it from the repo root:
+
+```
+pnpm uv run python -m lang3s.training phrase-chunk-train --data-dir <data_dir>/phrase_chunk \
+    --output-dir <data_dir>/phrase-chunk-adapter
+```
+
+- `--extra-train FILE SOURCE LICENSE` adds a CoNLL file to the training data. Repeat it for more files. Sentences that
+  are also in the validation or test data are dropped, and labels that the GUM training data lacks stop the training.
+- `--help` lists the options for epochs, batch size, learning rate and seed. Training stops early when the validation
+  score no longer improves, and the best epoch is kept.
+
+The output directory must not exist yet, and it appears only when the training is complete. It holds the files of an
+adapter and a `README.md` that lists the base model and all sources with their licenses.
+
+`phrase-chunk-compare` shows what changes when adapter B replaces adapter A. It writes nothing:
+
+```
+pnpm uv run python -m lang3s.training phrase-chunk-compare <ROOT_DIR>/models/adapters/phrase_chunk \
+    <data_dir>/phrase-chunk-adapter --data-dir <data_dir>/phrase_chunk \
+    --coref-dataset packages/training/tests/fixtures/coref_benchmark.json --text <text_file>
+```
+
+It prints:
+- precision, recall and F1 of each label on `test.conll`. GUM's labels do not follow CoNLL-2000 exactly, so an adapter
+  that was trained on other data scores lower here than it deserves.
+- the coreference score with each adapter and without one, for a dataset that `coref-eval` can read. OntoGUM has the same
+  texts as GUM, so it is not a fair dataset for an adapter that was trained on GUM.
+- how many events in the text file differ, with up to 10 examples
+
+To use the new adapter, replace `<ROOT_DIR>/models/adapters/phrase_chunk` with a copy of the output directory.
+
 # Evaluate coreference
 
 The benchmark, CoNLL metrics, and corpus evaluation code live in `lang3s.training.coref.eval`:
