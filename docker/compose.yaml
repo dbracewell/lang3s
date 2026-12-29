@@ -1,0 +1,228 @@
+# All of Lang3s. Needs only this file and the secret files in ./secrets. See "Run with Docker" in the README.
+
+# Not "lang3s": an older Lang3s Compose project has that name, and on a machine with both, "up" and "down" here would
+# replace or remove its containers.
+name: lang3s-app
+
+# The issuer and audience of the sign-in tokens. The frontend signs them and the API checks them, so both need the same
+# value. It is a fixed name, not an address, so that sessions survive a change of address.
+x-jwt-issuer: &jwt-issuer lang3s
+
+# One image runs the API, the annotation worker and the database migrations.
+x-backend: &backend
+  image: ghcr.io/dbracewell/lang3s-backend:${LANG3S_VERSION:-latest}
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  # migrate does not use the filestore, but without this Docker would give it an unnamed volume on every start.
+  volumes: ["filestore:/filestore"]
+
+x-needs-database-and-models: &needs-database-and-models
+  migrate:
+    condition: service_completed_successfully
+  models:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+
+services:
+  # The only service that other machines can reach.
+  proxy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      frontend:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      # Plain HTTP at every address, plus HTTPS at the domain, if there is one. This is not written into the Caddyfile
+      # below, because Compose does not recreate the container when only the Caddyfile changes.
+      SITE_ADDRESSES: "http://${LANG3S_DOMAIN:+, https://${LANG3S_DOMAIN}}"
+    ports:
+      - "${LANG3S_HTTP_PORT:-80}:80"
+      - "${LANG3S_HTTPS_PORT:-443}:443"
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - proxy-data:/data # certificates
+      - proxy-config:/config
+    networks: [outside, web]
+
+  frontend:
+    image: ghcr.io/dbracewell/lang3s-frontend:${LANG3S_VERSION:-latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    # The server exits within 10 seconds.
+    stop_grace_period: 20s
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      # Changes are refused at any other address.
+      ALLOWED_ORIGINS: "http://localhost:${LANG3S_HTTP_PORT:-80}\
+        ${LANG3S_LAN_ADDRESS:+,http://${LANG3S_LAN_ADDRESS}:${LANG3S_HTTP_PORT:-80}}\
+        ${LANG3S_DOMAIN:+,https://${LANG3S_DOMAIN}:${LANG3S_HTTPS_PORT:-443}}"
+      # The proxy sets both headers and overwrites what the client sent.
+      PROTOCOL_HEADER: x-forwarded-proto
+      ADDRESS_HEADER: x-real-ip
+      JWT_ISSUER: *jwt-issuer
+      PUBLIC_BACKEND_URL: /api/py
+      REDIS_HOST: redis
+    secrets: [BETTER_AUTH_SECRET, ADMIN_PASSPHRASE, SYSTEM_KEY]
+    volumes: ["accounts:/data"]
+    networks: [web, data]
+
+  api:
+    <<: *backend
+    command: ["python", "-m", "lang3s.services.apps.main"]
+    restart: unless-stopped
+    # The API exits within about 20 seconds.
+    stop_grace_period: 30s
+    depends_on: *needs-database-and-models
+    environment:
+      AUTH_URL: http://frontend:3000
+      JWT_ISSUER: *jwt-issuer
+      REDIS_HOST: redis
+      # Take the client's address from X-Forwarded-For, whoever sends it. That is safe because only the proxy and our
+      # own services can reach this port, and the proxy overwrites what the client sent.
+      FORWARDED_ALLOW_IPS: "*"
+      # Without an address, topics get keyword names.
+      AGENT_BASE_URL: ${AGENT_BASE_URL:-}
+      AGENT_MODEL: ${AGENT_MODEL:-google/gemma-4-E2B-it}
+    secrets: [DATABASE_URL, SYSTEM_KEY, AGENT_API_KEY]
+    # Lets AGENT_BASE_URL name an LLM server on this machine. Docker on Linux does not define the name by itself.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:23000/health", timeout=5)
+      interval: 30s
+      timeout: 10s
+      # Loading the libraries and models can take minutes on a slow disk.
+      start_period: 5m
+      start_interval: 3s
+    networks: [outside, data]
+
+  annotation:
+    <<: *backend
+    command: ["python", "-m", "lang3s.services.apps.annotation"]
+    # Not "on-failure": the worker exits with code 0 when its models fail to load.
+    restart: unless-stopped
+    stop_grace_period: 40s
+    depends_on: *needs-database-and-models
+    environment:
+      REDIS_HOST: redis
+      # Each needs about 2.6 GB of memory.
+      ANNOTATION_NUM_WORKERS: ${ANNOTATION_NUM_WORKERS:-1}
+    secrets: [DATABASE_URL]
+    networks: [data]
+
+  # Creates or updates the database, then exits.
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "lang3s.services.db", "prepare"]
+    restart: "no"
+    depends_on:
+      database:
+        condition: service_healthy
+    secrets: [DATABASE_URL]
+    networks: [data]
+
+  # Copies the models to the filestore volume, then exits. Copies nothing when they are already there.
+  models:
+    image: ghcr.io/dbracewell/lang3s-models:${LANG3S_MODELS_VERSION:-1.0.0}
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["filestore:/filestore"]
+    network_mode: none
+
+  database:
+    # The image has a health check.
+    image: ghcr.io/dbracewell/lang3s-postgres:${LANG3S_VERSION:-latest}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    # Time to write everything to disk. If Docker kills Postgres, the next start has to recover first.
+    stop_grace_period: 1m
+    secrets: [POSTGRES_PASSWORD]
+    volumes: ["database:/var/lib/postgresql/data"]
+    networks: [data]
+
+  redis:
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    # Every change goes to a file, so that queued jobs survive a restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    healthcheck:
+      # grep, because redis-cli also succeeds while Redis is still loading its data and answers with an error.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    volumes: ["redis:/data"]
+    networks: [data]
+
+networks:
+  # The proxy's ports, and the API's connection to an LLM.
+  outside:
+  # Nothing on an internal network can reach the internet or be reached from outside.
+  web:
+    internal: true
+  data:
+    internal: true
+
+volumes:
+  accounts:
+  database:
+  filestore:
+  proxy-config:
+  proxy-data:
+  redis:
+
+secrets:
+  POSTGRES_PASSWORD:
+    file: ./secrets/POSTGRES_PASSWORD
+  DATABASE_URL:
+    file: ./secrets/DATABASE_URL
+  BETTER_AUTH_SECRET:
+    file: ./secrets/BETTER_AUTH_SECRET
+  ADMIN_PASSPHRASE:
+    file: ./secrets/ADMIN_PASSPHRASE
+  SYSTEM_KEY:
+    file: ./secrets/SYSTEM_KEY
+  AGENT_API_KEY:
+    file: ./secrets/AGENT_API_KEY
+
+configs:
+  caddyfile:
+    # $$ is how Compose writes a single $. Caddy itself sets X-Forwarded-For, -Proto and -Host, and ignores the values
+    # that a client sends.
+    content: |
+      {
+      	# Open event streams would otherwise keep the proxy from stopping.
+      	grace_period 5s
+      }
+
+      {$$SITE_ADDRESSES} {
+      	@api path /api/py /api/py/*
+      	handle @api {
+      		# The API expects the whole path, including /api/py.
+      		reverse_proxy api:23000 {
+      			header_up X-Real-IP {remote_host}
+      		}
+      	}
+      	handle {
+      		reverse_proxy frontend:3000 {
+      			header_up X-Real-IP {remote_host}
+      		}
+      	}
+      }

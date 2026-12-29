@@ -110,6 +110,8 @@ Every other route needs a bearer JWT issued by the frontend's better-auth server
 
 ## Docker image
 
+To run all of Lang3s with Docker Compose, see the [main README](../README.md#run-with-docker).
+
 One image runs the API, the annotation worker and the database migrations. Build it from the repo root:
 
 ```bash
@@ -151,6 +153,22 @@ docker run -v lang3s-postgres:/var/lib/postgresql/data -v "$PWD/postgres_passwor
 - **Password:** it is read only from the file, and the user is `postgres`. User `999` must be able to read the file, and the container does not start without it. The password is set when a new database is created, so changing the file later does not change it.
 - **Memory:** `MAINTENANCE_WORK_MEM` (default `256MB`) and `MAX_PARALLEL_MAINTENANCE_WORKERS` (default `2`) control how fast indexes are built. Write units as Postgres does, such as `MB` or `GB`: they are case-sensitive. To change any other setting, add `-c name=value` after the image name.
 - **Storage:** mount a volume at `/var/lib/postgresql/data`, so that the data survives when the container is replaced. A host folder used instead of a volume must be owned by user `999`.
+
+### Databases for development
+
+[`docker/compose.dev.yaml`](../docker/compose.dev.yaml) runs this Postgres image and Redis for `pnpm dev`, reachable only from your own machine. From the repo root:
+
+```bash
+mkdir -p -m 700 docker/secrets
+[ -e docker/secrets/POSTGRES_PASSWORD ] || openssl rand -hex 32 > docker/secrets/POSTGRES_PASSWORD
+chmod 644 docker/secrets/POSTGRES_PASSWORD
+docker compose -f docker/compose.dev.yaml up --wait
+```
+
+The first start builds the Postgres image. Then, in the repo-root `.env`, set `REDIS_HOST=localhost` and `DATABASE_URL=postgresql://postgres:<password>@localhost:5432/lang3s` with the password from that file, and run `pnpm db:push` and `pnpm dev`.
+
+- **Ports:** it uses 5432 and 6379, the same as other local Postgres and Redis servers. Stop those first, or this one does not start.
+- **Data:** `docker compose -f docker/compose.dev.yaml down` keeps the data, and `down -v` deletes it. It is separate from the data of the [whole app in Docker](../README.md#run-with-docker). Both read the same password file, so keep that file if you already use one of them.
 
 ## Models image
 

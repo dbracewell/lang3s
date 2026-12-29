@@ -63,7 +63,7 @@ coref_data.jsonl
 # Environment & secrets
 .env*
 !.env.example
-docker/secrets/local/
+docker/secrets/
 docker/default.env
 
 # Project-specific

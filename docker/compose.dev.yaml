@@ -1,0 +1,38 @@
+# Only Postgres and Redis, for `pnpm dev`. See "Databases for development" in backend/README.md.
+# Its own project name, so that it never shares data with compose.yaml.
+name: lang3s-dev
+
+services:
+  database:
+    # Built on the first start. The image has a health check.
+    image: lang3s-postgres:local
+    build:
+      context: ..
+      dockerfile: docker/postgres/Dockerfile
+    stop_grace_period: 1m
+    # 127.0.0.1: not reachable from other machines.
+    ports: ["127.0.0.1:5432:5432"]
+    secrets: [POSTGRES_PASSWORD]
+    volumes: ["database:/var/lib/postgresql/data"]
+
+  redis:
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    command: ["redis-server", "--appendonly", "yes"]
+    stop_grace_period: 30s
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      # grep, because redis-cli also succeeds while Redis is still loading its data and answers with an error.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    volumes: ["redis:/data"]
+
+volumes:
+  database:
+  redis:
+
+secrets:
+  POSTGRES_PASSWORD:
+    file: ./secrets/POSTGRES_PASSWORD

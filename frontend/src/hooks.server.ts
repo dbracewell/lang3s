@@ -71,9 +71,12 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 		return new Response("Forbidden", { status: 403 });
 	}
 
-	const session = await auth.api.getSession({
-		headers: event.request.headers,
-	});
+	// `getSession` throws on a wrong API key. /api/verify checks the key itself, so that it can answer and count the
+	// request.
+	const session =
+		pathname === "/api/verify"
+			? null
+			: await auth.api.getSession({ headers: event.request.headers });
 
 	if (session) {
 		event.locals.session = session.session;

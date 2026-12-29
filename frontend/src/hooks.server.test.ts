@@ -279,6 +279,24 @@ describe("handle", () => {
 		expect(mocks.authHandler).toHaveBeenCalledWith(event.request);
 	});
 
+	// Story 187-compose-stack, criterion 6: better-auth throws on an unknown API key, but /api/verify must still
+	// answer and count the request.
+	it("lets /api/verify answer when the session check fails", async () => {
+		mocks.getSession.mockRejectedValue(new Error("Invalid API key"));
+		expect((await handle("/api/verify")).result).toBe("handled");
+	});
+
+	it.each(["/", "/api/verified", "/api/auth/token", "/api/stream"])(
+		"refuses %s when the session check fails",
+		async (pathname) => {
+			const error = new Error("Invalid API key");
+			mocks.getSession.mockRejectedValue(error);
+			await expect(handle(pathname)).rejects.toBe(error);
+			expect(mocks.svelteKitHandler).not.toHaveBeenCalled();
+			expect(mocks.authHandler).not.toHaveBeenCalled();
+		},
+	);
+
 	it("does not redirect while building", async () => {
 		mocks.env.building = true;
 		expect((await handle("/")).redirect).toBeUndefined();

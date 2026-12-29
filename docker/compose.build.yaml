@@ -1,0 +1,36 @@
+# Runs Lang3s from a source checkout, with images built here instead of published ones. In this folder:
+#   docker compose -f compose.yaml -f compose.build.yaml build migrate frontend database
+#   docker compose -f compose.yaml -f compose.build.yaml up --wait
+# The models image is built with docker/models/build.py: see "Models image" in backend/README.md.
+
+# api, annotation and migrate share one image, so building one of them is enough. Building "api" would also build
+# migrate, which it depends on.
+x-backend: &backend
+  image: lang3s-backend:local
+  pull_policy: never
+  build:
+    context: ..
+    dockerfile: docker/backend/Dockerfile
+
+services:
+  api: *backend
+  annotation: *backend
+  migrate: *backend
+
+  frontend:
+    image: lang3s-frontend:local
+    pull_policy: never
+    build:
+      context: ..
+      dockerfile: docker/frontend/Dockerfile
+
+  database:
+    image: lang3s-postgres:local
+    pull_policy: never
+    build:
+      context: ..
+      dockerfile: docker/postgres/Dockerfile
+
+  models:
+    image: lang3s-models:${LANG3S_MODELS_VERSION:-1.0.0}
+    pull_policy: never
