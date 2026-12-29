@@ -289,6 +289,15 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Building the images needs more space than the runner has free. These tools come with the runner, and this job
+      # uses none of them.
+      - name: Free disk space
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+
       - name: Build the images
         if: steps.changes.outputs.code == 'true'
         # migrate stands for the backend image, see compose.build.yaml.
