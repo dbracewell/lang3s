@@ -1,7 +1,8 @@
 """Story 187-compose-stack: the Compose files that run Lang3s.
 
 `docker/compose.yaml` is the whole app, `docker/compose.build.yaml` an override that builds the images from this
-checkout, and `docker/compose.dev.yaml` only the database and Redis, for `pnpm dev`.
+checkout, and `docker/compose.dev.yaml` only the database and Redis, for `pnpm dev`. `docker/compose.ci.yaml` (story
+188-image-ci) is a second override, for checking the built images without the models image.
 
 The tests check what Compose computes from them (`docker compose config`), which needs no Docker daemon and no secret
 files. What only a running stack shows (criteria 1 and 2, certificates, forged headers, real restarts) is checked by
@@ -9,6 +10,7 @@ hand.
 """
 
 import contextlib
+import copy
 import functools
 import ipaddress
 import json
@@ -25,6 +27,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[4]
 STACK = ("compose.yaml",)
 BUILD = ("compose.yaml", "compose.build.yaml")
+CI = (*BUILD, "compose.ci.yaml")
 DEV = ("compose.dev.yaml",)
 
 LAN = {"LANG3S_LAN_ADDRESS": "192.168.1.20"}
@@ -75,7 +78,7 @@ def _cached_config(files: tuple[str, ...], settings: tuple[tuple[str, str], ...]
 
 def _config(files: tuple[str, ...], settings: dict[str, str] | None = None) -> dict[str, Any]:
     """The configuration that Compose computes from the files with these settings."""
-    return _cached_config(files, tuple(sorted((settings or {}).items())))
+    return copy.deepcopy(_cached_config(files, tuple(sorted((settings or {}).items()))))
 
 
 type Directives = list[tuple[list[str], Directives]]
@@ -371,6 +374,20 @@ def test_build_override_builds_our_images_from_the_repo_root() -> None:
     )
     dockerfiles = {name: Path(build["context"], build["dockerfile"]) for name, build in builds.items()}
     assert [f"{name}: {path}" for name, path in dockerfiles.items() if not path.is_file()] == []
+
+
+def test_ci_override_only_leaves_out_annotation_and_the_models_image() -> None:
+    """Story 188-image-ci, criterion 3."""
+    config, build = _config(CI), _config(BUILD)
+    models = config["services"].pop("models")
+    for name in ("annotation", "models"):
+        del build["services"][name]
+
+    assert config == build
+    assert "lang3s-models" not in models["image"]
+    if models.get("pull_policy") == "never":  # As in the build override, so it has to be an image that is built here.
+        assert models["image"] in {service["image"] for service in build["services"].values() if service.get("build")}
+    assert models.get("restart", "no") == "no", "api waits for it to end"
 
 
 def test_dev_stack_is_local_and_separate() -> None:

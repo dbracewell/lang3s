@@ -257,3 +257,51 @@ jobs:
           AUTH_DATABASE_URL: ci.db
           ORIGIN: http://localhost:4173
           PUBLIC_BACKEND_URL: http://localhost:23000
+
+  images:
+    name: Images
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Depth 2 includes the merge commit's parents, so the next step can diff against the base.
+          fetch-depth: 2
+          persist-credentials: false
+
+      # The images are built from backend/, frontend/ and docker/. The root package.json counts because the frontend
+      # image takes its pnpm version from there. Any other PR skips the remaining steps, and the job still reports
+      # success, so it can be a required check.
+      - name: Detect changes to the images
+        id: changes
+        run: |
+          # --no-renames lists the old path of a moved file too, so moving one out of docker/ counts. Without
+          # quotePath=false, a path with other characters than ASCII would start with a quote.
+          changed=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)
+          printf 'Changed files:\n%s\n' "$changed"
+          # A here-string, not a pipe: under pipefail an early-exiting grep -q could break the pipe.
+          if grep -qE '^((backend|frontend|docker)/|(package\.json|pnpm-lock\.yaml|\.dockerignore|\.github/workflows/ci\.yml)$)' <<<"$changed"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing that goes into the images changed, so they are not checked."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the images
+        if: steps.changes.outputs.code == 'true'
+        # migrate stands for the backend image, see compose.build.yaml.
+        run: docker compose -f docker/compose.yaml -f docker/compose.build.yaml build migrate frontend database
+
+      - name: Check the images and the stack
+        if: steps.changes.outputs.code == 'true'
+        run: python3 docker/check_stack.py
+
+      - name: Say what is checked
+        if: ${{ !cancelled() && steps.changes.outputs.code == 'true' }}
+        run: |
+          {
+            echo "This job builds the backend, frontend and Postgres images, checks what is in them, and starts Lang3s with a new and with an older database."
+            echo "It does not check the models image or annotation, because the models are not available here."
+          } >> "$GITHUB_STEP_SUMMARY"
