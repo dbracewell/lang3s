@@ -133,7 +133,8 @@ docker run --env-file lang3s.env -v lang3s-filestore:/filestore lang3s-backend p
 - **Storage:** mount one volume at `/filestore` in both the API and the worker. It holds the analytics files and the models. The processes run as user `10001`, which must be able to write to it. They write nowhere else except `/tmp`, so the container also runs with `--read-only --tmpfs /tmp`.
 - **Models:** the English, Spanish and Japanese spaCy models are in the image. The Hugging Face models are read from the cache at `/filestore/huggingface`, and nothing is downloaded. To use another `NER_MODEL`, add it to that cache, or set `HF_HUB_OFFLINE=0` to download it when it is first used.
 - **Memory:** each annotation worker process needs about 2.6 GB. Allow for that before you raise `ANNOTATION_NUM_WORKERS`.
-- **Stopping:** after `SIGTERM`, the API gives open requests 10 seconds and exits within about 20 seconds, even if a topic job is still running.
+- **Stopping:** after `SIGTERM`, the API gives open requests 10 seconds and exits within about 20 seconds, even if a topic job is still running. The annotation worker exits within a few seconds without waiting for the documents it is working on. They stay in Redis, and the next start annotates them again. A batch of documents that crashes the worker 3 times counts as failed.
+- **One annotation service:** a second one that uses the same Redis only waits until the first has stopped, or up to 30 seconds after it was killed. To annotate faster, raise `ANNOTATION_NUM_WORKERS` instead.
 
 ## Postgres image
 

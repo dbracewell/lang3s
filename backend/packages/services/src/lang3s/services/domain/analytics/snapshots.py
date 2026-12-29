@@ -1,8 +1,8 @@
 """Parquet snapshots of annotation jobs for the analytics service.
 
-Each saved annotation batch is written to ``<root>/_staging/job_id=N/<uuid>.parquet`` (one row per annotation), with
-one row per document in ``_staging/job_id=N/documents/<uuid>.parquet`` and one row per sentence in
-``_staging/job_id=N/sentences/<uuid>.parquet``. When the job completes, its staging directory is moved with a single
+Each saved annotation batch is written to ``<root>/_staging/job_id=N/<batch>.parquet`` (one row per annotation), with
+one row per document in ``_staging/job_id=N/documents/<batch>.parquet`` and one row per sentence in
+``_staging/job_id=N/sentences/<batch>.parquet``. When the job completes, its staging directory is moved with a single
 rename to ``<root>/<gen>/annotations/job-N/``, where ``<gen>`` is the current snapshot generation named by
 ``<root>/CURRENT`` (see ``generations``), so readers only ever see whole, finished jobs, with their annotation, document
 and sentence rows together. Published snapshots are not Hive-partitioned: readers treat every directory under
@@ -117,11 +117,11 @@ def _staging_dir(root: Path, job_id: int) -> Path:
     return root / "_staging" / f"job_id={job_id}"
 
 
-def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path | None:
+def write_batch_snapshot(root: Path, job_id: int, docs: list[Document], *, batch_id: str | None = None) -> Path | None:
     """Write one Parquet file with a row per annotation of ``docs`` to the job's staging directory.
 
-    One row per document is also written to ``documents/<uuid>.parquet`` and one row per sentence annotation to
-    ``sentences/<uuid>.parquet`` below the staging directory, each only when it has rows. A document without
+    One row per document is also written to ``documents/<batch>.parquet`` and one row per sentence annotation to
+    ``sentences/<batch>.parquet`` below the staging directory, each only when it has rows. A document without
     annotations still gets a document row.
 
     Every file is written under a temporary name and renamed into place, so a crash never leaves a partial
@@ -132,6 +132,7 @@ def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path 
         root: The analytics data directory.
         job_id: The annotation job the documents belong to.
         docs: The documents saved by the batch.
+        batch_id: Names the files, so that writing the same batch again replaces them. By default, a new name is used.
 
     Returns:
         The path of the new annotation file, or ``None`` when there are no annotations to write (no annotation file is
@@ -173,27 +174,29 @@ def write_batch_snapshot(root: Path, job_id: int, docs: list[Document]) -> Path 
     written: list[Path] = []
     try:
         for directory, table in tables:
-            written.append(write_annotation_file(directory, table))
+            written.append(write_annotation_file(directory, table, name=batch_id))
         if annotation_table is None:
             return None
-        return write_annotation_file(staging, annotation_table)
+        return write_annotation_file(staging, annotation_table, name=batch_id)
     except BaseException:
         for path in written:
             path.unlink(missing_ok=True)
         raise
 
 
-def write_annotation_file(directory: Path, table: pa.Table) -> Path:
-    """Write ``table`` to a new ``<directory>/<uuid>.parquet``, creating ``directory`` if needed.
+def write_annotation_file(directory: Path, table: pa.Table, *, name: str | None = None) -> Path:
+    """Write ``table`` to ``<directory>/<name>.parquet``, creating ``directory`` if needed.
+
+    Without a ``name``, the file is new and named by a UUID. An existing file with the same name is replaced.
 
     The file is written under a temporary name and renamed into place, so a crash never leaves a partial
     ``.parquet`` file behind.
 
     Returns:
-        The path of the new file.
+        The path of the file.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    file_id = uuid.uuid4()
+    file_id = name if name is not None else uuid.uuid4()
     path = directory / f"{file_id}.parquet"
     tmp_path = directory / f".{file_id}.parquet.tmp"
     try:

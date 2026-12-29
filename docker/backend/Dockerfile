@@ -58,6 +58,6 @@ WORKDIR /filestore
 ENV PYTHONSAFEPATH=1
 EXPOSE 23000
 USER 10001
-# As PID 1, the annotation worker would ignore SIGTERM.
+# As PID 1, the annotation worker would ignore SIGTERM while it loads its libraries.
 ENTRYPOINT ["tini", "--"]
 CMD ["python", "-m", "lang3s.services.apps.main"]

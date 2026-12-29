@@ -5,8 +5,10 @@ import contextlib
 import io
 import json
 import os
+import signal
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
@@ -16,6 +18,7 @@ from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
+from redis.exceptions import RedisError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +32,7 @@ from lang3s.core.parallel import (
     Event,
     MultiprocessingManager,
     QueueSource,
+    WorkerDiedError,
 )
 from lang3s.core.parallel.core import JobCompleteEvent
 from lang3s.core.redis import RedisAsyncClient, RedisClient
@@ -42,10 +46,11 @@ from lang3s.nlp.pipeline.keyword import keyphrase_extraction_step
 from lang3s.nlp.pipeline.ner import get_ner_model, ner_pipeline_step
 from lang3s.nlp.pipeline.typedefs import Pipeline
 from lang3s.nlp.schema import Document
+from lang3s.services.apps.annotation_control import ServiceLock, StopSignal, stop_children_when_needed
 from lang3s.services.common.adapters import annotations_to_db, document_to_db
 from lang3s.services.common.db import async_db_session, create_indexes, drop_indexes, session_manager
 from lang3s.services.common.event import EventType, publish_event
-from lang3s.services.common.exceptions import NotFoundException
+from lang3s.services.common.exceptions import BadDataException, NotFoundException
 from lang3s.services.common.text_models import (
     ANNOTATION_HNSW_INDEXES,
     DocumentModel,
@@ -62,9 +67,14 @@ from lang3s.services.domain.analytics.rebuild import (
     run_rebuild,
 )
 from lang3s.services.domain.analytics.snapshots import publish_job_snapshot, write_batch_snapshot
-from lang3s.services.domain.job.queue import redis_get_message_batch
+from lang3s.services.domain.job.queue import AnnotationQueue, ClaimedBatch
 from lang3s.services.domain.job.repository import JobRepository
-from lang3s.services.domain.kb.rebuild import record_job_document_ids, resolve_job_documents
+from lang3s.services.domain.kb.rebuild import (
+    KB_LOCK_KEY,
+    load_documents_by_ids,
+    record_job_document_ids,
+    resolve_job_documents,
+)
 from lang3s.services.domain.kb.repository import KBRepository
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.topic.schemas import Task, TaskMethod
@@ -77,6 +87,7 @@ def get_local_logger():
 class AnnotationTask(BaseModel):
     job_id: int
     files: list[File]
+    batch_id: str
 
 
 @dataclass
@@ -178,7 +189,7 @@ class SaveResult:
     """Outcome of saving a batch of documents.
 
     Attributes:
-        saved: Documents committed to the database, in input order.
+        saved: Documents written to the database, in input order.
         failed: Documents rejected because their ID is duplicated in the batch or already exists, in input order.
     """
 
@@ -198,7 +209,6 @@ async def _save_one_by_one(candidates: list[tuple[int, Document]], session: Asyn
                 await session.flush()
         except IntegrityError:
             rejected.add(idx)
-    await session.commit()
     return rejected
 
 
@@ -210,7 +220,11 @@ def _format_rejected_ids(docs: list[Document]) -> str:
 
 
 async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> SaveResult:
-    """Save documents, rejecting in-batch duplicates and IDs that already exist without failing the rest."""
+    """Save documents, rejecting in-batch duplicates and IDs that already exist without failing the rest.
+
+    The caller commits, so that the documents are stored together with the job's counts. A rollback in here undoes
+    everything that was in the session before.
+    """
     logger = get_local_logger()
     start_time = time.perf_counter()
     rejected: set[int] = set()
@@ -235,7 +249,6 @@ async def save_docs_to_db(docs: list[Document], session: AsyncSession) -> SaveRe
             for _, doc in candidates:
                 session.add(document_to_db(doc))
             await session.flush()
-            await session.commit()
         except IntegrityError as exc:
             _log_error(logger, f"Bulk document insert conflicted; retrying one by one (WORKER {os.getpid()})", exc)
             await session.rollback()
@@ -339,7 +352,8 @@ async def replace_docs_in_db(docs: list[Document], session: AsyncSession) -> Sav
     return save_result
 
 
-async def send_to_topic_model(docs: list[Document]) -> None:
+def _topic_tasks(docs: list[Document]) -> list[Task]:
+    """The tasks that add the documents' sentences to the topic model."""
     tasks: list[Task] = []
     for doc in docs:
         current_batch = [s.embedding for s in doc.text.sentences if not s.is_stopword and s.embedding is not None]
@@ -356,9 +370,7 @@ async def send_to_topic_model(docs: list[Document]) -> None:
                     id=doc.id,
                 )
             )
-    if tasks:
-        async with RedisAsyncClient() as client:
-            await client.enqueue_many(config.topic_model_queue_name, tasks)
+    return tasks
 
 
 def _run_pipeline(files: list[File], tasks: set[str] | None) -> list[Document]:
@@ -376,7 +388,112 @@ def _run_pipeline(files: list[File], tasks: set[str] | None) -> list[Document]:
     ]
 
 
+_MAX_ATTEMPTS = 3
+"""How often a batch is processed when the service crashes each time. After that, its documents count as failed."""
+
+
+def _with_annotation_queue[T](use: Callable[[AnnotationQueue], T]) -> T:
+    with RedisClient() as client:
+        return use(AnnotationQueue(client, config.annotation_queue_name))
+
+
+async def _start_batch(logger: Any, batch_id: str) -> int:
+    """Count an attempt to process the batch. Without Redis, assume that it is the first."""
+    try:
+        return await asyncio.to_thread(_with_annotation_queue, lambda queue: queue.start(batch_id))
+    except Exception as exc:
+        _log_error(logger, f"Failed to count the attempt to process batch {batch_id}", exc)
+        return 1
+
+
+async def _finish_batch(logger: Any, batch_id: str, topic_tasks: list[Task] | None = None) -> None:
+    """Take the batch out of the queue and send its topic tasks in the same step.
+
+    If that fails, the batch stays in progress and is looked at again after a restart.
+    """
+    then_enqueue = (config.topic_model_queue_name, topic_tasks) if topic_tasks else None
+    try:
+        await asyncio.to_thread(_with_annotation_queue, lambda queue: queue.finish(batch_id, then_enqueue))
+    except Exception as exc:
+        _log_error(logger, f"Failed to finish batch {batch_id} and send its documents to the topic model", exc)
+
+
+async def _publish_job(logger: Any, job: Job) -> None:
+    try:
+        await publish_event(
+            event_type=EventType.JOB_UPDATE,
+            user_id=job.user_id,
+            payload=job.model_dump(mode="json"),
+        )
+    except Exception as exc:
+        _log_error(logger, f"Failed to publish job update event for job {job.id} (WORKER {os.getpid()})", exc)
+
+
+async def _fail_batch(logger: Any, repository: JobRepository, task: AnnotationTask) -> WorkerResult:
+    """Count all documents of the batch as failed and finish it.
+
+    If the count cannot be stored, the batch stays in progress and is processed again after a restart.
+    """
+    failed = len(task.files)
+    try:
+        job = await repository.record_batch(task.job_id, task.batch_id, saved_ids=[], completed=0, failed=failed)
+    except NotFoundException:
+        logger.info("Job %s was deleted; dropping its batch (WORKER %d)", task.job_id, os.getpid())
+        await _finish_batch(logger, task.batch_id)
+        return WorkerResult()
+    except Exception as exc:
+        _log_error(logger, f"Failed to record batch failure for job {task.job_id} (WORKER {os.getpid()})", exc)
+        return WorkerResult(failed=failed)
+    await _publish_job(logger, job)
+    await _finish_batch(logger, task.batch_id)
+    return WorkerResult(failed=failed)
+
+
+async def _pass_on_saved_docs(logger: Any, job: Job, batch_id: str, saved_ids: list[str], docs: list[Document]) -> None:
+    """Do what follows once a batch is saved: KB, analytics, topics. Then finish the batch.
+
+    Safe to repeat until the batch is finished. Errors are logged and never turn saved documents into failures.
+    """
+    pid = os.getpid()
+    if saved_ids:
+        try:
+            await record_job_document_ids(job.id, saved_ids)
+        except Exception as exc:
+            _log_error(logger, f"Failed to record KB document IDs for job {job.id} (WORKER {pid})", exc)
+    topic_tasks: list[Task] = []
+    # Reannotation jobs leave topics alone and refresh analytics with a rebuild once the job completes.
+    if docs and job.type_ != JobType.Reannotation:
+        try:
+            await asyncio.to_thread(write_batch_snapshot, config.analytics_data_dir, job.id, docs, batch_id=batch_id)
+        except Exception as exc:
+            _log_error(logger, f"Failed to write analytics snapshot for job {job.id} (WORKER {pid})", exc)
+        try:
+            topic_tasks = _topic_tasks(docs)
+        except Exception as exc:
+            _log_error(logger, f"Failed to prepare documents for the topic model for job {job.id} (WORKER {pid})", exc)
+    await _finish_batch(logger, batch_id, topic_tasks)
+
+
+async def _repeat_after_save(logger: Any, session: AsyncSession, job: Job, batch_id: str, saved_ids: list[str]) -> None:
+    """Continue a batch that a previous run of the service saved, but did not finish."""
+    logger.info("Batch %s of job %s is saved already; repeating only what follows", batch_id, job.id)
+    try:
+        docs = await load_documents_by_ids(session, saved_ids) if job.type_ != JobType.Reannotation else []
+    except Exception as exc:
+        _log_error(logger, f"Failed to load the documents of saved batch {batch_id}", exc)
+        return
+    await _pass_on_saved_docs(logger, job, batch_id, saved_ids, docs)
+
+
 async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]:
+    """Annotate, save and pass on one batch.
+
+    The documents, the job's counts and the record of the batch are committed together, so a batch that is repeated
+    after a restart is either processed from the start or only passed on. An interrupted batch stays in the queue.
+
+    For reannotation, only the counts and the record are committed together. The documents are replaced and committed
+    one by one before that, which is harmless to repeat.
+    """
     if not event.payload or not event.payload.files:
         return Event(payload=WorkerResult())
 
@@ -385,32 +502,46 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
     task = event.payload
 
     logger.info("Began processing %d files (WORKER %d)", len(task.files), pid)
+    attempt = await _start_batch(logger, task.batch_id)
 
     async with async_db_session() as session:
         global_start_time = time.perf_counter()
-        job_repository: JobRepository | None = None
-        job: Job | None = None
+        repository = JobRepository(session)
+        try:
+            job = await repository.get(task.job_id)
+            saved_ids = await repository.saved_batch_ids(task.batch_id)
+        except NotFoundException:
+            logger.error("Error getting Job: %s (WORKER %d)", task.job_id, pid)
+            await _finish_batch(logger, task.batch_id)
+            return Event(payload=WorkerResult())
+        except Exception as exc:
+            # The batch stays in progress, because nothing can be recorded without the database.
+            _log_error(logger, f"Loading job {task.job_id} failed (WORKER {pid})", exc)
+            return Event(payload=WorkerResult(failed=len(task.files)))
+
+        if job.status.is_completed():
+            logger.info("Skipping batch for %s job %s (WORKER %d)", job.status.value, task.job_id, pid)
+            await _finish_batch(logger, task.batch_id)
+            return Event(payload=WorkerResult())
+
+        if saved_ids is not None:
+            await _repeat_after_save(logger, session, job, task.batch_id, saved_ids)
+            return Event(payload=WorkerResult())
+
+        if attempt > _MAX_ATTEMPTS:
+            logger.error(
+                "The service crashed %d times on batch %s of job %s; counting its %d documents as failed",
+                attempt - 1,
+                task.batch_id,
+                task.job_id,
+                len(task.files),
+            )
+            return Event(payload=await _fail_batch(logger, repository, task))
+
+        raw_tasks = job.metadata_json.get("tasks")
+        tasks: set[str] | None = {str(t) for t in raw_tasks} if isinstance(raw_tasks, (list, tuple, set)) else None
 
         try:
-            job_repository = JobRepository(session)
-            try:
-                job = await job_repository.get(task.job_id)
-            except NotFoundException:
-                logger.error("Error getting Job: %s (WORKER %d)", task.job_id, pid)
-                return Event(payload=WorkerResult())
-
-            if job.status in _STOPPED_STATUSES:
-                logger.info("Skipping batch for %s job %s (WORKER %d)", job.status.value, task.job_id, pid)
-                return Event(payload=WorkerResult())
-
-            raw_tasks = job.metadata_json.get("tasks")
-            tasks: set[str] | None = {str(t) for t in raw_tasks} if isinstance(raw_tasks, (list, tuple, set)) else None
-
-            global_start_time = time.perf_counter()
-            if pipeline is None:
-                logger.error("Pipeline is not initialized (WORKER %d)", pid)
-                return Event(payload=WorkerResult())
-
             docs = await asyncio.to_thread(_run_pipeline, task.files, tasks)
 
             logger.info(
@@ -420,63 +551,30 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
                 pid,
             )
 
-            reannotation = job.type_ == JobType.Reannotation
-            if reannotation:
+            if job.type_ == JobType.Reannotation:
                 save_result = await replace_docs_in_db(docs, session)
             else:
                 save_result = await save_docs_to_db(docs, session)
-        except KeyboardInterrupt:
-            logger.info("KeyboardInterrupt in annotation_worker (WORKER %d)", pid)
-            return Event(payload=WorkerResult())
-        except Exception as exc:
-            _log_error(logger, f"Annotation batch failed (WORKER {pid})", exc)
-            await session.rollback()
-            await _record_batch_failure(logger, job_repository, job, len(task.files), pid)
-            return Event(
-                payload=WorkerResult(
-                    failed=len(task.files),
-                    time_taken=time.perf_counter() - global_start_time,
-                )
+            saved_ids = [doc.id for doc in save_result.saved]
+            failed = len(save_result.failed)
+            completed = len(task.files) - failed
+            updated_job = await repository.record_batch(
+                task.job_id, task.batch_id, saved_ids=saved_ids, completed=completed, failed=failed
             )
+        except Exception as exc:
+            await session.rollback()
+            if not isinstance(exc, NotFoundException):  # The job was deleted meanwhile, which is not an error.
+                _log_error(logger, f"Annotation batch failed (WORKER {pid})", exc)
+            result = await _fail_batch(logger, repository, task)
+            result.time_taken = time.perf_counter() - global_start_time
+            return Event(payload=result)
 
-        # Documents are committed from here on: later errors are logged and never turn saved files into failures.
-        failed = len(save_result.failed)
-        completed = len(task.files) - failed
-        if save_result.saved:
-            try:
-                await record_job_document_ids(job.id, [doc.id for doc in save_result.saved])
-            except Exception as exc:
-                _log_error(logger, f"Failed to record KB document IDs for job {job.id} (WORKER {pid})", exc)
-        # Reannotation jobs leave topics alone and refresh analytics with a rebuild once the job completes.
-        if not reannotation:
-            try:
-                await asyncio.to_thread(write_batch_snapshot, config.analytics_data_dir, job.id, save_result.saved)
-            except Exception as exc:
-                _log_error(logger, f"Failed to write analytics snapshot for job {job.id} (WORKER {pid})", exc)
-            try:
-                await send_to_topic_model(save_result.saved)
-            except Exception as exc:
-                _log_error(logger, f"Failed to send documents to topic model for job {job.id} (WORKER {pid})", exc)
+        # The documents are committed from here on: later errors never turn saved files into failures.
+        await _pass_on_saved_docs(logger, job, task.batch_id, saved_ids, save_result.saved)
+        await _publish_job(logger, updated_job)
 
         for doc in docs:
             doc.detach()
-
-        updated_job: Job | None = None
-        try:
-            updated_job = await job_repository.update(
-                JobUpdateRequest(id=job.id, completed=completed, failed=failed),
-            )
-        except Exception as exc:
-            _log_error(logger, f"Failed to record batch progress for job {job.id} (WORKER {pid})", exc)
-        if updated_job is not None:
-            try:
-                await publish_event(
-                    event_type=EventType.JOB_UPDATE,
-                    user_id=updated_job.user_id,
-                    payload=updated_job.model_dump(mode="json"),
-                )
-            except Exception as exc:
-                _log_error(logger, f"Failed to publish job update event for job {job.id} (WORKER {pid})", exc)
 
         return Event(
             payload=WorkerResult(
@@ -485,25 +583,6 @@ async def annotation_worker(event: Event[AnnotationTask]) -> Event[WorkerResult]
                 time_taken=time.perf_counter() - global_start_time,
             )
         )
-
-
-async def _record_batch_failure(
-    logger: Any, job_repository: JobRepository | None, job: Job | None, failed: int, pid: int
-) -> None:
-    if job_repository is None or job is None:
-        return
-    try:
-        updated_job = await job_repository.update(JobUpdateRequest(id=job.id, failed=failed))
-        await publish_event(
-            event_type=EventType.JOB_UPDATE,
-            user_id=updated_job.user_id,
-            payload=updated_job.model_dump(mode="json"),
-        )
-    except Exception as exc:
-        _log_error(logger, f"Failed to record batch failure for job {job.id} (WORKER {pid})", exc)
-
-
-_STOPPED_STATUSES = (JobStatus.Cancelled, JobStatus.Failed)
 
 
 async def _get_job(job_id: int) -> Job:
@@ -544,7 +623,7 @@ class _JobTracker:
         logger: Logger for job lifecycle messages.
         active_jobs: Jobs that have had batches dispatched and still hold the indexes dropped.
         last_batch_at: Monotonic time of the last dispatched batch for each active job.
-        stopped_jobs: Cancelled, deleted or timed-out jobs whose remaining batches are skipped.
+        stopped_jobs: Cancelled, completed, deleted or timed-out jobs whose remaining batches are skipped.
     """
 
     logger: Any
@@ -553,7 +632,7 @@ class _JobTracker:
     stopped_jobs: set[int] = field(default_factory=set)
 
     def stop_reason(self, job_id: int) -> str | None:
-        """Return why a job should stop (cancelled, failed or deleted), or ``None`` to keep going (fail-open)."""
+        """Return why a job should stop (it ended or was deleted), or ``None`` to keep going (fail-open)."""
         try:
             job = run_sync(_get_job(job_id))
         except NotFoundException:
@@ -561,7 +640,7 @@ class _JobTracker:
         except Exception as exc:
             _log_error(self.logger, f"Job lookup failed for job {job_id}", exc)
             return None
-        return job.status.value if job.status in _STOPPED_STATUSES else None
+        return job.status.value if job.status.is_completed() else None
 
     def should_skip(self, job_id: int) -> bool:
         if job_id in self.stopped_jobs:
@@ -625,54 +704,83 @@ class _JobTracker:
             self.stop(job_id)
 
 
+def _finish_in_queue(logger: Any, context: str, finish: Callable[[], None]) -> None:
+    """Remove a batch or marker that needs no work. If that fails, a restart finds it again and repeats this."""
+    try:
+        finish()
+    except Exception as exc:
+        _log_error(logger, f"Removing {context} from the annotation queue failed", exc)
+
+
+def _dispatch(
+    logger: Any,
+    tracker: _JobTracker,
+    annotation_queue: AnnotationQueue,
+    queue: QueueSource[AnnotationTask],
+    batch: ClaimedBatch,
+) -> None:
+    """Hand a batch to the workers, followed by the job's completion if the batch is its last one.
+
+    What needs no work is finished right here: batches without a valid file and all that belongs to a job that ended.
+    """
+    job_id = batch.job_id
+    if batch.messages:
+        files: list[File] = []
+        if not tracker.should_skip(job_id):
+            for msg in batch.messages:
+                try:
+                    files.append(File.model_validate(msg.content))
+                except ValidationError:
+                    logger.warning("Skipping invalid file payload for job_id=%s", job_id)
+        if files:
+            tracker.activate(job_id)
+            queue.put(Event(payload=AnnotationTask(job_id=job_id, files=files, batch_id=batch.batch_id)))
+            tracker.dispatched(job_id)
+        else:
+            _finish_in_queue(logger, f"batch {batch.batch_id}", lambda: annotation_queue.finish(batch.batch_id))
+
+    if batch.completed:
+        if tracker.should_skip(job_id):
+            _finish_in_queue(logger, f"the end of job {job_id}", lambda: annotation_queue.finish_job(job_id))
+        else:
+            tracker.active_jobs.discard(job_id)
+            tracker.last_batch_at.pop(job_id, None)
+            queue.job_complete(job_id)
+
+
 def poll_redis(
     shutdown_event: ShutdownEvent,
     queue: QueueSource[AnnotationTask],
     batch_size: int,
 ) -> None:
+    """Hand the batches of the annotation queue to the workers, first those that the previous run did not finish."""
     logger = get_local_logger()
     tracker = _JobTracker(logger=logger)
+    recovered: deque[ClaimedBatch] | None = None
     try:
         while not shutdown_event.is_set():
             try:
                 with RedisClient() as client:
+                    annotation_queue = AnnotationQueue(client, config.annotation_queue_name)
+                    # Only once: later on, unfinished batches are those that the workers have.
+                    if recovered is None:
+                        recovered = deque(annotation_queue.recover())
+                        if recovered:
+                            logger.info("Continuing with %d unfinished batches", len(recovered))
                     while not shutdown_event.is_set():
-                        batch, completed_message = redis_get_message_batch(
-                            config.annotation_queue_name,
-                            batch_size=batch_size,
-                            batch_timeout=10,
-                            shutdown_event=shutdown_event,
-                            redis_client=client,
-                        )
-                        if batch:
-                            job_id = batch[0].job_id
-                            if not tracker.should_skip(job_id):
-                                files: list[File] = []
-                                for msg in batch:
-                                    try:
-                                        files.append(File.model_validate(msg.content))
-                                    except ValidationError:
-                                        logger.warning("Skipping invalid file payload for job_id=%s", job_id)
-                                if files:
-                                    tracker.activate(job_id)
-                                    task = AnnotationTask(job_id=job_id, files=files)
-                                    queue.put(Event(payload=task))
-                                    tracker.dispatched(job_id)
-
-                        if completed_message is not None:
-                            completed_id = completed_message.job_id
-                            if not tracker.should_skip(completed_id):
-                                tracker.active_jobs.discard(completed_id)
-                                tracker.last_batch_at.pop(completed_id, None)
-                                queue.job_complete(completed_id)
+                        if recovered:
+                            batch = recovered.popleft()
+                        else:
+                            batch = annotation_queue.next_batch(
+                                batch_size, batch_timeout=10, shutdown_event=shutdown_event
+                            )
+                        if batch is not None:
+                            _dispatch(logger, tracker, annotation_queue, queue, batch)
 
                         tracker.check_active_jobs()
                         tracker.expire_idle_jobs()
 
-                        if completed_message is not None:
-                            continue
-
-                        if not batch:
+                        if batch is None:
                             time.sleep(1)
             except KeyboardInterrupt:
                 return
@@ -682,6 +790,26 @@ def poll_redis(
                     time.sleep(5)
     except KeyboardInterrupt:
         return
+
+
+_LOCK_TOKEN_PREFIX = "annotation-service:"
+"""Start of the tokens of the analytics and KB locks that this service takes."""
+
+
+def _lock_token() -> str:
+    return f"{_LOCK_TOKEN_PREFIX}{os.urandom(16).hex()}"
+
+
+def _release_abandoned_locks(client: RedisClient) -> None:
+    """Release the analytics and KB locks that a stopped annotation service left behind.
+
+    They live for minutes, and the job that is continued now would wait for them.
+    """
+    for name in (ANALYTICS_LOCK_KEY, KB_LOCK_KEY):
+        try:
+            client.release_abandoned_lock(name, _LOCK_TOKEN_PREFIX)
+        except RedisError as exc:
+            get_logger("NLP").warning("Could not release the abandoned lock %s: %s", name, type(exc).__name__)
 
 
 async def _get_completed_job(logger: Any, job_id: int) -> Job | None:
@@ -699,7 +827,7 @@ async def _publish_analytics_snapshot(logger: Any, job_id: int) -> None:
         # Hold the lock that analytics rebuilds hold, so a publish never lands in a generation being replaced.
         async with RedisAsyncClient() as redis_client:
             lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
-            await lock.acquire()
+            await lock.acquire(token=_lock_token())
             try:
                 published = await asyncio.to_thread(publish_job_snapshot, config.analytics_data_dir, job_id)
             finally:
@@ -807,7 +935,7 @@ async def _publish_topics_snapshot(logger: Any, job_id: int) -> None:
         # Hold the lock that analytics rebuilds hold, so the topics never land in a generation being replaced.
         async with RedisAsyncClient() as redis_client:
             lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
-            await lock.acquire()
+            await lock.acquire(token=_lock_token())
             try:
                 replaced = await _replace_topics_from_postgres(
                     config.analytics_data_dir, config.analytics_rebuild_batch_size, lock
@@ -831,7 +959,7 @@ async def _rebuild_analytics(logger: Any, job: Job) -> None:
     try:
         async with RedisAsyncClient() as redis_client:
             lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
-            await lock.acquire()
+            await lock.acquire(token=_lock_token())
             # Until run_rebuild takes over the lock (it always releases it), any error or cancellation releases it.
             try:
                 async with async_db_session() as session:
@@ -888,6 +1016,7 @@ async def _resolve_kb(logger: Any, job_id: int, *, reannotation: bool) -> list[s
             session_factory=async_db_session,
             redis_client_factory=RedisAsyncClient,
             resolved_ids=resolved_ids,
+            lock_token=_lock_token(),
         )
         logger.info("Knowledge Base resolution completed (job_id=%s)", job_id)
         return resolved_ids
@@ -904,7 +1033,7 @@ async def _publish_kb_snapshot(logger: Any, job_id: int, doc_ids: list[str]) -> 
     try:
         async with RedisAsyncClient() as redis_client:
             lock = redis_client.lock(ANALYTICS_LOCK_KEY, timeout=LOCK_TIMEOUT, blocking_timeout=None)
-            await lock.acquire()
+            await lock.acquire(token=_lock_token())
             try:
                 generation = await _to_thread_to_completion(
                     generations.current_generation_dir, config.analytics_data_dir
@@ -994,19 +1123,36 @@ async def on_annotation_job_complete(event: JobCompleteEvent) -> None:
                 ),
             )
             completed_job = updated_job
-            await publish_event(
-                event_type=EventType.JOB_UPDATE,
-                user_id=updated_job.user_id,
-                payload=updated_job.model_dump(mode="json"),
-            )
+        has_ended = True
     except Exception as exc:
         _log_error(logger, f"Updating Job Status failed (job_id={event.job_id})", exc)
+        # Deleted or cancelled meanwhile.
+        has_ended = isinstance(exc, (NotFoundException, BadDataException))
+
+    if completed_job is not None:
+        await _publish_job(logger, completed_job)
+    # Otherwise the completion marker stays in the queue, so the next start of the service tries again.
+    if has_ended:
+        await _forget_job(logger, event.job_id)
 
     logger.info("Job completed %s", event.job_id)
 
     rebuild_for = job if job is not None else completed_job
     if rebuild_for is not None and rebuild_for.type_ == JobType.Reannotation:
         _schedule_rebuild(logger, rebuild_for)
+
+
+async def _forget_job(logger: Any, job_id: int) -> None:
+    """Remove what is only needed to continue the job after a restart."""
+    try:
+        await asyncio.to_thread(_with_annotation_queue, lambda queue: queue.finish_job(job_id))
+    except Exception as exc:
+        _log_error(logger, f"Removing the end of job {job_id} from the annotation queue failed", exc)
+    try:
+        async with async_db_session() as session:
+            await JobRepository(session).delete_batches(job_id)
+    except Exception as exc:
+        _log_error(logger, f"Deleting the batch records of job {job_id} failed", exc)
 
 
 _INDEX_HOLDING_JOB_TYPES = (JobType.Annotation, JobType.Reannotation)
@@ -1051,33 +1197,89 @@ def main() -> None:
         type=int,
     )
     args = parser.parse_args()
+    stop = StopSignal()
+    stop.install()
+    with RedisClient(retry=False) as client:
+        lock = ServiceLock(client, f"{config.annotation_queue_name}:lock")
+        try:
+            lock.acquire()
+            _release_abandoned_locks(client)
+            asyncio.run(_prepare_for_fork())
+            stop.hold()
+            _run_workers(args.num_workers, args.batch_size, stop, lock)
+            if stop.requested and not lock.is_lost:
+                _forget_attempts(client)
+            is_lost = lock.is_lost
+        finally:
+            # All children are gone by now.
+            lock.release()
+    if is_lost:
+        raise SystemExit(1)
+
+
+def _forget_attempts(client: RedisClient) -> None:
     logger = get_logger("NLP")
-    asyncio.run(_prepare_for_fork())
-    with MultiprocessingManager(workers=args.num_workers) as manager:
-        q: QueueSource[AnnotationTask] = manager.create_queue(maxsize=args.num_workers)
+    try:
+        AnnotationQueue(client, config.annotation_queue_name).forget_attempts()
+    except RedisError as exc:
+        logger.warning("Could not reset the attempts of the interrupted batches: %s", type(exc).__name__)
+
+
+def _ignore_interrupts() -> None:
+    """Leave Ctrl-C to the main process, which stops its children.
+
+    A terminal sends it to all of them, and it could make a running batch look failed.
+    """
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _start_worker() -> None:
+    _ignore_interrupts()
+    init_annotation_worker()
+
+
+def _start_polling(shutdown_event: ShutdownEvent, queue: QueueSource[AnnotationTask], batch_size: int) -> None:
+    _ignore_interrupts()
+    poll_redis(shutdown_event, queue, batch_size)
+
+
+def _run_workers(num_workers: int, batch_size: int, stop: StopSignal, lock: ServiceLock) -> None:
+    """Annotate until a stop is requested, the lock is lost or the workers end. No child is left on return."""
+    if stop.requested or lock.is_lost:
+        return
+    logger = get_logger("NLP")
+    with MultiprocessingManager(workers=num_workers) as manager, stop_children_when_needed(manager, stop, lock):
+        q: QueueSource[AnnotationTask] = manager.create_queue(maxsize=num_workers)
         manager.submit(
-            partial(poll_redis, batch_size=args.batch_size),
+            partial(_start_polling, batch_size=batch_size),
             queue=q,
         )
         running_total: WorkerResult = WorkerResult()
         r: Event[WorkerResult] | None = None
-        for r in manager.imap(
-            annotation_worker,
-            q,
-            init_worker=init_annotation_worker,
-            on_job_complete=on_annotation_job_complete,
-        ):
-            if r and r.payload:
-                running_total += r.payload
-                docs_per_minute = (
-                    (running_total.processed / running_total.time_taken * 60) if running_total.time_taken > 0 else 0.0
-                )
-                logger.info(
-                    "Processed %d documents (failed=%d, %.2f docs/minute)",
-                    running_total.processed,
-                    running_total.failed,
-                    docs_per_minute,
-                )
+        try:
+            for r in manager.imap(
+                annotation_worker,
+                q,
+                init_worker=_start_worker,
+                on_job_complete=on_annotation_job_complete,
+            ):
+                if r and r.payload:
+                    running_total += r.payload
+                    docs_per_minute = (
+                        (running_total.processed / running_total.time_taken * 60)
+                        if running_total.time_taken > 0
+                        else 0.0
+                    )
+                    logger.info(
+                        "Processed %d documents (failed=%d, %.2f docs/minute)",
+                        running_total.processed,
+                        running_total.failed,
+                        docs_per_minute,
+                    )
+        except WorkerDiedError:
+            # If the signal went to the whole process group, the workers may be gone before they were told to stop.
+            if not stop.requested:
+                raise
 
 
 if __name__ == "__main__":

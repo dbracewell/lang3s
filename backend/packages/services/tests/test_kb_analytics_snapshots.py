@@ -155,6 +155,7 @@ def test_ac1_kb_entities_atomic_symlink_swap_and_cleanup(tmp_path: Path):
 # ====================================================================================================================
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac2_on_annotation_job_complete_publishes_only_new_job_kb_mentions_and_refreshes_entities(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -729,6 +730,7 @@ async def test_t1_partial_kb_dir_falls_back_gracefully(tmp_path: Path):
     assert resp.items[0].kb_id is None
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_t1_on_annotation_job_complete_skips_kb_snapshot_on_resolve_failure_and_reannotation(
     monkeypatch: pytest.MonkeyPatch,

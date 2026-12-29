@@ -27,6 +27,7 @@ dependencies = [
   "starlette>=1.10.0",
   "duckdb>=2.0.1",
   "python-multipart>=0.0.33",
+  "redis>=8.1.0",
 ]
 
 [tool.uv.sources]

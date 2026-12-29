@@ -8,6 +8,8 @@ event message queues.
 import asyncio
 import inspect
 import multiprocessing as mp
+import os
+import signal
 import sys
 import threading
 import time
@@ -35,6 +37,35 @@ from .core import (
 def _run_async_target(func: Any, *args: Any, **kwargs: Any) -> Any:
     """Module-level picklable wrapper to run a coroutine target in a spawned process."""
     return asyncio.run(func(*args, **kwargs))
+
+
+def _run_child(parent_pid: int | None, target: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
+    """Run ``target`` in a child process that neither inherits the parent's `SIGTERM` handler nor outlives the parent.
+
+    A forked child inherits the handler, which would swallow the signal of `Process.terminate()` or delay it until
+    the child's current C call returns.
+
+    Args:
+        parent_pid: The process whose end also ends this one, or None to not watch any.
+        target: Function to run.
+        *args: Positional arguments forwarded to `target`.
+        **kwargs: Keyword arguments forwarded to `target`.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    if parent_pid is not None:
+        threading.Thread(target=_exit_with_parent, args=(parent_pid,), daemon=True, name="ParentWatch").start()
+    target(*args, **kwargs)
+
+
+def _exit_with_parent(parent_pid: int) -> None:
+    """End this process at once when its parent is gone, for example after `SIGKILL`.
+
+    Polls the parent's process ID. `multiprocessing.parent_process()` would not notice in time, because forked
+    siblings hold each other's sentinel pipes open.
+    """
+    while os.getppid() == parent_pid:
+        time.sleep(_PARENT_CHECK_INTERVAL)
+    os._exit(1)
 
 
 class MultiprocessingQueueSource[T](QueueSource[T]):
@@ -121,12 +152,22 @@ _LIVENESS_CHECK_INTERVAL = 1.0
 _SHUTDOWN_GRACE_PERIOD = 2.0
 """Seconds `MultiprocessingManager.shutdown()` waits for workers to exit before terminating them."""
 
+_TERMINATE_TIMEOUT = 2.0
+"""Seconds `MultiprocessingManager.shutdown()` waits for terminated workers to exit before killing them."""
+
+_BARRIER_ABORT_TIMEOUT = 2.0
+"""Seconds to wait until the workers at the job-complete barrier are released."""
+
+_PARENT_CHECK_INTERVAL = 1.0
+"""Seconds between a child's checks that its parent process still exists."""
+
 
 class MultiprocessingManager(BaseSyncManager):
     """Manages a pool of worker processes to execute parallel tasks outside the GIL.
 
     Supports inter-process queues, barrier synchronization for batch boundaries,
-    and graceful or forced process termination.
+    and graceful or forced process termination. The processes exit by themselves when the
+    manager's process dies without a shutdown.
     """
 
     def __init__(
@@ -145,6 +186,7 @@ class MultiprocessingManager(BaseSyncManager):
         self._stop_event = self.ctx.Event()
         self.processes: list[mp.Process] = []
         self._barrier: threading.Barrier | None = None
+        self._shutdown_lock = threading.Lock()
 
     def create_queue[PayloadType](self, maxsize: int = 0) -> MultiprocessingQueueSource[PayloadType]:
         """Create an inter-process queue bound to this manager's context.
@@ -172,18 +214,14 @@ class MultiprocessingManager(BaseSyncManager):
             **kwargs: Additional keyword arguments forwarded to `target`.
         """
 
-        if inspect.iscoroutinefunction(target):
-            process: mp.Process = self.ctx.Process(  # type: ignore
-                target=_run_async_target,
-                args=(target, self._stop_event, *args),
-                kwargs=kwargs,
-            )
-        else:
-            process: mp.Process = self.ctx.Process(  # type: ignore
-                target=target,
-                args=(self._stop_event, *args),
-                kwargs=kwargs,
-            )
+        # The parent of a "forkserver" child is the fork server, not this process.
+        parent_pid = os.getpid() if self.ctx.get_start_method() != "forkserver" else None
+        run = (_run_async_target, target) if inspect.iscoroutinefunction(target) else (target,)
+        process: mp.Process = self.ctx.Process(  # type: ignore
+            target=_run_child,
+            args=(parent_pid, *run, self._stop_event, *args),
+            kwargs=kwargs,
+        )
 
         process.start()
         self.processes.append(process)
@@ -339,7 +377,7 @@ class MultiprocessingManager(BaseSyncManager):
                     # Check worker liveness at least once per second, even while results keep flowing
                     if time.monotonic() - last_liveness_check >= _LIVENESS_CHECK_INTERVAL:
                         last_liveness_check = time.monotonic()
-                        self._raise_if_worker_died(worker_processes, barrier)
+                        self._raise_if_worker_died(worker_processes)
                     res = result_queue.get(timeout=1.0)
                     if isinstance(res, StopEvent):
                         active_workers -= 1
@@ -347,20 +385,19 @@ class MultiprocessingManager(BaseSyncManager):
                     yield res
                 except Empty:
                     last_liveness_check = time.monotonic()
-                    self._raise_if_worker_died(worker_processes, barrier)
+                    self._raise_if_worker_died(worker_processes)
                 except KeyboardInterrupt:
                     self._stop_event.set()
-                    barrier.abort()
+                    self._abort_barrier()
                     break
         except KeyboardInterrupt:
             self._stop_event.set()
-            if self._barrier is not None:
-                self._barrier.abort()
+            self._abort_barrier()
         finally:
             if isinstance(result_queue, MultiprocessingQueueSource):
                 result_queue.close()
 
-    def _raise_if_worker_died(self, processes: list[mp.Process], barrier: threading.Barrier) -> None:
+    def _raise_if_worker_died(self, processes: list[mp.Process]) -> None:
         """Stop the pipeline and raise if a worker exited abnormally before sending its `StopEvent`.
 
         Only called while some workers still owe a `StopEvent`. A worker that exits with code 0
@@ -368,7 +405,6 @@ class MultiprocessingManager(BaseSyncManager):
 
         Args:
             processes: Worker processes spawned for the current `imap` call.
-            barrier: Job-complete barrier shared by those workers.
 
         Does nothing while a shutdown is in progress, because `shutdown()` may terminate workers itself.
 
@@ -380,7 +416,7 @@ class MultiprocessingManager(BaseSyncManager):
         for process in processes:
             if process.exitcode is not None and process.exitcode != 0:
                 self._stop_event.set()
-                barrier.abort()
+                self._abort_barrier()
                 message = (
                     f"Worker process {process.name} (pid {process.pid}) exited with code {process.exitcode} "
                     "without sending its StopEvent"
@@ -388,19 +424,45 @@ class MultiprocessingManager(BaseSyncManager):
                 DEFAULT_LOGGER.error(message)
                 raise WorkerDiedError(message)
 
-    def shutdown(self) -> None:
+    def shutdown(self, grace_period: float = _SHUTDOWN_GRACE_PERIOD) -> None:
         """Signal shutdown, abort the job barrier, and stop all tracked child processes.
 
         Workers first get a shared grace period to exit on their own (released from the barrier
-        or their queue poll). Only processes still alive after it are terminated.
+        or their queue poll). Processes still alive after it are terminated, and killed if that does not
+        end them soon either. May be called from any thread and more than once.
+
+        Args:
+            grace_period: Seconds the workers get to exit on their own.
         """
         self._stop_event.set()
-        if self._barrier is not None:
-            self._barrier.abort()
-        deadline = time.monotonic() + _SHUTDOWN_GRACE_PERIOD
-        for process in self.processes:
+        self._abort_barrier()
+        with self._shutdown_lock:
+            processes = list(self.processes)
+            self._join(processes, grace_period)
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+            self._join(processes, _TERMINATE_TIMEOUT)
+            for process in processes:
+                if process.is_alive():
+                    process.kill()
+                    process.join()
+
+    def _abort_barrier(self) -> None:
+        """Release the workers that wait at the job-complete barrier.
+
+        ``Barrier.abort()`` waits until each of them woke up, which never happens for a worker that was killed there.
+        It therefore runs in a thread that is given up on after a while.
+        """
+        if self._barrier is None:
+            return
+        abort = threading.Thread(target=self._barrier.abort, daemon=True)
+        abort.start()
+        abort.join(timeout=_BARRIER_ABORT_TIMEOUT)
+
+    @staticmethod
+    def _join(processes: list[mp.Process], timeout: float) -> None:
+        """Wait until all processes have exited, but no longer than ``timeout`` seconds in total."""
+        deadline = time.monotonic() + timeout
+        for process in processes:
             process.join(timeout=max(0.0, deadline - time.monotonic()))
-        for process in self.processes:
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=2.0)

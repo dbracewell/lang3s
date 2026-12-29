@@ -13,6 +13,7 @@ dev = [
   "basedpyright>=1.40.2",
   "duckdb>=2.0.1",
   "en-core-web-sm",
+  "fakeredis[lua]>=2.42.1",
   "import-linter>=2.17",
   "pytest>=8.0",
   "ruff>=0.14.3",
