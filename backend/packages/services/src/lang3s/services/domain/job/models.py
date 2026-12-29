@@ -1,7 +1,7 @@
 import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Enum, Index, Integer, String, and_, func, or_
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, and_, func, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
@@ -105,3 +105,17 @@ class JobModel(Base):
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} id={self.id}>"
+
+
+class AnnotationBatchModel(Base):
+    """A batch of a running annotation job whose documents are saved and counted.
+
+    The row is committed together with the job's counts, so a batch that is repeated after a restart is neither saved
+    nor counted twice. The rows are deleted when the job is completed.
+    """
+
+    __tablename__ = "annotation_batches"
+    batch_id: Mapped[str] = mapped_column(String, primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False)
+    saved_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

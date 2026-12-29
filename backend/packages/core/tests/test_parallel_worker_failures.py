@@ -5,17 +5,21 @@ timeout, then always calls ``manager.shutdown()``. ``FailedEvent`` and ``WorkerD
 through ``_parallel_attr`` so a missing name fails only the tests that need it, with a clear message.
 """
 
+import contextlib
 import functools
 import inspect
 import logging
+import multiprocessing as mp
 import os
 import pickle
 import signal
+import subprocess
 import sys
 import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -558,3 +562,75 @@ def test_process_imap_no_false_positive_when_a_worker_exits_cleanly_first():
         assert [r.payload for r in results] == [40]
     finally:
         manager.shutdown()
+
+
+# Story 195: no child outlives its manager, whether the child ignores SIGTERM or the manager's process is killed.
+
+
+def ignore_sigterm_forever(_shutdown_event: Any, pid_dir: str) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    record_pid(pid_dir)
+    while True:
+        time.sleep(0.1)
+
+
+def record_pid(pid_dir: str) -> None:
+    (Path(pid_dir) / str(os.getpid())).touch()
+
+
+def run_manager_with_busy_children(pid_dir: str) -> None:
+    """Start a submitted task that never checks its shutdown event, a worker with a slow item and an idle worker."""
+    manager = MultiprocessingManager(workers=2)
+    source = manager.create_queue()
+    source.put(Event(payload=1))
+    manager.submit(ignore_sigterm_forever, pid_dir)
+    for _ in manager.imap(sleep_a_minute, source, init_worker=record_pid, init_worker_args=(pid_dir,)):
+        pass
+
+
+def sleep_a_minute(event: Event) -> Event:
+    time.sleep(60)
+    return event
+
+
+def _pids_in(pid_dir: Path) -> list[int]:
+    return [int(path.name) for path in pid_dir.iterdir()]
+
+
+def _is_running(pid: int) -> bool:
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    return state.stdout.strip()[:1] not in ("", "Z")
+
+
+def test_process_shutdown_kills_a_child_that_ignores_sigterm(tmp_path):
+    manager = MultiprocessingManager(workers=1)
+    manager.submit(ignore_sigterm_forever, str(tmp_path))
+    try:
+        _wait_for(lambda: _pids_in(tmp_path) != [], JOIN_TIMEOUT, "the child did not start")
+        started = time.monotonic()
+        manager.shutdown()
+        assert time.monotonic() - started < 15.0
+        assert manager.processes[0].exitcode == -signal.SIGKILL
+    finally:
+        manager.processes[0].kill()
+        manager.processes[0].join(timeout=JOIN_TIMEOUT)
+
+
+def test_children_exit_after_the_process_of_their_manager_was_killed(tmp_path):
+    parent = mp.get_context("spawn").Process(target=run_manager_with_busy_children, args=(str(tmp_path),))
+    parent.start()
+    try:
+        _wait_for(lambda: len(_pids_in(tmp_path)) == 3, 30.0, "the manager's children did not start")
+        parent.kill()
+        parent.join(timeout=JOIN_TIMEOUT)
+        _wait_for(
+            lambda: not any(_is_running(pid) for pid in _pids_in(tmp_path)),
+            15.0,
+            "children are still running although their parent was killed",
+        )
+    finally:
+        parent.kill()
+        parent.join(timeout=JOIN_TIMEOUT)
+        for pid in _pids_in(tmp_path):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)

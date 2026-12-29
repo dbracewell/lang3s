@@ -1,8 +1,9 @@
 import datetime
 import math
+from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import Float, SQLColumnExpression, case, cast, func, select
+from sqlalchemy import Float, SQLColumnExpression, case, cast, delete, func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +25,7 @@ from lang3s.services.common.exceptions import (
     TooManyRequestsException,
 )
 
-from .models import JobModel
+from .models import AnnotationBatchModel, JobModel
 from .schemas import JobListQuery, JobListResponse, JobOrderBy
 
 _STATUS_SORT_RANK: dict[JobStatus, int] = {
@@ -201,6 +202,38 @@ class JobRepository:
             await self._session.refresh(existing_job)
 
         return Job.model_validate(existing_job)
+
+    async def saved_batch_ids(self, batch_id: str) -> list[str] | None:
+        """Return the IDs of the documents that the batch saved, or ``None`` if it is not recorded as saved."""
+        batch = await self._session.get(AnnotationBatchModel, batch_id)
+        return None if batch is None else batch.saved_ids
+
+    async def record_batch(
+        self, job_id: int, batch_id: str, *, saved_ids: Sequence[str], completed: int, failed: int
+    ) -> Job:
+        """Record a batch as saved and add its counts to the job, and commit them with all else in the session.
+
+        Raises:
+            NotFoundException: If the job was deleted. Nothing is committed.
+        """
+        # The lock keeps the job from being deleted before the commit, which would break the batch's foreign key.
+        job = await self._session.scalar(select(JobModel).where(JobModel.id == job_id).with_for_update())
+        if job is None:
+            raise NotFoundException()
+        await self._session.execute(
+            sa_update(JobModel)
+            .where(JobModel.id == job_id)
+            .values(completed=JobModel.completed + completed, failed=JobModel.failed + failed)
+        )
+        self._session.add(AnnotationBatchModel(batch_id=batch_id, job_id=job_id, saved_ids=list(saved_ids)))
+        await self._session.commit()
+        await self._session.refresh(job)
+        return Job.model_validate(job)
+
+    async def delete_batches(self, job_id: int) -> None:
+        """Delete the records of the job's saved batches. Only a job that is not finished needs them."""
+        await self._session.execute(delete(AnnotationBatchModel).where(AnnotationBatchModel.job_id == job_id))
+        await self._session.commit()
 
     async def annotate(
         self,

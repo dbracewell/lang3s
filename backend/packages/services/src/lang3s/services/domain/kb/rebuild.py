@@ -237,11 +237,13 @@ async def resolve_job_documents(
     session_factory: SessionFactory = async_db_session,
     redis_client_factory: RedisClientFactory = RedisAsyncClient,
     resolved_ids: list[str] | None = None,
+    lock_token: str | None = None,
 ) -> int:
     """Resolve only the documents saved by ``job_id``, serialized by ``KB_LOCK_KEY``.
 
     For ``reannotation=True``, removes old ``kb_entity_mentions`` for those documents first
     (decrementing/pruning affected ``kb_entities``) and re-resolves only those documents.
+    ``lock_token`` marks the lock's holder; by default, the token is random.
     """
     effective_batch_size = batch_size if batch_size is not None else config.kb_rebuild_batch_size
     async with redis_client_factory() as redis_client:
@@ -250,7 +252,7 @@ async def resolve_job_documents(
             return 0
 
         lock = redis_client.lock(KB_LOCK_KEY, timeout=KB_LOCK_TIMEOUT, blocking_timeout=None)
-        await lock.acquire()
+        await lock.acquire(token=lock_token)
         try:
             async with _periodic_lock_extender(lock):
                 if reannotation:

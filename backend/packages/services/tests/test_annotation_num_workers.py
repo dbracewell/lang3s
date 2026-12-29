@@ -8,6 +8,7 @@ import pytest
 from lang3s.services.apps import annotation as annotation_app
 
 
+@pytest.mark.usefixtures("fake_redis", "restore_signal_handlers")
 @pytest.mark.parametrize(
     ("args", "expected"),
     [

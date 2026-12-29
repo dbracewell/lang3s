@@ -224,6 +224,21 @@ def test_ac2_two_batches_for_the_same_job_create_two_distinct_files(tmp_path: Pa
     assert sorted(_annotation_files(_staging_dir(tmp_path, 42))) == sorted([Path(first), Path(second)])
 
 
+def test_repeating_a_batch_replaces_its_files_instead_of_adding_rows(tmp_path: Path):
+    """Story 195: after a restart, a batch is written again under the same batch ID."""
+    other = snapshots.write_batch_snapshot(tmp_path, 42, [_doc("d3")], batch_id="other-batch")
+    docs = [_doc("d1"), _doc("d2")]
+    first = snapshots.write_batch_snapshot(tmp_path, 42, docs, batch_id="batch-1")
+    files = sorted(_files_under(tmp_path))
+    contents = [pq.read_table(path).to_pylist() for path in files]
+
+    second = snapshots.write_batch_snapshot(tmp_path, 42, docs, batch_id="batch-1")
+
+    assert first is not None and first == second != other
+    assert sorted(_files_under(tmp_path)) == files
+    assert [pq.read_table(path).to_pylist() for path in files] == contents
+
+
 def test_ac2_batches_for_different_jobs_go_to_their_own_staging_dirs(tmp_path: Path):
     a = snapshots.write_batch_snapshot(tmp_path, 1, [_doc("d1")])
     b = snapshots.write_batch_snapshot(tmp_path, 2, [_doc("d2")])

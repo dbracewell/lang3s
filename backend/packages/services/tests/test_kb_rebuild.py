@@ -12,13 +12,14 @@ import numpy as np
 import pytest
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
+from annotation_standins import WorkerHarness, annotated_document, files
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis_standin import FakeRedis
 from sqlalchemy.dialects import postgresql
 
-from lang3s.core.parallel import Event
 from lang3s.core.parallel.core import JobCompleteEvent
-from lang3s.core.schema import File, Job, JobStatus, JobType, JobUpdateRequest
+from lang3s.core.schema import Job, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.ontology.core import Ontology
 from lang3s.nlp.ontology.json_provider import json_ontology_provider
 from lang3s.nlp.pipeline.kb import KBCandidate, generate_blocking_keys_for_aliases
@@ -259,50 +260,21 @@ async def test_kb_repository_clear_all_deletes_kb_tables_in_order_and_commits():
 
 
 @pytest.mark.anyio
-async def test_ac1_annotation_worker_records_only_saved_document_ids(monkeypatch: pytest.MonkeyPatch):
-    job = _make_job(id=77, type_=JobType.Annotation)
-    saved_doc = _make_doc("doc-new-1", [("a1", "Barack Obama", "PERSON", [1.0, 0.0, 0.0, 0.0])])
-    failed_doc = _make_doc("doc-dup-2", [])
+async def test_ac1_annotation_worker_records_only_saved_document_ids(
+    monkeypatch: pytest.MonkeyPatch, fake_redis: FakeRedis, tmp_path: Path
+):
+    docs = [annotated_document("doc-new-1"), annotated_document("doc-dup-2")]
+    worker = WorkerHarness(monkeypatch, fake_redis, tmp_path, docs, job_id=77)
+    worker.database.add_documents([annotated_document("doc-dup-2")])
 
-    recorded: list[tuple[int, list[str]]] = []
+    assert await worker.run(files("doc-new-1", "doc-dup-2")) == (1, 1)
 
-    async def _record_ids(job_id: int, doc_ids: Sequence[str], **_kwargs: Any) -> None:
-        recorded.append((job_id, list(doc_ids)))
-
-    @asynccontextmanager
-    async def _fake_session() -> AsyncIterator[Any]:
-        yield MagicMock()
-
-    job_repo = MagicMock()
-    job_repo.get = AsyncMock(return_value=job)
-    job_repo.update = AsyncMock(return_value=job)
-
-    monkeypatch.setattr(annotation_app, "pipeline", MagicMock())
-    monkeypatch.setattr(annotation_app, "async_db_session", _fake_session)
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: job_repo)
-    monkeypatch.setattr(annotation_app, "_run_pipeline", lambda _files, _tasks: [saved_doc, failed_doc])
-    monkeypatch.setattr(
-        annotation_app,
-        "save_docs_to_db",
-        AsyncMock(return_value=annotation_app.SaveResult(saved=[saved_doc], failed=[failed_doc])),
-    )
-    monkeypatch.setattr(annotation_app, "write_batch_snapshot", MagicMock())
-    monkeypatch.setattr(annotation_app, "send_to_topic_model", AsyncMock())
-    monkeypatch.setattr(annotation_app, "publish_event", AsyncMock())
-    monkeypatch.setattr(annotation_app, "record_job_document_ids", _record_ids)
-
-    files = [
-        File(id="doc-new-1", title="New", content="Barack Obama"),
-        File(id="doc-dup-2", title="Dup", content="Dup"),
+    assert [(job_id, list(doc_ids)) for job_id, doc_ids in (c.args[:2] for c in worker.record_ids.await_args_list)] == [
+        (77, ["doc-new-1"])
     ]
-    res = await annotation_app.annotation_worker(Event(payload=annotation_app.AnnotationTask(job_id=77, files=files)))
-
-    assert res.payload is not None
-    assert res.payload.completed == 1
-    assert res.payload.failed == 1
-    assert recorded == [(77, ["doc-new-1"])]
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac1_on_annotation_job_complete_resolves_only_new_job_docs_after_hnsw_under_kb_lock(
     monkeypatch: pytest.MonkeyPatch,
@@ -410,6 +382,7 @@ async def test_ac1_on_annotation_job_complete_resolves_only_new_job_docs_after_h
 # ====================================================================================================================
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac2_kb_resolution_failure_is_logged_and_annotation_job_still_completes(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -451,6 +424,7 @@ async def test_ac2_kb_resolution_failure_is_logged_and_annotation_job_still_comp
 # ====================================================================================================================
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac3_reannotation_removes_old_mentions_and_reresolves_only_reannotated_docs(
     monkeypatch: pytest.MonkeyPatch,
@@ -1010,44 +984,15 @@ async def test_d3_resolve_job_documents_chunks_remove_documents_on_reannotation(
 
 @pytest.mark.anyio
 async def test_t1_annotation_worker_isolates_record_job_document_ids_failure(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, fake_redis: FakeRedis, tmp_path: Path
 ):
-    job = _make_job(id=78, type_=JobType.Annotation)
-    saved_doc = _make_doc("doc-ok-1", [("a1", "Barack Obama", "Person", [1.0, 0.0, 0.0, 0.0])])
+    worker = WorkerHarness(monkeypatch, fake_redis, tmp_path, [annotated_document("doc-ok-1")])
+    worker.record_ids.side_effect = RuntimeError("redis down")
 
-    @asynccontextmanager
-    async def _fake_session() -> AsyncIterator[Any]:
-        yield MagicMock()
+    assert await worker.run(files("doc-ok-1")) == (1, 0)
 
-    job_repo = MagicMock()
-    job_repo.get = AsyncMock(return_value=job)
-    job_repo.update = AsyncMock(return_value=job)
-
-    monkeypatch.setattr(annotation_app, "pipeline", MagicMock())
-    monkeypatch.setattr(annotation_app, "async_db_session", _fake_session)
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: job_repo)
-    monkeypatch.setattr(annotation_app, "_run_pipeline", lambda _files, _tasks: [saved_doc])
-    monkeypatch.setattr(
-        annotation_app,
-        "save_docs_to_db",
-        AsyncMock(return_value=annotation_app.SaveResult(saved=[saved_doc], failed=[])),
-    )
-    monkeypatch.setattr(annotation_app, "write_batch_snapshot", MagicMock())
-    monkeypatch.setattr(annotation_app, "send_to_topic_model", AsyncMock())
-    monkeypatch.setattr(annotation_app, "publish_event", AsyncMock())
-    monkeypatch.setattr(
-        annotation_app,
-        "record_job_document_ids",
-        AsyncMock(side_effect=RuntimeError("redis down")),
-    )
-
-    files = [File(id="doc-ok-1", title="Ok", content="Barack Obama")]
-    res = await annotation_app.annotation_worker(Event(payload=annotation_app.AnnotationTask(job_id=78, files=files)))
-
-    assert res.payload is not None
-    assert res.payload.completed == 1
-    assert res.payload.failed == 0
-    assert any("KB document IDs" in rec.getMessage() for rec in caplog.records)
+    assert worker.job_counts() == (1, 0)
+    assert any("KB document IDs" in str(call) for call in worker.logger.mock_calls)
 
 
 def test_t1_post_kb_rebuild_releases_lock_when_job_creation_fails():

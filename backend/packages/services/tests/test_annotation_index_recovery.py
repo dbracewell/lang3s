@@ -1,8 +1,8 @@
 """Story 031: vector indexes come back after any annotation job ends, and cancelled jobs stop.
 
-The database and Redis are mocked throughout: ``poll_redis`` is driven by a scripted fake of
-``redis_get_message_batch``, ``JobRepository`` is replaced by an in-memory fake, ``async_db_session`` yields an
-``AsyncMock`` session, and ``run_sync`` runs coroutines with ``asyncio.run``.
+The database and Redis are mocked throughout: ``poll_redis`` is driven by a scripted fake of ``AnnotationQueue``,
+``JobRepository`` is replaced by an in-memory fake, ``async_db_session`` yields an ``AsyncMock`` session, and
+``run_sync`` runs coroutines with ``asyncio.run``.
 """
 
 import asyncio
@@ -11,17 +11,19 @@ import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from annotation_standins import WorkerHarness, annotated_document
 from pydantic import ValidationError
+from redis_standin import FakeRedis
 from sqlalchemy.exc import OperationalError
 
 from lang3s.core import config
 from lang3s.core.config import Config
-from lang3s.core.parallel.core import Event
 from lang3s.core.schema import File, Job, JobMessage, JobStatus, JobType, JobUpdateRequest
 from lang3s.services.apps import annotation as annotation_app
 from lang3s.services.common import db as db_module
@@ -64,7 +66,7 @@ DELETED = object()
 
 @dataclass
 class Step:
-    """One scripted return of ``redis_get_message_batch``.
+    """One scripted return of ``AnnotationQueue.next_batch``.
 
     ``t`` sets the fake monotonic clock before returning. ``set_status`` updates the fake job table first; a value of
     ``DELETED`` removes the job so ``JobRepository.get`` raises ``NotFoundException``.
@@ -111,6 +113,8 @@ class PollHarness:
     update_requests: list[JobUpdateRequest]
     publish: AsyncMock
     clock: "FakeClock"
+    finished: list[str]
+    finished_jobs: list[int]
 
     def queued_job_ids(self) -> list[int]:
         return [call.args[0].payload.job_id for call in self.queue.put.call_args_list]
@@ -130,12 +134,15 @@ def _run_poll(
     script = iter(steps)
     remaining = [len(steps)]
 
-    def fake_get_batch(*_a: Any, **_kw: Any) -> tuple[list[JobMessage], JobMessage | None]:
+    finished: list[str] = []
+    finished_jobs: list[int] = []
+
+    def next_batch(*_a: Any, **_kw: Any) -> Any:
         try:
             step = next(script)
         except StopIteration:
             shutdown.flag = True
-            return [], None
+            return None
         remaining[0] -= 1
         clock.now = step.t
         for job_id, status in step.set_status.items():
@@ -145,7 +152,21 @@ def _run_poll(
                 jobs[job_id] = jobs[job_id].model_copy(update={"status": status})
         if remaining[0] == 0:
             shutdown.flag = True
-        return step.batch, step.completed
+        messages = [*step.batch, *([step.completed] if step.completed else [])]
+        if not messages:
+            return None
+        return SimpleNamespace(
+            batch_id=f"batch-{len(steps) - remaining[0]}",
+            job_id=messages[0].job_id,
+            messages=step.batch,
+            completed=step.completed is not None,
+        )
+
+    annotation_queue = MagicMock(name="AnnotationQueue()")
+    annotation_queue.recover.return_value = []
+    annotation_queue.next_batch.side_effect = next_batch
+    annotation_queue.finish.side_effect = lambda batch_id, *_a, **_kw: finished.append(batch_id)
+    annotation_queue.finish_job.side_effect = finished_jobs.append
 
     drop_calls: list[tuple[Any, list[str]]] = []
     create_calls: list[tuple[Any, list[str]]] = []
@@ -197,7 +218,7 @@ def _run_poll(
     )
 
     monkeypatch.setattr(annotation_app, "RedisClient", FakeRedisCtx)
-    monkeypatch.setattr(annotation_app, "redis_get_message_batch", fake_get_batch)
+    monkeypatch.setattr(annotation_app, "AnnotationQueue", lambda *_a, **_kw: annotation_queue)
     monkeypatch.setattr(annotation_app, "drop_indexes", fake_drop)
     monkeypatch.setattr(annotation_app, "create_indexes", fake_create)
     monkeypatch.setattr(annotation_app, "run_sync", lambda coro: asyncio.run(coro))
@@ -219,6 +240,8 @@ def _run_poll(
         update_requests=update_requests,
         publish=publish,
         clock=clock,
+        finished=finished,
+        finished_jobs=finished_jobs,
     )
 
 
@@ -326,6 +349,9 @@ def test_ac1_completed_marker_for_cancelled_job_does_not_signal_job_complete(mon
     assert h.queued_job_ids() == [7]
     h.queue.job_complete.assert_not_called()
     assert h.create_calls == [INDEX_ARGS]
+    # Story 195: what is skipped must not stay in progress, or every restart would find it again.
+    assert h.finished == ["batch-2"]
+    assert h.finished_jobs == [7]
 
 
 def test_ac1_completed_marker_for_running_job_still_signals_job_complete(monkeypatch: pytest.MonkeyPatch):
@@ -344,45 +370,24 @@ def test_ac1_completed_marker_for_running_job_still_signals_job_complete(monkeyp
 
 
 @pytest.mark.anyio
-async def test_ac1_annotation_worker_skips_cancelled_job_without_running_pipeline(monkeypatch: pytest.MonkeyPatch):
-    pipeline_calls: list[Any] = []
+@pytest.mark.parametrize("status", [JobStatus.Cancelled, JobStatus.Failed, JobStatus.Completed, DELETED])
+async def test_ac1_ac2_d2_annotation_worker_does_nothing_for_a_job_that_ended(
+    monkeypatch: pytest.MonkeyPatch, fake_redis: FakeRedis, tmp_path: Path, status: Any
+):
+    worker = WorkerHarness(monkeypatch, fake_redis, tmp_path, [annotated_document("a")])
+    if status is DELETED:
+        worker.database.delete_job(30)
+    else:
+        worker.database.set_job_status(30, status)
 
-    def fake_pipeline(files: list[File], **_kw: Any) -> Any:
-        pipeline_calls.append(files)
-        return iter([])
+    assert await worker.run([File(content="a", doc_id="a")]) == (0, 0)
 
-    monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
-    save_mock = AsyncMock()
-    snapshot_mock = MagicMock(name="write_batch_snapshot")
-    topic_mock = AsyncMock()
-    publish_mock = AsyncMock(return_value=1)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", save_mock)
-    monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
-    monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
-    monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
-
-    @asynccontextmanager
-    async def fake_db_ctx(*_a: Any, **_kw: Any) -> AsyncIterator[AsyncMock]:
-        yield AsyncMock()
-
-    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-    repo_mock = AsyncMock()
-    repo_mock.get.return_value = _make_job(job_id=21, status=JobStatus.Cancelled)
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
-
-    result = await annotation_app.annotation_worker(
-        Event(payload=annotation_app.AnnotationTask(job_id=21, files=[File(content="a"), File(content="b")]))
-    )
-
-    assert result.payload is not None
-    assert result.payload.completed == 0
-    assert result.payload.failed == 0
-    assert pipeline_calls == []
-    save_mock.assert_not_awaited()
-    snapshot_mock.assert_not_called()
-    topic_mock.assert_not_awaited()
-    repo_mock.update.assert_not_awaited()
-    publish_mock.assert_not_awaited()
+    assert worker.pipeline_calls == []
+    assert worker.database.document_ids() == []
+    if status is not DELETED:
+        assert worker.job_counts() == (0, 0)
+    worker.snapshot.assert_not_called()
+    worker.publish.assert_not_awaited()
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -459,31 +464,6 @@ def test_ac2_deleted_job_later_batches_are_skipped_without_updates(monkeypatch: 
     assert h.queued_job_ids() == [7]
     assert h.update_requests == []
     assert h.create_calls == [INDEX_ARGS]
-
-
-@pytest.mark.anyio
-async def test_ac2_annotation_worker_returns_empty_result_for_missing_job(monkeypatch: pytest.MonkeyPatch):
-    pipeline_calls: list[Any] = []
-    monkeypatch.setattr(annotation_app, "pipeline", lambda files, **_kw: pipeline_calls.append(files) or iter([]))
-
-    @asynccontextmanager
-    async def fake_db_ctx(*_a: Any, **_kw: Any) -> AsyncIterator[AsyncMock]:
-        yield AsyncMock()
-
-    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-    repo_mock = AsyncMock()
-    repo_mock.get.side_effect = NotFoundException()
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
-
-    result = await annotation_app.annotation_worker(
-        Event(payload=annotation_app.AnnotationTask(job_id=22, files=[File(content="a")]))
-    )
-
-    assert result.payload is not None
-    assert result.payload.completed == 0
-    assert result.payload.failed == 0
-    assert pipeline_calls == []
-    repo_mock.update.assert_not_awaited()
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -698,6 +678,7 @@ async def test_ac4_startup_recovery_logs_and_does_not_raise_when_index_creation_
     assert _log_calls(logger), "expected the index creation failure to be logged"
 
 
+@pytest.mark.usefixtures("fake_redis", "restore_signal_handlers")
 def test_ac4_main_runs_startup_recovery_before_polling(monkeypatch: pytest.MonkeyPatch):
     order: list[str] = []
 
@@ -938,45 +919,6 @@ def test_d2_completed_marker_for_failed_job_does_not_signal_job_complete(monkeyp
     assert h.create_calls == [INDEX_ARGS]
 
 
-@pytest.mark.anyio
-async def test_d2_annotation_worker_skips_failed_job_without_running_pipeline(monkeypatch: pytest.MonkeyPatch):
-    pipeline_calls: list[Any] = []
-
-    def fake_pipeline(files: list[File], **_kw: Any) -> Any:
-        pipeline_calls.append(files)
-        return iter([])
-
-    monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
-    save_mock = AsyncMock()
-    publish_mock = AsyncMock(return_value=1)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", save_mock)
-    monkeypatch.setattr(annotation_app, "write_batch_snapshot", MagicMock(name="write_batch_snapshot"))
-    monkeypatch.setattr(annotation_app, "send_to_topic_model", AsyncMock())
-    monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
-    monkeypatch.setattr(annotation_app, "_run_pipeline", lambda files, _tasks: pipeline_calls.append(files) or [])
-
-    @asynccontextmanager
-    async def fake_db_ctx(*_a: Any, **_kw: Any) -> AsyncIterator[AsyncMock]:
-        yield AsyncMock()
-
-    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-    repo_mock = AsyncMock()
-    repo_mock.get.return_value = _make_job(job_id=23, status=JobStatus.Failed)
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
-
-    result = await annotation_app.annotation_worker(
-        Event(payload=annotation_app.AnnotationTask(job_id=23, files=[File(content="a"), File(content="b")]))
-    )
-
-    assert result.payload is not None
-    assert result.payload.completed == 0
-    assert result.payload.failed == 0
-    assert pipeline_calls == []
-    save_mock.assert_not_awaited()
-    repo_mock.update.assert_not_awaited()
-    publish_mock.assert_not_awaited()
-
-
 # --------------------------------------------------------------------------------------------------------------------
 # Config validation (D3)
 # --------------------------------------------------------------------------------------------------------------------
@@ -1047,6 +989,7 @@ async def test_ac4_startup_recovery_logs_and_does_not_raise_when_running_count_f
 # --------------------------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("fake_redis", "restore_signal_handlers")
 def test_ac4_main_runs_recovery_with_asyncio_run_and_closes_session_manager_before_forking(
     monkeypatch: pytest.MonkeyPatch,
 ):

@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
@@ -22,11 +22,12 @@ from redis.asyncio import ConnectionPool as AsyncConnectionPool
 from redis.asyncio.client import PubSub as AsyncPubSub
 from redis.asyncio.lock import Lock as AsyncLock
 from redis.asyncio.retry import Retry as AsyncRetry
-from redis.backoff import ExponentialBackoff
+from redis.backoff import ExponentialBackoff, NoBackoff
+from redis.lock import Lock
 from redis.retry import Retry
 
 if TYPE_CHECKING:
-    from redis.client import PubSub
+    from redis.client import Pipeline, PubSub
 
 from lang3s.core import config
 
@@ -325,9 +326,22 @@ class RedisClient:
     and synchronous context manager support.
     """
 
-    def __init__(self) -> None:
-        """Initialize the client using the shared synchronous connection pool."""
-        self._client = redis.Redis(connection_pool=get_sync_connection_pool())
+    def __init__(self, *, retry: bool = True) -> None:
+        """Initialize the client using the shared synchronous connection pool.
+
+        Args:
+            retry: Whether a command that cannot reach the server is repeated for several seconds before it raises.
+                With ``False``, the client has its own connections with the same settings, and raises at once.
+        """
+        pool = get_sync_connection_pool()
+        if retry:
+            self._client = redis.Redis(connection_pool=pool)
+        else:
+            settings = {**pool.connection_kwargs, "retry": Retry(NoBackoff(), 0)}
+            # from_pool: closing the client also closes these connections.
+            self._client = redis.Redis.from_pool(
+                redis.ConnectionPool(connection_class=pool.connection_class, **settings)
+            )
 
     def __enter__(self) -> "RedisClient":
         """Enter the synchronous context manager."""
@@ -433,6 +447,95 @@ class RedisClient:
                 return model.model_validate(obj)
             return obj
         return None
+
+    def move_message(self, source: str, target: str, timeout: float) -> bytes | None:
+        """Move the message at the head of ``source`` to the tail of ``target`` in one atomic step (BLMOVE).
+
+        Args:
+            source: Redis list key to take from.
+            target: Redis list key to append to.
+            timeout: Most seconds to wait for a message. Must be positive.
+
+        Returns:
+            The message as stored (JSON), or None if ``source`` stayed empty.
+        """
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        # Redis accepts fractions of a second, but redis-py declares an int.
+        return self._client.blmove(source, target, timeout, "LEFT", "RIGHT")  # type: ignore[arg-type, return-value]
+
+    def move_message_back(self, source: str, target: str) -> bool:
+        """Move the message at the tail of ``source`` to the head of ``target`` in one atomic step (LMOVE).
+
+        Undoes ``move_message(target, source)``. Repeated until it returns False, it puts all messages back in order.
+
+        Returns:
+            Whether there was a message to move.
+        """
+        return self._client.lmove(source, target, "RIGHT", "LEFT") is not None
+
+    def remove_message(self, queue_name: str, message: bytes) -> int:
+        """Remove every copy of ``message``, given as stored, from a queue (LREM). Returns how many there were."""
+        return self._client.lrem(queue_name, 0, message)  # type: ignore[arg-type, return-value]
+
+    def read_messages(self, queue_name: str) -> list[bytes]:
+        """Return all messages of a queue as stored (JSON), from head to tail, and leave them there (LRANGE)."""
+        return self._client.lrange(queue_name, 0, -1)  # type: ignore[return-value]
+
+    def increment(self, key: str, field: str) -> int:
+        """Add 1 to a counter in the hash ``key`` and return its new value (HINCRBY). A new counter starts at 0."""
+        return self._client.hincrby(key, field, 1)  # type: ignore[return-value]
+
+    def delete(self, *keys: str) -> int:
+        """Delete one or more Redis keys and return how many existed."""
+        return self._client.delete(*keys) if keys else 0  # type: ignore[return-value]
+
+    def transaction[T](self, func: Callable[[Pipeline], T], *watched_keys: str) -> T:
+        """Run ``func``'s commands as one transaction (WATCH, MULTI, EXEC).
+
+        ``func`` first reads from the pipeline it is given, then calls ``multi()`` and adds the commands that are to
+        be executed together. It is called again when a watched key changed in the meantime, and also when the
+        connection broke during EXEC. The transaction may have been executed then, so ``func`` must look for that.
+
+        Args:
+            func: Builds the transaction. If it does not call ``multi()``, nothing is changed.
+            *watched_keys: Keys that must not change between ``func``'s reads and its commands. At least one.
+
+        Returns:
+            What ``func`` returned.
+        """
+        return self._client.transaction(func, *watched_keys, value_from_callable=True)  # type: ignore[arg-type, return-value]
+
+    def lock(self, name: str, timeout: float) -> Lock:
+        """Build a distributed lock on the key ``name``, which any thread of this process may extend and release.
+
+        Args:
+            name: Redis key of the lock.
+            timeout: Seconds after which the lock expires unless extended.
+
+        Returns:
+            The lock, not yet acquired.
+        """
+        return self._client.lock(name, timeout=timeout, thread_local=False)
+
+    def release_abandoned_lock(self, name: str, token_prefix: str) -> bool:
+        """Delete the lock on the key ``name`` if its token starts with ``token_prefix``.
+
+        For locks whose holder died: only call it when no process that uses such tokens is running.
+
+        Returns:
+            Whether there was such a lock.
+        """
+
+        def release(pipe: Pipeline) -> bool:
+            token = pipe.get(name)
+            if not isinstance(token, bytes) or not token.startswith(token_prefix.encode()):
+                return False
+            pipe.multi()
+            pipe.delete(name)
+            return True
+
+        return self.transaction(release, name)
 
     def publish_message(self, channel: str, message: Any) -> int:
         """Publish a JSON-encoded message to a pub/sub channel.

@@ -19,7 +19,7 @@ Interface under test (agreed design):
      failed; the others are still replaced and committed.
 
 - ``annotation_worker`` branches on ``job.type_``: a ``Reannotation`` job calls ``replace_docs_in_db`` (never
-  ``save_docs_to_db``), never calls ``send_to_topic_model`` or enqueues anything on the topic-model queue, never calls
+  ``save_docs_to_db``), never enqueues anything on the topic-model queue, never calls
   ``write_batch_snapshot`` and records progress with ``JobUpdateRequest(id, completed, failed)``. ``Annotation`` jobs
   are unchanged.
 - ``on_annotation_job_complete`` loads the job with ``JobRepository(session).get(event.job_id)``. For a
@@ -35,7 +35,8 @@ Postgres is replaced by ``ReplaceSession``, an in-memory stand-in for ``AsyncSes
 ``DocumentModel`` rows. It accepts either style of implementation: Core statements (``select``/``delete``/``update``/
 ``insert``) or ORM changes (``session.add``, ``session.get``, mutating the stored objects or their ``annotations``
 collection). Changes only become visible to the assertions once committed, and a rollback restores the stored
-objects. Redis, the job repository, the pipeline and the rebuild are mocked. No models, GPU or network are used.
+objects. The worker tests use the stand-in database and the fake Redis of ``annotation_standins.py``; elsewhere Redis,
+the job repository and the rebuild are mocked. No models, GPU or network are used.
 """
 
 import asyncio
@@ -45,7 +46,7 @@ import io
 import re
 import sys
 from collections import defaultdict
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +61,8 @@ from alembic.config import Config
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from annotation_standins import WorkerHarness, annotated_document
+from redis_standin import FakeRedis
 from sqlalchemy import Delete, Insert, Select, Update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -69,7 +72,7 @@ from sqlalchemy.sql.elements import BinaryExpression, BindParameter
 from sqlalchemy.sql.functions import FunctionElement
 
 from lang3s.core import config
-from lang3s.core.parallel.core import Event, JobCompleteEvent
+from lang3s.core.parallel.core import JobCompleteEvent
 from lang3s.core.schema import File, Job, JobCreateRequest, JobStatus, JobType, JobUpdateRequest
 from lang3s.nlp.schema import Document
 from lang3s.services.apps import annotation as annotation_app
@@ -1436,10 +1439,6 @@ def _files(*doc_ids: str) -> list[File]:
     return [File(content=f"content {i}", doc_id=d) for i, d in enumerate(doc_ids)]
 
 
-def _save_result(*, saved: list[Document], failed: list[Document]) -> Any:
-    return SimpleNamespace(saved=saved, failed=failed)
-
-
 class _LockState:
     def __init__(self, order: list[str], *, held: bool = False) -> None:
         self.order = order
@@ -1554,237 +1553,73 @@ class _FakeRedis:
         return [item for queue, item in self.enqueued if queue == config.topic_model_queue_name]
 
 
-class _WorkerHarness:
-    def __init__(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        docs: list[Document],
-        session: Any,
-        *,
-        job_type: JobType,
-        patch_snapshot: bool = True,
-        patch_topic: bool = True,
-    ) -> None:
-        self.docs = docs
-        self.session = session
-        self.snapshot = MagicMock(name="write_batch_snapshot")
-        self.topic = AsyncMock(name="send_to_topic_model")
-        self.publish = AsyncMock(name="publish_event", return_value=1)
-        self.record_ids = AsyncMock(name="record_job_document_ids")
-        self.logger = MagicMock(name="logger")
-        self.redis = _FakeRedis(_LockState([]))
-        self.repo = AsyncMock(name="JobRepository")
-        self.repo.get.return_value = _make_job(job_id=30, user_id="u-owner", type_=job_type)
-        self.updates: list[JobUpdateRequest] = []
+@pytest.fixture
+def reannotation_worker(
+    monkeypatch: pytest.MonkeyPatch, fake_redis: FakeRedis, tmp_path: Path
+) -> Callable[[list[Document]], WorkerHarness]:
+    """The worker for a reannotation job, on a database that holds the documents ``a`` and ``b``."""
 
-        def record_update(req: JobUpdateRequest) -> Job:
-            self.updates.append(req)
-            job = _make_job(job_id=30, user_id="u-owner", type_=job_type)
-            job.completed = req.completed
-            job.failed = req.failed
-            return job
+    def make(docs: list[Document]) -> WorkerHarness:
+        worker = WorkerHarness(monkeypatch, fake_redis, tmp_path, docs, type_=JobType.Reannotation)
+        worker.database.add_documents([annotated_document(doc_id, source="before") for doc_id in ("a", "b")])
+        return worker
 
-        self.repo.update.side_effect = record_update
-
-        def fake_pipeline(files: list[File], **_kw: Any) -> Any:
-            yield list(docs)
-
-        @asynccontextmanager
-        async def fake_db_ctx(*_a: Any, **_kw: Any) -> AsyncIterator[Any]:
-            yield session
-
-        monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
-        monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-        monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: self.repo)
-        if patch_snapshot:
-            monkeypatch.setattr(annotation_app, "write_batch_snapshot", self.snapshot)
-        if patch_topic:
-            monkeypatch.setattr(annotation_app, "send_to_topic_model", self.topic)
-        monkeypatch.setattr(annotation_app, "publish_event", self.publish)
-        monkeypatch.setattr(annotation_app, "record_job_document_ids", self.record_ids)
-        monkeypatch.setattr(annotation_app, "RedisAsyncClient", lambda *_a, **_kw: self.redis)
-        monkeypatch.setattr(annotation_app, "get_local_logger", lambda: self.logger)
-
-    async def run(self, files: list[File]) -> Any:
-        return await annotation_app.annotation_worker(
-            Event(payload=annotation_app.AnnotationTask(job_id=30, files=files))
-        )
-
-    def total_completed(self) -> int:
-        return sum(u.completed for u in self.updates)
-
-    def total_failed(self) -> int:
-        return sum(u.failed for u in self.updates)
+    return make
 
 
-def _patch_savers(monkeypatch: pytest.MonkeyPatch, *, replace_result: Any) -> tuple[AsyncMock, AsyncMock]:
-    save = AsyncMock(name="save_docs_to_db", return_value=replace_result)
-    replace = AsyncMock(name="replace_docs_in_db", return_value=replace_result)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", save)
-    monkeypatch.setattr(annotation_app, "replace_docs_in_db", replace, raising=False)
-    return save, replace
+type MakeWorker = Callable[[list[Document]], WorkerHarness]
+
+
+def _sources(worker: WorkerHarness) -> set[tuple[str, str]]:
+    return {(doc_id, source) for doc_id, source, _id in worker.database.annotations()}
 
 
 @pytest.mark.anyio
-async def test_ac2_reannotation_worker_replaces_instead_of_saving(monkeypatch: pytest.MonkeyPatch):
-    docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("b", seed=0.2)]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session, job_type=JobType.Reannotation)
-    save, replace = _patch_savers(monkeypatch, replace_result=_save_result(saved=list(docs), failed=[]))
+async def test_ac2_to_ac6_reannotation_worker_replaces_stored_documents_only(reannotation_worker: MakeWorker):
+    """The known documents are replaced, the unknown one fails, and neither topics nor snapshots get anything."""
+    docs = [annotated_document(doc_id, source="after") for doc_id in ("a", "ghost", "b")]
+    worker = reannotation_worker(docs)
 
-    result = await h.run(_files("a", "b"))
+    assert await worker.run(_files("a", "ghost", "b")) == (2, 1)
 
-    replace.assert_awaited_once()
-    assert replace.await_args is not None
-    assert list(replace.await_args.args[0]) == docs
-    assert replace.await_args.args[1] is session
-    save.assert_not_awaited()
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (2, 0)
-
-
-@pytest.mark.anyio
-async def test_ac3_ac4_reannotation_worker_records_failed_documents_on_the_job(monkeypatch: pytest.MonkeyPatch):
-    docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("ghost", seed=0.2), _pipeline_doc("c", seed=0.3)]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session, job_type=JobType.Reannotation)
-    _patch_savers(monkeypatch, replace_result=_save_result(saved=[docs[0]], failed=[docs[1], docs[2]]))
-
-    result = await h.run(_files("a", "ghost", "c"))
-
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (1, 2)
-    assert (h.total_completed(), h.total_failed()) == (1, 2)
-    assert [u.id for u in h.updates] == [30]
-    assert h.updates[0].status is None
-    session.rollback.assert_not_awaited()
-    h.publish.assert_awaited()
-    assert h.publish.await_args is not None
-    assert h.publish.await_args.kwargs["user_id"] == "u-owner"
+    assert worker.job_counts() == (2, 1)
+    assert worker.database.job(30).status == JobStatus.Running
+    assert worker.database.document_ids() == ["a", "b"]
+    assert _sources(worker) == {("a", "after"), ("b", "after")}
+    worker.publish.assert_awaited()
+    assert worker.publish.await_args is not None
+    assert worker.publish.await_args.kwargs["user_id"] == "u-owner"
+    assert worker.redis.client.llen(config.topic_model_queue_name) == 0
+    worker.snapshot.assert_not_called()
 
 
 @pytest.mark.anyio
-async def test_ac5_reannotation_worker_sends_nothing_to_the_topic_model(monkeypatch: pytest.MonkeyPatch):
-    docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("b", seed=0.2)]
-    h = _WorkerHarness(monkeypatch, docs, AsyncMock(name="session"), job_type=JobType.Reannotation)
-    _patch_savers(monkeypatch, replace_result=_save_result(saved=list(docs), failed=[]))
-
-    await h.run(_files("a", "b"))
-
-    h.topic.assert_not_awaited()
-    assert h.redis.topic_tasks() == []
-
-
-@pytest.mark.anyio
-async def test_ac5_reannotation_worker_sends_nothing_to_the_topic_model_even_unpatched(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_ac6_reannotation_worker_creates_nothing_under_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reannotation_worker: MakeWorker
 ):
-    """With the real ``send_to_topic_model`` in place, no ADD task reaches the topic-model queue."""
-    docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("b", seed=0.2)]
-    h = _WorkerHarness(monkeypatch, docs, AsyncMock(name="session"), job_type=JobType.Reannotation, patch_topic=False)
-    _patch_savers(monkeypatch, replace_result=_save_result(saved=list(docs), failed=[]))
-
-    await h.run(_files("a", "b"))
-
-    assert h.redis.topic_tasks() == []
-
-
-@pytest.mark.anyio
-async def test_ac6_reannotation_worker_writes_no_batch_snapshot(monkeypatch: pytest.MonkeyPatch):
-    docs = [_pipeline_doc("a", seed=0.1)]
-    h = _WorkerHarness(monkeypatch, docs, AsyncMock(name="session"), job_type=JobType.Reannotation)
-    _patch_savers(monkeypatch, replace_result=_save_result(saved=list(docs), failed=[]))
-
-    await h.run(_files("a"))
-
-    h.snapshot.assert_not_called()
-
-
-@pytest.mark.anyio
-async def test_ac6_reannotation_worker_creates_nothing_under_staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    root = tmp_path / "analytics"
+    write_batch_snapshot = annotation_app.write_batch_snapshot
     monkeypatch.setattr(config, "root_dir", tmp_path)
-    assert config.analytics_data_dir == root
-    docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("b", seed=0.2)]
-    h = _WorkerHarness(
-        monkeypatch, docs, AsyncMock(name="session"), job_type=JobType.Reannotation, patch_snapshot=False
-    )
-    _patch_savers(monkeypatch, replace_result=_save_result(saved=list(docs), failed=[]))
+    worker = reannotation_worker([annotated_document("a"), annotated_document("b")])
+    monkeypatch.setattr(annotation_app, "write_batch_snapshot", write_batch_snapshot)
 
-    await h.run(_files("a", "b"))
+    await worker.run(_files("a", "b"))
 
-    assert not (root / "_staging").exists()
     assert not any(p.name == "_staging" for p in tmp_path.rglob("*"))
 
 
 @pytest.mark.anyio
-async def test_ac2_ac4_reannotation_worker_end_to_end_with_replace_session(monkeypatch: pytest.MonkeyPatch):
-    """Real ``replace_docs_in_db`` against the in-memory session: the known doc is replaced, the unknown one fails."""
-    stored = _stored("a", seed=0.1)
-    new_a, ghost = _pipeline_doc("a", seed=0.6), _pipeline_doc("ghost", seed=0.7)
-    expected_ids = _ann_ids(new_a)
-    session = ReplaceSession([stored])
-    h = _WorkerHarness(monkeypatch, [new_a, ghost], session, job_type=JobType.Reannotation)
-    save = AsyncMock(name="save_docs_to_db")
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", save)
-
-    result = await h.run(_files("a", "ghost"))
-
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (1, 1)
-    assert (h.total_completed(), h.total_failed()) == (1, 1)
-    save.assert_not_awaited()
-    assert session.annotation_ids("a") == expected_ids
-    assert all(r.owner_id == stored.text_id for r in session.rows_for("a"))
-    assert [r for r in session.rows.values() if r.document_id == "ghost"] == []
-    assert session.forbidden == []
-    _assert_identity_kept(session, stored)
-    h.topic.assert_not_awaited()
-    h.snapshot.assert_not_called()
-
-
-@pytest.mark.anyio
-async def test_ac1_annotation_worker_still_saves_and_rejects_existing_ids(monkeypatch: pytest.MonkeyPatch):
-    """Regression: an annotation job keeps using ``save_docs_to_db`` (which rejects existing IDs) and its fan-out."""
-    docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("old", seed=0.2)]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session, job_type=JobType.Annotation)
-    save = AsyncMock(name="save_docs_to_db", return_value=_save_result(saved=[docs[0]], failed=[docs[1]]))
-    replace = AsyncMock(name="replace_docs_in_db")
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", save)
-    monkeypatch.setattr(annotation_app, "replace_docs_in_db", replace, raising=False)
-
-    result = await h.run(_files("a", "old"))
-
-    save.assert_awaited_once()
-    replace.assert_not_awaited()
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (1, 1)
-    h.snapshot.assert_called_once_with(config.analytics_data_dir, 30, [docs[0]])
-    h.topic.assert_awaited_once_with([docs[0]])
-
-
-@pytest.mark.anyio
 async def test_ac2_reannotation_worker_failure_before_commit_fails_the_batch_without_topic_calls(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, reannotation_worker: MakeWorker
 ):
-    docs = [_pipeline_doc("a", seed=0.1), _pipeline_doc("b", seed=0.2)]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session, job_type=JobType.Reannotation)
-    save = AsyncMock(name="save_docs_to_db")
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", save)
-    monkeypatch.setattr(
-        annotation_app, "replace_docs_in_db", AsyncMock(side_effect=RuntimeError("db down")), raising=False
-    )
+    worker = reannotation_worker([annotated_document("a", source="after"), annotated_document("b", source="after")])
+    monkeypatch.setattr(annotation_app, "replace_docs_in_db", AsyncMock(side_effect=RuntimeError("db down")))
 
-    result = await h.run(_files("a", "b"))
+    assert await worker.run(_files("a", "b")) == (0, 2)
 
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (0, 2)
-    save.assert_not_awaited()
-    h.topic.assert_not_awaited()
-    h.snapshot.assert_not_called()
-    assert h.redis.topic_tasks() == []
+    assert worker.job_counts() == (0, 2)
+    assert _sources(worker) == {("a", "before"), ("b", "before")}
+    worker.snapshot.assert_not_called()
+    assert worker.redis.client.llen(config.topic_model_queue_name) == 0
 
 
 # ====================================================================================================================
@@ -1958,6 +1793,7 @@ def _held_by_a_services_module(tasks: list[asyncio.Task[Any]]) -> bool:
     return False
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_reannotation_completion_runs_an_analytics_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     h = _CompleteHarness(monkeypatch, tmp_path, job_type=JobType.Reannotation)
@@ -1986,6 +1822,7 @@ async def test_ac6_reannotation_completion_runs_an_analytics_rebuild(tmp_path: P
     assert not h.lock_state.held, "the analytics lock must be released after the rebuild"
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_rebuild_uses_the_background_tasks_own_redis_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """The rebuild job is announced, and ``run_rebuild`` publishes, through the background task's Redis client."""
@@ -2004,6 +1841,7 @@ async def test_ac6_rebuild_uses_the_background_tasks_own_redis_client(tmp_path: 
     assert kwargs.get("redis_client") is h.redis
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_reannotation_completion_recreates_indexes_and_marks_completed_before_rebuild(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2020,6 +1858,7 @@ async def test_ac6_reannotation_completion_recreates_indexes_and_marks_completed
     assert h.order.index("indexes") < h.order.index("rebuild"), h.order
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac5_ac6_reannotation_completion_publishes_no_snapshot_and_no_topic_finalize(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2034,6 +1873,7 @@ async def test_ac5_ac6_reannotation_completion_publishes_no_snapshot_and_no_topi
     assert len(h.rebuild_calls) == 1
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_reannotation_completion_returns_without_waiting_for_a_running_rebuild(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2062,6 +1902,7 @@ async def test_ac6_reannotation_completion_returns_without_waiting_for_a_running
     assert not h.lock_state.held
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_reannotation_completion_survives_redis_being_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     h = _CompleteHarness(monkeypatch, tmp_path, job_type=JobType.Reannotation)
@@ -2080,6 +1921,7 @@ async def test_ac6_reannotation_completion_survives_redis_being_down(tmp_path: P
     assert h.errors_logged()
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_rebuild_job_creation_failure_releases_the_lock_and_is_logged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2097,6 +1939,7 @@ async def test_ac6_rebuild_job_creation_failure_releases_the_lock_and_is_logged(
     assert h.errors_logged()
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_rebuild_announcement_failure_still_runs_the_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     h = _CompleteHarness(monkeypatch, tmp_path, job_type=JobType.Reannotation)
@@ -2111,6 +1954,7 @@ async def test_ac6_rebuild_announcement_failure_still_runs_the_rebuild(tmp_path:
     assert h.errors_logged()
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_rebuild_failure_is_logged_not_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     h = _CompleteHarness(monkeypatch, tmp_path, job_type=JobType.Reannotation)
@@ -2123,6 +1967,7 @@ async def test_ac6_rebuild_failure_is_logged_not_raised(tmp_path: Path, monkeypa
     assert h.errors_logged()
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_cancelling_the_rebuild_before_it_starts_releases_the_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2144,6 +1989,7 @@ async def test_ac6_cancelling_the_rebuild_before_it_starts_releases_the_lock(
     assert h.rebuild_calls == []
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_annotation_completion_does_not_trigger_a_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     h = _CompleteHarness(monkeypatch, tmp_path, job_type=JobType.Annotation)
@@ -2161,6 +2007,7 @@ async def test_ac6_annotation_completion_does_not_trigger_a_rebuild(tmp_path: Pa
     assert len(_completed_update(h)) == 1
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 @pytest.mark.parametrize("lookup", ["raises", "none"])
 async def test_ac6_job_lookup_failure_uses_the_completed_job_to_schedule_the_rebuild(
@@ -2185,6 +2032,7 @@ async def test_ac6_job_lookup_failure_uses_the_completed_job_to_schedule_the_reb
     assert user_id == "modeller-1"
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_job_lookup_failure_for_an_annotation_job_publishes_without_finalize_or_rebuild(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

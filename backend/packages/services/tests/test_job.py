@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,15 +14,18 @@ import pytest
 import sqlalchemy as sa
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from annotation_standins import WorkerHarness, annotated_document
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
+from redis_standin import FakeRedis
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.schema import CreateIndex
 
 from lang3s.core import config
-from lang3s.core.parallel.core import Event, JobCompleteEvent
+from lang3s.core.parallel.core import JobCompleteEvent
+from lang3s.core.redis import RedisClient
 from lang3s.core.schema import (
     MAX_ANNOTATE_FILES_PER_REQUEST,
     MAX_ANNOTATE_TOTAL_CHARS,
@@ -39,6 +43,7 @@ from lang3s.nlp.pipeline.ner import NamedEntityRecognition
 from lang3s.nlp.schema import Document
 from lang3s.services.apps import annotation as annotation_app
 from lang3s.services.apps.main import global_coded_exception_handler
+from lang3s.services.common.adapters import document_to_db
 from lang3s.services.common.base_model import Base as CommonBase
 from lang3s.services.common.deps import get_redis_client
 from lang3s.services.common.event import EventType, publish_event
@@ -49,8 +54,8 @@ from lang3s.services.common.exceptions import (
 )
 from lang3s.services.common.security import AuthedUser, require_auth
 from lang3s.services.common.text_models import ANNOTATION_HNSW_INDEXES, TextAnnotationModel
+from lang3s.services.domain.job import queue as job_queue
 from lang3s.services.domain.job.models import JobModel
-from lang3s.services.domain.job.queue import redis_get_message_batch
 from lang3s.services.domain.job.repository import JobRepository
 from lang3s.services.domain.job.router import get_jobs_repository, jobs_router
 from lang3s.services.domain.job.schemas import JobListQuery, JobListResponse
@@ -521,34 +526,37 @@ def test_router_list_scoping_create_201_update_guards_429_and_event_user_id():
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_redis_get_message_batch_splits_jobs_stops_on_complete_and_skips_malformed():
-    fake_client = MagicMock()
-    fake_client.dequeue.side_effect = [
-        {"job_id": 1, "content": {"content": "doc1"}, "status": "running"},
-        {"bad": "payload"},
-        {"job_id": 1, "content": {"content": "doc2"}, "status": "running"},
-        {"job_id": 2, "content": {"content": "other"}, "status": "running"},
-    ]
+def test_annotation_queue_splits_jobs_stops_on_complete_and_drops_malformed(fake_redis: FakeRedis):
+    def message(job_id: int, **fields: Any) -> str:
+        return JobMessage(job_id=job_id, **fields).model_dump_json()
 
-    batch, completed = redis_get_message_batch("q", batch_size=10, batch_timeout=5.0, redis_client=fake_client)
-    assert len(batch) == 2
-    assert [m.job_id for m in batch] == [1, 1]
-    assert completed is None
-    fake_client.requeue_front.assert_called_once_with(
-        "q", [{"job_id": 2, "content": {"content": "other"}, "status": "running"}]
+    fake_redis.client.rpush(
+        "q",
+        message(1, content={"content": "doc1"}),
+        '{"bad": "payload"}',
+        message(1, content={}),
+        message(1, content={"content": "doc2"}),
+        message(2, content={"content": "doc3"}),
+        message(2, content={"content": "doc4"}),
+        message(2, content={"content": "doc5"}),
+        message(2, status=JobStatus.Completed),
+        message(3, status=JobStatus.Completed),
     )
+    with RedisClient() as client:
+        queue = job_queue.AnnotationQueue(client, "q")
+        batches = [queue.next_batch(batch_size=2, batch_timeout=0.3) for _ in range(5)]
+        recovered = job_queue.AnnotationQueue(client, "q").recover()
 
-    # Stops immediately at completion marker without popping subsequent jobs.
-    fake_client.reset_mock()
-    fake_client.dequeue.side_effect = [
-        {"job_id": 1, "content": {"content": "doc1"}, "status": "running"},
-        {"job_id": 1, "content": {}, "status": "completed"},
-        {"job_id": 2, "content": {"content": "never-popped"}, "status": "running"},
+    assert batches[4] is None
+    assert [(b.job_id, [m.content["content"] for m in b.messages], b.completed) for b in batches[:4]] == [
+        (1, ["doc1", "doc2"], False),
+        (2, ["doc3", "doc4"], False),
+        # The marker ends its job's batch, and a marker alone is a batch without messages.
+        (2, ["doc5"], True),
+        (3, [], True),
     ]
-    batch, completed = redis_get_message_batch("q", batch_size=10, batch_timeout=5.0, redis_client=fake_client)
-    assert len(batch) == 1
-    assert completed is not None and completed.job_id == 1 and completed.status == JobStatus.Completed
-    assert fake_client.dequeue.call_count == 2
+    # What was dropped does not come back after a restart.
+    assert sum(len(batch.messages) for batch in recovered) == 5
 
 
 @pytest.mark.anyio
@@ -590,135 +598,68 @@ async def test_publish_event_uses_configured_events_channel(monkeypatch: pytest.
 
 @pytest.mark.anyio
 async def test_annotation_worker_flattens_pipeline_batches_and_handles_empty_topic_sentences(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, fake_redis: FakeRedis, tmp_path: Path
 ):
-    doc1 = Document.create_text_document(document_id="d1", document_title="D1", text_content="Hello world.")
-    doc2 = Document.create_text_document(document_id="d2", document_title="D2", text_content="Stopwords only.")
+    # Neither document has a sentence with an embedding, so the topic model gets no task and nothing fails.
+    docs = [
+        Document.create_text_document(document_id="d1", document_title="D1", text_content="Hello world."),
+        Document.create_text_document(document_id="d2", document_title="D2", text_content="Stopwords only."),
+    ]
+    worker = WorkerHarness(monkeypatch, fake_redis, tmp_path, docs, metadata_json={"tasks": ["ner", "coref"]})
 
-    # send_to_topic_model skips documents with no non-stopword sentence embeddings without raising ValueError.
-    enqueued_topics: list[Any] = []
+    assert await worker.run([File(content="a"), File(content="b")]) == (2, 0)
 
-    class FakeTopicRedis:
-        async def __aenter__(self) -> "FakeTopicRedis":
-            return self
-
-        async def __aexit__(self, *_exc: object) -> bool:
-            return False
-
-        async def enqueue_many(self, queue_name: str, items: list[Any]) -> int:
-            enqueued_topics.append((queue_name, items))
-            return len(items)
-
-    monkeypatch.setattr(annotation_app, "RedisAsyncClient", FakeTopicRedis)
-    await annotation_app.send_to_topic_model([doc1, doc2])
-    assert enqueued_topics == []
-
-    # Pipeline yields list[list[Document]] batches; annotation_worker flattens them.
-    def fake_pipeline(files: list[File], **kwargs: Any) -> Any:
-        assert kwargs["tasks"] == {"ner", "coref"}
-        yield [doc1]
-        yield [doc2]
-
-    monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
-    # Story 032: save_docs_to_db returns a SaveResult; the worker forwards only .saved downstream.
-    save_mock = AsyncMock(return_value=SimpleNamespace(saved=[doc1, doc2], failed=[]))
-    snapshot_mock = MagicMock(name="write_batch_snapshot")
-    topic_mock = AsyncMock()
-    publish_mock = AsyncMock(return_value=1)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", save_mock)
-    monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
-    monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
-    monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
-    monkeypatch.setattr(annotation_app, "record_job_document_ids", AsyncMock())
-
-    fake_session = AsyncMock()
-
-    @asynccontextmanager
-    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
-        yield fake_session
-
-    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-
-    job_initial = _make_job(job_id=10, user_id="u-owner", metadata_json={"tasks": ["ner", "coref"]})
-    job_updated = _make_job(job_id=10, user_id="u-owner", completed=2, status=JobStatus.Running)
-    repo_mock = AsyncMock()
-    repo_mock.get.return_value = job_initial
-    repo_mock.update.return_value = job_updated
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
-
-    result = await annotation_app.annotation_worker(
-        Event(payload=annotation_app.AnnotationTask(job_id=10, files=[File(content="a"), File(content="b")]))
-    )
-
-    assert result.payload is not None
-    assert result.payload.completed == 2
-    assert result.payload.failed == 0
-    save_mock.assert_awaited_once_with([doc1, doc2], fake_session)
+    assert [call["tasks"] for call in worker.pipeline_calls] == [{"ner", "coref"}]
+    assert worker.database.document_ids() == ["d1", "d2"]
     # Story 050 AC2: the saved docs are written to a Parquet snapshot under analytics_data_dir.
-    snapshot_mock.assert_called_once_with(config.analytics_data_dir, 10, [doc1, doc2])
-    topic_mock.assert_awaited_once_with([doc1, doc2])
-    publish_mock.assert_awaited_once_with(
+    worker.assert_snapshot_written(docs)
+    assert worker.topic_ids() == []
+    # Story 050 AC3: nothing goes to the analytics queue.
+    assert fake_redis.client.llen(config.analytics_update_queue_name) == 0
+    worker.publish.assert_awaited_once_with(
         event_type=EventType.JOB_UPDATE,
         user_id="u-owner",
-        payload=job_updated.model_dump(mode="json"),
+        payload=worker.database.job(30).model_dump(mode="json"),
     )
 
 
 @pytest.mark.anyio
 async def test_annotation_worker_error_handler_rolls_back_and_redacts_sqlalchemy_errors(
     monkeypatch: pytest.MonkeyPatch,
+    fake_redis: FakeRedis,
+    tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     capsys: pytest.CaptureFixture[str],
 ):
     secret_url = "postgresql://admin:Sup3rSecretPass@db.internal:5432/prod"
-    doc = Document.create_text_document(document_id="d1", document_title="D1", text_content="Hello")
-    monkeypatch.setattr(annotation_app, "pipeline", lambda files, **kw: iter([[doc]]))
+    get_local_logger = annotation_app.get_local_logger
+    worker = WorkerHarness(monkeypatch, fake_redis, tmp_path, [annotated_document("d1")])
+    monkeypatch.setattr(annotation_app, "get_local_logger", get_local_logger)
 
-    events: list[str] = []
-    fake_session = AsyncMock()
-    fake_session.rollback.side_effect = lambda: events.append("rollback")
+    async def save_and_fail(docs: list[Document], session: Any) -> Any:
+        session.add_all([document_to_db(doc) for doc in docs])
+        await session.flush()
+        raise OperationalError("SELECT 1", {}, Exception(secret_url))
 
-    @asynccontextmanager
-    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
-        yield fake_session
-
-    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-    monkeypatch.setattr(
-        annotation_app,
-        "save_docs_to_db",
-        AsyncMock(side_effect=OperationalError("SELECT 1", {}, Exception(secret_url))),
-    )
-    publish_mock = AsyncMock(return_value=1)
-    monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
-
-    repo_mock = AsyncMock()
-    repo_mock.get.return_value = _make_job(job_id=12, user_id="u-1")
-    repo_mock.update.side_effect = lambda req: (
-        events.append("update") or _make_job(job_id=12, user_id="u-1", failed=req.failed)
-    )
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
+    monkeypatch.setattr(annotation_app, "save_docs_to_db", save_and_fail)
 
     with caplog.at_level(logging.DEBUG):
-        res = await annotation_app.annotation_worker(
-            Event(payload=annotation_app.AnnotationTask(job_id=12, files=[File(content="x")]))
-        )
+        assert await worker.run([File(content="x")]) == (0, 1)
 
-    assert res.payload is not None and res.payload.failed == 1
-    assert events == ["rollback", "update"]
+    # The failed count is committed without the documents that were flushed before the error.
+    assert worker.job_counts() == (0, 1)
+    assert worker.database.document_ids() == []
     captured = capsys.readouterr()
     assert secret_url not in caplog.text + captured.out + captured.err
     assert "Sup3rSecretPass" not in caplog.text + captured.out + captured.err
 
-    # Also safe when repo.get raises unexpected error before job is assigned (job is None).
-    repo_mock.reset_mock()
-    repo_mock.get.side_effect = RuntimeError("unexpected db failure")
-    res2 = await annotation_app.annotation_worker(
-        Event(payload=annotation_app.AnnotationTask(job_id=12, files=[File(content="x")]))
-    )
-    assert res2.payload is not None and res2.payload.failed == 1
-    repo_mock.update.assert_not_awaited()
+    # Also safe when loading the job fails.
+    monkeypatch.setattr(JobRepository, "get", AsyncMock(side_effect=RuntimeError("unexpected db failure")))
+    assert await worker.run([File(content="x")]) == (0, 1)
+    assert worker.job_counts() == (0, 1), "the counts of the first run"
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_on_annotation_job_complete_subscribes_before_enqueue_and_no_magic_20(
     monkeypatch: pytest.MonkeyPatch,
@@ -742,11 +683,11 @@ async def test_on_annotation_job_complete_subscribes_before_enqueue_and_no_magic
         async def aclose(self) -> None:
             call_order.append("aclose")
 
-    class FakeRedis:
+    class FinalizeRedis:
         def __init__(self) -> None:
             self._uid = "fixed-uid-123"
 
-        async def __aenter__(self) -> "FakeRedis":
+        async def __aenter__(self) -> "FinalizeRedis":
             return self
 
         async def __aexit__(self, *_exc: object) -> bool:
@@ -763,7 +704,7 @@ async def test_on_annotation_job_complete_subscribes_before_enqueue_and_no_magic
             call_order.append(f"enqueue:{queue_name}")
             return 1
 
-    monkeypatch.setattr(annotation_app, "RedisAsyncClient", FakeRedis)
+    monkeypatch.setattr(annotation_app, "RedisAsyncClient", FinalizeRedis)
     monkeypatch.setattr(annotation_app.uuid, "uuid4", lambda: SimpleNamespace(hex="fixed-uid-123"))
 
     @asynccontextmanager
@@ -857,42 +798,6 @@ def test_ac3_send_annotations_to_analytics_db_is_removed():
     assert not hasattr(annotation_app, "send_annotations_to_analytics_db")
 
 
-@pytest.mark.anyio
-async def test_ac3_annotation_worker_never_enqueues_on_analytics_update_queue(monkeypatch: pytest.MonkeyPatch):
-    doc = Document.create_text_document(document_id="d1", document_title="D1", text_content="Hello world.")
-    doc.text.add_annotation(
-        start=0, end=1, type_="entity", value="GREETING", content="Hello", source="test", sentence_index=0
-    )
-    _RecordingRedis.enqueued = []
-    monkeypatch.setattr(annotation_app, "RedisAsyncClient", _RecordingRedis)
-    monkeypatch.setattr(annotation_app, "pipeline", lambda files, **_kw: iter([[doc]]))
-    monkeypatch.setattr(
-        annotation_app, "save_docs_to_db", AsyncMock(return_value=SimpleNamespace(saved=[doc], failed=[]))
-    )
-    snapshot_mock = MagicMock(name="write_batch_snapshot")
-    monkeypatch.setattr(annotation_app, "write_batch_snapshot", snapshot_mock)
-    monkeypatch.setattr(annotation_app, "publish_event", AsyncMock(return_value=1))
-    monkeypatch.setattr(annotation_app, "record_job_document_ids", AsyncMock())
-
-    @asynccontextmanager
-    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
-        yield AsyncMock()
-
-    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-    repo_mock = AsyncMock()
-    repo_mock.get.return_value = _make_job(job_id=42, user_id="u-owner", status=JobStatus.Running)
-    repo_mock.update.return_value = _make_job(job_id=42, user_id="u-owner", completed=1, status=JobStatus.Running)
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
-
-    result = await annotation_app.annotation_worker(
-        Event(payload=annotation_app.AnnotationTask(job_id=42, files=[File(content="Hello world.", doc_id="d1")]))
-    )
-
-    assert result.payload is not None and result.payload.completed == 1
-    snapshot_mock.assert_called_once_with(config.analytics_data_dir, 42, [doc])
-    assert config.analytics_update_queue_name not in _RecordingRedis.enqueued
-
-
 def _patch_job_complete(monkeypatch: pytest.MonkeyPatch, job_id: int) -> tuple[list[JobUpdateRequest], AsyncMock]:
     update_requests: list[JobUpdateRequest] = []
     _RecordingRedis.enqueued = []
@@ -916,6 +821,7 @@ def _patch_job_complete(monkeypatch: pytest.MonkeyPatch, job_id: int) -> tuple[l
     return update_requests, publish_mock
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac3_ac4_on_annotation_job_complete_publishes_snapshot_and_enqueues_nothing_for_analytics(
     monkeypatch: pytest.MonkeyPatch,
@@ -932,6 +838,7 @@ async def test_ac3_ac4_on_annotation_job_complete_publishes_snapshot_and_enqueue
     publish_mock.assert_awaited_once()
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac6_publish_snapshot_failure_is_logged_and_job_still_completes(monkeypatch: pytest.MonkeyPatch):
     update_requests, publish_mock = _patch_job_complete(monkeypatch, job_id=43)
@@ -952,73 +859,37 @@ async def test_ac6_publish_snapshot_failure_is_logged_and_job_still_completes(mo
     assert config.analytics_update_queue_name not in _RecordingRedis.enqueued
 
 
-@pytest.mark.anyio
-async def test_ac6_worker_snapshot_failure_keeps_docs_saved_and_completed(monkeypatch: pytest.MonkeyPatch):
-    doc = Document.create_text_document(document_id="d1", document_title="D1", text_content="Hello world.")
-    fake_session = AsyncMock()
-    monkeypatch.setattr(annotation_app, "pipeline", lambda files, **_kw: iter([[doc]]))
-    monkeypatch.setattr(
-        annotation_app, "save_docs_to_db", AsyncMock(return_value=SimpleNamespace(saved=[doc], failed=[]))
-    )
-    monkeypatch.setattr(annotation_app, "write_batch_snapshot", MagicMock(side_effect=OSError("disk full")))
-    topic_mock = AsyncMock()
-    monkeypatch.setattr(annotation_app, "send_to_topic_model", topic_mock)
-    publish_mock = AsyncMock(return_value=1)
-    monkeypatch.setattr(annotation_app, "publish_event", publish_mock)
-    monkeypatch.setattr(annotation_app, "record_job_document_ids", AsyncMock())
-    logger = MagicMock(name="logger")
-    monkeypatch.setattr(annotation_app, "get_local_logger", lambda: logger)
-
-    @asynccontextmanager
-    async def fake_db_ctx(*_a: Any, **_kw: Any) -> Any:
-        yield fake_session
-
-    monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-    repo_mock = AsyncMock()
-    repo_mock.get.return_value = _make_job(job_id=44, user_id="u-owner", status=JobStatus.Running)
-    repo_mock.update.return_value = _make_job(job_id=44, user_id="u-owner", completed=1, status=JobStatus.Running)
-    monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
-
-    result = await annotation_app.annotation_worker(
-        Event(payload=annotation_app.AnnotationTask(job_id=44, files=[File(content="Hello world.", doc_id="d1")]))
-    )
-
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (1, 0)
-    fake_session.rollback.assert_not_awaited()
-    assert logger.error.called or logger.exception.called
-    topic_mock.assert_awaited_once_with([doc])
-    repo_mock.update.assert_awaited_once()
-    assert repo_mock.update.await_args is not None
-    assert repo_mock.update.await_args.args[0].completed == 1
-    assert repo_mock.update.await_args.args[0].failed == 0
-    publish_mock.assert_awaited_once()
-
-
 def test_poll_redis_drops_indexes_once_per_job_and_decodes_pubsub(monkeypatch: pytest.MonkeyPatch):
     assert annotation_app._decode_pubsub_data(b"update") == "update"  # pyright: ignore[reportPrivateUsage]
     assert annotation_app._decode_pubsub_data(b'"update"') == "update"  # pyright: ignore[reportPrivateUsage]
     assert annotation_app._decode_pubsub_data(b'"abc123"') == "abc123"  # pyright: ignore[reportPrivateUsage]
 
-    class FakeShutdown:
-        def __init__(self) -> None:
-            self.calls = 0
+    shutdown = threading.Event()
+    batches = [
+        SimpleNamespace(
+            batch_id="b1",
+            job_id=7,
+            messages=[JobMessage(job_id=7, content={"content": "doc1"})],
+            completed=False,
+        ),
+        SimpleNamespace(
+            batch_id="b2",
+            job_id=7,
+            messages=[JobMessage(job_id=7, content={"content": "doc2"})],
+            completed=True,
+        ),
+    ]
 
-        def is_set(self) -> bool:
-            self.calls += 1
-            return self.calls > 4
+    def next_batch(*_a: Any, **_kw: Any) -> Any:
+        if batches:
+            return batches.pop(0)
+        shutdown.set()
+        return None
 
-    batches = iter(
-        [
-            ([JobMessage(job_id=7, content={"content": "doc1"})], None),
-            (
-                [JobMessage(job_id=7, content={"content": "doc2"})],
-                JobMessage(job_id=7, status=JobStatus.Completed),
-            ),
-        ]
-    )
+    annotation_queue = MagicMock(name="AnnotationQueue()")
+    annotation_queue.recover.return_value = []
+    annotation_queue.next_batch.side_effect = next_batch
     drop_calls: list[tuple[Any, list[str]]] = []
-    sleep_calls: list[float] = []
 
     class FakeRedisCtx:
         def __enter__(self) -> MagicMock:
@@ -1031,9 +902,9 @@ def test_poll_redis_drops_indexes_once_per_job_and_decodes_pubsub(monkeypatch: p
         drop_calls.append((table, indexes))
 
     monkeypatch.setattr(annotation_app, "RedisClient", FakeRedisCtx)
-    monkeypatch.setattr(annotation_app, "redis_get_message_batch", lambda *_a, **_kw: next(batches))
+    monkeypatch.setattr(annotation_app, "AnnotationQueue", lambda *_a, **_kw: annotation_queue)
     monkeypatch.setattr(annotation_app, "drop_indexes", fake_drop)
-    monkeypatch.setattr(annotation_app.time, "sleep", lambda s: sleep_calls.append(s))
+    monkeypatch.setattr(annotation_app.time, "sleep", lambda _s: None)
 
     # The poller looks up each batch's job before dispatching; keep it Running so nothing touches a real database.
     @asynccontextmanager
@@ -1046,15 +917,14 @@ def test_poll_redis_drops_indexes_once_per_job_and_decodes_pubsub(monkeypatch: p
     monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: repo_mock)
 
     queue = MagicMock()
-    annotation_app.poll_redis(FakeShutdown(), queue, batch_size=10)  # type: ignore[arg-type]
+    annotation_app.poll_redis(shutdown, queue, batch_size=10)
 
     assert repo_mock.get.await_count >= 1
     assert all(c.args == (7,) for c in repo_mock.get.await_args_list)
     assert len(drop_calls) == 1
     assert drop_calls[0] == (TextAnnotationModel, list(ANNOTATION_HNSW_INDEXES))
-    assert queue.put.call_count == 2
+    assert [call.args[0].payload.batch_id for call in queue.put.call_args_list] == ["b1", "b2"]
     queue.job_complete.assert_called_once_with(7)
-    assert sleep_calls == []
 
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -80,10 +80,7 @@ docker compose down           # stops Lang3s and keeps all data
 docker compose down -v        # also deletes all data: accounts, documents and results
 ```
 
-Stopping during an annotation job loses the documents that are being processed. The job then stays "Running" for good, and Lang3s refuses new annotation jobs until you cancel it:
-
-1. After the restart, open **Jobs** and choose **Cancel job** in the row of that job.
-2. Upload the same files again. Documents that were already saved are not stored twice; the new job counts them as failed.
+You can stop Lang3s during an annotation job. The job continues after the restart, and the documents that were being processed are annotated again. If the annotation worker was killed instead of stopped, it may wait up to 30 seconds before it continues.
 
 ### Settings
 

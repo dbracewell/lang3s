@@ -22,22 +22,19 @@ Interface under test (agreed design):
      ``IntegrityError`` go to ``failed``; the others are saved and committed.
 - ``annotation_worker`` records ``completed = len(files) - len(result.failed)`` and ``failed = len(result.failed)``
   on the job and in ``WorkerResult``, and passes only ``result.saved`` to ``write_batch_snapshot`` (story 050, which
-  replaced ``send_annotations_to_analytics_db``) and ``send_to_topic_model``. Errors after the commit (Parquet
-  snapshot, topic model or ``publish_event``) are logged through
-  the module logger and don't turn saved documents into failures or roll the session back.
+  replaced ``send_annotations_to_analytics_db``) and to the topic queue. Errors after the commit (Parquet snapshot,
+  topic tasks or ``publish_event``) are logged through the module logger and don't turn saved documents into failures.
 
-The database and Redis are mocked throughout: ``save_docs_to_db`` runs against an in-memory ``FakeSession``, and the
-worker tests replace ``async_db_session``, ``JobRepository``, the pipeline and the Redis senders.
+``save_docs_to_db`` runs against an in-memory ``FakeSession``. The worker tests use the stand-in database and the fake
+Redis of ``annotation_standins.py``.
 """
 
 import datetime
 import io
 import re
 from collections import namedtuple
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -47,16 +44,16 @@ from alembic.config import Config
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from annotation_standins import WorkerHarness, annotated_document
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from redis_standin import FakeRedis
 from sqlalchemy import Select
 from sqlalchemy.exc import IntegrityError
 
 import lang3s.core.schema as core_schema
-from lang3s.core import config
-from lang3s.core.parallel.core import Event
-from lang3s.core.schema import File, Job, JobAnnotateRequest, JobStatus, JobType, JobUpdateRequest
+from lang3s.core.schema import File, Job, JobAnnotateRequest, JobStatus, JobType
 from lang3s.nlp.schema import Document
 from lang3s.services.apps import annotation as annotation_app
 from lang3s.services.apps.main import global_coded_exception_handler
@@ -67,6 +64,7 @@ from lang3s.services.common.exceptions import CodedException
 from lang3s.services.common.security import AuthedUser, require_auth
 from lang3s.services.common.text_models import DocumentModel
 from lang3s.services.db import import_models
+from lang3s.services.domain.job import queue as job_queue
 from lang3s.services.domain.job.router import get_jobs_repository, jobs_router
 
 SERVICES_DIR = Path(__file__).resolve().parents[1]
@@ -79,13 +77,8 @@ def _max_doc_id_length() -> int:
     return getattr(core_schema, "MAX_DOC_ID_LENGTH")
 
 
-def _save_result(*, saved: list[Document], failed: list[Document]) -> Any:
-    """Stand-in for ``SaveResult`` in the worker tests: the worker must only rely on ``.saved`` and ``.failed``."""
-    return SimpleNamespace(saved=saved, failed=failed)
-
-
 def _doc(doc_id: str, content: str = "Hello world.") -> Document:
-    return Document.create_text_document(document_id=doc_id, document_title=doc_id, text_content=content)
+    return annotated_document(doc_id, content=content)
 
 
 def _make_job(*, job_id: int = 1, user_id: str = "owner-1", metadata_json: dict[str, Any] | None = None) -> Job:
@@ -406,7 +399,11 @@ class _FakeSavepoint:
 
 
 async def _save(docs: list[Document], session: FakeSession) -> Any:
-    return await annotation_app.save_docs_to_db(docs, session)  # type: ignore[arg-type]
+    """Save and commit. Story 195: the worker commits the documents together with the job's counts."""
+    result = await annotation_app.save_docs_to_db(docs, session)  # type: ignore[arg-type]
+    if session.commits == 0:
+        await session.commit()
+    return result
 
 
 def _ids(docs: list[Document]) -> list[str]:
@@ -590,57 +587,19 @@ async def test_ac2_ac3_duplicate_of_existing_id_fails_both_copies():
 # --------------------------------------------------------------------------------------------------------------------
 
 
-class _WorkerHarness:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, docs: list[Document], session: Any) -> None:
-        self.docs = docs
-        self.session = session
-        self.snapshot = MagicMock(name="write_batch_snapshot")
-        self.topic = AsyncMock(name="send_to_topic_model")
-        self.publish = AsyncMock(name="publish_event", return_value=1)
-        self.record_ids = AsyncMock(name="record_job_document_ids")
-        self.logger = MagicMock(name="logger")
-        self.repo = AsyncMock(name="JobRepository")
-        self.repo.get.return_value = _make_job(job_id=30, user_id="u-owner")
-        self.updates: list[JobUpdateRequest] = []
+@pytest.fixture
+def make_worker(monkeypatch: pytest.MonkeyPatch, fake_redis: FakeRedis, tmp_path: Path) -> "MakeWorker":
+    """The worker on a database that already holds the document ``old``."""
 
-        def record_update(req: JobUpdateRequest) -> Job:
-            self.updates.append(req)
-            job = _make_job(job_id=30, user_id="u-owner")
-            job.completed = req.completed
-            job.failed = req.failed
-            return job
+    def make(docs: list[Document]) -> WorkerHarness:
+        worker = WorkerHarness(monkeypatch, fake_redis, tmp_path, docs)
+        worker.database.add_documents([annotated_document("old", source="before")])
+        return worker
 
-        self.repo.update.side_effect = record_update
+    return make
 
-        def fake_pipeline(files: list[File], **_kw: Any) -> Any:
-            yield list(docs)
 
-        @asynccontextmanager
-        async def fake_db_ctx(*_a: Any, **_kw: Any) -> AsyncIterator[Any]:
-            yield session
-
-        monkeypatch.setattr(annotation_app, "pipeline", fake_pipeline)
-        monkeypatch.setattr(annotation_app, "async_db_session", fake_db_ctx)
-        monkeypatch.setattr(annotation_app, "JobRepository", lambda _s: self.repo)
-        monkeypatch.setattr(annotation_app, "write_batch_snapshot", self.snapshot)
-        monkeypatch.setattr(annotation_app, "send_to_topic_model", self.topic)
-        monkeypatch.setattr(annotation_app, "publish_event", self.publish)
-        monkeypatch.setattr(annotation_app, "record_job_document_ids", self.record_ids)
-        monkeypatch.setattr(annotation_app, "get_local_logger", lambda: self.logger)
-
-    async def run(self, files: list[File]) -> Any:
-        return await annotation_app.annotation_worker(
-            Event(payload=annotation_app.AnnotationTask(job_id=30, files=files))
-        )
-
-    def total_completed(self) -> int:
-        return sum(u.completed for u in self.updates)
-
-    def total_failed(self) -> int:
-        return sum(u.failed for u in self.updates)
-
-    def error_logged(self) -> bool:
-        return self.logger.error.called or self.logger.exception.called
+type MakeWorker = Callable[[list[Document]], WorkerHarness]
 
 
 def _files(*doc_ids: str) -> list[File]:
@@ -648,84 +607,33 @@ def _files(*doc_ids: str) -> list[File]:
 
 
 @pytest.mark.anyio
-async def test_ac2_worker_counts_only_the_existing_id_as_failed(monkeypatch: pytest.MonkeyPatch):
-    docs = [_doc("a"), _doc("b"), _doc("c")]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session)
-    monkeypatch.setattr(
-        annotation_app,
-        "save_docs_to_db",
-        AsyncMock(return_value=_save_result(saved=[docs[0], docs[2]], failed=[docs[1]])),
-    )
-
-    result = await h.run(_files("a", "b", "c"))
-
-    assert result.payload is not None
-    assert result.payload.completed == 2
-    assert result.payload.failed == 1
-    assert h.total_completed() == 2
-    assert h.total_failed() == 1
-    h.snapshot.assert_called_once_with(config.analytics_data_dir, 30, [docs[0], docs[2]])
-    h.topic.assert_awaited_once_with([docs[0], docs[2]])
-    session.rollback.assert_not_awaited()
-    h.publish.assert_awaited()
-    assert h.publish.await_args is not None
-    assert h.publish.await_args.kwargs["event_type"] == EventType.JOB_UPDATE
-    assert h.publish.await_args.kwargs["user_id"] == "u-owner"
-
-
-@pytest.mark.anyio
-async def test_ac3_worker_counts_the_second_duplicate_as_failed(monkeypatch: pytest.MonkeyPatch):
-    first, second = _doc("dup", "1"), _doc("dup", "2")
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, [first, second], session)
-    monkeypatch.setattr(
-        annotation_app, "save_docs_to_db", AsyncMock(return_value=_save_result(saved=[first], failed=[second]))
-    )
-
-    result = await h.run(_files("dup", "dup"))
-
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (1, 1)
-    assert (h.total_completed(), h.total_failed()) == (1, 1)
-    h.snapshot.assert_called_once_with(config.analytics_data_dir, 30, [first])
-    h.topic.assert_awaited_once_with([first])
-
-
-@pytest.mark.anyio
-async def test_ac2_worker_with_every_doc_rejected_sends_nothing_downstream_as_saved(monkeypatch: pytest.MonkeyPatch):
-    docs = [_doc("a"), _doc("b")]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", AsyncMock(return_value=_save_result(saved=[], failed=docs)))
-
-    result = await h.run(_files("a", "b"))
-
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (0, 2)
-    assert (h.total_completed(), h.total_failed()) == (0, 2)
-    for call in h.snapshot.call_args_list:
-        assert all(len(arg) == 0 for arg in call.args if isinstance(arg, list))
-    for call in h.topic.await_args_list:
-        assert all(len(arg) == 0 for arg in call.args if isinstance(arg, list))
-
-
-@pytest.mark.anyio
-async def test_ac2_ac3_worker_end_to_end_with_fake_session(monkeypatch: pytest.MonkeyPatch):
-    """Real ``save_docs_to_db`` against the fake session: an existing ID and an in-batch duplicate fail alone."""
+async def test_ac2_ac3_worker_counts_existing_and_duplicate_ids_as_failed(make_worker: MakeWorker):
     docs = [_doc("a"), _doc("old"), _doc("c"), _doc("a", "again")]
-    session = FakeSession(existing={"old"})
-    h = _WorkerHarness(monkeypatch, docs, session)
+    worker = make_worker(docs)
 
-    result = await h.run(_files("a", "old", "c", "a"))
+    assert await worker.run(_files("a", "old", "c", "a")) == (2, 2)
 
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (2, 2)
-    assert (h.total_completed(), h.total_failed()) == (2, 2)
-    assert sorted(session.committed_ids) == ["a", "c"]
-    _assert_untouched(session, "old")
-    h.snapshot.assert_called_once_with(config.analytics_data_dir, 30, [docs[0], docs[2]])
-    h.topic.assert_awaited_once_with([docs[0], docs[2]])
+    assert worker.job_counts() == (2, 2)
+    assert worker.database.document_ids() == ["a", "c", "old"]
+    assert {source for doc_id, source, _id in worker.database.annotations() if doc_id == "old"} == {"before"}
+    worker.assert_snapshot_written([docs[0], docs[2]])
+    assert worker.topic_ids() == ["a", "c"]
+    worker.publish.assert_awaited()
+    assert worker.publish.await_args is not None
+    assert worker.publish.await_args.kwargs["event_type"] == EventType.JOB_UPDATE
+    assert worker.publish.await_args.kwargs["user_id"] == "u-owner"
+
+
+@pytest.mark.anyio
+async def test_ac2_worker_with_every_doc_rejected_sends_nothing_downstream_as_saved(make_worker: MakeWorker):
+    worker = make_worker([_doc("old"), _doc("old")])
+
+    assert await worker.run(_files("old", "old")) == (0, 2)
+
+    assert worker.job_counts() == (0, 2)
+    for call in worker.snapshot.call_args_list:
+        assert all(len(arg) == 0 for arg in call.args if isinstance(arg, list))
+    assert worker.topic_ids() == []
 
 
 def _raise_redis_error(*_a: Any, **_kw: Any) -> Any:
@@ -735,66 +643,46 @@ def _raise_redis_error(*_a: Any, **_kw: Any) -> Any:
 @pytest.mark.anyio
 @pytest.mark.parametrize("failing", ["snapshot", "topic", "publish"])
 async def test_ac4_post_commit_failure_keeps_saved_docs_completed_and_logs(
-    monkeypatch: pytest.MonkeyPatch,
-    failing: str,
+    monkeypatch: pytest.MonkeyPatch, make_worker: MakeWorker, failing: str
 ):
-    docs = [_doc("a"), _doc("b")]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", AsyncMock(return_value=_save_result(saved=docs, failed=[])))
-    failing_mock: Callable[..., Any] = {"snapshot": h.snapshot, "topic": h.topic, "publish": h.publish}[failing]
-    failing_mock.side_effect = _raise_redis_error  # type: ignore[attr-defined]
+    worker = make_worker([_doc("a"), _doc("old"), _doc("c")])
+    match failing:
+        case "snapshot":
+            worker.snapshot.side_effect = _raise_redis_error
+        case "publish":
+            worker.publish.side_effect = _raise_redis_error
+        case _:
+            # Story 195: the topic tasks are sent in the step that finishes the batch.
+            monkeypatch.setattr(job_queue.AnnotationQueue, "finish", _raise_redis_error)
 
-    result = await h.run(_files("a", "b"))
+    assert await worker.run(_files("a", "old", "c")) == (2, 1)
 
-    assert result.payload is not None
-    assert result.payload.completed == 2
-    assert result.payload.failed == 0
-    assert h.total_completed() == 2
-    assert h.total_failed() == 0
-    assert all(u.failed == 0 for u in h.updates)
-    session.rollback.assert_not_awaited()
-    assert h.error_logged()
+    assert worker.job_counts() == (2, 1)
+    assert worker.database.document_ids() == ["a", "c", "old"]
+    assert worker.error_logged()
+    if failing != "topic":
+        assert worker.topic_ids() == ["a", "c"]
 
 
 @pytest.mark.anyio
-async def test_ac4_post_commit_failure_with_rejected_doc_counts_only_the_rejection_as_failed(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("failing", ["documents", "counts"])
+async def test_ac4_failure_before_commit_fails_the_whole_batch(
+    monkeypatch: pytest.MonkeyPatch, make_worker: MakeWorker, failing: str
 ):
-    docs = [_doc("a"), _doc("old"), _doc("c")]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session)
-    monkeypatch.setattr(
-        annotation_app,
-        "save_docs_to_db",
-        AsyncMock(return_value=_save_result(saved=[docs[0], docs[2]], failed=[docs[1]])),
-    )
-    h.snapshot.side_effect = _raise_redis_error
+    """Story 195: the documents and the job's counts are committed together, so an error in either stores neither."""
+    worker = make_worker([_doc("a"), _doc("b")])
+    if failing == "documents":
+        monkeypatch.setattr(annotation_app, "save_docs_to_db", AsyncMock(side_effect=RuntimeError("db down")))
+    else:
+        worker.database.refuse_completed_documents()
 
-    result = await h.run(_files("a", "old", "c"))
+    assert await worker.run(_files("a", "b")) == (0, 2)
 
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (2, 1)
-    assert (h.total_completed(), h.total_failed()) == (2, 1)
-    session.rollback.assert_not_awaited()
-    assert h.error_logged()
-
-
-@pytest.mark.anyio
-async def test_ac4_failure_before_commit_still_fails_the_whole_batch(monkeypatch: pytest.MonkeyPatch):
-    """Guard: an error inside ``save_docs_to_db`` (nothing committed) still rolls back and fails every file."""
-    docs = [_doc("a"), _doc("b")]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", AsyncMock(side_effect=RuntimeError("db down")))
-
-    result = await h.run(_files("a", "b"))
-
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (0, 2)
-    assert h.total_failed() == 2
-    session.rollback.assert_awaited()
-    h.snapshot.assert_not_called()
+    assert worker.job_counts() == (0, 2)
+    assert worker.database.document_ids() == ["old"]
+    worker.snapshot.assert_not_called()
+    assert worker.topic_ids() == []
+    assert worker.error_logged()
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -908,64 +796,17 @@ async def test_ac3_same_document_object_twice_saves_first_and_fails_second():
     assert session.committed_ids == ["same"]
 
 
-def _failed_update(_req: JobUpdateRequest) -> Job:
-    raise RuntimeError("job update failed")
-
-
-async def _run_post_commit_failure(monkeypatch: pytest.MonkeyPatch, failing: str) -> tuple[_WorkerHarness, Any, Any]:
-    docs = [_doc("a"), _doc("b")]
-    session = AsyncMock(name="session")
-    h = _WorkerHarness(monkeypatch, docs, session)
-    monkeypatch.setattr(annotation_app, "save_docs_to_db", AsyncMock(return_value=_save_result(saved=docs, failed=[])))
-    if failing == "update":
-        h.repo.update.side_effect = _failed_update
-    else:
-        h.publish.side_effect = _raise_redis_error
-    result = await h.run(_files("a", "b"))
-    return h, session, result
-
-
-def _error_lines(h: _WorkerHarness) -> list[str]:
-    return _render_calls(h.logger.error) + _render_calls(h.logger.exception)
-
-
 @pytest.mark.anyio
-async def test_ac4_post_commit_job_update_failure_logs_skips_publish_and_keeps_completed(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """D2(a): ``job_repository.update`` failing after commit is logged, publish is skipped, the batch stays done."""
-    h, session, result = await _run_post_commit_failure(monkeypatch, "update")
+async def test_ac4_post_commit_publish_failure_is_logged_as_such(make_worker: MakeWorker):
+    """D2(b): a ``publish_event`` failure logs its own message."""
+    worker = make_worker([_doc("a"), _doc("b")])
+    worker.publish.side_effect = _raise_redis_error
 
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (2, 0)
-    assert h.error_logged()
-    h.publish.assert_not_awaited()
-    session.rollback.assert_not_awaited()
-    # Exactly one update attempt (the completed counts); no follow-up "failed" update for the batch.
-    assert h.repo.update.await_count == 1
-    req = h.repo.update.await_args.args[0]
-    assert (req.completed, req.failed) == (2, 0)
+    await worker.run(_files("a", "b"))
 
-
-@pytest.mark.anyio
-async def test_ac4_post_commit_publish_failure_is_logged_distinctly_from_update_failure(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """D2(b): a ``publish_event`` failure logs its own message, distinct from the job-update failure message."""
-    h_update, _, _ = await _run_post_commit_failure(monkeypatch, "update")
-    update_errors = _error_lines(h_update)
-
-    h_publish, session, result = await _run_post_commit_failure(monkeypatch, "publish")
-    publish_errors = _error_lines(h_publish)
-
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (2, 0)
-    session.rollback.assert_not_awaited()
-    assert [(u.completed, u.failed) for u in h_publish.updates] == [(2, 0)]
-    h_publish.publish.assert_awaited_once()
-    assert update_errors and publish_errors
-    assert any("publish" in line.lower() for line in publish_errors), publish_errors
-    assert set(update_errors).isdisjoint(publish_errors), (update_errors, publish_errors)
+    worker.publish.assert_awaited_once()
+    errors = _render_calls(worker.logger.error) + _render_calls(worker.logger.exception)
+    assert any("publish" in line.lower() for line in errors), errors
 
 
 class _SecretLeakingSession(FakeSession):
@@ -1025,18 +866,14 @@ async def test_ac2_select_binds_exactly_the_unique_ids_in_input_order():
 
 
 @pytest.mark.anyio
-async def test_ac2_worker_counts_pipeline_skipped_files_as_completed(monkeypatch: pytest.MonkeyPatch):
+async def test_ac2_worker_counts_pipeline_skipped_files_as_completed(make_worker: MakeWorker):
     """T4 guard: 3 files, 2 documents produced, 1 rejected -> completed=2, failed=1."""
-    docs = [_doc("a"), _doc("old")]
-    session = FakeSession(existing={"old"})
-    h = _WorkerHarness(monkeypatch, docs, session)
+    worker = make_worker([_doc("a"), _doc("old")])
 
-    result = await h.run(_files("a", "old", "skipped"))
+    assert await worker.run(_files("a", "old", "skipped")) == (2, 1)
 
-    assert result.payload is not None
-    assert (result.payload.completed, result.payload.failed) == (2, 1)
-    assert (h.total_completed(), h.total_failed()) == (2, 1)
-    assert session.committed_ids == ["a"]
+    assert worker.job_counts() == (2, 1)
+    assert worker.database.document_ids() == ["a", "old"]
 
 
 @pytest.mark.anyio

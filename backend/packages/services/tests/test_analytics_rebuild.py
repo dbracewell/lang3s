@@ -1166,6 +1166,7 @@ def _assert_publish_used_the_rebuild_lock() -> None:
     assert kwargs.get("blocking_timeout") is None
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac5_job_publish_holds_the_rebuild_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _patch_publish(monkeypatch, lambda *_a: _PublishLockRedis.order.append("publish"), tmp_path)
@@ -1179,6 +1180,7 @@ async def test_ac5_job_publish_holds_the_rebuild_lock(tmp_path: Path, monkeypatc
     publish.assert_called_once_with(tmp_path / "analytics", 44)
 
 
+@pytest.mark.usefixtures("fake_redis")
 @pytest.mark.anyio
 async def test_ac5_job_publish_releases_the_lock_when_publishing_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def failing_publish(*_a: Any) -> None:

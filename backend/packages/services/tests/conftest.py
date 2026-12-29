@@ -1,7 +1,9 @@
+import signal
 import sys
 from collections.abc import Iterator
 
 import pytest
+from redis_standin import FakeRedis, Fuse, patch_redis_pools
 
 _REAL_REDIS_MESSAGE = (
     "This test tried to connect to a real Redis. Use a fake instead: inject a mock client, or patch the function "
@@ -35,6 +37,23 @@ def _refuse_real_redis(request: pytest.FixtureRequest) -> Iterator[None]:
     # A test that already failed needs no second report.
     if attempts and request.session.testsfailed == failed_before:
         pytest.fail(f"{_REAL_REDIS_MESSAGE} Refused: {', '.join(attempts)}")
+
+
+@pytest.fixture
+def fake_redis(monkeypatch: pytest.MonkeyPatch) -> FakeRedis:
+    """An empty in-memory Redis behind every ``RedisClient`` and ``RedisAsyncClient`` that the test creates."""
+    fake = FakeRedis()
+    patch_redis_pools(monkeypatch.setattr, fake.sync_pool(Fuse()), fake.async_pool_factory(Fuse()))
+    return fake
+
+
+@pytest.fixture
+def restore_signal_handlers() -> Iterator[None]:
+    """For tests that call an app's ``main()``, which may install signal handlers in the test process."""
+    handlers = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
+    yield
+    for number, handler in handlers.items():
+        signal.signal(number, handler)
 
 
 def pytest_collectstart(collector: pytest.Collector) -> None:
