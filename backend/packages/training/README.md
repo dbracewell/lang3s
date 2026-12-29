@@ -98,6 +98,47 @@ To use the new model, replace `<ROOT_DIR>/models/embedding` with a copy of the o
 models cannot be compared, so all stored embeddings must then be computed again. Check the `TOPIC_MODEL_*_THRESHOLD`
 settings too: if the shares differ between the two models, the thresholds need to change.
 
+# Build the phrase chunker's training data
+
+`phrase-chunk-build-data` turns the openly licensed texts of [GUM](https://gucorpling.org/gum/), an English corpus, into
+training data for the `phrase_chunk` adapter. It derives the phrase labels from GUM's phrase structure trees with the
+conventions of CoNLL-2000. It downloads nothing and accepts only release V11.1.0, so get that release first:
+
+```
+git clone --branch V11.1.0 --depth 1 https://github.com/amir-zeldes/gum <gum_dir>
+```
+
+Then run it from the repo root. Relative paths start at `backend/`, so give full paths:
+
+```
+pnpm uv run python -m lang3s.training phrase-chunk-build-data --gum-dir <gum_dir> --output-dir <data_dir>/phrase_chunk
+```
+
+GUM's annotations are CC BY 4.0, but each text keeps its own license. Only these text types are used:
+
+| Text type | Source | License |
+| --- | --- | --- |
+| academic | Conference papers and journal articles | CC BY 4.0 (`GUM_academic_lighting`: CC BY 3.0) |
+| bio | Wikipedia | CC BY-SA 3.0 |
+| interview, news | Wikinews | CC BY 2.5 |
+| voyage | Wikivoyage | CC BY-SA 3.0 |
+
+GUM's `LICENSE.txt` forbids commercial use of most other text types, or gives no license for them. Court texts are left
+out because at least one comes from a corpus under a no-derivatives license, and `GUM_academic_eegimaa` because its
+license could not be confirmed.
+
+The output directory must not exist yet, and it appears only when the build is complete:
+- `train.conll`, `validation.conll` and `test.conll`: one word and its label per line, with GUM's own split by document
+- `manifest.json`: the release, the license of the annotations, and the source address and license of each document
+
+The build stops if validation or test has a label that training lacks, because the trainer refuses such data.
+
+The word types in GUM are checked by hand, but its trees are the output of a parser that was guided by those word types.
+Some trees are wrong, and so are the labels derived from them.
+
+The data is not committed to the repository. Anyone who shares it must name GUM and its annotators, cite the paper in
+`manifest.json`, attribute the texts to their sources, and follow the share-alike terms of the CC BY-SA texts.
+
 # Evaluate coreference
 
 The benchmark, CoNLL metrics, and corpus evaluation code live in `lang3s.training.coref.eval`:
