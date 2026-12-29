@@ -1,0 +1,4 @@
+# Allow-list: only what the image needs reaches the build context.
+*
+!docker/models/sync.sh
+!docker/models/LICENSES/*.txt
