@@ -1,0 +1,13 @@
+# Checks the built images without the models image, which only the maintainer can build. docker/check_stack.py uses it
+# on top of compose.yaml and compose.build.yaml.
+
+services:
+  # Copies nothing. It uses the backend image, so that the new filestore volume belongs to the user of the API.
+  models:
+    image: lang3s-backend:local
+    pull_policy: never
+    command: ["true"]
+
+  # Cannot work without its models, so it is in a profile that nothing turns on.
+  annotation:
+    profiles: [needs-models]

@@ -194,6 +194,19 @@ docker run --rm -v lang3s-filestore:/filestore lang3s-models:1.0.0
 - **Failures:** if a copy fails or is interrupted, the container exits with an error. Run it again to complete the volume. The volume needs about 2.3 GB, and during an upgrade up to as much again. User `10001` must be able to write to it.
 - **Stored embeddings:** they are not recomputed. After a change of the embedding model, the embeddings in the database no longer match new ones until you recompute them.
 
+## Checking the images
+
+[`docker/check_stack.py`](../docker/check_stack.py) checks the built images, then starts all of Lang3s with them twice: with a new database, and with an older one that has to be upgraded without losing a row. CI does the same for pull requests that change the images. From the repo root:
+
+```bash
+docker compose -f docker/compose.yaml -f docker/compose.build.yaml build migrate frontend database
+python3 docker/check_stack.py
+```
+
+- **Isolation:** the stack has its own name, secrets, volumes and ports, and is removed at the end. It does not touch your other containers or `docker/secrets`.
+- **colima on macOS:** only your home folder is shared with Docker, so the temporary folder must be in it: `mkdir -p ~/tmp && TMPDIR=~/tmp python3 docker/check_stack.py`.
+- **Not checked:** the models image, the annotation worker, HTTPS, and platforms other than your own.
+
 ## Configuration
 
 All settings live in `lang3s.core.config`. They come from environment variables, then the dotenv file named by `LANG3S_ENV_FILE`, then Docker secrets under `/run/secrets`. When `LANG3S_ENV_FILE` is unset, no dotenv file is read, and when it names a missing file, startup fails. The `dev` script (and so `pnpm dev`) sets `LANG3S_ENV_FILE=../.env`, the repo-root `.env` the frontend also reads. The ones you'll usually set:
