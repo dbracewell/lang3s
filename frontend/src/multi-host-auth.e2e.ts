@@ -414,6 +414,40 @@ test("the backend reads the keys and checks API keys at an internal address (cri
 	expect(JSON.parse(verified.body)).toMatchObject({ valid: true });
 });
 
+test("wrong API keys are answered and limited per client address (story 187, criterion 6)", async () => {
+	const systemKey = randomBytes(32).toString("hex");
+	// A server of its own, so its limit is not shared with other tests.
+	const server = await serve({
+		...BEHIND_PROXY,
+		ADDRESS_HEADER: "x-real-ip",
+		SYSTEM_KEY: systemKey,
+	});
+	expect(await server.started(), server.output()).toBe(true);
+	const verify = async (headers: Env) => {
+		const reply = await server.send(ORIGINS[0], "/api/verify", {
+			headers: { "lang3s-api-key": "wrong-key", ...headers },
+		});
+		return `${reply.status} ${reply.body}`;
+	};
+	const viaProxy = (client: string) => verify({ "x-real-ip": client });
+	const viaBackend = (client: string) =>
+		verify({
+			"x-real-ip": "172.30.0.5",
+			"x-lang3s-system-key": systemKey,
+			"x-lang3s-client-ip": client,
+		});
+
+	const replies = await Promise.all(
+		Array.from({ length: 100 }, () => viaProxy("203.0.113.1")),
+	);
+
+	expect([...new Set(replies)]).toEqual(['200 {"valid":false}']);
+	for (const send of [viaProxy, viaBackend]) {
+		expect(await send("203.0.113.1")).toBe('429 {"valid":false}');
+		expect(await send("203.0.113.2")).toBe('200 {"valid":false}');
+	}
+});
+
 test("live updates open at an origin that is not the first (criterion 7)", async () => {
 	const server = await serveInstalled(BEHIND_PROXY);
 	const { cookie } = await signIn(server, ORIGINS[2]);
