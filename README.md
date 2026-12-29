@@ -1,11 +1,13 @@
 # Lang3s
 
-Lang3s is a multi-service NLP and analytics application with:
+Lang3s turns a collection of documents into data you can explore. It finds the people, organizations, places, events, key phrases and topics in the text, and a web app lets you search, filter and chart what it found.
+
+It has two parts: a Python library and API for the text analysis, and a SvelteKit web app. It runs on your own machine with Docker, and a large language model is optional.
 
 ## Docs by area
 
-- Frontend: `frontend/README.md`
-- Backend: `backend/README.md`
+- Frontend: [`frontend/README.md`](frontend/README.md)
+- Backend: [`backend/README.md`](backend/README.md)
 
 ## Run with Docker
 
@@ -105,4 +107,10 @@ Put these in a file named `.env` beside `compose.yaml`, one `NAME=value` per lin
 
 ## License
 
-This project is licensed under **GPL-3.0-or-later**. See `LICENSE`.
+This project is licensed under **GPL-3.0-or-later**. See [`LICENSE`](LICENSE).
+
+### Third-party data
+
+- **FrameNet:** [`event_lexicon.json`](backend/packages/nlp/src/lang3s/nlp/pipeline/event/event_lexicon.json) and [`verb_ontology.json`](backend/packages/nlp/src/lang3s/nlp/ontology/verb_ontology.json) are based on data from [FrameNet](https://framenet.icsi.berkeley.edu/) 1.7, a project of the International Computer Science Institute in Berkeley, California. They were selected, renamed and regrouped for Lang3s. FrameNet is available under a Creative Commons Attribution license ([3.0](https://creativecommons.org/licenses/by/3.0/) according to NLTK). See Fillmore, C. J. and Baker, C. F. (2010). A Frames Approach to Semantic Analysis. In B. Heine and H. Narrog (Eds.), *The Oxford Handbook of Linguistic Analysis*. Oxford University Press.
+- **Word lists for coreference:** their sources, such as Wikipedia and WordNet, are listed in [`NOTICE`](backend/packages/nlp/src/lang3s/nlp/pipeline/coref/NOTICE).
+- **Models:** the models image has its own licenses, listed in [`licenses.json`](docker/models/licenses.json).

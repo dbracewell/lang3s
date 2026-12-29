@@ -3,8 +3,11 @@
 Configures an end-to-end NLP pipeline with heavy sequence tagging, GLiNER NER,
 neural and Hobbs coreference resolution, and event extraction, consuming documents
 via parallel queue workers.
+
+Usage: python -m lang3s.nlp.main DOCUMENTS.jsonl
 """
 
+import sys
 import time
 import warnings
 from pathlib import Path
@@ -39,15 +42,16 @@ logger = get_logger(__name__)
 # )
 
 
-def do_stuff(shutdown: ShutdownEvent, queue: QueueSource) -> None:
+def do_stuff(shutdown: ShutdownEvent, queue: QueueSource, path: Path) -> None:
     """Read documents from disk and push batches into the processing queue.
 
     Args:
         shutdown: Shutdown notification flag.
         queue: Target inter-process queue source.
+        path: File with one document per line.
     """
     reader = FileFormat.FILE_LINES.reader()
-    corpus = reader(file_path=Path("/Users/david/prj/data/news.jsonl"))
+    corpus = reader(file_path=path)
     batch = []
     added = 0
     for doc in corpus:
@@ -98,12 +102,16 @@ def nlp(batch: Event[list[File]]) -> Event[list[Document]] | None:
     return Event(payload=docs)
 
 
-def manager() -> None:
-    """Orchestrate multiprocessing pipeline workers and print processed output."""
+def manager(path: Path) -> None:
+    """Orchestrate multiprocessing pipeline workers and print processed output.
+
+    Args:
+        path: File with one document per line.
+    """
     topic_model = Lang3sTopicModel()
     with MultiprocessingManager(workers=3) as manager:
         queue = manager.create_queue()
-        manager.submit(do_stuff, queue)
+        manager.submit(do_stuff, queue, path)
         for event in manager.imap(
             func=nlp,
             source_queue=queue,
@@ -118,8 +126,10 @@ def manager() -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python -m lang3s.nlp.main DOCUMENTS.jsonl")
     reader = FileFormat.FILE_LINES.reader()
-    corpus = reader(file_path=Path("/Users/david/prj/data/news.jsonl"))
+    corpus = reader(file_path=Path(sys.argv[1]))
 
     pipeline: Pipeline = build_pipeline(
         steps=[
