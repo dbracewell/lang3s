@@ -1,0 +1,106 @@
+{
+  "models": [
+    {
+      "name": "embedding",
+      "source": "The Lang3s project, trained with `python -m lang3s.training embedding-train`",
+      "license": "CC BY-SA 4.0",
+      "custom": true,
+      "base_model": {
+        "name": "FacebookAI/xlm-roberta-base",
+        "license": "MIT",
+        "license_file": "MIT-xlm-roberta-base.txt"
+      },
+      "teacher": {
+        "name": "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
+        "license": "Apache 2.0"
+      },
+      "datasets": [
+        { "name": "izumi-lab/wikinews-en-20230728", "license": "CC BY 2.5" },
+        { "name": "izumi-lab/wikinews-ja-20230728", "license": "CC BY 2.5" },
+        { "name": "Fumika/Wikinews-multilingual", "license": "CC BY 2.5" },
+        {
+          "name": "sentence-transformers/all-nli",
+          "license": "SNLI: CC BY-SA 4.0; MultiNLI: CC BY 3.0, CC BY-SA 3.0, MIT and other"
+        },
+        { "name": "sentence-transformers/parallel-sentences-tatoeba", "license": "CC BY 2.0" },
+        { "name": "wikimedia/wikipedia", "license": "CC BY-SA 3.0 and GFDL" }
+      ],
+      "notes": [
+        "The revision and language of every source are in `models/embedding/README.md`, beside the model.",
+        "The teacher's authors do not list its training data in full. Related models by the same authors list MS MARCO, whose terms allow only non-commercial research use, so it may have been part of the teacher's training data. No MS MARCO text was used to train this model."
+      ]
+    },
+    {
+      "name": "phrase_chunk",
+      "source": "The Lang3s project, trained with `python -m lang3s.training phrase-chunk-train`",
+      "license": "CC BY-SA 4.0",
+      "custom": true,
+      "base_model": {
+        "name": "FacebookAI/xlm-roberta-base",
+        "license": "MIT",
+        "license_file": "MIT-xlm-roberta-base.txt"
+      },
+      "datasets": [
+        { "name": "GUM V11.1.0 annotations, https://gucorpling.org/gum/", "license": "CC BY 4.0" },
+        { "name": "GUM V11.1.0 texts: academic articles", "license": "CC BY 4.0 and CC BY 3.0" },
+        { "name": "GUM V11.1.0 texts: Wikipedia and Wikivoyage", "license": "CC BY-SA 3.0" },
+        { "name": "GUM V11.1.0 texts: Wikinews", "license": "CC BY 2.5" }
+      ],
+      "notes": [
+        "The address and license of every document are in `models/adapters/phrase_chunk/README.md`, beside the model."
+      ]
+    },
+    {
+      "name": "event_trigger",
+      "source": "The Lang3s project, trained with `python -m lang3s.training event-trigger-train`",
+      "license": "CC BY-SA 4.0",
+      "custom": true,
+      "base_model": {
+        "name": "FacebookAI/xlm-roberta-base",
+        "license": "MIT",
+        "license_file": "MIT-xlm-roberta-base.txt"
+      },
+      "datasets": [
+        {
+          "name": "FrameNet 1.7, https://framenet.icsi.berkeley.edu/",
+          "license": "Creative Commons Attribution (3.0 according to NLTK)"
+        },
+        { "name": "Sentences written and labeled by Qwen3.8-27B", "license": "Apache 2.0" }
+      ],
+      "notes": [
+        "This model is based on data from FrameNet, https://framenet.icsi.berkeley.edu/, a project of the International Computer Science Institute in Berkeley, California. See Fillmore, C. J. and Baker, C. F. (2010). A Frames Approach to Semantic Analysis. In B. Heine and H. Narrog (Eds.), The Oxford Handbook of Linguistic Analysis. Oxford University Press."
+      ]
+    },
+    {
+      "name": "knowledgator/gliner-bi-base-v2.0",
+      "source": "https://huggingface.co/knowledgator/gliner-bi-base-v2.0",
+      "revision": "3fdae58db008a8b4e0a803a920ce9bf6566aceed",
+      "license": "Apache 2.0",
+      "license_file": "Apache-2.0.txt"
+    },
+    {
+      "name": "BAAI/bge-small-en-v1.5",
+      "source": "https://huggingface.co/BAAI/bge-small-en-v1.5",
+      "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+      "license": "MIT",
+      "license_file": "MIT-bge-small-en-v1.5.txt",
+      "notes": ["Only the configuration and tokenizer files, which GLiNER needs."]
+    },
+    {
+      "name": "biu-nlp/f-coref",
+      "source": "https://huggingface.co/biu-nlp/f-coref",
+      "revision": "e91dfff12879495d882ba9460d0c5d5dd44ade59",
+      "license": "MIT",
+      "license_file": "MIT-f-coref.txt"
+    }
+  ],
+  "license_links": {
+    "CC BY-SA 4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "CC BY-SA 3.0": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/",
+    "CC BY 3.0": "https://creativecommons.org/licenses/by/3.0/",
+    "CC BY 2.5": "https://creativecommons.org/licenses/by/2.5/",
+    "CC BY 2.0": "https://creativecommons.org/licenses/by/2.0/",
+    "GFDL": "https://www.gnu.org/licenses/fdl-1.3.html"
+  }
+}

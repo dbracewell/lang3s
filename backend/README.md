@@ -152,6 +152,30 @@ docker run -v lang3s-postgres:/var/lib/postgresql/data -v "$PWD/postgres_passwor
 - **Memory:** `MAINTENANCE_WORK_MEM` (default `256MB`) and `MAX_PARALLEL_MAINTENANCE_WORKERS` (default `2`) control how fast indexes are built. Write units as Postgres does, such as `MB` or `GB`: they are case-sensitive. To change any other setting, add `-c name=value` after the image name.
 - **Storage:** mount a volume at `/var/lib/postgresql/data`, so that the data survives when the container is replaced. A host folder used instead of a volume must be owned by user `999`.
 
+## Models image
+
+The models, and a script that copies them to the filestore volume. The custom models exist only in the maintainer's filestore, so only the maintainer can build it. From the repo root, with the filestore folder and a version for the models:
+
+```bash
+python3 docker/models/build.py /path/to/filestore 1.0.0                                          # local: lang3s-models:1.0.0
+python3 docker/models/build.py /path/to/filestore 1.0.0 --push ghcr.io/dbracewell/lang3s-models  # publish for amd64 and arm64
+```
+
+Run `docker login ghcr.io` before you publish. Choose a new version for every change, and never publish the same version twice.
+
+Run it with the volume of the [backend image](#docker-image), before the API and the worker start:
+
+```bash
+docker run --rm -v lang3s-filestore:/filestore lang3s-models:1.0.0
+```
+
+- **Contents:** the embedding model, the `phrase_chunk` and `event_trigger` adapters, GLiNER with the `BAAI/bge-small-en-v1.5` files it needs, and f-coref. `docker run --rm lang3s-models:1.0.0 cat /models/MODELS.md` shows their sources, licenses and links to the Creative Commons licenses. The texts of the MIT and Apache licenses are in `/models/LICENSES`, and `/models/SHA256SUMS` lists the checksums.
+- **Changing a model:** `docker/models/licenses.json` holds the licenses, sources and Hugging Face revisions, and `docker/models/LICENSES` the license texts it names. A new revision also needs new checksums in `docker/models/Dockerfile`. The build stops and names what is missing if a file or a license entry is absent. It refuses the older embedding model and `phrase_chunk` adapter, which have no `README.md`.
+- **Upgrades:** a new version replaces the model files that differ, then removes those that only earlier versions had. It leaves everything else on the volume as it was, including the topic reducer and the analytics files. Stop the API and the worker first, and start them again afterwards.
+- **Same version:** if the version is already installed, only the presence and size of each file are checked, and nothing is copied. To check and repair the contents too, delete `models/.lang3s-models/installed` on the volume and run the image again.
+- **Failures:** if a copy fails or is interrupted, the container exits with an error. Run it again to complete the volume. The volume needs about 2.3 GB, and during an upgrade up to as much again. User `10001` must be able to write to it.
+- **Stored embeddings:** they are not recomputed. After a change of the embedding model, the embeddings in the database no longer match new ones until you recompute them.
+
 ## Configuration
 
 All settings live in `lang3s.core.config`. They come from environment variables, then the dotenv file named by `LANG3S_ENV_FILE`, then Docker secrets under `/run/secrets`. When `LANG3S_ENV_FILE` is unset, no dotenv file is read, and when it names a missing file, startup fails. The `dev` script (and so `pnpm dev`) sets `LANG3S_ENV_FILE=../.env`, the repo-root `.env` the frontend also reads. The ones you'll usually set:
