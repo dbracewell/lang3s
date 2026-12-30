@@ -307,10 +307,14 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: python3 docker/check_stack.py
 
+      - name: Check install.sh, with an upgrade and a restore
+        if: steps.changes.outputs.code == 'true'
+        run: python3 docker/check_stack.py --upgrade
+
       - name: Say what is checked
         if: ${{ !cancelled() && steps.changes.outputs.code == 'true' }}
         run: |
           {
-            echo "This job builds the backend, frontend and Postgres images, checks what is in them, and starts Lang3s with a new and with an older database."
+            echo "This job builds the backend, frontend and Postgres images, checks what is in them, and starts Lang3s with a new and with an older database. It also installs, upgrades and restores Lang3s with install.sh."
             echo "It does not check the models image or annotation, because the models are not available here."
           } >> "$GITHUB_STEP_SUMMARY"

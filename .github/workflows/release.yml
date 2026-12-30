@@ -186,6 +186,9 @@ jobs:
       - name: Check the images and the stack
         run: python3 docker/check_stack.py
 
+      - name: Check install.sh, with an upgrade and a restore
+        run: python3 docker/check_stack.py --upgrade
+
       - name: Scan for critical vulnerabilities that have a fix
         env:
           TRIVY: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36

@@ -202,7 +202,10 @@ docker run --rm -v lang3s-filestore:/filestore lang3s-models:1.0.0
 ```bash
 docker compose -f docker/compose.yaml -f docker/compose.build.yaml build migrate frontend database
 python3 docker/check_stack.py
+python3 docker/check_stack.py --upgrade
 ```
+
+With `--upgrade`, it runs the real `install.sh` instead: it installs a version with the older database, upgrades it, and restores the backup. Both versions use the images you built.
 
 - **Isolation:** the stack has its own name, secrets, volumes and ports, and is removed at the end. It does not touch your other containers or `docker/secrets`.
 - **colima on macOS:** only your home folder is shared with Docker, so the temporary folder must be in it: `mkdir -p ~/tmp && TMPDIR=~/tmp python3 docker/check_stack.py`.
@@ -210,7 +213,7 @@ python3 docker/check_stack.py
 
 ## Publishing a release
 
-A pushed version tag starts [the release workflow](../.github/workflows/release.yml). It builds the backend, frontend and Postgres images for amd64 and arm64, checks them as above, and scans them for critical vulnerabilities that have a fix. Only then does it publish the images and a GitHub Release with `install.sh`, `compose.yaml` and their checksums.
+A pushed version tag starts [the release workflow](../.github/workflows/release.yml). It builds the backend, frontend and Postgres images for amd64 and arm64, checks them as above, `install.sh` included, and scans them for critical vulnerabilities that have a fix. Only then does it publish the images and a GitHub Release with `install.sh`, `compose.yaml` and their checksums.
 
 Do this once, in this order:
 

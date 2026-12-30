@@ -34,6 +34,7 @@ curl -fsSL https://github.com/dbracewell/lang3s/releases/latest/download/install
 | `--llm-url U` | The address of an LLM that names topics |
 | `--llm-model M` | The model that the LLM server should use |
 | `--llm-key-file F` | A file with the key for the LLM. Without it, the installer asks for the key if you gave `--llm-url` and there is a terminal |
+| `--restore BACKUP`, `--yes` | [Restores a backup](#restore-a-backup), with `--yes` without asking |
 
 [Settings](#settings) says more about addresses, domains and LLMs.
 
@@ -45,7 +46,7 @@ The installer first checks Docker, the free disk space and the ports, and change
 
 At the end it prints the addresses to open. The first page asks for a passphrase, which is in `secrets/ADMIN_PASSPHRASE`, and creates the admin account.
 
-The installer does not upgrade an existing installation yet.
+In a folder that already has Lang3s, the same command [upgrades it](#upgrade).
 
 ### What you need
 
@@ -94,6 +95,60 @@ These are in the file `.env` beside `compose.yaml`, one `NAME=value` per line. T
 - **Addresses:** sign-in works only at `localhost` and at the addresses set here. Any other address shows the pages but refuses changes.
 - **Domain:** its DNS record must point to this machine, and ports 80 and 443 must be reachable from the internet. The certificate is then requested and renewed automatically, and HTTP at the domain redirects to HTTPS. Keep the default ports when you use a domain.
 - **LLM (optional):** without one, topics get keyword names. `AGENT_BASE_URL` is the address of an OpenAI-compatible server. For one on this machine, use `host.docker.internal` instead of `localhost`, such as `http://host.docker.internal:8000/v1`. On Linux, that server must also accept connections from outside `localhost`. If it needs a key, put the key in `secrets/AGENT_API_KEY` and run `docker compose restart api`.
+
+### Upgrade
+
+Run the install command again, with the same folder:
+
+```bash
+curl -fsSL https://github.com/dbracewell/lang3s/releases/latest/download/install.sh | sh -s -- my-folder
+```
+
+Leave out `-s -- my-folder` if you installed into the default folder `lang3s`, and run the command where that folder is.
+
+The installer downloads the new version while the old one still runs. Then it stops Lang3s, makes a [backup](#backups), and starts the new version, which updates the database. Lang3s is not available from the stop until the new version runs.
+
+- **Settings:** your secrets and `.env` are kept. To change an address, a port or the LLM, edit [`.env`](#settings). The installer accepts no options for them here.
+- **`compose.yaml` is replaced.** Changes that you made in it are lost, except in the backup.
+- **If the download or the backup fails,** or there is too little space for the backup, the old version goes on running or is started again.
+- **If the new version does not start,** the installer prints the command that restores the old one.
+- **Versions:** `--version V` chooses another release than the latest. An older version than the installed one is refused, because it cannot use a database that a newer one has updated. Restore a backup instead.
+
+### Backups
+
+Each upgrade creates a folder such as `backups/2027-01-31-093000-1.2.0` in the folder of Lang3s, named after the time and the version that it backs up. It contains:
+
+- `database.dump`: documents, results and jobs, in the custom format of `pg_dump`
+- `accounts.db`: users, sessions and API keys
+- `secrets`, `.env` and `compose.yaml`
+
+**A backup holds all secrets,** so keep it private. Only your user can open the `backups` folder.
+
+The installer never deletes a backup. Delete old ones yourself when you need the space. They are on the same disk as Lang3s, so copy the ones that matter to another machine.
+
+Some things are not in a backup: the models, the analytics files behind the charts, the queue of waiting jobs, and the certificates of a domain.
+
+### Restore a backup
+
+Give the installer the name of a folder in `backups`, or a path to it:
+
+```bash
+curl -fsSL https://github.com/dbracewell/lang3s/releases/latest/download/install.sh | sh -s -- my-folder --restore 2027-01-31-093000-1.2.0
+```
+
+This brings back the version, data, accounts, settings and secrets of the backup. **Everything that was added or changed after the backup is lost**, so it asks first. `--yes` skips the question. The database password is the only secret that stays as it is, because it belongs to the current database.
+
+If the backup cannot be restored, for example because it is damaged, the current version is started again with its data. If the installer is interrupted while it replaces the data, it prints the command to run again.
+
+After a restore:
+
+- **Charts** can include documents that were added after the backup, until the analytics files are rebuilt. An admin can start that through the API. Create an API key on your profile page, then run:
+
+    ```bash
+    curl -X POST http://localhost/api/py/analytics/rebuild -H "Authorization: Bearer YOUR_API_KEY"
+    ```
+
+- **Jobs** that were added after the backup may fail, because their documents are gone.
 
 ### Run from a source checkout
 
