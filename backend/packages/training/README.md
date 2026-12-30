@@ -139,6 +139,53 @@ Some trees are wrong, and so are the labels derived from them.
 The data is not committed to the repository. Anyone who shares it must name GUM and its annotators, cite the paper in
 `manifest.json`, attribute the texts to their sources, and follow the share-alike terms of the CC BY-SA texts.
 
+# Label more training data for the phrase chunker
+
+`phrase-chunk-label-data` lets an LLM label English Wikinews sentences, as an addition to the GUM data. It works with any
+server that has an OpenAI-compatible API. Set `AGENT_BASE_URL` and `AGENT_MODEL`, and `AGENT_API_KEY` if the server needs
+a key. Then run it from the repo root:
+
+```
+pnpm uv run python -m lang3s.training phrase-chunk-label-data --gum-data-dir <data_dir>/phrase_chunk \
+    --output-dir <data_dir>/phrase_chunk_wikinews --llm-license "Apache 2.0"
+```
+
+- `--gum-data-dir` is a directory written by `phrase-chunk-build-data`. The examples in the prompt come from its
+  training data.
+- `--llm-license` is the license of the LLM, for the manifest. Check that it allows training other models.
+- `--min-f1` (80) is the lowest acceptable F1 of the LLM. The LLM first labels the GUM validation sentences, and the
+  command prints its scores for each label. It stops there if the overall F1 is lower.
+- `--sentences` (10000) is the number of Wikinews sentences to label. Fewer are kept.
+- `--seed` (0) decides which sentences are labeled and which examples the prompt has.
+- `--concurrency` (4) is the number of requests at a time.
+
+Only whole sentences of 5 to 60 words are labeled, and each only once. Articles that are also in GUM are left out, and so
+are sentences with the same words as one in the GUM validation or test data.
+
+A sentence is kept only if the LLM left its words unchanged, used only labels of the GUM training data, and gave the same
+labels as rules on the spaCy parse. The command prints how many sentences were kept, and how many were rejected for each
+reason. The comparison removes many errors, but it favors sentences with frequent labels: the rules
+are less reliable for rare ones such as `ADJP` and `CONJP`, so these are rarer in the data than in normal text.
+With `Qwen3.8-27B`, expect about a third of the sentences to be kept (63 of 200 in a real run).
+
+A run takes hours. Every answer is saved in `.<name>.partial` beside the output directory, so the same command continues
+an interrupted run. `--sentences`, `--min-f1` and `--concurrency` may change in between. With another model, LLM license,
+seed or GUM data, the command refuses to continue: repeat the first command, or delete that directory to start again.
+
+The output directory must not exist yet, and it appears only when all sentences are labeled:
+- `train.conll`: one word and its label per line, like the GUM data
+- `manifest.json`: the source with its revision and license, the name and license of the LLM, its F1, and the counts
+
+Pass the data to `phrase-chunk-train` together with the GUM data:
+
+```
+--extra-train <data_dir>/phrase_chunk_wikinews/train.conll "English Wikinews, labeled by <model>" "CC BY 2.5"
+```
+
+The text of Wikinews is [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/). Anyone who shares the data must
+attribute it to the contributors of [English Wikinews](https://en.wikinews.org/). It comes from the
+`izumi-lab/wikinews-en-20230728` dataset on the Hugging Face Hub. The data is not committed to the repository.
+
 # Train and compare the phrase chunker
 
 `phrase-chunk-train` trains the `phrase_chunk` adapter on that data, with the settings of the adapter in use. The
