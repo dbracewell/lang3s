@@ -1,4 +1,4 @@
-"""CI workflow security guards and Playwright lockfile version script tests."""
+"""Workflow security guards and Playwright lockfile version script tests."""
 
 import os
 import re
@@ -11,6 +11,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+RELEASE_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "release.yml"
 FRONTEND_LOCKFILE = REPO_ROOT / "frontend" / "pnpm-lock.yaml"
 
 PLAYWRIGHT_CACHE_PATH = "~/.cache/ms-playwright"
@@ -20,20 +21,29 @@ STEP_OUTPUT_REF = re.compile(r"steps\.(?P<id>[A-Za-z0-9_-]+)\.outputs\.(?P<name>
 LOCKFILE_PLAYWRIGHT_KEY = re.compile(r"^\s+'?playwright@(?P<version>\d+\.\d+\.\d+)'?:", re.MULTILINE)
 
 
+# For the guards that hold for every workflow. The other tests are about ci.yml only.
+every_workflow = pytest.mark.parametrize(
+    "workflow_path", [WORKFLOW_PATH, RELEASE_WORKFLOW_PATH], ids=lambda path: path.name
+)
+
+
 @pytest.fixture
-def workflow() -> dict[str, Any]:
-    if not WORKFLOW_PATH.is_file():
-        pytest.fail(f"CI workflow file is missing: {WORKFLOW_PATH}")
-    data = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    assert isinstance(data, dict), f"CI workflow is not a YAML mapping: {WORKFLOW_PATH}"
+def workflow_path() -> Path:
+    return WORKFLOW_PATH
+
+
+@pytest.fixture
+def workflow_text(workflow_path: Path) -> str:
+    if not workflow_path.is_file():
+        pytest.fail(f"workflow file is missing: {workflow_path}")
+    return workflow_path.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def workflow(workflow_path: Path, workflow_text: str) -> dict[str, Any]:
+    data = yaml.safe_load(workflow_text)
+    assert isinstance(data, dict), f"workflow is not a YAML mapping: {workflow_path}"
     return data
-
-
-@pytest.fixture
-def workflow_text() -> str:
-    if not WORKFLOW_PATH.is_file():
-        pytest.fail(f"CI workflow file is missing: {WORKFLOW_PATH}")
-    return WORKFLOW_PATH.read_text(encoding="utf-8")
 
 
 def _triggers(wf: dict[str, Any]) -> Any:
@@ -166,6 +176,7 @@ def test_references_no_secrets(workflow_text: str):
     assert not re.search(r"\bsecrets\s*(\.|\[)", workflow_text), "workflow references secrets"
 
 
+@every_workflow
 def test_every_uses_is_pinned_to_full_sha_with_tag_comment(workflow: dict[str, Any], workflow_text: str):
     parsed_uses = [s["uses"] for _, _, s in _all_steps(workflow) if "uses" in s]
     parsed_uses += [j["uses"] for j in _jobs(workflow).values() if "uses" in j]
@@ -181,6 +192,7 @@ def test_every_uses_is_pinned_to_full_sha_with_tag_comment(workflow: dict[str, A
         assert comment and re.match(r"^v?\d+(\.\d+)*", comment), f"`{ref}` has no release tag comment: {comment!r}"
 
 
+@every_workflow
 def test_every_checkout_does_not_persist_credentials(workflow: dict[str, Any]):
     for key, j in _jobs(workflow).items():
         checkouts = [s for s in j.get("steps") or [] if _action_name(s) == "actions/checkout"]
@@ -190,6 +202,7 @@ def test_every_checkout_does_not_persist_credentials(workflow: dict[str, Any]):
             assert value is False or value == "false", f"job `{key}` checkout must set persist-credentials: false"
 
 
+@every_workflow
 def test_no_unfrozen_pnpm_install(workflow: dict[str, Any]):
     for key, _, step in _all_steps(workflow):
         for cmd in _step_commands(step):
@@ -197,6 +210,7 @@ def test_no_unfrozen_pnpm_install(workflow: dict[str, Any]):
                 assert "--frozen-lockfile" in cmd.split(" "), f"unfrozen install in job `{key}`: {cmd}"
 
 
+@every_workflow
 def test_no_step_or_job_swallows_failures(workflow: dict[str, Any]):
     for name, j in _jobs(workflow).items():
         assert j.get("continue-on-error") in (None, False), f"job {name}"
