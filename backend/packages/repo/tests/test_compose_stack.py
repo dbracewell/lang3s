@@ -31,6 +31,7 @@ CI = (*BUILD, "compose.ci.yaml")
 DEV = ("compose.dev.yaml",)
 
 LAN = {"LANG3S_LAN_ADDRESS": "192.168.1.20"}
+EXTRA = {"LANG3S_EXTRA_ADDRESS": "10.8.0.1"}
 DOMAIN = {"LANG3S_DOMAIN": "lang3s.example.com"}
 PORTS = {"LANG3S_HTTP_PORT": "8080", "LANG3S_HTTPS_PORT": "8443"}
 
@@ -227,12 +228,22 @@ def test_each_service_gets_only_its_secrets_and_only_as_files(
 
 ADDRESS_SETTINGS = [
     pytest.param({}, {"http://localhost:80"}, id="default"),
-    pytest.param({"LANG3S_LAN_ADDRESS": "", "LANG3S_DOMAIN": ""}, {"http://localhost:80"}, id="empty"),
+    pytest.param(
+        dict.fromkeys(("LANG3S_LAN_ADDRESS", "LANG3S_EXTRA_ADDRESS", "LANG3S_DOMAIN"), ""),
+        {"http://localhost:80"},
+        id="empty",
+    ),
     pytest.param(LAN, {"http://localhost:80", "http://192.168.1.20:80"}, id="lan"),
+    pytest.param(EXTRA, {"http://localhost:80", "http://10.8.0.1:80"}, id="extra"),
     pytest.param(DOMAIN, {"http://localhost:80", "https://lang3s.example.com:443"}, id="domain"),
     pytest.param(
-        LAN | DOMAIN | PORTS,
-        {"http://localhost:8080", "http://192.168.1.20:8080", "https://lang3s.example.com:8443"},
+        LAN | EXTRA | DOMAIN | PORTS,
+        {
+            "http://localhost:8080",
+            "http://192.168.1.20:8080",
+            "http://10.8.0.1:8080",
+            "https://lang3s.example.com:8443",
+        },
         id="all-on-other-ports",
     ),
 ]
