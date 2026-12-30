@@ -13,6 +13,8 @@ FROM groonga/pgroonga:4.1.1-debian-17@sha256:a9969fe0aba14ebbbab66e2d1e8acd1a7d6
 COPY --from=pgvector /usr/lib/postgresql/17/lib/vector.so /usr/lib/postgresql/17/lib/
 COPY --from=pgvector /usr/share/postgresql/17/extension/vector* /usr/share/postgresql/17/extension/
 COPY --chmod=755 docker/postgres/entrypoint.sh /usr/local/bin/lang3s-entrypoint.sh
+# Only used when the container starts as root, which this one does not. Its old Go version has a critical vulnerability.
+RUN rm /usr/local/bin/gosu
 
 ENV POSTGRES_DB=lang3s \
     POSTGRES_PASSWORD_FILE=/run/secrets/POSTGRES_PASSWORD

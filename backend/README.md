@@ -208,6 +208,38 @@ python3 docker/check_stack.py
 - **colima on macOS:** only your home folder is shared with Docker, so the temporary folder must be in it: `mkdir -p ~/tmp && TMPDIR=~/tmp python3 docker/check_stack.py`.
 - **Not checked:** the models image, the annotation worker, HTTPS, and platforms other than your own.
 
+## Publishing a release
+
+A pushed version tag starts [the release workflow](../.github/workflows/release.yml). It builds the backend, frontend and Postgres images for amd64 and arm64, checks them as above, and scans them for critical vulnerabilities that have a fix. Only then does it publish the images and a GitHub Release with `install.sh`, `compose.yaml` and their checksums.
+
+Do this once, in this order:
+
+1. Make the repository public. On normal GitHub plans, the attestations need that.
+2. Publish the [models image](#models-image), and set its package `lang3s-models` to public: on your GitHub profile, open Packages, the package, Package settings, then Change visibility. The workflow stops if the models version in `docker/compose.yaml` cannot be downloaded without signing in.
+3. Run the workflow by hand from `main` (Actions, Release, Run workflow). This is a rehearsal: it builds and checks everything, and publishes no tag and no release. It does upload the images without a tag.
+4. Set the packages `lang3s-backend`, `lang3s-frontend` and `lang3s-postgres` to public in the same way. The rehearsal created them, and GitHub creates packages as private.
+
+For each release:
+
+1. Raise `version` in the root `package.json`, and describe the release in `CHANGELOG.md` under a heading with that version, such as `## 1.2.0`. For the first release, 1.0.0, both are already there.
+2. Merge this into `main`.
+3. Push the tag, which is the version with a `v` in front:
+
+```bash
+git switch main && git pull
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+- **Pre-releases:** a version such as `1.2.0-rc.1` is marked as a pre-release and does not move `latest`. Neither does a fix for an older version.
+- **If a run fails halfway:** use "Re-run failed jobs" within a day, because the list of built images is kept that long. Version tags that are already published stay, and the run completes the rest. "Re-run all jobs" builds the images again and replaces those of this version, so use it only if the release is not out yet. If the code has to change, publish a new version.
+
+To check that an image was built by this workflow, sign in with `gh auth login`, then run this with the owner and name of the repository. In the address of the image, the owner has to be lowercase:
+
+```bash
+gh attestation verify oci://ghcr.io/owner/lang3s-backend:VERSION --repo OWNER/REPO
+```
+
 ## Configuration
 
 All settings live in `lang3s.core.config`. They come from environment variables, then the dotenv file named by `LANG3S_ENV_FILE`, then Docker secrets under `/run/secrets`. When `LANG3S_ENV_FILE` is unset, no dotenv file is read, and when it names a missing file, startup fails. The `dev` script (and so `pnpm dev`) sets `LANG3S_ENV_FILE=../.env`, the repo-root `.env` the frontend also reads. The ones you'll usually set:
