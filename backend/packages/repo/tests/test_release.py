@@ -1,8 +1,8 @@
-"""Story 190-release-workflow: `docker/release.py`, `docker/install.sh` and `.github/workflows/release.yml`.
+"""Story 190-release-workflow: `docker/release.py` and `.github/workflows/release.yml`.
 
-The scripts run in a temporary checkout, with stand-ins for `docker`, `curl`, `gh` and `git`. What only GitHub shows
-(the images in the registry, the attestations, the GitHub Release) is checked by hand, with a rehearsal and a
-pre-release.
+The scripts run in a temporary checkout, with stand-ins for `docker`, `gh` and `git`. What only GitHub shows (the images
+in the registry, the attestations, the GitHub Release) is checked by hand, with a rehearsal and a pre-release.
+`test_install_script.py` tests the released `install.sh`.
 """
 
 import hashlib
@@ -25,7 +25,6 @@ WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 REPOSITORY = "Example-Org/Renamed.App"  # Image names have to be lowercase, addresses on GitHub keep the case.
 IMAGES = "ghcr.io/example-org/lang3s"
 MODELS_VERSION = "2.3.4"
-DOWNLOADS = f"https://github.com/{REPOSITORY}/releases/download/v1.2.0"
 
 # Answers with manifest.json, or like a registry without the image. Records the call, and what DOCKER_CONFIG holds.
 DOCKER = """
@@ -39,46 +38,6 @@ with (here / "docker.log").open("a") as log:
     log.write(json.dumps([sys.argv[1:], files]) + "\\n")
 manifest = here / "manifest.json"
 sys.exit(print(manifest.read_text()) if manifest.is_file() else "denied")
-"""
-
-# Serves the files in ./served. Like curl with GitHub, it needs --location to get a file, and without --fail an error
-# page counts as a download.
-CURL = """
-import sys
-from pathlib import Path
-
-here = Path(__file__).parent
-args, urls, outputs, flags = sys.argv[1:], [], [], set()
-while args:
-    arg = args.pop(0)
-    if arg.startswith("https://"):
-        urls.append(arg)
-    elif arg == "--output":
-        outputs.append(args.pop(0))
-    elif arg == "--remote-name":
-        outputs.append(None)
-    elif arg.startswith("--"):
-        flags.add({"--fail": "f", "--fail-with-body": "f", "--location": "L"}.get(arg))
-    elif arg.startswith("-"):
-        letters, has_output, file = arg[1:].partition("o")
-        flags.update(letters)
-        if has_output:
-            outputs.append(file or args.pop(0))
-        elif "O" in letters:
-            outputs.append(None)
-for number, url in enumerate(urls):
-    with (here / "curl.log").open("a") as log:
-        log.write(url + "\\n")
-    name = url.rpartition("/")[2]
-    found = (here / "served" / name).is_file()
-    if not found and "f" in flags:
-        sys.exit(22)
-    content = (here / "served" / name).read_bytes() if found else b"Not Found"
-    content = content if "L" in flags else b""
-    if number < len(outputs):
-        Path(outputs[number] or name).write_bytes(content)
-    else:
-        sys.stdout.buffer.write(content)
 """
 
 # For the steps of the workflow. Records the call, prints what a test put into NAME.out, and fails when the arguments
@@ -95,10 +54,6 @@ if fails.is_file() and fails.read_text() in " ".join(sys.argv[1:]):
     sys.exit("failed")
 print(output.read_text() if output.is_file() else "", end="")
 """
-
-SHELL_TOOLS = (
-    "awk basename bash cat chmod cmp cp cut dirname env grep head ls mkdir mktemp mv rm rmdir sed sh tail tr uname wc"
-).split()
 
 
 def _program(path: Path, code: str, interpreter: str = sys.executable) -> None:
@@ -290,91 +245,6 @@ def test_files_refuses_what_is_not_a_repository(tmp_path: Path, repository: str)
     root = _checkout(tmp_path)
     _assert_refused(_release(root, "files", "--repository", repository, "--out", str(root / "out")))
     assert not list((root / "out").glob("*"))
-
-
-# --- install.sh ---
-
-
-def _install(root: Path, script: Path, *args: str, sha_tool: str = "sha256sum") -> subprocess.CompletedProcess[str]:
-    """Runs the script in root/home, with the stand-in for curl and only one program for checksums."""
-    _program(root / "bin" / "curl", CURL)
-    for name in (*SHELL_TOOLS, sha_tool):
-        if program := shutil.which(name, path=f"{os.environ['PATH']}:/usr/bin:/bin:/sbin"):
-            # A tool may be a wrapper that needs the machine's PATH. Shells would pass that on to the script.
-            path = "" if name in ("bash", "env", "sh") else f'PATH="{os.environ["PATH"]}" '
-            _program(root / "bin" / name, f'{path}exec "{program}" "$@"\n', "/bin/sh")
-        elif name == sha_tool:
-            pytest.skip(f"this machine has no {name}")
-    (root / "home").mkdir(exist_ok=True)
-    return subprocess.run(
-        [str(script), *args],
-        cwd=root / "home",
-        env={"PATH": str(root / "bin"), "HOME": str(root / "home"), "TMPDIR": str(root)},
-        stdin=subprocess.DEVNULL,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-
-
-def _published(root: Path) -> tuple[Path, Path]:
-    """The released install.sh, and the folder from which `curl` serves the release."""
-    out = _release_files(_checkout(root))
-    served = root / "bin" / "served"
-    shutil.copytree(out, served)
-    return out / "install.sh", served
-
-
-@pytest.mark.parametrize(("sha_tool", "args"), [("sha256sum", []), ("shasum", ["my folder"])])
-def test_install_downloads_the_compose_file_of_its_own_release(tmp_path: Path, sha_tool: str, args: list[str]):
-    script, served = _published(tmp_path)
-
-    result = _install(tmp_path, script, *args, sha_tool=sha_tool)
-
-    assert result.returncode == 0, result.stderr
-    installed = tmp_path / "home" / (args[0] if args else "lang3s") / "compose.yaml"
-    assert installed.read_bytes() == (served / "compose.yaml").read_bytes()
-    assert sorted(_log(tmp_path, "curl")) == [f"{DOWNLOADS}/SHA256SUMS", f"{DOWNLOADS}/compose.yaml"]
-
-
-@pytest.mark.parametrize(
-    ("file", "content"),
-    [
-        pytest.param("compose.yaml", None, id="no compose.yaml"),
-        pytest.param("SHA256SUMS", None, id="no SHA256SUMS"),
-        pytest.param("compose.yaml", "services: {}\n", id="another compose.yaml"),
-        pytest.param("SHA256SUMS", f"{'0' * 64}  install.sh\n", id="compose.yaml not in SHA256SUMS"),
-    ],
-)
-@pytest.mark.parametrize("sha_tool", ["sha256sum", "shasum"])
-def test_install_leaves_no_unchecked_compose_file(tmp_path: Path, sha_tool: str, file: str, content: str | None):
-    script, served = _published(tmp_path)
-    (served / file).unlink()
-    if content is not None:
-        (served / file).write_text(content)
-
-    assert _install(tmp_path, script, sha_tool=sha_tool).returncode != 0
-    assert _log(tmp_path, "curl")
-    assert not (tmp_path / "home" / "lang3s" / "compose.yaml").exists()
-
-
-def test_install_does_not_replace_an_installed_compose_file(tmp_path: Path):
-    script, _ = _published(tmp_path)
-    installed = tmp_path / "home" / "lang3s" / "compose.yaml"
-    installed.parent.mkdir(parents=True)
-    installed.write_text("name: mine\n")
-
-    assert _install(tmp_path, script).returncode != 0
-    assert installed.read_text() == "name: mine\n"
-
-
-def test_install_from_the_source_code_downloads_nothing(tmp_path: Path):
-    script = _checkout(tmp_path) / "docker" / "install.sh"
-    script.chmod(0o755)
-
-    assert _install(tmp_path, script).returncode != 0
-    assert not _log(tmp_path, "curl")
 
 
 # --- release.yml ---

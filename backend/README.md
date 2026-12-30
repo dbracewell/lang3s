@@ -214,7 +214,7 @@ A pushed version tag starts [the release workflow](../.github/workflows/release.
 
 Do this once, in this order:
 
-1. Make the repository public. On normal GitHub plans, the attestations need that.
+1. Name the repository `lang3s`, because the install command in the [README](../README.md#run-with-docker) uses that name, and make it public. On normal GitHub plans, the attestations need that.
 2. Publish the [models image](#models-image), and set its package `lang3s-models` to public: on your GitHub profile, open Packages, the package, Package settings, then Change visibility. The workflow stops if the models version in `docker/compose.yaml` cannot be downloaded without signing in.
 3. Run the workflow by hand from `main` (Actions, Release, Run workflow). This is a rehearsal: it builds and checks everything, and publishes no tag and no release. It does upload the images without a tag.
 4. Set the packages `lang3s-backend`, `lang3s-frontend` and `lang3s-postgres` to public in the same way. The rehearsal created them, and GitHub creates packages as private.
