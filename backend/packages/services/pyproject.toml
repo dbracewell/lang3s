@@ -28,6 +28,7 @@ dependencies = [
   "duckdb>=2.0.1",
   "python-multipart>=0.0.33",
   "redis>=8.1.0",
+  "huggingface-hub>=2.4.0",
 ]
 
 [tool.uv.sources]

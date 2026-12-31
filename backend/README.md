@@ -108,6 +108,20 @@ The service listens on `MAIN_API_PORT` (default `23000`) under `/api/py`. The in
 
 Every other route needs a bearer JWT issued by the frontend's better-auth server. The service verifies tokens against `${AUTH_URL}/api/auth/jwks` and checks per-route permissions from the token's role.
 
+## Measuring search
+
+These commands measure how well keyword, semantic and hybrid sentence search find passages with known answers, in English, Spanish and Japanese. They use [MIRACL](https://huggingface.co/datasets/miracl/miracl) (Apache 2.0). From the repo root:
+
+```bash
+pnpm --filter @lang3s/backend run uv python -m lang3s.services.evaluation build-sample --output-dir /path/to/sample
+pnpm --filter @lang3s/backend run uv python -m lang3s.services.evaluation score /path/to/sample
+```
+
+- **`build-sample`** writes the questions, their judged passages and 20,000 random other passages per language to a new directory. It downloads 7.7 GB once, into the Hugging Face cache. The same `--seed` and `--other-passages` give the same sample.
+- **`score`** prints nDCG@10 and recall@100 for each language, search mode and keyword tokenizer, with the questions as written and as short search terms. It also prints which share of the passages each minimum similarity keeps. Scores on a sample are higher than on all of MIRACL, so compare them only with each other.
+- **Database:** `score` creates its own database on the server of `DATABASE_URL` for each language, and drops it afterwards. It never opens the database that `DATABASE_URL` names. The user must be allowed to create databases and the [extensions](#requirements). If the process is killed, drop the leftover `lang3s_search_check_...` database by hand.
+- **Speed:** `score` embeds 100,000 or more sentences per language. Set `EMBEDDER_INFERENCE_DEVICE` to `cuda` or `mps` to make that much faster.
+
 ## Docker image
 
 To run all of Lang3s with Docker Compose, see the [main README](../README.md#run-with-docker).
