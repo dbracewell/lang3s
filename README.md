@@ -197,7 +197,7 @@ Open <http://localhost>, and enter the passphrase in `secrets/ADMIN_PASSPHRASE`.
 
 ## License
 
-This project is licensed under **GPL-3.0-or-later**. See [`LICENSE`](LICENSE).
+This project is licensed under **AGPL-3.0-or-later**. See [`LICENSE`](LICENSE). If you run a modified version for others over a network, you must offer them its source code.
 
 ### Third-party data
 

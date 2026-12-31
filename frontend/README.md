@@ -156,4 +156,4 @@ Run these from this folder, or from the root with `pnpm --filter @lang3s/fronten
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](../LICENSE).
+AGPL-3.0-or-later. See [LICENSE](../LICENSE).

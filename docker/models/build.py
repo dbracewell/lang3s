@@ -103,7 +103,7 @@ def models_md(models: dict[str, dict[str, Any]], links: dict[str, str], version:
     lines = [
         f"# Lang3s models {version}",
         "",
-        "The models in this image are not covered by the GPL license of the Lang3s code. Each has its own license,",
+        "The models in this image are not covered by the AGPL license of the Lang3s code. Each has its own license,",
         "listed below. `SHA256SUMS` lists the checksum of every file.",
         "",
         "The models are provided as they are, without warranties of any kind, as far as the law allows.",

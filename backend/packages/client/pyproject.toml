@@ -3,7 +3,7 @@ name = "lang3s-client"
 version = "0.1.0"
 description = "Lang3s Client Packages"
 authors = [{ name = "David Bracewell" }]
-license = { text = "GPL-3.0-or-later" }
+license = { text = "AGPL-3.0-or-later" }
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = ["lang3s-core", "requests>=2.34.2", "tqdm>=4.68.2"]

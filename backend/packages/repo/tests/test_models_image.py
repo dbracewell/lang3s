@@ -613,7 +613,7 @@ def test_models_md_lists_sources_licenses_and_training_data(builder: Builder) ->
     assert [fact for fact in facts if fact not in text] == []
     assert text.count("Apache-2.0.txt") >= len(HUGGING_FACE), "each Hugging Face model names its license text"
     sentences = re.split(r"\.\s", " ".join(text.split()) + " ")
-    assert any("GPL" in sentence and re.search(r"\bnot\b", sentence) for sentence in sentences), text
+    assert any("AGPL" in sentence and re.search(r"\bnot\b", sentence) for sentence in sentences), text
 
 
 def test_the_shipped_license_list_is_complete(builder: Builder) -> None:
