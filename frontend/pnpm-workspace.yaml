@@ -3,12 +3,12 @@ allowBuilds:
     esbuild: true
 engineStrict: true
 overrides:
-    # Clears GHSA advisories for quadratic-CPU YAML parsing (via @hey-api/openapi-ts).
-    js-yaml: 4.3.2
+    # Clears GHSA advisories for quadratic-CPU YAML parsing and GHSA-2xrw-5p2q-h55j (memory exhaustion through complex keys), via @hey-api/openapi-ts.
+    js-yaml: 4.3.3
     # Clears GHSA-6pq8-jhm2-2vcw, GHSA-x5fp-wj9c-mxmx, GHSA-4mjr-xmp4-gh2g, GHSA-q8mj-m7cp-5q26 (qs DoS, via typed-rest-client).
     qs: 6.17.1
-    # Clears GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249 (minimatch escape() mismatch and globparts DoS, via ESLint, typescript-eslint and Stryker).
-    minimatch: 11.0.12
+    # Clears GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249, GHSA-p9q2-3w37-w9wr (minimatch escape() mismatch, globparts DoS and slow pattern compilation, via ESLint, typescript-eslint and Stryker).
+    minimatch: 11.0.31
     # Clears GHSA-rj75-hqrm-r3gf (via @tailwindcss/typography); leaves svelte-eslint-parser's 7.x copy untouched.
     "@tailwindcss/typography>postcss-selector-parser": 6.1.6
     # Clears GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (cross-spawn command and argument injection on Windows, via @hey-api/openapi-ts).
