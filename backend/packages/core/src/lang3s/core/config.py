@@ -488,6 +488,14 @@ class Config(BaseSettings):
     """Maximum seconds to wait for topic model finalization pub/sub confirmation."""
 
     ####################################################################################
+    # Search settings
+    ####################################################################################
+    search_min_similarity: float = Field(
+        default=0.35, ge=0.0, le=1.0, allow_inf_nan=False, validation_alias="SEARCH_MIN_SIMILARITY"
+    )
+    """Similarity threshold [0.0, 1.0] below which a search by meaning leaves out a sentence."""
+
+    ####################################################################################
     # Training settings
     ####################################################################################
     training_device: Literal["cpu", "cuda", "mps"] = Field(default="cpu", validation_alias="TRAINING_DEVICE")
