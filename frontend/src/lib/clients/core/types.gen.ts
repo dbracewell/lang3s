@@ -1325,6 +1325,74 @@ export type ReannotateRequest = {
     note?: string | null;
 };
 
+export type SearchMatch = 'keyword' | 'semantic';
+
+export type SearchMode = 'hybrid' | 'keyword' | 'semantic';
+
+/**
+ * SentenceSearchItem
+ *
+ * A sentence that matched. ``ranges`` are its keyword matches, and empty for a match by meaning only.
+ */
+export type SentenceSearchItem = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Document Title
+     */
+    document_title: string;
+    /**
+     * Text
+     */
+    text: string;
+    /**
+     * Score
+     */
+    score: number;
+    /**
+     * Matched By
+     */
+    matched_by: Array<SearchMatch>;
+    /**
+     * Ranges
+     */
+    ranges: Array<TextRange>;
+};
+
+/**
+ * SentenceSearchResponse
+ *
+ * One page of sentences, best match first, with paging totals and cursors.
+ */
+export type SentenceSearchResponse = {
+    /**
+     * Items
+     */
+    items: Array<SentenceSearchItem>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
 export type SortOrder = 'asc' | 'desc';
 
 /**
@@ -1432,6 +1500,22 @@ export type TextAnnotation = {
      */
     kb_id?: number | null;
     embedding?: NumpyArray;
+};
+
+/**
+ * TextRange
+ *
+ * A part of a text, as offsets in Unicode code points. ``end`` is exclusive.
+ */
+export type TextRange = {
+    /**
+     * Start
+     */
+    start: number;
+    /**
+     * End
+     */
+    end: number;
 };
 
 /**
@@ -3299,3 +3383,54 @@ export type KbRebuildResponses = {
 };
 
 export type KbRebuildResponse = KbRebuildResponses[keyof KbRebuildResponses];
+
+export type SearchSentencesData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Q
+         */
+        q: string;
+        mode?: SearchMode;
+    };
+    url: '/search/sentences';
+};
+
+export type SearchSentencesErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+    /**
+     * Search by meaning is unavailable, or the search took too long
+     */
+    503: ErrorDetail;
+};
+
+export type SearchSentencesError = SearchSentencesErrors[keyof SearchSentencesErrors];
+
+export type SearchSentencesResponses = {
+    /**
+     * Successful Response
+     */
+    200: SentenceSearchResponse;
+};
+
+export type SearchSentencesResponse = SearchSentencesResponses[keyof SearchSentencesResponses];

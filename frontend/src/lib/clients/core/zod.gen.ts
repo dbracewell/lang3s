@@ -691,6 +691,14 @@ export const zReannotateRequest = z.object({
     note: z.string().max(500).nullish()
 });
 
+export const zSearchMatch = z.enum(['keyword', 'semantic']);
+
+export const zSearchMode = z.enum([
+    'hybrid',
+    'keyword',
+    'semantic'
+]);
+
 export const zSortOrder = z.enum(['asc', 'desc']);
 
 /**
@@ -758,6 +766,44 @@ export const zDocument = z.object({
     title: z.string(),
     id: z.string(),
     metadata_json: z.record(z.string(), z.unknown()).optional()
+});
+
+/**
+ * TextRange
+ *
+ * A part of a text, as offsets in Unicode code points. ``end`` is exclusive.
+ */
+export const zTextRange = z.object({
+    start: z.int(),
+    end: z.int()
+});
+
+/**
+ * SentenceSearchItem
+ *
+ * A sentence that matched. ``ranges`` are its keyword matches, and empty for a match by meaning only.
+ */
+export const zSentenceSearchItem = z.object({
+    id: z.string(),
+    document_id: z.string(),
+    document_title: z.string(),
+    text: z.string(),
+    score: z.number(),
+    matched_by: z.array(zSearchMatch),
+    ranges: z.array(zTextRange)
+});
+
+/**
+ * SentenceSearchResponse
+ *
+ * One page of sentences, best match first, with paging totals and cursors.
+ */
+export const zSentenceSearchResponse = z.object({
+    items: z.array(zSentenceSearchItem),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
 });
 
 /**
@@ -1179,3 +1225,15 @@ export const zKbGetEntityEventsResponse = zKbEntityEventListResponse;
  * Successful Response
  */
 export const zKbRebuildResponse = zJob;
+
+export const zSearchSentencesQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    q: z.string().min(1).max(500),
+    mode: zSearchMode.optional().default('hybrid')
+});
+
+/**
+ * Successful Response
+ */
+export const zSearchSentencesResponse = zSentenceSearchResponse;
