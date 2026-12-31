@@ -279,4 +279,4 @@ See `packages/core/src/lang3s/core/config.py` for the full list, including the t
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](../LICENSE).
+AGPL-3.0-or-later. See [LICENSE](../LICENSE).
