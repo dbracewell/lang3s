@@ -14,6 +14,7 @@
 	import { getUserContext } from "#lib/features/auth/user-context.ts";
 	import { appEventStream } from "#lib/features/common/events/index.ts";
 	import { getNavigationContext } from "#lib/features/common/navigation-context.ts";
+	import { SearchBox } from "#lib/features/search/index.ts";
 	import { goto } from "$app/navigation";
 	import { resolve } from "$app/paths";
 	import LogoutIcon from "@lucide/svelte/icons/log-out";
@@ -32,7 +33,10 @@
 	}
 </script>
 
-<nav class="flex items-center justify-between gap-1 px-1 py-1">
+<!-- On narrow screens the search box moves to a row of its own. -->
+<nav
+	class="flex flex-wrap items-center justify-between gap-1 px-1 py-1 md:flex-nowrap"
+>
 	<div class="flex flex-1 items-center gap-2">
 		<a
 			href={resolve("/(main)")}
@@ -53,6 +57,10 @@
 			{/each}
 		</div>
 	</div>
+
+	<SearchBox
+		class="order-last w-full md:order-none md:mx-2 md:w-64 md:min-w-32 lg:w-96"
+	/>
 
 	<DropdownMenu>
 		<DropdownMenuTrigger>

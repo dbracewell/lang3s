@@ -20,9 +20,12 @@
 
 	let { documentData }: Props = $props();
 
-	const params = queryParameters({
-		tags: ssp.array(DEFAULT_ENTITY_TYPES),
-	});
+	const params = queryParameters(
+		{
+			tags: ssp.array(DEFAULT_ENTITY_TYPES),
+		},
+		{ showDefaults: false },
+	);
 
 	const ontologyMappingQuery = createQuery(() => ({
 		...ontologyGetMappingOptions({

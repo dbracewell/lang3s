@@ -49,10 +49,28 @@ export function isPayloadTooLargeError(error: unknown): boolean {
 }
 
 /**
+ * True when `error` is an `ErrorDetail`-like object with a 422 (Unprocessable Content) code.
+ *
+ * Never throws, whatever the generated client rejected with.
+ */
+export function isUnprocessableError(error: unknown): boolean {
+	return hasErrorCode(error, 422);
+}
+
+/**
  * True when `error` is an `ErrorDetail`-like object with a 429 (Too Many Requests) code.
  *
  * Never throws, whatever the generated client rejected with.
  */
 export function isTooManyRequestsError(error: unknown): boolean {
 	return hasErrorCode(error, 429);
+}
+
+/**
+ * True when `error` is an `ErrorDetail`-like object with a 503 (Service Unavailable) code.
+ *
+ * Never throws, whatever the generated client rejected with.
+ */
+export function isServiceUnavailableError(error: unknown): boolean {
+	return hasErrorCode(error, 503);
 }
