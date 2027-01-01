@@ -1,4 +1,5 @@
-"""Story 207-topic-and-entity-search-api: ``GET /search/kb-entities`` and ``GET /search/topics``.
+"""Stories 207-topic-and-entity-search-api and 223-common-words-in-name-search: ``GET /search/kb-entities`` and
+``GET /search/topics``.
 
 Requests go to the real app, whose real repository runs on DuckDB. DuckDB understands SQL compiled for Postgres, has the
 ``<=>`` operator, and sorts NaN above every number as Postgres does. The few functions that only Postgres has are
@@ -51,6 +52,12 @@ def _regexp_replace(text: str, pattern: str, replacement: str, flags: str) -> st
     return re.sub(pattern, replacement.replace(r"\&", r"\g<0>"), text, count=0 if "g" in flags else 1)
 
 
+def _contains_word(content: str, query: str) -> bool:
+    """PGroonga's ``&@~`` for a query of one quoted term. It matches whole words in any case."""
+    term = re.sub(r"\\(.)", r"\1", query[1:-1])
+    return re.search(rf"(?<!\w){re.escape(term)}(?!\w)", content, re.IGNORECASE) is not None
+
+
 def _replace_json_elements(sql: str) -> str:
     """Turn the table function ``jsonb_array_elements_text(x) AS name`` into ``unnest``."""
     while match := re.search(r"jsonb_array_elements_text\(([^()]*)\)(?: AS (\w+)(?!\w*\s*\())?", sql):
@@ -70,6 +77,8 @@ _TABLES = {
     "ontology": "id INTEGER, name VARCHAR, color VARCHAR",
     "topics": "id INTEGER, name VARCHAR, sentence_count INTEGER, document_count INTEGER, embedding FLOAT[2]",
     "sentence_topics": "document_id VARCHAR, sentence_id VARCHAR, topic_id INTEGER, similarity DOUBLE",
+    "documents": "id VARCHAR, metadata JSON",
+    "text_annotations": "document_id VARCHAR, type VARCHAR, content VARCHAR, is_stopword BOOLEAN",
 }
 
 
@@ -84,11 +93,12 @@ class _Session:
         self.connection = connection
         self.log: list[tuple[str, str, bool] | str] = []
         self.failure: tuple[DBAPIError, str] | None = None
-        for name, function, parameters in (
-            ("set_config", self._set_config, ["VARCHAR", "VARCHAR", "BOOLEAN"]),
-            ("postgres_regexp_replace", _regexp_replace, ["VARCHAR"] * 4),
+        for name, function, parameters, result in (
+            ("set_config", self._set_config, ["VARCHAR", "VARCHAR", "BOOLEAN"], "VARCHAR"),
+            ("postgres_regexp_replace", _regexp_replace, ["VARCHAR"] * 4, "VARCHAR"),
+            ("contains_word", _contains_word, ["VARCHAR", "VARCHAR"], "BOOLEAN"),
         ):
-            connection.create_function(name, function, parameters, "VARCHAR")  # type: ignore[arg-type]
+            connection.create_function(name, function, parameters, result)  # type: ignore[arg-type]
 
     def _set_config(self, name: str, value: str, is_local: bool) -> str:
         self.log.append((name, value, is_local))
@@ -110,6 +120,7 @@ class _Session:
         sql = re.sub(r"\bFLOAT\b", "DOUBLE", sql)
         sql = re.sub(r"HALFVEC\(\d+\)", "FLOAT[2]", sql).replace("JSONB", "JSON")
         sql = re.sub(r"\bregexp_replace\(", "postgres_regexp_replace(", sql)
+        sql = re.sub(r"(\S+) &@~ (CAST\([^()]*\))", r"contains_word(\1, \2)", sql)
         cursor = self.connection.execute(_replace_json_elements(sql), values)
         columns = cursor.description or []
         is_json = [str(column[1]) == "JSON" for column in columns]
@@ -154,6 +165,7 @@ class _Store:
         self.client = client
         self.model = model
         self._rows: dict[str, list[dict[str, Any]]] = {name: [] for name in _TABLES}
+        self._has_common_words = False
 
     def entity(
         self,
@@ -191,10 +203,14 @@ class _Store:
             for sentence in sentences
         ]
 
-    def add(self, url: str, name: str, *, documents: int = 0, embedding: list[float] | None = None) -> None:
-        """Store what ``url`` searches: an entity or a topic."""
+    def common_words(self) -> None:
+        """Store sentences in which "the" and "of" are common words, and no others."""
+        self._has_common_words = True
+
+    def add(self, url: str, name: str, *aliases: str, documents: int = 0, embedding: list[float] | None = None) -> None:
+        """Store what ``url`` searches: an entity or a topic. Only entities have ``aliases``."""
         if url == ENTITIES:
-            self.entity(name, documents=documents, embedding=embedding)
+            self.entity(name, *aliases, documents=documents, embedding=embedding)
         else:
             self.topic(name, *(f"{chr(ord('a') + number)}1" for number in range(documents)), embedding=embedding)
 
@@ -206,6 +222,12 @@ class _Store:
                 connection.register("new_rows", pa.Table.from_pylist(rows))
                 connection.execute(f"INSERT INTO {table} BY NAME SELECT * FROM new_rows")
                 connection.unregister("new_rows")
+        if self._has_common_words:
+            connection.execute("""INSERT INTO documents VALUES ('a', '{"language": "en"}')""")
+            connection.execute(
+                "INSERT INTO text_annotations SELECT 'a', 'sentence', "
+                "CASE WHEN i < 200 THEN 'the of' ELSE 'weather' END, false FROM range(1000) AS numbers(i)"
+            )
         return self.client.get(url, params=parameters)
 
     def search(self, url: str, q: str, mode: str | None = "keyword", **paging: int) -> dict[str, Any]:
@@ -314,10 +336,42 @@ def _names(body: dict[str, Any]) -> list[str]:
         pytest.param("ຄອນ", {"ນະຄອນ": 0}, ["ນະຄອນ"], id="Lao"),
         pytest.param("គរ", {"នគរ": 0}, ["នគរ"], id="Khmer"),
         pytest.param("နက", {"မနက": 0}, ["မနက"], id="Burmese"),
+        # "the" and "of" are common. They are ignored only for names that occur as a whole in a longer query.
+        pytest.param(
+            "who was the king of the franks",
+            {"The": 3, "Of": 3, "Of The": 3, "Franks": 1, "Was The": 2},
+            ["Was The", "Franks"],
+            id="names of only common words in a question",
+        ),
+        pytest.param(
+            "songs by the beatles", {"The": 2, "The Beatles": 1}, ["The Beatles"], id="a common and another word"
+        ),
+        pytest.param(
+            "THE capital of The north",
+            {"the": 1, "THE": 1, "The!": 1, "(Of)": 1, "North": 0},
+            ["North"],
+            id="common words in any case and with punctuation",
+        ),
+        pytest.param("the", {"The": 0, "The Beatles": 1, "Of": 2}, ["The", "The Beatles"], id="exactly a common word"),
+        pytest.param("of the", {"The": 1, "Of": 2, "Of The": 0}, ["Of The", "Of", "The"], id="only common words"),
+        pytest.param("the t", {"The": 0}, ["The"], id="starts of a common word"),
+        pytest.param(
+            'the songs of "the the"',
+            {"The The": 1, "The": 2, "Of": 3},
+            ["The", "The The"],
+            id="common words in quotes and outside",
+        ),
+        pytest.param(
+            "the laws of france AND the",
+            {"The": 2, "Of": 3, "Laws": 1, "France": 0},
+            ["The", "Laws", "France"],
+            id="common words joined by AND and not",
+        ),
     ],
 )
 def test_names_match_and_are_ordered(store: _Store, url: str, q: str, documents: dict[str, int], expected: list[str]):
     """``documents`` has the number of documents of each stored name."""
+    store.common_words()
     for name, count in documents.items():
         store.add(url, name, documents=count)
 
@@ -336,10 +390,13 @@ def test_names_match_and_are_ordered(store: _Store, url: str, q: str, documents:
         pytest.param("who is merkel", ["The Chancellor", "Merkel"], "Merkel", id="alias in a question"),
         pytest.param("angela merkel", ["Angela Kasner", "Chancellor Merkel"], None, id="words in different names"),
         pytest.param("merkel", ["Angela Kasner", "?", ""], None, id="aliases without words"),
+        pytest.param("the capital of france", ["Touching the Void", "The"], None, id="alias that is a common word"),
+        pytest.param("the capital of france", ["Gaul", "The", "France"], "France", id="common word and other alias"),
     ],
 )
 def test_an_entity_matches_by_its_best_name(store: _Store, q: str, names: list[str], matched_name: str | None):
     """``names`` are the canonical name and the aliases. ``matched_name`` is None if the entity does not match."""
+    store.common_words()
     store.entity(*names)
 
     body = store.search(ENTITIES, q)
@@ -463,6 +520,38 @@ def test_a_query_without_words_can_match_by_meaning(store: _Store, url: str):
     store.add(url, "$", embedding=_vector(0))
 
     assert _names(store.search(url, "$", "hybrid")) == ["Money"]
+
+
+@pytest.mark.parametrize(("url", "names"), [(ENTITIES, ["Touching the Void", "The"]), (TOPICS, ["The"])])
+def test_a_name_of_only_common_words_can_match_by_meaning(store: _Store, url: str, names: list[str]):
+    store.common_words()
+    store.add(url, *names, documents=9, embedding=_vector(0.7))
+    store.add(url, "Paris", embedding=_vector(0.9))
+    store.add(url, "France", embedding=_vector(0))
+
+    body = store.search(url, "the capital of france", "hybrid")
+
+    assert _names(body) == ["France", "Paris", names[0]]
+    assert body["total"] == 3
+    if url == ENTITIES:
+        assert [item["matched_name"] for item in body["items"]] == ["France", None, None]
+
+
+@both_routes
+@pytest.mark.parametrize(
+    ("q", "mode"),
+    [
+        pytest.param("the capital of france", "semantic", id="by meaning"),
+        pytest.param("the", "keyword", id="one word"),
+        pytest.param("the", "hybrid", id="one word, hybrid"),
+    ],
+)
+def test_common_words_are_looked_up_only_if_needed(store: _Store, url: str, q: str, mode: str):
+    store.common_words()
+    store.add(url, "The", embedding=_vector(0.9))
+
+    assert _names(store.search(url, q, mode)) == ["The"]
+    assert not [entry for entry in store.session.log if "text_annotations" in entry]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -644,13 +733,21 @@ def test_search_by_meaning_without_a_model_is_unavailable(store: _Store, url: st
 
 
 @both_routes
-@pytest.mark.parametrize("statement", [pytest.param("", id="first statement"), pytest.param("<=>", id="search")])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("", id="first statement"),
+        pytest.param("&@~", id="lookup of a common word"),
+        pytest.param("<=>", id="search"),
+    ],
+)
 def test_a_search_over_the_time_limit_is_unavailable(store: _Store, url: str, statement: str):
     driver_error = Exception("canceling statement due to statement timeout")
     driver_error.sqlstate = "57014"  # type: ignore[attr-defined]
     store.session.failure = (DBAPIError("SELECT secret", {}, driver_error), statement)
+    store.common_words()
 
-    response = store.get(url, q="tax")
+    response = store.get(url, q="the tax")
 
     assert response.status_code == 503
     assert "The search took too long" in response.text
@@ -659,7 +756,8 @@ def test_a_search_over_the_time_limit_is_unavailable(store: _Store, url: str, st
 
 @both_routes
 def test_settings_come_first_and_end_with_the_transaction(store: _Store, url: str):
-    store.search(url, "tax", "hybrid")
+    store.common_words()
+    store.search(url, "the tax", "hybrid")
 
     log = store.session.log
     first_search = next(index for index, entry in enumerate(log) if isinstance(entry, str))
@@ -668,6 +766,14 @@ def test_settings_come_first_and_end_with_the_transaction(store: _Store, url: st
     # Only the search for entities uses the vector index.
     if url == ENTITIES:
         assert {("hnsw.ef_search", "100", True), ("hnsw.iterative_scan", "strict_order", True)} <= set(settings)
+    # PGroonga finds whole words only in an index scan.
+    lookups = [index for index, entry in enumerate(log) if isinstance(entry, str) and "&@~" in entry]
+    assert lookups, "No common word was looked up"
+    for lookup in lookups:
+        assert {entry[0]: entry[1] for entry in log[:lookup] if isinstance(entry, tuple)}.get("enable_seqscan") == "off"
+    # The main search, which comes last, may scan sequentially again.
+    search = max(index for index, entry in enumerate(log) if isinstance(entry, str))
+    assert {entry[0]: entry[1] for entry in log[:search] if isinstance(entry, tuple)}.get("enable_seqscan") != "off"
     # Otherwise the settings would stay on the pooled connection for other requests.
     assert all(entry[2] for entry in log if isinstance(entry, tuple))
 
