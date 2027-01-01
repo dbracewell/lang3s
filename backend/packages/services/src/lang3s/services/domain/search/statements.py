@@ -165,6 +165,11 @@ async def configure_search(session: AsyncSession, *, uses_keyword_index: bool, n
     await session.execute(select(*(func.set_config(name, value, True) for name, value in settings.items())))
 
 
+async def allow_sequential_scans(session: AsyncSession) -> None:
+    """Undo what ``configure_search`` sets for the keyword index, for the rest of this transaction."""
+    await session.execute(select(func.set_config("enable_seqscan", "on", True)))
+
+
 def keyword_statement(pgroonga: str, *columns: InstrumentedAttribute[Any]) -> Select[*tuple[Any, ...]]:
     """Select the ``id``, ``columns`` and TF-IDF ``score`` of every sentence that matches a PGroonga query.
 

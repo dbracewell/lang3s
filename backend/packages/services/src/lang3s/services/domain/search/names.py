@@ -1,7 +1,7 @@
 """Search for KB entities and topics by name and by meaning."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
@@ -35,9 +35,10 @@ from lang3s.services.domain.kb.repository import ontology_name_or_fallback
 from lang3s.services.domain.ontology.models import OntologyModel
 from lang3s.services.domain.topic.models import SentenceTopicModel, TopicModel
 
-from .query import SearchQuery
+from .common_words import find_common_words
+from .query import SearchQuery, parse_query
 from .schemas import KBEntitySearchItem, SearchMode, TopicSearchItem
-from .statements import configure_search, nearest_statement, timeout_as_unavailable
+from .statements import allow_sequential_scans, configure_search, nearest_statement, timeout_as_unavailable
 
 type _Column = ColumnElement[Any] | InstrumentedAttribute[Any]
 type _Names = Select[*tuple[Any, ...]] | CompoundSelect[*tuple[Any, ...]]
@@ -60,6 +61,16 @@ _UNSPACED_CHARACTER = (
 )
 
 
+class _Words(NamedTuple):
+    """The words of a query, as ``_normalized`` returns them."""
+
+    typed: Sequence[str] = ()
+    """Each word as typed. One with punctuation in it can have several parts, with a space between them."""
+
+    required: Sequence[str] = ()
+    """The single words of which a name inside a longer query needs at least one. Empty if no word is ignored."""
+
+
 class NameSearchRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -75,10 +86,12 @@ class NameSearchRepository:
     ) -> tuple[list[KBEntitySearchItem], int]:
         """Return a page of the entities that match ``query``, best first, and the number of all matches.
 
+        Common words in ``query`` are looked up here. A name that has no other words does not match only because it
+        occurs in a longer query.
         ``embedding`` is that of the query's ``semantic_text``. Only ``keyword`` mode works without it.
 
         Raises:
-            ServiceUnavailableException: If a statement exceeds the time limit.
+            ServiceUnavailableException: If a statement, or all lookups of common words together, exceed the time limit.
         """
         alias = func.jsonb_array_elements_text(KBEntityModel.aliases).table_valued("value").alias("kb_alias")
         names = union_all(
@@ -96,12 +109,11 @@ class NameSearchRepository:
             ).subquery()
             nearest = select(closest.c.id.label("key"), closest.c.score)
 
-        await configure_search(
-            self.session, uses_keyword_index=False, nearest=None if mode == "keyword" else _NEAREST_CANDIDATES
-        )
         with timeout_as_unavailable():
-            words = [] if mode == "semantic" else await self._words(query)
-            if not words and nearest is None:
+            words = await self._configure_and_find_words(
+                query, mode, nearest=None if mode == "keyword" else _NEAREST_CANDIDATES
+            )
+            if not words.typed and nearest is None:
                 return [], 0
             hits = _hits(names, words, nearest).subquery("hits")
             position = _position(hits, KBEntityModel.document_count, KBEntityModel.canonical_name, KBEntityModel.id)
@@ -153,11 +165,10 @@ class NameSearchRepository:
         names = select(TopicModel.name.label("key"), TopicModel.name.label("name")).distinct()
         nearest = None if mode == "keyword" else _nearest_topic_names(_required(embedding, mode), min_similarity)
 
-        # The search for the nearest names reads all topics, and not the index.
-        await configure_search(self.session, uses_keyword_index=False, nearest=None)
         with timeout_as_unavailable():
-            words = [] if mode == "semantic" else await self._words(query)
-            if not words and nearest is None:
+            # The search for the nearest names reads all topics, and not the index.
+            words = await self._configure_and_find_words(query, mode, nearest=None)
+            if not words.typed and nearest is None:
                 return [], 0
             hits = _hits(names, words, nearest).cte("hits")
             # Counted here, because the stored counts are for single topics, which can share documents.
@@ -176,11 +187,30 @@ class NameSearchRepository:
             rows, total = await self._fetch(select(page).order_by(page.c.position))
         return [TopicSearchItem(name=row.key, document_count=row.document_count) for row in rows], total
 
-    async def _words(self, query: SearchQuery) -> list[str]:
-        """Return the normal form of each word to search for. A word with punctuation in it can have several parts."""
+    async def _configure_and_find_words(self, query: SearchQuery, mode: SearchMode, nearest: int | None) -> _Words:
+        """Apply the settings for a search, and return the words to search for by name.
+
+        ``nearest`` is that of ``configure_search``. Sequential scans are on afterwards.
+        """
+        typed = query.semantic_text.split()
+        # The only word of a query is never ignored, even if it is common.
+        needs_lookup = mode != "semantic" and len(typed) > 1 and bool(query.loose_words)
+        await configure_search(self.session, uses_keyword_index=needs_lookup, nearest=nearest)
+        if mode == "semantic":
+            return _Words()
+        common: set[str] = set()
+        if needs_lookup:
+            common = await find_common_words(self.session, query.loose_words)
+            await allow_sequential_scans(self.session)
+        used = parse_query(query.q, common).highlight_terms if common else ()
+
         # Postgres normalizes the words as well as the names, because Python has other rules for letters and lower case.
-        statement = select(*(_normalized(func.lower(word)) for word in query.semantic_text.split()))
-        return [word for word in (await self.session.execute(statement)).one() if word]
+        statement = select(*(_normalized(func.lower(text)) for text in (*typed, *used)))
+        normalized = (await self.session.execute(statement)).one()
+        words = [word for word in normalized[: len(typed)] if word]
+        required = dict.fromkeys(" ".join(normalized[len(typed) :]).split())
+        is_any_ignored = bool(common) and not required.keys() >= set(" ".join(words).split())
+        return _Words(words, tuple(required) if is_any_ignored else ())
 
     async def _fetch(self, statement: Select[*tuple[Any, ...]]) -> tuple[list[Row[Any]], int]:
         """Return the rows of a statement on a ``_page``, and the number of all matches."""
@@ -200,14 +230,14 @@ def _normalized(lower_case: ColumnElement[str]) -> ColumnElement[str]:
     return func.trim(func.regexp_replace(spaced, "[^[:alnum:]]+", " ", "g"), type_=Text)
 
 
-def _hits(names: _Names, words: Sequence[str], nearest: Select[*tuple[Any, ...]] | None) -> Select[*tuple[Any, ...]]:
+def _hits(names: _Names, words: _Words, nearest: Select[*tuple[Any, ...]] | None) -> Select[*tuple[Any, ...]]:
     """Select each ``key`` that matches once, with its best ``match_order`` and the ``names`` that match in that order.
 
     ``names`` has each ``key`` with its names. ``nearest`` has the ``key`` and ``score`` of the matches by meaning.
     The ``score`` of a match by name is 0.
     """
     matches = []
-    if words:
+    if words.typed:
         matches.append(_name_matches(names, words))
     if nearest is not None:
         closest = nearest.subquery("closest")
@@ -234,9 +264,9 @@ def _hits(names: _Names, words: Sequence[str], nearest: Select[*tuple[Any, ...]]
     )
 
 
-def _name_matches(names: _Names, words: Sequence[str]) -> Select[*tuple[Any, ...]]:
+def _name_matches(names: _Names, words: _Words) -> Select[*tuple[Any, ...]]:
     """Select the ``key``, ``name``, ``match_order`` and ``score`` of every name that matches ``words``."""
-    phrase = " ".join(words)
+    phrase = " ".join(words.typed)
     every = names.subquery("names")
     # OFFSET keeps Postgres from computing the lower case again for each word.
     lowered = select(every.c.key, every.c.name, func.lower(every.c.name).label("lowered")).offset(0).subquery("lowered")
@@ -250,11 +280,15 @@ def _name_matches(names: _Names, words: Sequence[str]) -> Select[*tuple[Any, ...
     )
     name = normalized.c.normalized
     # A space before a word makes it match only at the start of a word.
-    starts = and_(*(func.strpos(literal(" ") + name, f" {word}") > 0 for word in dict.fromkeys(words)))
+    starts = and_(*(func.strpos(literal(" ") + name, f" {word}") > 0 for word in dict.fromkeys(words.typed)))
+    spaced_name = literal(" ") + name + literal(" ")
+    is_in_query = func.strpos(f" {phrase} ", spaced_name) > 0
+    if words.required:
+        is_in_query = and_(is_in_query, or_(*(func.strpos(spaced_name, f" {word} ") > 0 for word in words.required)))
     match_order = case(
         (name == phrase, 1),
         (starts, 2),
-        (func.strpos(f" {phrase} ", literal(" ") + name + literal(" ")) > 0, 3),
+        (is_in_query, 3),
         else_=null(),
     )
     matched = select(normalized.c.key, normalized.c.name, match_order.label("match_order")).subquery("matched")
