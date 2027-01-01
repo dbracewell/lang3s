@@ -121,6 +121,40 @@ Share of passages kept by a minimum similarity: relevant / judged irrelevant / r
 - **Japanese keyword search is barely tested here.** Japanese has no spaces, so a whole question is searched as one phrase. These scores say little about the tokenizers. The short Japanese questions are also rougher, with leftover particles.
 - A BM25 extension is not needed yet: the settings above come first.
 
+## Measured again with any word and `TokenBigram` (220, 2026-12-31)
+Same sample and commands as in 205, now with the query syntax of the API. A space means any word, and punctuation around words is ignored. No search failed.
+
+nDCG@10, as written → short:
+
+| Mode | Tokenizer | en | es | ja |
+| --- | --- | --- | --- | --- |
+| semantic | - | .447 → .261 (-.186) | .432 → .298 (-.134) | .239 → .209 (-.029) |
+| keyword | `TokenBigram` (current) | .306 → .363 (+.057) | .277 → .322 (+.045) | .014 → .107 (+.093) |
+| hybrid | `TokenBigram` (current) | .546 → .458 (-.088) | .556 → .483 (-.073) | .246 → .279 (+.033) |
+| keyword | previous | .092 → .153 (+.061) | .040 → .051 (+.011) | .013 → .106 (+.092) |
+| hybrid | previous | .450 → .363 (-.087) | .422 → .336 (-.086) | .246 → .279 (+.033) |
+| keyword | `TokenMecab` | .325 → .372 (+.047) | .321 → .364 (+.044) | .014 → .104 (+.090) |
+| hybrid | `TokenMecab` | .549 → .456 (-.093) | .566 → .492 (-.074) | .248 → .277 (+.029) |
+
+recall@100, as written → short:
+
+| Mode | Tokenizer | en | es | ja |
+| --- | --- | --- | --- | --- |
+| semantic | - | .857 → .679 (-.178) | .853 → .707 (-.146) | .614 → .566 (-.048) |
+| keyword | `TokenBigram` (current) | .818 → .890 (+.072) | .723 → .764 (+.041) | .040 → .245 (+.205) |
+| hybrid | `TokenBigram` (current) | .929 → .922 (-.007) | .917 → .891 (-.026) | .636 → .699 (+.063) |
+| keyword | previous | .402 → .558 (+.156) | .214 → .250 (+.036) | .039 → .243 (+.204) |
+| hybrid | previous | .853 → .803 (-.050) | .823 → .706 (-.117) | .636 → .695 (+.059) |
+| keyword | `TokenMecab` | .826 → .894 (+.068) | .762 → .801 (+.039) | .042 → .224 (+.182) |
+| hybrid | `TokenMecab` | .931 → .924 (-.007) | .927 → .904 (-.023) | .639 → .686 (+.047) |
+
+- **The targets of 220 are met:** hybrid search on short questions scores .458 (en), .483 (es) and .279 (ja). The targets were .44, .46 and .26.
+- **Questions as written gain too:** hybrid search rose from .447 to .546 (en) and from .432 to .556 (es). Before, keyword search found nothing for them. Japanese hardly changes (.239 to .246), because a question without spaces is still one long phrase.
+- **Hybrid search now beats semantic search** in every language and form.
+- **The tokenizer choice holds:** `TokenMecab` stays within .010 of `TokenBigram` in hybrid nDCG@10.
+
+**Search head: postponed.** Semantic search is unchanged, so the rule of 205 still says that one could help. Hybrid search also still loses .088 (en) and .073 (es) on short questions. But short questions now score higher than full questions did before 220, and part of the remaining loss is missing information that no head can restore. Decide again once the search page (208) shows what people really type. A new head has to beat the hybrid scores above, not only those of semantic search.
+
 ## Stories (in order)
 - 204-sentence-search-api: hybrid search over sentences, with highlighted matches.
 - 205-search-relevance-check: compare keyword, vector and hybrid search on MIRACL (en, es, ja; Apache 2.0), including short lower-case queries. Decides the tokenizer, the minimum similarity and whether a search head is needed.

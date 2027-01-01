@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -45,10 +45,9 @@ class _Form:
 
 @dataclass(frozen=True)
 class _Setting:
-    """A way to search. ``semantic`` has neither a choice of words nor a tokenizer."""
+    """A way to search. ``semantic`` has no tokenizer."""
 
     mode: SearchMode
-    words: str = "-"
     tokenizer: str = "-"
 
 
@@ -88,9 +87,8 @@ def _score_language(language: str, sample: Sample, server_url: str) -> None:
                 with engine.begin() as conn:
                     use_tokenizer(conn, tokenizer)
                 for mode in ("keyword", "hybrid"):
-                    for words in ("all", "any"):
-                        setting = _Setting(mode, words, tokenizer)
-                        scores[setting] = _score_setting(url, setting, forms, sample.questions)
+                    setting = _Setting(mode, tokenizer)
+                    scores[setting] = _score_setting(url, setting, forms, sample.questions)
         finally:
             engine.dispose()
 
@@ -131,17 +129,11 @@ def _parse(text: str) -> SearchQuery | None:
         return None
 
 
-def _match_any_word(query: SearchQuery) -> SearchQuery:
-    # Terms never contain a quote, so each one can be quoted as it is.
-    alternatives = " OR ".join(f'"{term}"' for term in query.highlight_terms)
-    return replace(query, pgroonga=parse_query(alternatives).pgroonga)
-
-
 def _score_setting(
     url: str, setting: _Setting, forms: Sequence[_Form], questions: Sequence[Question]
 ) -> tuple[_Scores, ...]:
     """Return the scores of each form of the questions. A question that fails scores 0."""
-    logger.info("Searching: %s, words: %s, tokenizer: %s", setting.mode, setting.words, setting.tokenizer)
+    logger.info("Searching: %s, tokenizer: %s", setting.mode, setting.tokenizer)
     results = []
     for form in forms:
         rankings = asyncio.run(_search_all(url, setting, form))
@@ -167,8 +159,6 @@ async def _search_all(url: str, setting: _Setting, form: _Form) -> list[list[str
     async def work() -> None:
         for n, query in pending:
             if query is not None:
-                if setting.words == "any":
-                    query = _match_any_word(query)
                 embedding = None if setting.mode == "keyword" else form.embeddings[n].tolist()
                 rankings[n] = await _search(AsyncSession(engine), query, setting.mode, embedding)
 
@@ -199,11 +189,11 @@ async def _search(
 
 def _print_scores(scores: dict[_Setting, tuple[_Scores, ...]]) -> None:
     columns = f"{'nDCG@10':>9}{'recall@100':>12}"
-    print(f"{'':50}{'as written':>21}{'short':>21}{'difference':>21}{'failed':>16}")
-    print(f"{'mode':10}{'words':7}{'tokenizer':33}{columns * 3}{'written':>9}{'short':>7}")
+    print(f"{'':43}{'as written':>21}{'short':>21}{'difference':>21}{'failed':>16}")
+    print(f"{'mode':10}{'tokenizer':33}{columns * 3}{'written':>9}{'short':>7}")
     for setting, (written, short) in scores.items():
         print(
-            f"{setting.mode:10}{setting.words:7}{setting.tokenizer:33}"
+            f"{setting.mode:10}{setting.tokenizer:33}"
             f"{written.ndcg:9.3f}{written.recall:12.3f}{short.ndcg:9.3f}{short.recall:12.3f}"
             f"{short.ndcg - written.ndcg:+9.3f}{short.recall - written.recall:+12.3f}"
             f"{written.failed:9}{short.failed:7}"

@@ -1,16 +1,28 @@
 """The query syntax of sentence search: words, "phrases", brackets, and the operators AND, OR and NOT."""
 
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, NamedTuple
 
 type _TokenKind = Literal["term", "operator", "(", ")"]
 
 MAX_NESTED_BRACKETS = 10
 
+# Punctuation that can be the start or end of a name, as in "C#", "@minister" and "50%".
+_NAME_MARKS = "#@%&＃＠％＆"
+
 # A phrase with its closing quote (if any), a bracket, or a word, which a quote or bracket ends.
 _TOKEN = re.compile(r'"(?P<phrase>[^"]*)(?P<closing_quote>"?)|(?P<bracket>[()])|(?P<word>[^\s"()]+)')
+
+
+class _Token(NamedTuple):
+    kind: _TokenKind
+    text: str
+    """What to search for by keyword, if this is a term."""
+
+    typed: str
 
 
 class SearchQueryError(ValueError):
@@ -25,7 +37,7 @@ class SearchQuery:
     """The whole query in PGroonga's syntax, in which every term is a quoted string."""
 
     semantic_text: str
-    """The words and phrases to search by meaning, without operators and excluded terms."""
+    """The words and phrases to search by meaning, as typed, without operators and excluded terms."""
 
     highlight_terms: tuple[str, ...]
     """The words and phrases that a match may contain."""
@@ -53,17 +65,24 @@ class _Group:
     is_excluded: bool = False
     """Whether this group is under a NOT, its own or that of a group around it."""
 
-    alternatives: list[_Operand] = field(default_factory=list)
-    """The finished sides of OR."""
+    alternatives: list[list[_Operand]] = field(default_factory=list)
+    """The terms to search for. Those joined by AND are in one list, which is empty if all of them are under a NOT."""
 
-    wanted: list[_Operand] = field(default_factory=list)
     unwanted: list[_Operand] = field(default_factory=list)
+    """The terms under a NOT, which exclude from the whole group."""
+
     operator: str | None = None
     """The operator that still needs a term after it."""
 
+    joins_next: bool = False
+    """Whether an AND joins the next term to the last one."""
+
+    needs_wanted: bool = True
+    """Whether there is no term to search for yet, or none since the last OR."""
+
     @property
     def is_empty(self) -> bool:
-        return not (self.alternatives or self.wanted or self.unwanted or self.operator)
+        return not (self.alternatives or self.operator)
 
     def add_operator(self, operator: str) -> None:
         if operator == "NOT":
@@ -71,10 +90,13 @@ class _Group:
                 raise SearchQueryError("NOT needs a term after it")
         else:
             self._check_operator_has_term()
-            if not self.wanted and not self.unwanted:
+            if not self.alternatives:
                 raise SearchQueryError(f"{operator} needs a term before it")
-            if operator == "OR":
-                self._finish_alternative()
+            if operator == "AND":
+                self.joins_next = True
+            else:
+                self._check_has_wanted()
+                self.needs_wanted = True
         self.operator = operator
 
     def take_not(self) -> bool:
@@ -84,58 +106,65 @@ class _Group:
         return is_negated
 
     def add_operand(self, operand: _Operand, is_negated: bool) -> None:
-        (self.unwanted if is_negated else self.wanted).append(operand)
+        if not self.joins_next:
+            self.alternatives.append([])
+        self.joins_next = False
+        if is_negated:
+            self.unwanted.append(operand)
+        else:
+            self.alternatives[-1].append(operand)
+            self.needs_wanted = False
 
     def finish(self) -> _Operand:
         self._check_operator_has_term()
-        self._finish_alternative()
-        return _any_of(self.alternatives)
+        self._check_has_wanted()
+        alternatives = [operands for operands in self.alternatives if operands]
+        wanted = alternatives[0] if len(alternatives) == 1 else [_any_of([_all_of(each) for each in alternatives])]
+        return _all_of([*wanted, *(_Operand(f"-{operand}") for operand in self.unwanted)])
 
     def _check_operator_has_term(self) -> None:
         if self.operator:
             raise SearchQueryError(f"{self.operator} needs a term after it")
 
-    def _finish_alternative(self) -> None:
-        if not self.wanted:
+    def _check_has_wanted(self) -> None:
+        if self.needs_wanted:
             raise SearchQueryError("NOT only excludes, so it needs a term to search for next to it")
-        wanted, unwanted = _without_repeats(self.wanted), _without_repeats(self.unwanted)
-        if len(wanted) == 1 and not unwanted:
-            alternative = wanted[0]
-        else:
-            parts = [*map(str, wanted), *(f"-{operand}" for operand in unwanted)]
-            alternative = _Operand(" ".join(parts), is_compound=True)
-        self.alternatives.append(alternative)
-        self.wanted, self.unwanted = [], []
 
 
 def parse_query(q: str) -> SearchQuery:
-    """Parse a search query. NOT binds tightest, then AND (which may be left out), then OR.
+    """Parse a search query. NOT binds tightest, then AND, then OR. A space means OR.
+
+    A NOT excludes from everything in the same brackets, wherever it stands in them. Each side of an OR that is written
+    out needs a term to search for, so "tax OR NOT budget" is an error, but "tax OR NOT budget cut" is not.
+
+    Words lose the punctuation at both ends, and a word of only punctuation is ignored. Text in quotes is searched as
+    typed.
 
     Repeats of a part in the same brackets are dropped, because each one would make the search slower.
 
     Raises:
         SearchQueryError: If the query has a syntax error, no term, too many nested brackets, or only excludes.
     """
-    terms: list[str] = []
+    terms: list[_Token] = []
     excluded: list[_Operand] = []
     groups = [_Group()]
-    for kind, value in _tokens(q):
+    for token in _tokens(q):
         group = groups[-1]
-        if kind == "operator":
-            group.add_operator(value)
+        if token.kind == "operator":
+            group.add_operator(token.text)
             continue
-        if kind == "(":
+        if token.kind == "(":
             if len(groups) > MAX_NESTED_BRACKETS:
                 raise SearchQueryError(f"Brackets can be nested at most {MAX_NESTED_BRACKETS} deep")
             is_negated = group.take_not()
             groups.append(_Group(is_negated=is_negated, is_excluded=is_negated or group.is_excluded))
             continue
 
-        if kind == "term":
+        if token.kind == "term":
             is_negated = group.take_not()
-            operand = _Operand(_quote(value))
+            operand = _Operand(_quote(token.text))
             if not is_negated and not group.is_excluded:
-                terms.append(value)
+                terms.append(token)
         else:
             if len(groups) == 1:
                 raise SearchQueryError("A closing bracket has no opening bracket")
@@ -156,13 +185,13 @@ def parse_query(q: str) -> SearchQuery:
         raise SearchQueryError("The query has no words to search for")
     return SearchQuery(
         pgroonga=groups[0].finish().pgroonga,
-        semantic_text=" ".join(terms),
-        highlight_terms=tuple(_without_repeats(terms)),
+        semantic_text=" ".join(term.typed for term in terms),
+        highlight_terms=tuple(_without_repeats([term.text for term in terms])),
         excluded=_any_of(excluded).pgroonga if excluded else None,
     )
 
 
-def _tokens(q: str) -> Iterator[tuple[_TokenKind, str]]:
+def _tokens(q: str) -> Iterator[_Token]:
     # Postgres cannot store NUL, so it separates words like whitespace.
     for match in _TOKEN.finditer(q.replace("\x00", " ")):
         phrase, word = match["phrase"], match["word"]
@@ -171,11 +200,23 @@ def _tokens(q: str) -> Iterator[tuple[_TokenKind, str]]:
                 raise SearchQueryError("A quote is not closed")
             if not phrase.strip():
                 raise SearchQueryError("There is nothing between the quotes")
-            yield "term", phrase.strip()
+            yield _Token("term", phrase.strip(), phrase.strip())
         elif word is not None:
-            yield "operator" if word in ("AND", "OR", "NOT") else "term", word
+            if word in ("AND", "OR", "NOT"):
+                yield _Token("operator", word, word)
+            elif text := _strip_punctuation(word):
+                yield _Token("term", text, word)
         else:
-            yield "(" if match["bracket"] == "(" else ")", match["bracket"]
+            bracket = match["bracket"]
+            yield _Token("(" if bracket == "(" else ")", bracket, bracket)
+
+
+def _strip_punctuation(word: str) -> str:
+    """Remove the punctuation at both ends, except for name marks. Nothing is left of a word of only punctuation."""
+    punctuation = {char for char in word if unicodedata.category(char).startswith("P")}
+    if punctuation.issuperset(word):
+        return ""
+    return word.strip("".join(punctuation.difference(_NAME_MARKS)))
 
 
 def _quote(term: str) -> str:
@@ -188,7 +229,15 @@ def _without_repeats[T](parts: list[T]) -> list[T]:
 
 
 def _any_of(operands: list[_Operand]) -> _Operand:
+    return _join(" OR ", operands)
+
+
+def _all_of(operands: list[_Operand]) -> _Operand:
+    return _join(" ", operands)
+
+
+def _join(separator: str, operands: list[_Operand]) -> _Operand:
     operands = _without_repeats(operands)
     if len(operands) == 1:
         return operands[0]
-    return _Operand(" OR ".join(map(str, operands)), is_compound=True)
+    return _Operand(separator.join(map(str, operands)), is_compound=True)
