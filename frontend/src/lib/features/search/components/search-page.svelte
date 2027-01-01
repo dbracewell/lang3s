@@ -157,9 +157,10 @@
 		activationMode="manual"
 		class="min-h-0 flex-1"
 	>
+		<!-- The height is auto because the scrollbar on narrow screens takes space from a fixed height. -->
 		<Tabs.List
 			aria-label="Search results"
-			class="max-w-full justify-start overflow-x-auto"
+			class="max-w-full justify-start overflow-x-auto overflow-y-hidden group-data-horizontal/tabs:h-auto"
 		>
 			{#each SEARCH_TABS as tab (tab)}
 				{@const total = queries[tab].data?.total}
