@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lang3s.nlp.schema.search import AnnotationSearch, SearchResult
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
 
-from .query import SearchQuery
+from .common_words import find_common_words
+from .query import SearchQuery, parse_query
 from .schemas import SearchMatch, SearchMode, SentenceSearchItem
 from .statements import (
     configure_search,
@@ -140,16 +141,21 @@ class SearchRepository(AnnotationSearch):
     ) -> tuple[list[SentenceSearchItem], int]:
         """Return a page of the sentences that match ``query``, best first, and the number of all matches.
 
+        Common words in ``query`` are looked up here, and ignored for matching by keyword.
         ``embedding`` is that of the query's ``semantic_text``. Only ``keyword`` mode works without it.
 
         Raises:
-            ServiceUnavailableException: If a statement exceeds the time limit.
+            ServiceUnavailableException: If a statement, or all lookups of common words together, exceed the time limit.
         """
         await configure_search(
             self.session,
             uses_keyword_index=mode != "semantic" or query.excluded is not None,
             nearest=None if mode == "keyword" else _MAX_SEMANTIC_HITS,
         )
+        if mode != "semantic":
+            with timeout_as_unavailable():
+                common = await find_common_words(self.session, query.loose_words)
+            query = parse_query(query.q, common)
         hits = self._hits_statement(query, mode, embedding, min_similarity).subquery("hits")
         with timeout_as_unavailable():
             total = await self.session.scalar(select(func.count()).select_from(hits)) or 0

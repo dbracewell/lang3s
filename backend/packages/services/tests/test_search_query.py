@@ -1,4 +1,6 @@
-"""Stories 204-sentence-search-api, 220-keyword-matching and 206-document-search-api: the query syntax of search."""
+"""Stories 204-sentence-search-api, 220-keyword-matching, 206-document-search-api and
+221-common-words-in-sentence-search: the query syntax of search.
+"""
 
 from collections.abc import Collection
 
@@ -329,6 +331,32 @@ def test_common_words_do_not_match_by_themselves(q: str, common: Collection[str]
     query, without_common = parse_query(q, common=common), parse_query(q)
 
     assert query.pgroonga == pgroonga
-    # Common words are still embedded and marked.
-    for name in ("semantic_text", "highlight_terms", "excluded", "loose_words"):
+    # Common words are still embedded.
+    for name in ("semantic_text", "excluded", "loose_words"):
         assert getattr(query, name) == getattr(without_common, name)
+
+
+@pytest.mark.parametrize(
+    ("q", "common", "highlight_terms"),
+    [
+        ("the capital of france", {"the", "of"}, ("capital", "france")),
+        ("(the of) tax", {"the", "of"}, ("tax",)),
+        ("minister (the NOT war)", {"the"}, ("minister",)),
+        ("tax the NOT (of the)", {"the", "of"}, ("tax",)),
+        # An AND next to brackets joins the group, so a common word in it is ignored if the group has another word.
+        ("(the france) AND tax", {"the"}, ("france", "tax")),
+        ("((the of) france) AND tax", {"the", "of"}, ("france", "tax")),
+        # If it has no other word, its common words are used.
+        ("(the of) AND tax", {"the", "of"}, ("the", "of", "tax")),
+        ("((the of) a) AND tax", {"the", "of", "a"}, ("the", "of", "a", "tax")),
+        ("(the NOT war) AND tax", {"the"}, ("the", "tax")),
+        # A word that is ignored in one place can be used in another.
+        ('the "the" tax', {"the"}, ("the", "tax")),
+        ("the (the AND tax) of", {"the", "of"}, ("the", "tax")),
+        # If all words are common, all are used.
+        ("the of", {"the", "of"}, ("the", "of")),
+        ("the (of a) NOT war", {"the", "of", "a"}, ("the", "of", "a")),
+    ],
+)
+def test_highlight_terms_are_those_used_for_matching(q: str, common: Collection[str], highlight_terms: tuple[str, ...]):
+    assert parse_query(q, common=common).highlight_terms == highlight_terms

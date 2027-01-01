@@ -1,4 +1,5 @@
-"""Story 206-document-search-api: ``POST /search/documents`` and the SQL behind it.
+"""Stories 206-document-search-api and 221-common-words-in-sentence-search: ``POST /search/documents`` and the SQL
+behind it.
 
 PGroonga and pgvector indexes exist only in Postgres. The tests therefore
 
@@ -838,7 +839,7 @@ def test_all_common_word_lookups_share_one_time_limit(
 ):
     """Each lookup takes ``seconds``, which is below the limit of a single statement."""
     clock = SimpleNamespace(monotonic=lambda: 1_000 + seconds * len(_lookups(common_corpus)))
-    monkeypatch.setattr("lang3s.services.domain.search.documents.time", clock, raising=False)
+    monkeypatch.setattr("lang3s.services.domain.search.common_words.time", clock, raising=False)
 
     response = common_corpus.post(_text("the tax of"), _text("budget weather"))
 
@@ -1000,6 +1001,33 @@ def test_ranges_are_the_keyword_matches_of_all_criteria(corpus: _Corpus, criteri
         for index, match in enumerate(re.finditer(r"\[.*?\]", marked))
     ]
     assert sentence["ranges"] == expected
+
+
+@pytest.mark.parametrize(
+    ("criteria", "expected"),
+    [
+        pytest.param([_text("the tax")], {"the tax": ["tax"], "the tax budget": ["tax"]}, id="ignored"),
+        # Only "the tax" matches the second criterion too.
+        pytest.param(
+            [_text("the tax"), _text('"the" NOT budget')],
+            {"the tax": ["the", "tax"], "the tax budget": ["tax"]},
+            id="quoted in another criterion",
+        ),
+    ],
+)
+def test_ranges_leave_out_common_words_that_no_matching_criterion_uses(
+    common_corpus: _Corpus, criteria: list[Criterion], expected: dict[str, list[str]]
+):
+    """``expected`` has the text that the ranges cover in each sentence."""
+    common_corpus.sentence("the tax budget", "the tax budget", "the tax budget")
+
+    sentences = [sentence for item in common_corpus.search(*criteria)["items"] for sentence in item["sentences"]]
+
+    marked = {
+        sentence["text"]: [sentence["text"][each["start"] : each["end"]] for each in sentence["ranges"]]
+        for sentence in sentences
+    }
+    assert {text: marked[text] for text in expected} == expected
 
 
 # ---------------------------------------------------------------------------------------------------------------------
