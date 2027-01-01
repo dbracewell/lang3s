@@ -362,6 +362,36 @@ export const zKbEntityOrderBy = z.enum([
 ]);
 
 /**
+ * KBEntitySearchItem
+ *
+ * An entity that matched. ``matched_name`` is its name or alias that did, or None for a match by meaning only.
+ */
+export const zKbEntitySearchItem = z.object({
+    id: z.int(),
+    canonical_name: z.string(),
+    ontology_path: z.string(),
+    ontology_name: z.string(),
+    color: z.string().nullish(),
+    aliases: z.array(z.string()).optional(),
+    mention_count: z.int(),
+    document_count: z.int(),
+    matched_name: z.string().nullable()
+});
+
+/**
+ * KBEntitySearchResponse
+ *
+ * One page of entities, best match first, with paging totals and cursors.
+ */
+export const zKbEntitySearchResponse = z.object({
+    items: z.array(zKbEntitySearchItem),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
+
+/**
  * KBEntitySummary
  *
  * Summary representation of a Knowledge Base entity returned in list views.
@@ -951,6 +981,29 @@ export const zTopicEntityMatrix = z.object({
 });
 
 /**
+ * TopicSearchItem
+ *
+ * A topic name that matched, and the number of different documents that have it.
+ */
+export const zTopicSearchItem = z.object({
+    name: z.string(),
+    document_count: z.int()
+});
+
+/**
+ * TopicSearchResponse
+ *
+ * One page of topic names, best match first, with paging totals and cursors.
+ */
+export const zTopicSearchResponse = z.object({
+    items: z.array(zTopicSearchItem),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
+
+/**
  * TypeBreakdownNode
  *
  * One ontology node of ``GET /analytics/type_breakdown``, with the mentions mapped directly to it.
@@ -1356,3 +1409,27 @@ export const zSearchDocumentsBody = zDocumentSearchRequest;
  * Successful Response
  */
 export const zSearchDocumentsResponse = zDocumentSearchResponse;
+
+export const zSearchKbEntitiesQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    q: z.string().min(1).max(500),
+    mode: zSearchMode.optional().default('hybrid')
+});
+
+/**
+ * Successful Response
+ */
+export const zSearchKbEntitiesResponse = zKbEntitySearchResponse;
+
+export const zSearchTopicsQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    q: z.string().min(1).max(500),
+    mode: zSearchMode.optional().default('hybrid')
+});
+
+/**
+ * Successful Response
+ */
+export const zSearchTopicsResponse = zTopicSearchResponse;

@@ -4,7 +4,7 @@ import { type InfiniteData, infiniteQueryOptions, type MutationOptions, queryOpt
 
 import { client } from '../client.gen';
 import { ApiClient, type Options } from '../sdk.gen';
-import type { AnalyticsKbNetworkData, AnalyticsKbNetworkError, AnalyticsKbNetworkResponse, AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, AnalyticsTopicEntityMatrixData, AnalyticsTopicEntityMatrixError, AnalyticsTopicEntityMatrixResponse, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse, SearchDocumentsData, SearchDocumentsError, SearchDocumentsResponse, SearchSentencesData, SearchSentencesError, SearchSentencesResponse } from '../types.gen';
+import type { AnalyticsKbNetworkData, AnalyticsKbNetworkError, AnalyticsKbNetworkResponse, AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, AnalyticsTopicEntityMatrixData, AnalyticsTopicEntityMatrixError, AnalyticsTopicEntityMatrixResponse, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse, SearchDocumentsData, SearchDocumentsError, SearchDocumentsResponse, SearchKbEntitiesData, SearchKbEntitiesError, SearchKbEntitiesResponse, SearchSentencesData, SearchSentencesError, SearchSentencesResponse, SearchTopicsData, SearchTopicsError, SearchTopicsResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -1105,6 +1105,110 @@ export const searchDocumentsInfiniteOptions = (options: Options<SearchDocumentsD
             return data;
         },
         queryKey: searchDocumentsInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const searchKbEntitiesQueryKey = (options: Options<SearchKbEntitiesData>) => createQueryKey('searchKbEntities', options);
+
+/**
+ * Search Kb Entities
+ *
+ * Search KB entities by name or alias, by meaning, or both. Matches by name come first.
+ */
+export const searchKbEntitiesOptions = (options: Options<SearchKbEntitiesData>) => queryOptions<SearchKbEntitiesResponse, SearchKbEntitiesError, SearchKbEntitiesResponse, ReturnType<typeof searchKbEntitiesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().searchKbEntities({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: searchKbEntitiesQueryKey(options)
+});
+
+export const searchKbEntitiesInfiniteQueryKey = (options: Options<SearchKbEntitiesData>): QueryKey<Options<SearchKbEntitiesData>> => createQueryKey('searchKbEntities', options, true);
+
+/**
+ * Search Kb Entities
+ *
+ * Search KB entities by name or alias, by meaning, or both. Matches by name come first.
+ */
+export const searchKbEntitiesInfiniteOptions = (options: Options<SearchKbEntitiesData>) => {
+    const opts = infiniteQueryOptions<SearchKbEntitiesResponse, SearchKbEntitiesError, InfiniteData<SearchKbEntitiesResponse>, QueryKey<Options<SearchKbEntitiesData>>, number | Pick<QueryKey<Options<SearchKbEntitiesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<SearchKbEntitiesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await ApiClient.__registry.get().searchKbEntities({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: searchKbEntitiesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const searchTopicsQueryKey = (options: Options<SearchTopicsData>) => createQueryKey('searchTopics', options);
+
+/**
+ * Search Topics
+ *
+ * Search topic names by word, by meaning, or both. Matches by word come first. Each name is one result.
+ */
+export const searchTopicsOptions = (options: Options<SearchTopicsData>) => queryOptions<SearchTopicsResponse, SearchTopicsError, SearchTopicsResponse, ReturnType<typeof searchTopicsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().searchTopics({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: searchTopicsQueryKey(options)
+});
+
+export const searchTopicsInfiniteQueryKey = (options: Options<SearchTopicsData>): QueryKey<Options<SearchTopicsData>> => createQueryKey('searchTopics', options, true);
+
+/**
+ * Search Topics
+ *
+ * Search topic names by word, by meaning, or both. Matches by word come first. Each name is one result.
+ */
+export const searchTopicsInfiniteOptions = (options: Options<SearchTopicsData>) => {
+    const opts = infiniteQueryOptions<SearchTopicsResponse, SearchTopicsError, InfiniteData<SearchTopicsResponse>, QueryKey<Options<SearchTopicsData>>, number | Pick<QueryKey<Options<SearchTopicsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<SearchTopicsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await ApiClient.__registry.get().searchTopics({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: searchTopicsInfiniteQueryKey(options)
     });
     return opts as Omit<typeof opts, 'initialData'>;
 };

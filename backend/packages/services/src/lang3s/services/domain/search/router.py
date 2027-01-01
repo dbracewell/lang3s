@@ -13,14 +13,17 @@ from lang3s.services.common.security import AuthenticatedUserDep
 
 from .documents import DocumentSearchRepository
 from .embedding import embed_query
-from .query import SearchQueryError, parse_query
+from .names import NameSearchRepository
+from .query import SearchQuery, SearchQueryError, parse_query
 from .repository import SearchRepository
 from .schemas import (
     DocumentSearchRequest,
     DocumentSearchResponse,
+    KBEntitySearchResponse,
     SentenceSearchQuery,
     SentenceSearchResponse,
     TextCriterion,
+    TopicSearchResponse,
 )
 
 
@@ -32,8 +35,13 @@ def get_document_search_repository(session: DBSessionDep) -> DocumentSearchRepos
     return DocumentSearchRepository(session)
 
 
+def get_name_search_repository(session: DBSessionDep) -> NameSearchRepository:
+    return NameSearchRepository(session)
+
+
 type SearchRepositoryDep = Annotated[SearchRepository, Depends(get_search_repository)]
 type DocumentSearchRepositoryDep = Annotated[DocumentSearchRepository, Depends(get_document_search_repository)]
+type NameSearchRepositoryDep = Annotated[NameSearchRepository, Depends(get_name_search_repository)]
 
 search_router = APIRouter(
     prefix="/search",
@@ -57,6 +65,15 @@ def _paging(query: PaginatedQuery, total: int) -> dict[str, Any]:
     }
 
 
+async def _parse(query: SentenceSearchQuery) -> tuple[SearchQuery, list[float] | None]:
+    """The parsed ``q``, and its embedding if the mode needs one."""
+    try:
+        parsed = parse_query(query.q)
+    except SearchQueryError as error:
+        raise UnprocessableEntityException(str(error)) from error
+    return parsed, None if query.mode == "keyword" else await embed_query(parsed.semantic_text)
+
+
 @search_router.get(
     "/sentences",
     operation_id="searchSentences",
@@ -69,15 +86,11 @@ async def search_sentences(
     _: AuthenticatedUserDep,
 ) -> SentenceSearchResponse:
     """Search all sentences by keyword, by meaning, or both. ``q`` may use AND, OR, NOT, "phrases" and brackets."""
-    try:
-        parsed = parse_query(query.q)
-    except SearchQueryError as error:
-        raise UnprocessableEntityException(str(error)) from error
-
+    parsed, embedding = await _parse(query)
     items, total = await repository.search_sentences(
         query=parsed,
         mode=query.mode,
-        embedding=None if query.mode == "keyword" else await embed_query(parsed.semantic_text),
+        embedding=embedding,
         min_similarity=config.search_min_similarity,
         offset=query.offset,
         limit=query.limit,
@@ -115,3 +128,51 @@ async def search_documents(
         limit=request.limit,
     )
     return DocumentSearchResponse(items=items, missing=missing, **_paging(request, total))
+
+
+@search_router.get(
+    "/kb-entities",
+    operation_id="searchKBEntities",
+    response_model=KBEntitySearchResponse,
+    responses=_UNAVAILABLE_RESPONSE,
+)
+async def search_kb_entities(
+    query: Annotated[SentenceSearchQuery, Query()],
+    repository: NameSearchRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> KBEntitySearchResponse:
+    """Search KB entities by name or alias, by meaning, or both. Matches by name come first."""
+    parsed, embedding = await _parse(query)
+    items, total = await repository.search_kb_entities(
+        query=parsed,
+        mode=query.mode,
+        embedding=embedding,
+        min_similarity=config.search_min_similarity,
+        offset=query.offset,
+        limit=query.limit,
+    )
+    return KBEntitySearchResponse(items=items, **_paging(query, total))
+
+
+@search_router.get(
+    "/topics",
+    operation_id="searchTopics",
+    response_model=TopicSearchResponse,
+    responses=_UNAVAILABLE_RESPONSE,
+)
+async def search_topics(
+    query: Annotated[SentenceSearchQuery, Query()],
+    repository: NameSearchRepositoryDep,
+    _: AuthenticatedUserDep,
+) -> TopicSearchResponse:
+    """Search topic names by word, by meaning, or both. Matches by word come first. Each name is one result."""
+    parsed, embedding = await _parse(query)
+    items, total = await repository.search_topics(
+        query=parsed,
+        mode=query.mode,
+        embedding=embedding,
+        min_similarity=config.search_min_similarity,
+        offset=query.offset,
+        limit=query.limit,
+    )
+    return TopicSearchResponse(items=items, **_paging(query, total))

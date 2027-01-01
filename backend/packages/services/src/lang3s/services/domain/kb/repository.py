@@ -68,7 +68,8 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _ontology_name_or_fallback(ontology_name: str | None, ontology_path: str) -> str:
+def ontology_name_or_fallback(ontology_name: str | None, ontology_path: str) -> str:
+    """Return the name of an entity's type, or the last part of its path if the ontology no longer has the type."""
     if ontology_name:
         return str(ontology_name)
     return ontology_path.rsplit(".", 1)[-1]
@@ -482,7 +483,7 @@ class KBRepository:
                 id=int(entity.id),
                 canonical_name=str(entity.canonical_name),
                 ontology_path=str(entity.ontology_path),
-                ontology_name=_ontology_name_or_fallback(ont_name, str(entity.ontology_path)),
+                ontology_name=ontology_name_or_fallback(ont_name, str(entity.ontology_path)),
                 color=str(ont_color) if ont_color is not None else None,
                 aliases=[str(a) for a in (entity.aliases or [])],
                 mention_count=int(entity.mention_count),
@@ -558,7 +559,7 @@ class KBRepository:
                 id=int(eid),
                 canonical_name=str(cname),
                 ontology_path=str(opath),
-                ontology_name=_ontology_name_or_fallback(oname, str(opath)),
+                ontology_name=ontology_name_or_fallback(oname, str(opath)),
                 color=str(ocolor) if ocolor is not None else None,
                 shared_sentence_count=int(scount),
             )
@@ -614,7 +615,7 @@ class KBRepository:
             id=int(entity.id),
             canonical_name=str(entity.canonical_name),
             ontology_path=str(entity.ontology_path),
-            ontology_name=_ontology_name_or_fallback(ont_name, str(entity.ontology_path)),
+            ontology_name=ontology_name_or_fallback(ont_name, str(entity.ontology_path)),
             color=str(ont_color) if ont_color is not None else None,
             aliases=[str(a) for a in (entity.aliases or [])],
             mention_count=int(entity.mention_count),
