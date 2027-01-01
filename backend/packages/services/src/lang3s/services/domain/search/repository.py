@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal
@@ -19,7 +20,6 @@ from sqlalchemy import (
     false,
     func,
     literal,
-    not_,
     null,
     select,
     true,
@@ -27,6 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from lang3s.core import config, get_logger
 from lang3s.nlp.schema.search import AnnotationSearch, SearchResult
@@ -43,6 +44,18 @@ _MAX_SEMANTIC_HITS = 200
 _RRF_K = 60
 _STATEMENT_TIMEOUT = "10s"
 _QUERY_CANCELED = "57014"
+# Starts of the Unicode names of letters in scripts that the keyword index splits into pairs or single characters.
+_PAIRED_SCRIPTS = (
+    "CJK",
+    "IDEOGRAPHIC",
+    "HIRAGANA",
+    "KATAKANA",
+    "HALFWIDTH KATAKANA",
+    "HANGUL",
+    "HALFWIDTH HANGUL",
+    "KHMER",
+    "MYANMAR",
+)
 
 
 def fuse(keyword: Select[*tuple[Any, ...]], semantic: Select[*tuple[Any, ...]]) -> Select[*tuple[Any, ...]]:
@@ -86,11 +99,28 @@ def _timeout_as_unavailable() -> Iterator[None]:
         raise ServiceUnavailableException("The search took too long. Try a simpler query") from None
 
 
+def _splits_word(text: str, index: int) -> bool:
+    """Whether ``index`` is inside a run of letters or of digits, which the keyword index keeps whole.
+
+    Scripts that it splits into pairs or single characters, like Japanese and Korean, have no such runs.
+    """
+    if not 0 < index < len(text):
+        return False
+    before, after = text[index - 1], text[index]
+    return (before.isdigit() and after.isdigit()) or (_is_unpaired_letter(before) and _is_unpaired_letter(after))
+
+
+def _is_unpaired_letter(char: str) -> bool:
+    # Combining marks (M) belong to the letter before them.
+    return unicodedata.category(char)[0] in "LM" and not unicodedata.name(char, "").startswith(_PAIRED_SCRIPTS)
+
+
 def _keyword_ranges(text: str, terms: tuple[str, ...], positions: list[list[int]]) -> list[TextRange]:
     """Return the sorted ranges of ``terms`` in ``text``, with overlapping ones merged.
 
     ``positions`` are the [offset, length] pairs from PGroonga. It never finds a term that contains whitespace, so
     phrases are matched here as the keyword query matches them: in any case, with any or no whitespace between words.
+    Both ways also find a term inside a longer word. The index does not, so those ranges are left out.
     """
     spans = [(start, start + length) for start, length in positions]
     for words in map(str.split, terms):
@@ -100,6 +130,8 @@ def _keyword_ranges(text: str, terms: tuple[str, ...], positions: list[list[int]
 
     ranges: list[TextRange] = []
     for start, end in sorted(spans):
+        if _splits_word(text, start) or _splits_word(text, end):
+            continue
         if ranges and start < ranges[-1].end:
             ranges[-1].end = max(ranges[-1].end, end)
         else:
@@ -210,12 +242,25 @@ class SearchRepository(AnnotationSearch):
     def semantic_statement(
         self, query: SearchQuery, embedding: list[float], min_similarity: float
     ) -> Select[*tuple[Any, ...]]:
-        """Select the ``id`` and cosine similarity (``score``) of the sentences nearest to ``embedding``."""
+        """Select the ``id`` and cosine similarity (``score``) of the sentences nearest to ``embedding``.
+
+        If ``query`` excludes something, sequential scans must be off.
+        """
         vector = cast(embedding, HALFVEC(config.semantic_embedding_dimension))
         distance = TextAnnotationModel.embedding.cosine_distance(vector).label("distance")
         nearest = select(TextAnnotationModel.id, distance).where(*_is_searchable_sentence())
         if query.excluded is not None:
-            nearest = nearest.where(not_(TextAnnotationModel.content.bool_op("&@~")(cast(query.excluded, Text))))
+            # Outside a scan of the keyword index, PGroonga matches by other rules: "art" would exclude "party". The
+            # lookup has no other condition, so that Postgres cannot choose another index for it. It is materialized,
+            # because Postgres would otherwise repeat it for every partition.
+            annotation = aliased(TextAnnotationModel)
+            excluded = (
+                select(annotation.id)
+                .where(annotation.content.bool_op("&@~")(cast(query.excluded, Text)))
+                .cte("excluded")
+                .prefix_with("MATERIALIZED")
+            )
+            nearest = nearest.where(TextAnnotationModel.id.not_in(select(excluded.c.id)))
         # The index gives the nearest sentences only for this exact order and limit, so the minimum is applied outside.
         hits = nearest.order_by(distance).limit(_MAX_SEMANTIC_HITS).subquery("nearest")
         # Compares the distance and not the similarity: Postgres sorts NaN above every number.
@@ -238,7 +283,7 @@ class SearchRepository(AnnotationSearch):
             ServiceUnavailableException: If a statement exceeds the time limit.
         """
         settings = {"statement_timeout": _STATEMENT_TIMEOUT}
-        if mode != "semantic":
+        if mode != "semantic" or query.excluded is not None:
             settings["enable_seqscan"] = "off"
         if mode != "keyword":
             settings |= {"hnsw.ef_search": str(_MAX_SEMANTIC_HITS), "hnsw.iterative_scan": "strict_order"}

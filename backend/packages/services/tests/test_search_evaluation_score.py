@@ -33,8 +33,9 @@ PASSWORD = "s3cret/pa55"
 SERVER_URL = "postgresql://admin:s3cret%2Fpa55@db.invalid:6543/live"
 TEMPORARY = re.compile(r"lang3s_search_check_[0-9a-f]+")
 
-CURRENT, BIGRAM, MECAB = "TokenBigramSplitSymbolAlphaDigit", "TokenBigram", "TokenMecab"
-TOKENIZERS = (CURRENT, BIGRAM, MECAB)
+CURRENT, SPLIT, MECAB = "TokenBigram", "TokenBigramSplitSymbolAlphaDigit", "TokenMecab"
+TOKENIZERS = (CURRENT, SPLIT, MECAB)
+MODES = ("semantic", "keyword", "hybrid")
 
 
 class FakeDriverError(Exception):
@@ -182,7 +183,7 @@ def test_use_tokenizer_refuses_an_unknown_name():
 
 DIMENSION = config.semantic_embedding_dimension
 
-# Each question as written and short. In the parsed query, the quoted words are one term.
+# Each question as written and short.
 MARXISM, MARXISM_SHORT = "When did Marxism develop?", "marxism develop"
 QUIXOTE, QUIXOTE_SHORT = 'Who wrote "Don Quixote" (novel)?', "wrote don quixote novel"
 RAP, RAP_SHORT = "¿Cuál es el origen del rap?", "el origen del rap"
@@ -211,8 +212,8 @@ ENGLISH_PASSAGES = {
 OTHER_PASSAGES = {"x1": "uno", "x2": "dos", "x3": "tres"}
 
 type Question = tuple[str, list[str], list[str]]
-# Text of the question, mode, whether any word is enough, and tokenizer (None for semantic).
-type Search = tuple[str, str, bool, str | None]
+# Text of the question, mode, and tokenizer (None for semantic).
+type Search = tuple[str, str, str | None]
 
 
 def write_language(folder: Path, language: str, questions: list[Question], passages: dict[str, str]) -> None:
@@ -240,10 +241,6 @@ def sample_dir(tmp_path: Path) -> Path:
     return folder
 
 
-def terms(pgroonga: str) -> tuple[str, ...]:
-    return tuple(re.findall(r'"((?:\\.|[^"\\])+)"', pgroonga))
-
-
 class FakeSearch:
     """The model and the search results. ``rankings`` holds the passage of each sentence found, best first."""
 
@@ -254,7 +251,7 @@ class FakeSearch:
         self.databases: list[str] = []
         self.tokenizer: str | None = None
         written = (*ENGLISH, RAP, RAP_SHORT, MORIGAMI, MORIGAMI_SHORT, INCHES_SHORT)
-        self._questions = {terms(parse_query(text).pgroonga): text for text in written}
+        self._questions = {parse_query(text): text for text in written}
 
     def store_passages(self, conn: Any, *_: Any, **__: Any) -> None:
         self.databases.append(conn.engine.url.database)
@@ -288,12 +285,8 @@ class FakeSearch:
         limit: int,
     ) -> tuple[list[SentenceSearchItem], int]:
         assert session.get_bind().engine.url.database == self.databases[-1]
-        operators = re.sub(r'"(?:\\.|[^"\\])+"', "", query.pgroonga).split()
-        assert set(operators) <= {"OR"}, query.pgroonga
-        words = terms(query.pgroonga)
-        assert len(operators) in (0, len(words) - 1), query.pgroonga
-        tokenizer = None if mode == "semantic" else self.tokenizer
-        search = (self._questions[words], mode, bool(operators), tokenizer)
+        assert query in self._questions, f"not the query that the API makes of a question: {query}"
+        search = (self._questions[query], mode, None if mode == "semantic" else self.tokenizer)
         self.calls.append((search, embedding, min_similarity))
         if search in self.errors:
             raise self.errors[search]
@@ -342,12 +335,12 @@ def assert_scores(
     short: tuple[float, float],
     failed: tuple[int, int] = (0, 0),
 ) -> None:
-    """Check the row of a setting (mode, words and tokenizer).
+    """Check the row of a setting (mode and tokenizer).
 
     Its columns are nDCG@10 and recall@100 as written, both for the short form, both differences, and the number of
     failed questions as written and short.
     """
-    rows = [cells[3:] for cells in printed_rows(output, language) if cells[:3] == setting.split()]
+    rows = [cells[2:] for cells in printed_rows(output, language) if cells[:2] == setting.split()]
     assert len(rows) == 1, f"{language} {setting}: {rows}\n{output}"
     differences = (short[0] - written[0], short[1] - written[1])
     assert [float(cell) for cell in rows[0]] == pytest.approx([*written, *short, *differences, *failed], abs=0.001)
@@ -358,42 +351,41 @@ def test_every_mode_is_scored_for_both_forms_of_each_question(
 ):
     # The discounts of ranks 1 to 3 are 1, 0.6309 and 0.5, so the ideal gain of two relevant passages is 1.6309.
     search.rankings = {
-        (MARXISM, "semantic", False, None): ["p1", "p3", "p1", "p2"],  # 1.5 / 1.6309 = 0.9197, recall 1
-        (MARXISM_SHORT, "semantic", False, None): ["p3", "p2"],  # 0.6309 / 1.6309 = 0.3869, recall 0.5
-        (QUIXOTE_SHORT, "semantic", False, None): ["p1", "p2", "p4"],  # 0.5, recall 1
-        (MARXISM, "keyword", True, MECAB): ["p3", "p1"],  # 0.3869, recall 0.5
-        (MARXISM_SHORT, "keyword", True, MECAB): ["p1", "p1", "p2"],  # 1, recall 1
-        (QUIXOTE_SHORT, "keyword", True, MECAB): ["o1", "p4"],  # 0.6309, recall 1
-        (MARXISM, "hybrid", False, CURRENT): ["p2", "p1"],  # 1, recall 1
-        (QUIXOTE, "hybrid", False, CURRENT): ["p3", "p4"],  # 0.6309, recall 1
-        (MARXISM_SHORT, "hybrid", False, CURRENT): ["p1"],  # 1 / 1.6309 = 0.6131, recall 0.5
-        (RAP, "keyword", True, BIGRAM): ["x3", "x1"],  # 0.6309, recall 1
-        (RAP_SHORT, "keyword", True, BIGRAM): ["x1"],  # 1, recall 1
+        (MARXISM, "semantic", None): ["p1", "p3", "p1", "p2"],  # 1.5 / 1.6309 = 0.9197, recall 1
+        (MARXISM_SHORT, "semantic", None): ["p3", "p2"],  # 0.6309 / 1.6309 = 0.3869, recall 0.5
+        (QUIXOTE_SHORT, "semantic", None): ["p1", "p2", "p4"],  # 0.5, recall 1
+        (MARXISM, "keyword", MECAB): ["p3", "p1"],  # 0.3869, recall 0.5
+        (MARXISM_SHORT, "keyword", MECAB): ["p1", "p1", "p2"],  # 1, recall 1
+        (QUIXOTE_SHORT, "keyword", MECAB): ["o1", "p4"],  # 0.6309, recall 1
+        (MARXISM, "hybrid", CURRENT): ["p2", "p1"],  # 1, recall 1
+        (QUIXOTE, "hybrid", CURRENT): ["p3", "p4"],  # 0.6309, recall 1
+        (MARXISM_SHORT, "hybrid", CURRENT): ["p1"],  # 1 / 1.6309 = 0.6131, recall 0.5
+        (RAP, "keyword", SPLIT): ["x3", "x1"],  # 0.6309, recall 1
+        (RAP_SHORT, "keyword", SPLIT): ["x1"],  # 1, recall 1
     }
 
     score(sample_dir, SERVER_URL)
 
     output = capsys.readouterr().out
-    assert_scores(output, "English", "semantic - -", written=(0.4599, 0.5), short=(0.4434, 0.75))
-    assert_scores(output, "English", f"keyword any {MECAB}", written=(0.1934, 0.25), short=(0.8155, 1.0))
-    assert_scores(output, "English", f"hybrid all {CURRENT}", written=(0.8155, 1.0), short=(0.3066, 0.25))
-    assert_scores(output, "English", f"keyword all {MECAB}", written=(0, 0), short=(0, 0))
-    assert_scores(output, "Spanish", f"keyword any {BIGRAM}", written=(0.6309, 1), short=(1, 1))
-    assert_scores(output, "Japanese", f"keyword any {BIGRAM}", written=(0, 0), short=(0, 0))
+    assert_scores(output, "English", "semantic -", written=(0.4599, 0.5), short=(0.4434, 0.75))
+    assert_scores(output, "English", f"keyword {MECAB}", written=(0.1934, 0.25), short=(0.8155, 1.0))
+    assert_scores(output, "English", f"hybrid {CURRENT}", written=(0.8155, 1.0), short=(0.3066, 0.25))
+    assert_scores(output, "English", f"keyword {CURRENT}", written=(0, 0), short=(0, 0))
+    assert_scores(output, "Spanish", f"keyword {SPLIT}", written=(0.6309, 1), short=(1, 1))
+    assert_scores(output, "Japanese", f"keyword {SPLIT}", written=(0, 0), short=(0, 0))
+
+    # The tokenizer that the app uses comes first.
+    settings = [cells[:2] for cells in printed_rows(output, "English") if cells and cells[0] in MODES]
+    assert settings[:3] == [["semantic", "-"], ["keyword", CURRENT], ["hybrid", CURRENT]]
+    assert len(settings) == 1 + 2 * len(TOKENIZERS)
 
     # Every setting was searched, with the minimum of the API and the embedding of the question with all words.
     assert {call for call, _, _ in search.calls if call[0] in ENGLISH} == {
-        *((question, "semantic", False, None) for question in ENGLISH),
-        *(
-            (question, mode, any_word, tokenizer)
-            for question in ENGLISH
-            for mode in ("keyword", "hybrid")
-            for any_word in (False, True)
-            for tokenizer in TOKENIZERS
-        ),
+        *((question, "semantic", None) for question in ENGLISH),
+        *((question, mode, tokenizer) for question in ENGLISH for mode in MODES[1:] for tokenizer in TOKENIZERS),
     }
     assert {minimum for _, _, minimum in search.calls} == {0.37}
-    for (question, mode, _, _), embedding, _ in search.calls:
+    for (question, mode, _), embedding, _ in search.calls:
         if mode != "keyword":
             assert embedding == pytest.approx(search.vector(parse_query(question).semantic_text).tolist())
 
@@ -407,12 +399,12 @@ def test_every_mode_is_scored_for_both_forms_of_each_question(
 def test_a_passage_after_many_sentences_of_another_is_still_ranked(
     search: FakeSearch, sample_dir: Path, capsys: pytest.CaptureFixture[str]
 ):
-    search.rankings = {(QUIXOTE, "semantic", False, None): ["p3"] * 150 + ["p4"]}
+    search.rankings = {(QUIXOTE, "semantic", None): ["p3"] * 150 + ["p4"]}
 
     score(sample_dir, SERVER_URL)
 
     # p4 is the second passage: 0.6309 and recall 1 for one of the two questions.
-    assert_scores(capsys.readouterr().out, "English", "semantic - -", written=(0.3155, 0.5), short=(0, 0))
+    assert_scores(capsys.readouterr().out, "English", "semantic -", written=(0.3155, 0.5), short=(0, 0))
 
 
 def test_failed_questions_score_zero_and_are_counted(
@@ -425,24 +417,24 @@ def test_failed_questions_score_zero_and_are_counted(
         (INCHES, ["p1"], ["p3"]),
     ]
     write_language(sample_dir, "en", questions, ENGLISH_PASSAGES)
-    search.errors = {(MARXISM, "keyword", True, BIGRAM): ServiceUnavailableException("The search took too long")}
+    search.errors = {(MARXISM, "keyword", CURRENT): ServiceUnavailableException("The search took too long")}
     search.rankings = {
-        (QUIXOTE, "keyword", True, BIGRAM): ["p4"],
-        (INCHES_SHORT, "keyword", True, BIGRAM): ["p3", "p1"],
+        (QUIXOTE, "keyword", CURRENT): ["p4"],
+        (INCHES_SHORT, "keyword", CURRENT): ["p3", "p1"],
     }
 
     score(sample_dir, SERVER_URL)
 
     output = capsys.readouterr().out
-    keyword = f"keyword any {BIGRAM}"
+    keyword = f"keyword {CURRENT}"
     assert_scores(output, "English", keyword, written=(1 / 3, 1 / 3), short=(0.2103, 1 / 3), failed=(2, 0))
-    assert_scores(output, "English", f"keyword any {MECAB}", written=(0, 0), short=(0, 0), failed=(1, 0))
-    assert_scores(output, "English", "semantic - -", written=(0, 0), short=(0, 0), failed=(1, 0))
-    assert_scores(output, "Spanish", "semantic - -", written=(0, 0), short=(0, 0))
+    assert_scores(output, "English", f"keyword {MECAB}", written=(0, 0), short=(0, 0), failed=(1, 0))
+    assert_scores(output, "English", "semantic -", written=(0, 0), short=(0, 0), failed=(1, 0))
+    assert_scores(output, "Spanish", "semantic -", written=(0, 0), short=(0, 0))
 
 
 def test_any_other_error_stops_the_run_and_drops_the_database(search: FakeSearch, server: FakeServer, sample_dir: Path):
-    search.errors = {(QUIXOTE, "hybrid", False, CURRENT): RuntimeError("index is broken")}
+    search.errors = {(QUIXOTE, "hybrid", CURRENT): RuntimeError("index is broken")}
 
     with pytest.raises(RuntimeError, match="index is broken"):
         score(sample_dir, SERVER_URL)

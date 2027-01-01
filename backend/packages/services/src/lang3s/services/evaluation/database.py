@@ -24,8 +24,8 @@ from lang3s.services.db import ExtensionError, SchemaStepError, create_schema
 from .errors import EvaluationError
 from .sample import Passage
 
-CURRENT_TOKENIZER = "TokenBigramSplitSymbolAlphaDigit"
-TOKENIZERS = (CURRENT_TOKENIZER, "TokenBigram", "TokenMecab")
+CURRENT_TOKENIZER = "TokenBigram"
+TOKENIZERS = (CURRENT_TOKENIZER, "TokenBigramSplitSymbolAlphaDigit", "TokenMecab")
 
 _CONTENT_INDEX = "idx_text_annotations_content_fts"
 _ROWS_PER_INSERT = 1_000

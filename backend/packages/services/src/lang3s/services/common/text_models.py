@@ -270,7 +270,8 @@ class TextAnnotationModel(Base):
             "idx_text_annotations_content_fts",
             "content",
             postgresql_using="pgroonga",
-            postgresql_with={"tokenizer": "'TokenBigramSplitSymbolAlphaDigit'"},
+            # Keeps runs of letters and of digits whole, so that "art" does not find "party".
+            postgresql_with={"tokenizer": "'TokenBigram'"},
         ),
         Index(
             "idx_text_annotations_normalized_fts",

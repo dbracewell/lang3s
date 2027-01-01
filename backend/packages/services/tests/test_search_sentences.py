@@ -1,4 +1,4 @@
-"""Story 204-sentence-search-api: ``GET /search/sentences`` and the SQL behind it (criteria 1 to 6, 8 and 9).
+"""Stories 204-sentence-search-api and 220-keyword-matching: ``GET /search/sentences`` and the SQL behind it.
 
 PGroonga and pgvector indexes exist only in Postgres. The tests therefore
 
@@ -121,7 +121,8 @@ def test_fuse_returns_each_sentence_once_with_its_rrf_score(
 def _match_positions(content: str, terms: list[str]) -> list[list[int]]:
     """``pgroonga_match_positions_character``: the [offset, length] of each match, in characters.
 
-    Like the real function, it never finds a term that contains whitespace.
+    Like the real function, it never finds a term that contains whitespace, and it finds a term inside a longer word,
+    which the index does not.
     """
     words = [term for term in terms if not re.search(r"\s", term)]
     matches = (match for word in words for match in re.finditer(re.escape(word), content, re.IGNORECASE))
@@ -289,13 +290,18 @@ def test_items_are_ranked_and_say_how_and_where_they_matched(
 @pytest.mark.parametrize(
     ("q", "marked"),
     [
-        # Every spelling that the keyword query for a phrase matches in Postgres.
+        # Phrases, in any case and with any whitespace.
         pytest.param('"prime minister"', "the [prime minister] spoke", id="same spelling"),
         pytest.param('"prime minister"', "the [Prime Minister] spoke", id="other case"),
         pytest.param('"prime minister"', "the [prime  minister] spoke", id="two spaces"),
         pytest.param('"prime minister"', "the [prime\nminister] spoke", id="line break"),
         pytest.param('"prime minister"', "the [primeminister] spoke", id="no space"),
-        pytest.param('"prime minister"', "two [prime minister]s and a sub[prime minister]", id="inside words"),
+        pytest.param(
+            '"prime minister"',
+            "two prime ministers, a subprime minister and a [prime minister]",
+            id="phrase that ends inside a word",
+        ),
+        pytest.param('"10 percent"', "110 percent or [10 percent]", id="phrase that starts inside a number"),
         pytest.param(
             '"prime minister"', "prime, minister or prime-minister, but [prime minister]", id="punctuation between"
         ),
@@ -304,9 +310,24 @@ def test_items_are_ranked_and_say_how_and_where_they_matched(
         pytest.param('"prime minister" OR minister', "a [prime minister] and a [minister]", id="word inside phrase"),
         pytest.param('"prime minister" OR "minister spoke"', "the [prime minister spoke]", id="overlapping phrases"),
         pytest.param('"prime minister"', "\U0001f600 a [prime minister] \U0001f600 [prime minister]", id="emoji"),
+        # Only whole words match. The index never splits a run of letters, or of digits.
+        pytest.param("art", "[Art]: a party, an artist and a smart [art]'s start", id="letters around a word"),
+        pytest.param("art policy", "the party [policy]", id="only inside another word"),
+        pytest.param("caf", "a café or a [caf]", id="accented letter"),
+        pytest.param("cafe", "cafe\u0301 or [cafe]", id="letter with a combining accent"),
+        pytest.param("мир", "мировой [мир]", id="Cyrillic"),
+        pytest.param("19", "COVID[19] and COVID-[19], not 2019 or 190", id="digits"),
+        pytest.param("COVID", "[COVID]19 and [COVID]-19", id="letters next to digits"),
+        pytest.param("C++", "[C++], [C++]20", id="symbols"),
+        # The index splits Japanese and Korean into pairs, so a word is found inside a longer run.
+        pytest.param("首相", "日本の[首相]が[首相]官邸で", id="Japanese"),
+        pytest.param("京都", "[京都]から東[京都]へ", id="kanji inside a word"),
+        pytest.param("サッカー", "女子[サッカー]部", id="katakana next to kanji"),
+        pytest.param("한국", "[한국]어를 배우는 [한국] 학생", id="Korean"),
+        pytest.param("AI", "生成[AI]技術はFAIRではない", id="Latin letters next to Japanese"),
     ],
 )
-def test_phrase_ranges_cover_the_whole_phrase_and_never_overlap(corpus: _Corpus, q: str, marked: str):
+def test_ranges_cover_whole_words_and_phrases_and_never_overlap(corpus: _Corpus, q: str, marked: str):
     """``marked`` is the sentence with its expected ranges in square brackets."""
     corpus.add("a", re.sub(r"[\[\]]", "", marked), keyword=1)
 
@@ -375,7 +396,16 @@ def test_semantic_statement_leaves_out_sentences_with_an_excluded_term():
 
     sql, values = _compile(repository.semantic_statement(query, _vector(1), 0.35))
 
-    assert re.search(r"\b(NOT|EXCEPT)\b.*&@~", sql, re.DOTALL), sql
+    # Applied to each sentence without the index, the condition would use other rules and find "war" in "toward".
+    # A plain subquery would look the term up again for every partition of the table. A materialized CTE does it once.
+    assert sql.count("&@~") == 1, sql
+    lookup = re.search(
+        r"\b(\w+) AS MATERIALIZED\s*\(SELECT \S*\bid(?: AS \w+)?\s+FROM text_annotations\b[^()]*"
+        r"WHERE [^&]*\bcontent &@~",
+        sql,
+    )
+    assert lookup, sql
+    assert re.search(rf"\btext_annotations\.id NOT IN \(SELECT {lookup[1]}\.id\s+FROM {lookup[1]}\)", sql), sql
     assert '"tax cut" OR "war"' in values
     assert "tax cut" not in sql
 
@@ -398,12 +428,22 @@ def test_keyword_statement_ranks_matching_sentences_by_tf_idf():
 
 
 @pytest.mark.parametrize(
-    ("mode", "settings_before"),
+    ("q", "mode", "settings_before"),
     [
         # A sequential scan would return an error or no score for the keyword condition.
-        ("keyword", {"&@~": {("enable_seqscan", "off")}}),
-        ("semantic", {"<=>": {("hnsw.ef_search", "200"), ("hnsw.iterative_scan", "strict_order")}}),
+        ("tax", "keyword", {"&@~": {("enable_seqscan", "off")}}),
+        ("tax", "semantic", {"<=>": {("hnsw.ef_search", "200"), ("hnsw.iterative_scan", "strict_order")}}),
+        # An excluded term has to be looked up in the index too.
         (
+            "tax NOT war",
+            "semantic",
+            {
+                "&@~": {("enable_seqscan", "off")},
+                "<=>": {("hnsw.ef_search", "200"), ("hnsw.iterative_scan", "strict_order")},
+            },
+        ),
+        (
+            "tax",
             "hybrid",
             {
                 "&@~": {("enable_seqscan", "off")},
@@ -413,9 +453,9 @@ def test_keyword_statement_ranks_matching_sentences_by_tf_idf():
     ],
 )
 def test_settings_come_first_and_end_with_the_transaction(
-    corpus: _Corpus, mode: Mode, settings_before: dict[str, set[tuple[str, str]]]
+    corpus: _Corpus, q: str, mode: Mode, settings_before: dict[str, set[tuple[str, str]]]
 ):
-    corpus.search("tax", mode, fixed_hits=False)
+    corpus.search(q, mode, fixed_hits=False)
 
     log = corpus.session.log
     for operator, settings in settings_before.items():
