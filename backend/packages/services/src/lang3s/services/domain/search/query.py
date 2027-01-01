@@ -2,11 +2,11 @@
 
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
 
-type _TokenKind = Literal["term", "operator", "(", ")"]
+type _TokenKind = Literal["word", "phrase", "operator", "(", ")"]
 
 MAX_NESTED_BRACKETS = 10
 
@@ -19,8 +19,10 @@ _TOKEN = re.compile(r'"(?P<phrase>[^"]*)(?P<closing_quote>"?)|(?P<bracket>[()])|
 
 class _Token(NamedTuple):
     kind: _TokenKind
+    """An unquoted word is a "word", and a phrase or any text in quotes a "phrase"."""
+
     text: str
-    """What to search for by keyword, if this is a term."""
+    """What to search for by keyword, if this is a word or phrase."""
 
     typed: str
 
@@ -34,7 +36,10 @@ class SearchQuery:
     """A parsed search query."""
 
     pgroonga: str
-    """The whole query in PGroonga's syntax, in which every term is a quoted string."""
+    """The whole query in PGroonga's syntax, in which every term is a quoted string.
+
+    Common words that are ignored for matching are in it, because they add to the score of a match.
+    """
 
     semantic_text: str
     """The words and phrases to search by meaning, as typed, without operators and excluded terms."""
@@ -44,6 +49,9 @@ class SearchQuery:
 
     excluded: str | None
     """A PGroonga query that matches everything under a NOT, or None if the query has no NOT."""
+
+    loose_words: tuple[str, ...]
+    """The words that may be ignored for matching if they are common: wanted, without quotes, and not joined by AND."""
 
 
 @dataclass(frozen=True)
@@ -57,6 +65,27 @@ class _Operand:
         return f"({self.pgroonga})" if self.is_compound else self.pgroonga
 
 
+@dataclass(frozen=True)
+class _Wanted:
+    """A term or group to search for."""
+
+    whole: _Operand
+    matching: _Operand | None
+    """``whole`` without the common words, or None if it has nothing else to search for."""
+
+    loose_words: tuple[str, ...] = ()
+    is_word: bool = False
+
+
+@dataclass
+class _Alternative:
+    """The terms to search for that AND joins. There are none if all of them are under a NOT."""
+
+    operands: list[_Wanted] = field(default_factory=list)
+    is_joined: bool = False
+    """Whether there is an AND, also if it only joins a term under a NOT."""
+
+
 @dataclass
 class _Group:
     """The query, or a part of it in brackets, while it is being read."""
@@ -65,8 +94,7 @@ class _Group:
     is_excluded: bool = False
     """Whether this group is under a NOT, its own or that of a group around it."""
 
-    alternatives: list[list[_Operand]] = field(default_factory=list)
-    """The terms to search for. Those joined by AND are in one list, which is empty if all of them are under a NOT."""
+    alternatives: list[_Alternative] = field(default_factory=list)
 
     unwanted: list[_Operand] = field(default_factory=list)
     """The terms under a NOT, which exclude from the whole group."""
@@ -94,6 +122,7 @@ class _Group:
                 raise SearchQueryError(f"{operator} needs a term before it")
             if operator == "AND":
                 self.joins_next = True
+                self.alternatives[-1].is_joined = True
             else:
                 self._check_has_wanted()
                 self.needs_wanted = True
@@ -105,20 +134,43 @@ class _Group:
         self.operator = None
         return is_negated
 
-    def add_operand(self, operand: _Operand, is_negated: bool) -> None:
+    def add_operand(self, operand: _Wanted, is_negated: bool) -> None:
         if not self.joins_next:
-            self.alternatives.append([])
+            self.alternatives.append(_Alternative())
         self.joins_next = False
         if is_negated:
-            self.unwanted.append(operand)
+            self.unwanted.append(operand.whole)
         else:
-            self.alternatives[-1].append(operand)
+            self.alternatives[-1].operands.append(operand)
             self.needs_wanted = False
 
-    def finish(self) -> _Operand:
+    def finish(self) -> _Wanted:
         self._check_operator_has_term()
         self._check_has_wanted()
-        alternatives = [operands for operands in self.alternatives if operands]
+        whole: list[list[_Operand]] = []
+        matching: list[list[_Operand]] = []
+        loose_words: list[str] = []
+        for alternative in self.alternatives:
+            operands = alternative.operands
+            if not operands:
+                continue
+            whole.append([operand.whole for operand in operands])
+            if alternative.is_joined:
+                # What AND joins is deliberate, so it stays, even if it has only common words.
+                matching.append([operand.matching or operand.whole for operand in operands])
+            elif operands[0].matching:
+                matching.append([operands[0].matching])
+            for operand in operands:
+                if not (alternative.is_joined and operand.is_word):
+                    loose_words += operand.loose_words
+        return _Wanted(
+            whole=self._combine(whole),
+            matching=self._combine(matching) if matching else None,
+            loose_words=tuple(loose_words),
+        )
+
+    def _combine(self, alternatives: list[list[_Operand]]) -> _Operand:
+        """Join ``alternatives`` by OR, and exclude what is under a NOT."""
         wanted = alternatives[0] if len(alternatives) == 1 else [_any_of([_all_of(each) for each in alternatives])]
         return _all_of([*wanted, *(_Operand(f"-{operand}") for operand in self.unwanted)])
 
@@ -131,7 +183,7 @@ class _Group:
             raise SearchQueryError("NOT only excludes, so it needs a term to search for next to it")
 
 
-def parse_query(q: str) -> SearchQuery:
+def parse_query(q: str, common: Collection[str] = ()) -> SearchQuery:
     """Parse a search query. NOT binds tightest, then AND, then OR. A space means OR.
 
     A NOT excludes from everything in the same brackets, wherever it stands in them. Each side of an OR that is written
@@ -141,6 +193,9 @@ def parse_query(q: str) -> SearchQuery:
     typed.
 
     Repeats of a part in the same brackets are dropped, because each one would make the search slower.
+
+    ``common`` are words to ignore for matching, spelled as in ``loose_words``. They only add to the score of a match.
+    They are ignored only where they are loose, and not if the query would have nothing else to search for.
 
     Raises:
         SearchQueryError: If the query has a syntax error, no term, too many nested brackets, or only excludes.
@@ -160,9 +215,13 @@ def parse_query(q: str) -> SearchQuery:
             groups.append(_Group(is_negated=is_negated, is_excluded=is_negated or group.is_excluded))
             continue
 
-        if token.kind == "term":
+        if token.kind in ("word", "phrase"):
             is_negated = group.take_not()
-            operand = _Operand(_quote(token.text))
+            whole = _Operand(quote_term(token.text))
+            operand = _Wanted(whole, matching=whole)
+            if token.kind == "word":
+                is_common = token.text in common
+                operand = _Wanted(whole, None if is_common else whole, loose_words=(token.text,), is_word=True)
             if not is_negated and not group.is_excluded:
                 terms.append(token)
         else:
@@ -177,17 +236,20 @@ def parse_query(q: str) -> SearchQuery:
         group.add_operand(operand, is_negated)
         # A NOT inside another NOT does not exclude anything by itself.
         if is_negated and not group.is_excluded:
-            excluded.append(operand)
+            excluded.append(operand.whole)
 
     if len(groups) > 1:
         raise SearchQueryError("An opening bracket is not closed")
     if groups[0].is_empty:
         raise SearchQueryError("The query has no words to search for")
+    query = groups[0].finish()
     return SearchQuery(
-        pgroonga=groups[0].finish().pgroonga,
+        # Only sentences that match the first part match both. If nothing is ignored, the parts are equal.
+        pgroonga=_all_of([query.matching or query.whole, query.whole]).pgroonga,
         semantic_text=" ".join(term.typed for term in terms),
         highlight_terms=tuple(_without_repeats([term.text for term in terms])),
         excluded=_any_of(excluded).pgroonga if excluded else None,
+        loose_words=tuple(_without_repeats(list(query.loose_words))),
     )
 
 
@@ -200,12 +262,12 @@ def _tokens(q: str) -> Iterator[_Token]:
                 raise SearchQueryError("A quote is not closed")
             if not phrase.strip():
                 raise SearchQueryError("There is nothing between the quotes")
-            yield _Token("term", phrase.strip(), phrase.strip())
+            yield _Token("phrase", phrase.strip(), phrase.strip())
         elif word is not None:
             if word in ("AND", "OR", "NOT"):
                 yield _Token("operator", word, word)
             elif text := _strip_punctuation(word):
-                yield _Token("term", text, word)
+                yield _Token("word", text, word)
         else:
             bracket = match["bracket"]
             yield _Token("(" if bracket == "(" else ")", bracket, bracket)
@@ -219,7 +281,8 @@ def _strip_punctuation(word: str) -> str:
     return word.strip("".join(punctuation.difference(_NAME_MARKS)))
 
 
-def _quote(term: str) -> str:
+def quote_term(term: str) -> str:
+    """Return the PGroonga query for a word or phrase."""
     escaped = term.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 

@@ -197,6 +197,110 @@ export type DocumentListResponse = {
 };
 
 /**
+ * DocumentSearchItem
+ *
+ * A document that matched the criteria at the positions ``matched``, with up to 3 of the matching sentences.
+ */
+export type DocumentSearchItem = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Score
+     */
+    score: number;
+    /**
+     * Matched
+     */
+    matched: Array<number>;
+    /**
+     * Sentences
+     */
+    sentences: Array<DocumentSearchSentence>;
+};
+
+/**
+ * DocumentSearchRequest
+ *
+ * Body of ``POST /search/documents``.
+ */
+export type DocumentSearchRequest = {
+    /**
+     * Cursor
+     */
+    cursor?: number;
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Criteria
+     */
+    criteria: Array<TextCriterion | TopicCriterion | KbEntityCriterion | SimilarDocumentCriterion | SimilarSentenceCriterion>;
+};
+
+/**
+ * DocumentSearchResponse
+ *
+ * One page of documents, best match first. ``missing`` are the positions of criteria whose example is unknown.
+ */
+export type DocumentSearchResponse = {
+    /**
+     * Items
+     */
+    items: Array<DocumentSearchItem>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+    /**
+     * Missing
+     */
+    missing: Array<number>;
+};
+
+/**
+ * DocumentSearchSentence
+ *
+ * A sentence that matched ``criteria``, given by position. ``ranges`` are its keyword matches.
+ */
+export type DocumentSearchSentence = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Text
+     */
+    text: string;
+    /**
+     * Criteria
+     */
+    criteria: Array<number>;
+    /**
+     * Ranges
+     */
+    ranges: Array<TextRange>;
+};
+
+/**
  * DocumentsDeleteAllResponse
  *
  * The number of documents ``DELETE /documents`` deleted.
@@ -850,6 +954,26 @@ export type KbCoOccurringEntity = {
 };
 
 /**
+ * KBEntityCriterion
+ *
+ * Matches documents that mention the entity.
+ */
+export type KbEntityCriterion = {
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Type
+     */
+    type: 'kb_entity';
+    /**
+     * Kb Entity Id
+     */
+    kb_entity_id: number;
+};
+
+/**
  * KBEntityEventItem
  *
  * An event in which a mention linked to a KB entity participates as an argument.
@@ -1393,6 +1517,46 @@ export type SentenceSearchResponse = {
     previous_cursor?: number | null;
 };
 
+/**
+ * SimilarDocumentCriterion
+ *
+ * Matches documents that are similar to this one.
+ */
+export type SimilarDocumentCriterion = {
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Type
+     */
+    type: 'similar_document';
+    /**
+     * Document Id
+     */
+    document_id: string;
+};
+
+/**
+ * SimilarSentenceCriterion
+ *
+ * Matches documents with a sentence that is similar to this one.
+ */
+export type SimilarSentenceCriterion = {
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Type
+     */
+    type: 'similar_sentence';
+    /**
+     * Sentence Id
+     */
+    sentence_id: string;
+};
+
 export type SortOrder = 'asc' | 'desc';
 
 /**
@@ -1503,6 +1667,27 @@ export type TextAnnotation = {
 };
 
 /**
+ * TextCriterion
+ *
+ * Matches documents with a sentence that matches ``q``, which has the syntax of ``GET /search/sentences``.
+ */
+export type TextCriterion = {
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Type
+     */
+    type: 'text';
+    /**
+     * Q
+     */
+    q: string;
+    mode?: SearchMode;
+};
+
+/**
  * TextRange
  *
  * A part of a text, as offsets in Unicode code points. ``end`` is exclusive.
@@ -1516,6 +1701,26 @@ export type TextRange = {
      * End
      */
     end: number;
+};
+
+/**
+ * TopicCriterion
+ *
+ * Matches documents with a sentence that is assigned to a topic with exactly this name.
+ */
+export type TopicCriterion = {
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Type
+     */
+    type: 'topic';
+    /**
+     * Name
+     */
+    name: string;
 };
 
 /**
@@ -3434,3 +3639,40 @@ export type SearchSentencesResponses = {
 };
 
 export type SearchSentencesResponse = SearchSentencesResponses[keyof SearchSentencesResponses];
+
+export type SearchDocumentsData = {
+    body: DocumentSearchRequest;
+    path?: never;
+    query?: never;
+    url: '/search/documents';
+};
+
+export type SearchDocumentsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+    /**
+     * Search by meaning is unavailable, or the search took too long
+     */
+    503: ErrorDetail;
+};
+
+export type SearchDocumentsError = SearchDocumentsErrors[keyof SearchDocumentsErrors];
+
+export type SearchDocumentsResponses = {
+    /**
+     * Successful Response
+     */
+    200: DocumentSearchResponse;
+};
+
+export type SearchDocumentsResponse = SearchDocumentsResponses[keyof SearchDocumentsResponses];

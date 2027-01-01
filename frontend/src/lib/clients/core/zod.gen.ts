@@ -344,6 +344,17 @@ export const zKbCoOccurringEntity = z.object({
     shared_sentence_count: z.int()
 });
 
+/**
+ * KBEntityCriterion
+ *
+ * Matches documents that mention the entity.
+ */
+export const zKbEntityCriterion = z.object({
+    required: z.boolean().optional().default(false),
+    type: z.literal('kb_entity'),
+    kb_entity_id: z.int()
+});
+
 export const zKbEntityOrderBy = z.enum([
     'mention_count',
     'document_count',
@@ -699,6 +710,28 @@ export const zSearchMode = z.enum([
     'semantic'
 ]);
 
+/**
+ * SimilarDocumentCriterion
+ *
+ * Matches documents that are similar to this one.
+ */
+export const zSimilarDocumentCriterion = z.object({
+    required: z.boolean().optional().default(false),
+    type: z.literal('similar_document'),
+    document_id: z.string()
+});
+
+/**
+ * SimilarSentenceCriterion
+ *
+ * Matches documents with a sentence that is similar to this one.
+ */
+export const zSimilarSentenceCriterion = z.object({
+    required: z.boolean().optional().default(false),
+    type: z.literal('similar_sentence'),
+    sentence_id: z.string()
+});
+
 export const zSortOrder = z.enum(['asc', 'desc']);
 
 /**
@@ -769,6 +802,18 @@ export const zDocument = z.object({
 });
 
 /**
+ * TextCriterion
+ *
+ * Matches documents with a sentence that matches ``q``, which has the syntax of ``GET /search/sentences``.
+ */
+export const zTextCriterion = z.object({
+    required: z.boolean().optional().default(false),
+    type: z.literal('text'),
+    q: z.string().min(1).max(500),
+    mode: zSearchMode.optional().default('hybrid')
+});
+
+/**
  * TextRange
  *
  * A part of a text, as offsets in Unicode code points. ``end`` is exclusive.
@@ -776,6 +821,45 @@ export const zDocument = z.object({
 export const zTextRange = z.object({
     start: z.int(),
     end: z.int()
+});
+
+/**
+ * DocumentSearchSentence
+ *
+ * A sentence that matched ``criteria``, given by position. ``ranges`` are its keyword matches.
+ */
+export const zDocumentSearchSentence = z.object({
+    id: z.string(),
+    text: z.string(),
+    criteria: z.array(z.int()),
+    ranges: z.array(zTextRange)
+});
+
+/**
+ * DocumentSearchItem
+ *
+ * A document that matched the criteria at the positions ``matched``, with up to 3 of the matching sentences.
+ */
+export const zDocumentSearchItem = z.object({
+    id: z.string(),
+    title: z.string(),
+    score: z.number(),
+    matched: z.array(z.int()),
+    sentences: z.array(zDocumentSearchSentence)
+});
+
+/**
+ * DocumentSearchResponse
+ *
+ * One page of documents, best match first. ``missing`` are the positions of criteria whose example is unknown.
+ */
+export const zDocumentSearchResponse = z.object({
+    items: z.array(zDocumentSearchItem),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish(),
+    missing: z.array(z.int())
 });
 
 /**
@@ -804,6 +888,34 @@ export const zSentenceSearchResponse = z.object({
     total_pages: z.int().optional().default(0),
     next_cursor: z.int().nullish(),
     previous_cursor: z.int().nullish()
+});
+
+/**
+ * TopicCriterion
+ *
+ * Matches documents with a sentence that is assigned to a topic with exactly this name.
+ */
+export const zTopicCriterion = z.object({
+    required: z.boolean().optional().default(false),
+    type: z.literal('topic'),
+    name: z.string()
+});
+
+/**
+ * DocumentSearchRequest
+ *
+ * Body of ``POST /search/documents``.
+ */
+export const zDocumentSearchRequest = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    criteria: z.array(z.union([
+        zTextCriterion,
+        zTopicCriterion,
+        zKbEntityCriterion,
+        zSimilarDocumentCriterion,
+        zSimilarSentenceCriterion
+    ])).min(1).max(20)
 });
 
 /**
@@ -1237,3 +1349,10 @@ export const zSearchSentencesQuery = z.object({
  * Successful Response
  */
 export const zSearchSentencesResponse = zSentenceSearchResponse;
+
+export const zSearchDocumentsBody = zDocumentSearchRequest;
+
+/**
+ * Successful Response
+ */
+export const zSearchDocumentsResponse = zDocumentSearchResponse;

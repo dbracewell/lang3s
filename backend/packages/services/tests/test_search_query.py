@@ -1,4 +1,6 @@
-"""Stories 204-sentence-search-api and 220-keyword-matching: the query syntax of ``GET /search/sentences``."""
+"""Stories 204-sentence-search-api, 220-keyword-matching and 206-document-search-api: the query syntax of search."""
+
+from collections.abc import Collection
 
 import pytest
 
@@ -256,3 +258,77 @@ def test_brackets_nest_at_most_ten_deep(opening: str):
     with pytest.raises(SearchQueryError, match="(?i:bracket)") as error:
         parse_query(nested(11))
     assert "10" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("q", "loose_words"),
+    [
+        ("tax", ("tax",)),
+        ("the capital of France", ("the", "capital", "of", "France")),
+        ("the OR tax", ("the", "tax")),
+        # As in the keyword query: without punctuation and repeats, but in the case that was typed.
+        ("¿The? tax, the (tax)", ("The", "tax", "the")),
+        # Quotes and AND make a word deliberate.
+        ('"the" tax "prime minister"', ("tax",)),
+        ("the AND tax", ()),
+        ("the capital AND tax of", ("the", "of")),
+        ("the AND NOT war tax", ("tax",)),
+        # A word is loose if it is typed loosely at least once.
+        ('"the" the AND tax the', ("the",)),
+        # An AND next to brackets joins the group and not the words in it.
+        ("(the france) AND tax", ("the", "france")),
+        ("tax AND ((the france) AND of)", ("the", "france")),
+        ("(the AND tax) france", ("france",)),
+        # Excluded words are not searched for.
+        ("minister NOT the", ("minister",)),
+        ("minister NOT (the tax) NOT (of (war))", ("minister",)),
+        ("minister (tax NOT the)", ("minister", "tax")),
+    ],
+)
+def test_loose_words_are_the_wanted_words_without_quotes_or_and(q: str, loose_words: tuple[str, ...]):
+    assert tuple(parse_query(q).loose_words) == loose_words
+
+
+@pytest.mark.parametrize(
+    ("q", "common", "pgroonga"),
+    [
+        # The query without the common words decides what matches. The whole query adds their score.
+        ("what capital", {"what"}, '"capital" ("what" OR "capital")'),
+        ("the tax cut", {"the"}, '("tax" OR "cut") ("the" OR "tax" OR "cut")'),
+        ("the capital of france", {"the", "of"}, '("capital" OR "france") ("the" OR "capital" OR "of" OR "france")'),
+        ('the "prime minister"', {"the"}, '"prime minister" ("the" OR "prime minister")'),
+        ("The tax", {"The"}, '"tax" ("The" OR "tax")'),
+        ("the climate AND policy", {"the"}, '("climate" "policy") ("the" OR ("climate" "policy"))'),
+        ("(the france) (of spain)", {"the", "of"}, '("france" OR "spain") (("the" OR "france") OR ("of" OR "spain"))'),
+        # Only the loose one of two equal words is dropped.
+        ("the (the AND tax)", {"the"}, '("the" "tax") ("the" OR ("the" "tax"))'),
+        ("(the france) AND tax", {"the"}, '("france" "tax") (("the" OR "france") "tax")'),
+        ("((the of) france) AND tax", {"the", "of"}, '("france" "tax") ((("the" OR "of") OR "france") "tax")'),
+        # A group of common words is dropped like a common word, but not if AND joins it.
+        ("(the of) tax", {"the", "of"}, '"tax" (("the" OR "of") OR "tax")'),
+        ("(the of) AND tax", {"the", "of"}, '("the" OR "of") "tax"'),
+        ("(the) AND tax", {"the"}, '"the" "tax"'),
+        ("((the of) a) AND tax", {"the", "of", "a"}, '(("the" OR "of") OR "a") "tax"'),
+        # Without the common words, nothing would be left to search for.
+        ("the", {"the"}, '"the"'),
+        ("the of", {"the", "of"}, '"the" OR "of"'),
+        ("the (of a)", {"the", "of", "a"}, '"the" OR ("of" OR "a")'),
+        ("the NOT war", {"the"}, '"the" -"war"'),
+        # Nothing is dropped.
+        ("tax cut", (), '"tax" OR "cut"'),
+        ("tax cut", {"the"}, '"tax" OR "cut"'),
+        ('"the" tax', {"the"}, '"the" OR "tax"'),
+        ("the AND tax", {"the"}, '"the" "tax"'),
+        ("tax NOT the", {"the"}, '"tax" -"the"'),
+        # What is excluded stays excluded.
+        ("the tax NOT war", {"the"}, '("tax" -"war") (("the" OR "tax") -"war")'),
+        ("the tax NOT (the cut)", {"the"}, '("tax" -("the" OR "cut")) (("the" OR "tax") -("the" OR "cut"))'),
+    ],
+)
+def test_common_words_do_not_match_by_themselves(q: str, common: Collection[str], pgroonga: str):
+    query, without_common = parse_query(q, common=common), parse_query(q)
+
+    assert query.pgroonga == pgroonga
+    # Common words are still embedded and marked.
+    for name in ("semantic_text", "highlight_terms", "excluded", "loose_words"):
+        assert getattr(query, name) == getattr(without_common, name)
