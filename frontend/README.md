@@ -105,6 +105,7 @@ src/
   routes/
     (public)/auth, install       sign-in and first-run setup
     (main)/documents             document list and document view
+    (main)/search                search of documents, sentences, topics and KB entities
     (main)/system/ontology       ontology viewer and editor
     (main)/system/metadata       metadata fields
     (main)/admin, profile        user management and the current user

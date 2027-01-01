@@ -4,7 +4,9 @@ import {
 	isConflictError,
 	isNotFoundError,
 	isPayloadTooLargeError,
+	isServiceUnavailableError,
 	isTooManyRequestsError,
+	isUnprocessableError,
 } from "#lib/features/common/errors.ts";
 
 const STATUS_CHECKS = [
@@ -12,7 +14,9 @@ const STATUS_CHECKS = [
 	["isNotFoundError", isNotFoundError, 404],
 	["isConflictError", isConflictError, 409],
 	["isPayloadTooLargeError", isPayloadTooLargeError, 413],
+	["isUnprocessableError", isUnprocessableError, 422],
 	["isTooManyRequestsError", isTooManyRequestsError, 429],
+	["isServiceUnavailableError", isServiceUnavailableError, 503],
 ] as const;
 
 describe.each(STATUS_CHECKS)("%s", (_name, check, code) => {
@@ -25,7 +29,7 @@ describe.each(STATUS_CHECKS)("%s", (_name, check, code) => {
 	});
 
 	const others: [string, unknown][] = [
-		...[400, 404, 409, 413, 429]
+		...[400, 404, 409, 413, 422, 429, 503]
 			.filter((other) => other !== code)
 			.map((other): [string, unknown] => [
 				`a ${other} error detail`,
