@@ -35,6 +35,9 @@ class SearchQueryError(ValueError):
 class SearchQuery:
     """A parsed search query."""
 
+    q: str
+    """The text that the query was parsed from."""
+
     pgroonga: str
     """The whole query in PGroonga's syntax, in which every term is a quoted string.
 
@@ -45,7 +48,7 @@ class SearchQuery:
     """The words and phrases to search by meaning, as typed, without operators and excluded terms."""
 
     highlight_terms: tuple[str, ...]
-    """The words and phrases that a match may contain."""
+    """The words and phrases used for matching, without common words that are ignored and without excluded terms."""
 
     excluded: str | None
     """A PGroonga query that matches everything under a NOT, or None if the query has no NOT."""
@@ -59,6 +62,9 @@ class _Operand:
     """A part of the query in PGroonga's syntax."""
 
     pgroonga: str
+    terms: tuple[str, ...] = ()
+    """The words and phrases to search for in this part, which are none if it is under a NOT."""
+
     is_compound: bool = False
 
     def __str__(self) -> str:
@@ -200,7 +206,7 @@ def parse_query(q: str, common: Collection[str] = ()) -> SearchQuery:
     Raises:
         SearchQueryError: If the query has a syntax error, no term, too many nested brackets, or only excludes.
     """
-    terms: list[_Token] = []
+    semantic_terms: list[str] = []
     excluded: list[_Operand] = []
     groups = [_Group()]
     for token in _tokens(q):
@@ -217,13 +223,13 @@ def parse_query(q: str, common: Collection[str] = ()) -> SearchQuery:
 
         if token.kind in ("word", "phrase"):
             is_negated = group.take_not()
-            whole = _Operand(quote_term(token.text))
+            whole = _Operand(quote_term(token.text), terms=(token.text,))
             operand = _Wanted(whole, matching=whole)
             if token.kind == "word":
                 is_common = token.text in common
                 operand = _Wanted(whole, None if is_common else whole, loose_words=(token.text,), is_word=True)
             if not is_negated and not group.is_excluded:
-                terms.append(token)
+                semantic_terms.append(token.typed)
         else:
             if len(groups) == 1:
                 raise SearchQueryError("A closing bracket has no opening bracket")
@@ -243,11 +249,13 @@ def parse_query(q: str, common: Collection[str] = ()) -> SearchQuery:
     if groups[0].is_empty:
         raise SearchQueryError("The query has no words to search for")
     query = groups[0].finish()
+    matching = query.matching or query.whole
     return SearchQuery(
+        q=q,
         # Only sentences that match the first part match both. If nothing is ignored, the parts are equal.
-        pgroonga=_all_of([query.matching or query.whole, query.whole]).pgroonga,
-        semantic_text=" ".join(term.typed for term in terms),
-        highlight_terms=tuple(_without_repeats([term.text for term in terms])),
+        pgroonga=_all_of([matching, query.whole]).pgroonga,
+        semantic_text=" ".join(semantic_terms),
+        highlight_terms=tuple(_without_repeats(list(matching.terms))),
         excluded=_any_of(excluded).pgroonga if excluded else None,
         loose_words=tuple(_without_repeats(list(query.loose_words))),
     )
@@ -303,4 +311,5 @@ def _join(separator: str, operands: list[_Operand]) -> _Operand:
     operands = _without_repeats(operands)
     if len(operands) == 1:
         return operands[0]
-    return _Operand(separator.join(map(str, operands)), is_compound=True)
+    terms = tuple(term for operand in operands for term in operand.terms)
+    return _Operand(separator.join(map(str, operands)), terms, is_compound=True)

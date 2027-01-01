@@ -1,4 +1,5 @@
-"""Stories 204-sentence-search-api and 220-keyword-matching: ``GET /search/sentences`` and the SQL behind it.
+"""Stories 204-sentence-search-api, 220-keyword-matching and 221-common-words-in-sentence-search:
+``GET /search/sentences`` and the SQL behind it.
 
 PGroonga and pgvector indexes exist only in Postgres. The tests therefore
 
@@ -20,7 +21,7 @@ from unittest.mock import MagicMock
 import duckdb
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Column, Float, MetaData, String, Table, create_engine, insert, select
+from sqlalchemy import Column, Float, MetaData, String, Table, create_engine, func, insert, select
 from sqlalchemy.dialects.postgresql import asyncpg
 from sqlalchemy.engine.result import IteratorResult, SimpleResultMetaData
 from sqlalchemy.exc import DBAPIError
@@ -29,6 +30,7 @@ from lang3s.core import config
 from lang3s.services.apps.main import app as main_app
 from lang3s.services.common.exceptions import ServiceUnavailableException
 from lang3s.services.common.security import AuthedUser, require_auth
+from lang3s.services.common.text_models import TextAnnotationModel
 from lang3s.services.domain.search.query import SearchQuery, SearchQueryError, parse_query
 from lang3s.services.domain.search.repository import SearchRepository, fuse
 from lang3s.services.domain.search.router import get_search_repository
@@ -129,11 +131,19 @@ def _match_positions(content: str, terms: list[str]) -> list[list[int]]:
     return sorted([match.start(), len(match.group())] for match in matches)
 
 
+def _keyword_score(content: str, query: str) -> int:
+    """How many terms of a PGroonga query without NOT are whole words of ``content``, or 0 if it does not match."""
+    found = {term: bool(re.search(rf"\b{re.escape(term)}\b", content, re.I)) for term in re.findall('"(.+?)"', query)}
+    # A space means AND, which binds tighter than OR, like "&" and "|".
+    expression = re.sub('"(.+?)"', lambda term: str(found[term[1]]), query).replace(" OR ", "|").replace(" ", "&")
+    return sum(found.values()) if eval(expression) else 0
+
+
 class _Session:
     """The ``AsyncSession`` query methods, run on DuckDB.
 
     ``log`` holds the settings, as (name, value, transaction only), and the SQL of the other statements, in order.
-    A statement with a PGroonga condition cannot run, so it is logged and finds no rows.
+    A statement with a ``pgroonga_condition`` cannot run, so it is logged and finds no rows.
     ``failure`` is an error to raise, and a part of the SQL of the statement that raises it.
     """
 
@@ -142,6 +152,7 @@ class _Session:
         self.log: list[tuple[str, str, bool] | str] = []
         self.failure: tuple[DBAPIError, str] | None = None
         connection.create_function("set_config", self._set_config, ["VARCHAR", "VARCHAR", "BOOLEAN"], "VARCHAR")  # type: ignore[arg-type]
+        connection.create_function("keyword_score", _keyword_score, ["VARCHAR", "VARCHAR"], "INTEGER")  # type: ignore[arg-type]
 
     def _set_config(self, name: str, value: str, is_local: bool) -> str:
         self.log.append((name, value, is_local))
@@ -153,10 +164,12 @@ class _Session:
             self.log.append(sql)
             if self.failure is not None and self.failure[1] in sql:
                 raise self.failure[0]
-        if "&@~" in sql:
+        if "pgroonga_condition" in sql:
             count = {"scalar.return_value": 3, "scalar_one.return_value": 3, "scalar_one_or_none.return_value": 3}
             return MagicMock(**count, **{"all.return_value": [], "fetchall.return_value": []})
-        cursor = self.connection.execute(re.sub(r"HALFVEC\((\d+)\)", r"FLOAT[\1]", sql), values)
+        sql = re.sub(r"HALFVEC\((\d+)\)", r"FLOAT[\1]", sql).replace("JSONB", "JSON")
+        sql = re.sub(r"(\S+) &@~ (CAST\([^()]*\))", r"keyword_score(\1, \2) > 0", sql)
+        cursor = self.connection.execute(sql, values)
         names = [column[0] for column in cursor.description or []]
         return IteratorResult(SimpleResultMetaData(names), iter(cursor.fetchall()))
 
@@ -180,10 +193,20 @@ class _FixedHitsRepository(SearchRepository):
         return _hits(SEMANTIC_HITS)
 
 
+class _MatchingRepository(_FixedHitsRepository):
+    """The keyword hits are those rows of the hit table that match the query, scored by how many terms they have."""
+
+    def keyword_statement(self, query: SearchQuery) -> Any:
+        score = func.keyword_score(TextAnnotationModel.content, query.pgroonga)
+        has_same_id = TextAnnotationModel.id == KEYWORD_HITS.c.id
+        return select(KEYWORD_HITS.c.id, score.label("score")).join(TextAnnotationModel, has_same_id).where(score > 0)
+
+
 class _Corpus:
     def __init__(self, connection: duckdb.DuckDBPyConnection):
         self.connection = connection
         self.session: Any = _Session(connection)
+        self.fixed_hits_repository: type[SearchRepository] = _FixedHitsRepository
 
     def add(
         self,
@@ -197,7 +220,9 @@ class _Corpus:
         is_stopword: bool = False,
     ) -> None:
         """Store an annotation of its own document. ``keyword`` and ``semantic`` are its scores in the fixed hits."""
-        self.connection.execute("INSERT INTO documents VALUES ($1, $2)", [f"doc-{sentence_id}", f"Title {sentence_id}"])
+        self.connection.execute(
+            "INSERT INTO documents VALUES ($1, $2, NULL)", [f"doc-{sentence_id}", f"Title {sentence_id}"]
+        )
         self.connection.execute(
             "INSERT INTO text_annotations VALUES ($1, $2, $3, $4, $5, $6)",
             [sentence_id, f"doc-{sentence_id}", type_, content, is_stopword, embedding or _vector(1)],
@@ -210,7 +235,7 @@ class _Corpus:
     def search(
         self, q: str, mode: Mode, *, offset: int = 0, limit: int = 25, fixed_hits: bool = True
     ) -> tuple[list[SentenceSearchItem], int]:
-        repository = (_FixedHitsRepository if fixed_hits else SearchRepository)(self.session)
+        repository = (self.fixed_hits_repository if fixed_hits else SearchRepository)(self.session)
         return asyncio.run(
             repository.search_sentences(
                 query=parse_query(q),
@@ -226,7 +251,7 @@ class _Corpus:
 @pytest.fixture
 def corpus() -> Iterator[_Corpus]:
     with duckdb.connect() as connection:
-        connection.execute("CREATE TABLE documents (id VARCHAR, title VARCHAR)")
+        connection.execute("CREATE TABLE documents (id VARCHAR, title VARCHAR, metadata JSON)")
         connection.execute(
             "CREATE TABLE text_annotations (id VARCHAR, document_id VARCHAR, type VARCHAR, content VARCHAR, "
             f"is_stopword BOOLEAN, embedding FLOAT[{DIMENSION}])"
@@ -240,6 +265,21 @@ def corpus() -> Iterator[_Corpus]:
             "INTEGER[][]",  # type: ignore[arg-type]
         )
         yield _Corpus(connection)
+
+
+@pytest.fixture
+def common_corpus(corpus: _Corpus) -> _Corpus:
+    """A corpus in which "the" and "of" are common, and three sentences that a search can find."""
+    corpus.connection.execute("""INSERT INTO documents VALUES ('common', 'Common', '{"language": "en"}')""")
+    corpus.connection.execute(
+        "INSERT INTO text_annotations SELECT 'common-' || i, 'common', 'sentence', "
+        "CASE WHEN i < 200 THEN 'the of' ELSE 'weather' END, false, NULL FROM range(1000) AS numbers(i)"
+    )
+    corpus.fixed_hits_repository = _MatchingRepository
+    corpus.add("a-tax", "A tax", keyword=1)
+    corpus.add("b-both", "The tax of France", keyword=1)
+    corpus.add("c-the", "The levy", keyword=1, semantic=0.9)
+    return corpus
 
 
 def _summary(items: list[SentenceSearchItem]) -> list[tuple[str, set[str], list[str]]]:
@@ -362,6 +402,45 @@ def test_no_hits_are_an_empty_page(corpus: _Corpus, mode: Mode):
     assert corpus.search("tax", mode) == ([], 0)
 
 
+@pytest.mark.parametrize("mode", ["hybrid", "keyword"])
+@pytest.mark.parametrize(
+    ("q", "by_keyword"),
+    [
+        ("the tax", {"a-tax": ["tax"], "b-both": ["tax"]}),
+        # Words in quotes or joined by AND are never common.
+        ('"the" tax', {"a-tax": ["tax"], "b-both": ["The", "tax"], "c-the": ["The"]}),
+        ("the AND tax of", {"b-both": ["The", "tax"]}),
+        # If all words are common, all are used.
+        ("the of", {"b-both": ["The", "of"], "c-the": ["The"]}),
+    ],
+)
+def test_ignored_common_words_neither_match_nor_are_marked(
+    common_corpus: _Corpus, mode: Mode, q: str, by_keyword: dict[str, list[str]]
+):
+    """``by_keyword`` has the text that the ranges cover in each sentence that matches by keyword."""
+    items, total = common_corpus.search(q, mode)
+
+    found = {id_: marked for id_, matched_by, marked in _summary(items) if "keyword" in matched_by}
+    assert found == by_keyword
+    by_meaning = {id_: marked for id_, matched_by, marked in _summary(items) if "keyword" not in matched_by}
+    assert by_meaning == ({"c-the": []} if mode == "hybrid" and "c-the" not in by_keyword else {})
+    assert total == len(items)
+
+
+def test_ignored_common_words_count_towards_the_rank(common_corpus: _Corpus):
+    items, _ = common_corpus.search("the tax", "keyword")
+
+    # Without "the", both would have the same score, and the id would decide.
+    assert [item.id for item in items] == ["b-both", "a-tax"]
+
+
+def test_a_search_by_meaning_does_not_look_up_common_words(common_corpus: _Corpus):
+    items, total = common_corpus.search("the tax", "semantic")
+
+    assert (_summary(items), total) == ([("c-the", {"semantic"}, [])], 1)
+    assert not [entry for entry in common_corpus.session.log if "&@~" in entry or "metadata" in entry]
+
+
 def _semantic_hits(corpus: _Corpus, min_similarity: float) -> dict[str, float]:
     statement = SearchRepository(corpus.session).semantic_statement(parse_query("tax"), _vector(1), min_similarity)
     rows = asyncio.run(corpus.session.execute(statement)).all()
@@ -477,13 +556,18 @@ def _database_error(sqlstate: str | None) -> DBAPIError:
 
 @pytest.mark.parametrize(
     "statement",
-    [pytest.param("", id="first statement"), pytest.param("pgroonga_match_positions_character", id="page")],
+    [
+        pytest.param("", id="first statement"),
+        pytest.param("&@~", id="lookup of a common word"),
+        pytest.param("keyword_hits", id="total"),
+        pytest.param("pgroonga_match_positions_character", id="page"),
+    ],
 )
-def test_search_over_the_time_limit_is_a_generic_503(corpus: _Corpus, statement: str):
-    corpus.session.failure = (_database_error("57014"), statement)
+def test_search_over_the_time_limit_is_a_generic_503(common_corpus: _Corpus, statement: str):
+    common_corpus.session.failure = (_database_error("57014"), statement)
 
     with pytest.raises(ServiceUnavailableException) as raised:
-        corpus.search("tax", "hybrid")
+        common_corpus.search("tax", "hybrid")
 
     message = f"{raised.value} {raised.value.reason}"
     assert re.search(r"SELECT|text_annotations|canceling|57014", message) is None, message
