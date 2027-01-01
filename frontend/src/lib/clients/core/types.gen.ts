@@ -1131,6 +1131,78 @@ export type KbEntityProfile = {
 };
 
 /**
+ * KBEntitySearchItem
+ *
+ * An entity that matched. ``matched_name`` is its name or alias that did, or None for a match by meaning only.
+ */
+export type KbEntitySearchItem = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Canonical Name
+     */
+    canonical_name: string;
+    /**
+     * Ontology Path
+     */
+    ontology_path: string;
+    /**
+     * Ontology Name
+     */
+    ontology_name: string;
+    /**
+     * Color
+     */
+    color?: string | null;
+    /**
+     * Aliases
+     */
+    aliases?: Array<string>;
+    /**
+     * Mention Count
+     */
+    mention_count: number;
+    /**
+     * Document Count
+     */
+    document_count: number;
+    /**
+     * Matched Name
+     */
+    matched_name: string | null;
+};
+
+/**
+ * KBEntitySearchResponse
+ *
+ * One page of entities, best match first, with paging totals and cursors.
+ */
+export type KbEntitySearchResponse = {
+    /**
+     * Items
+     */
+    items: Array<KbEntitySearchItem>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
+/**
  * KBEntitySummary
  *
  * Summary representation of a Knowledge Base entity returned in list views.
@@ -1783,6 +1855,50 @@ export type TopicEntityMatrixEntity = {
      * Name
      */
     name: string;
+};
+
+/**
+ * TopicSearchItem
+ *
+ * A topic name that matched, and the number of different documents that have it.
+ */
+export type TopicSearchItem = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Document Count
+     */
+    document_count: number;
+};
+
+/**
+ * TopicSearchResponse
+ *
+ * One page of topic names, best match first, with paging totals and cursors.
+ */
+export type TopicSearchResponse = {
+    /**
+     * Items
+     */
+    items: Array<TopicSearchItem>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
 };
 
 /**
@@ -3676,3 +3792,105 @@ export type SearchDocumentsResponses = {
 };
 
 export type SearchDocumentsResponse = SearchDocumentsResponses[keyof SearchDocumentsResponses];
+
+export type SearchKbEntitiesData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Q
+         */
+        q: string;
+        mode?: SearchMode;
+    };
+    url: '/search/kb-entities';
+};
+
+export type SearchKbEntitiesErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+    /**
+     * Search by meaning is unavailable, or the search took too long
+     */
+    503: ErrorDetail;
+};
+
+export type SearchKbEntitiesError = SearchKbEntitiesErrors[keyof SearchKbEntitiesErrors];
+
+export type SearchKbEntitiesResponses = {
+    /**
+     * Successful Response
+     */
+    200: KbEntitySearchResponse;
+};
+
+export type SearchKbEntitiesResponse = SearchKbEntitiesResponses[keyof SearchKbEntitiesResponses];
+
+export type SearchTopicsData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Q
+         */
+        q: string;
+        mode?: SearchMode;
+    };
+    url: '/search/topics';
+};
+
+export type SearchTopicsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+    /**
+     * Search by meaning is unavailable, or the search took too long
+     */
+    503: ErrorDetail;
+};
+
+export type SearchTopicsError = SearchTopicsErrors[keyof SearchTopicsErrors];
+
+export type SearchTopicsResponses = {
+    /**
+     * Successful Response
+     */
+    200: TopicSearchResponse;
+};
+
+export type SearchTopicsResponse = SearchTopicsResponses[keyof SearchTopicsResponses];

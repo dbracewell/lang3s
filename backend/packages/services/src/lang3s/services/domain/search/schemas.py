@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, Field
 
 from lang3s.services.common.schemas import PaginatedQuery, PaginatedResponse
+from lang3s.services.domain.kb.schemas import KBEntitySummary
 
 MAX_SEARCH_QUERY_LENGTH = 500
 MAX_SEARCH_CRITERIA = 20
@@ -26,7 +27,7 @@ SearchText = Annotated[str, Field(min_length=1, max_length=MAX_SEARCH_QUERY_LENG
 
 
 class SentenceSearchQuery(PaginatedQuery):
-    """Query parameters for ``GET /search/sentences``."""
+    """Query parameters for ``GET /search/sentences``, ``GET /search/kb-entities`` and ``GET /search/topics``."""
 
     q: SearchText
     mode: SearchMode = "hybrid"
@@ -132,3 +133,24 @@ class DocumentSearchResponse(PaginatedResponse[DocumentSearchItem]):
     """One page of documents, best match first. ``missing`` are the positions of criteria whose example is unknown."""
 
     missing: list[int]
+
+
+class KBEntitySearchItem(KBEntitySummary):
+    """An entity that matched. ``matched_name`` is its name or alias that did, or None for a match by meaning only."""
+
+    matched_name: str | None
+
+
+class KBEntitySearchResponse(PaginatedResponse[KBEntitySearchItem]):
+    """One page of entities, best match first, with paging totals and cursors."""
+
+
+class TopicSearchItem(BaseModel):
+    """A topic name that matched, and the number of different documents that have it."""
+
+    name: str
+    document_count: int
+
+
+class TopicSearchResponse(PaginatedResponse[TopicSearchItem]):
+    """One page of topic names, best match first, with paging totals and cursors."""
