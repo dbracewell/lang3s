@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Locator, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { goto } from "$app/navigation";
+import type { Document } from "#lib/clients/core/types.gen.ts";
 import { SearchPage, type SearchTab } from "#lib/features/search/index.ts";
 
 const navState = vi.hoisted(() => {
@@ -87,6 +88,8 @@ const NO_RESULTS =
 
 let requests: SearchRequest[] = [];
 let documentCriteria: unknown[] = [];
+let documentRequests: string[] = [];
+let respondDocument: (id: string) => Response;
 let respondKbEntity: (id: number) => Response;
 let respond: Record<SearchTab, Responder>;
 let queryClient: QueryClient;
@@ -178,6 +181,30 @@ const ITEMS: Record<SearchTab, unknown[]> = {
 	],
 };
 
+/** The document of the examples, with two sentences. */
+const EXAMPLE: Document = {
+	id: "d9",
+	title: `Offshore ${HTML}`,
+	text: {
+		id: "t9",
+		document_id: "d9",
+		start: 0,
+		end: 2,
+		content: `Rotors ${HTML} Blades`,
+		annotations: [`Rotors ${HTML}`, "Blades"].map((content, index) => ({
+			id: `s${index + 8}`,
+			document_id: "d9",
+			sentence_index: index,
+			source: "test",
+			content,
+			start: index,
+			end: index + 1,
+			type_: "sentence",
+			value: "sentence",
+		})),
+	},
+};
+
 const respondAll = (responder: Responder): Record<SearchTab, Responder> => ({
 	documents: responder,
 	sentences: responder,
@@ -187,6 +214,9 @@ const respondAll = (responder: Responder): Record<SearchTab, Responder> => ({
 
 const kbEntity = (id: number) =>
 	json(ITEMS.entities.find((item) => (item as { id: number }).id === id));
+
+const exampleDocument = (id: string) =>
+	id === EXAMPLE.id ? json(EXAMPLE) : failWith(404, "Document not found")();
 
 const succeed: Responder = ({ tab }) => results(ITEMS[tab], TOTALS[tab]);
 
@@ -286,6 +316,8 @@ beforeEach(() => {
 	documentCriteria = [];
 	respond = respondAll(succeed);
 	respondKbEntity = kbEntity;
+	documentRequests = [];
+	respondDocument = exampleDocument;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -294,6 +326,12 @@ beforeEach(() => {
 			const path = url.pathname.replace("/api/py", "");
 			const kbId = /^\/kb\/entities\/(\d+)$/.exec(path)?.[1];
 			if (kbId) return respondKbEntity(Number(kbId));
+			const documentId = /^\/doc\/([^/]+)$/.exec(path)?.[1];
+			if (documentId) {
+				const id = decodeURIComponent(documentId);
+				documentRequests.push(id);
+				return respondDocument(id);
+			}
 			const name = PATHS[path];
 			if (!name) return fail();
 			let params = Object.fromEntries(url.searchParams);
@@ -374,13 +412,24 @@ describe("SearchPage", () => {
 	it.each<[SearchTab, string[], string[], string[]]>([
 		[
 			"documents",
-			["/documents/d2", "/documents/d1"],
+			[
+				"/documents/d2",
+				"/documents/d2?sentence=s1",
+				"/documents/d2?sentence=s2",
+				"/documents/d2?sentence=s3",
+				"/documents/d1",
+			],
 			[`uses solar ${HTML}`, "Second match", "wind or wind"],
 			["solar", "wind", "wind"],
 		],
 		[
 			"sentences",
-			["/documents/d2", "/documents/d1"],
+			[
+				"/documents/d2?sentence=s1",
+				"/documents/d2",
+				"/documents/d1?sentence=s2",
+				"/documents/d1",
+			],
 			[`uses solar ${HTML}`, `Zebra ${HTML}`, "Sun on roofs", "Alpha"],
 			["solar"],
 		],
@@ -409,6 +458,51 @@ describe("SearchPage", () => {
 		expect(highlights()).toEqual(marks);
 		expect(container.querySelector("img")).toBeNull();
 	});
+
+	it.each<SearchTab>(["documents", "sentences"])(
+		"opens a document at the sentence or at the top from the %s",
+		async (name) => {
+			const found = sentence("s&1 #+é/%26", "Wind and solar", [[9, 14]]);
+			respond.documents = () =>
+				results(
+					[
+						{
+							id: "d1",
+							title: "Alpha",
+							score: 0.5,
+							matched: [0],
+							sentences: [{ ...found, criteria: [0] }],
+						},
+					],
+					1,
+				);
+			respond.sentences = () =>
+				results(
+					[
+						{
+							...found,
+							document_id: "d1",
+							document_title: "Alpha",
+							score: 0.5,
+							matched_by: ["keyword"],
+						},
+					],
+					1,
+				);
+			renderAt(`/search?q=solar&tab=${name}`);
+
+			for (const [text, params] of [
+				["Wind and solar", [["sentence", found.id]]],
+				["Alpha", []],
+			] as const) {
+				const link = page.getByRole("link", { name: text });
+				await expect.element(link).toBeVisible();
+				const url = new URL((link.element() as HTMLAnchorElement).href);
+				expect(url.pathname).toBe("/documents/d1");
+				expect([...url.searchParams]).toEqual(params);
+			}
+		},
+	);
 
 	it("shows the matched name of an entity only if it is another name", async () => {
 		const container = renderAt("/search?q=alpha&tab=entities");
@@ -510,7 +604,7 @@ describe("SearchPage", () => {
 
 	it("shows a syntax error once and no results, until the query is corrected", async () => {
 		const container = renderAt("/search?q=solar");
-		await expect.poll(openedPages).toHaveLength(2);
+		await expect.poll(openedPages).toContain("/documents/d1");
 
 		respond = respondAll(failWith(422, SYNTAX_ERROR));
 		respond.documents = failWith(422, `criteria[0]: ${SYNTAX_ERROR}`);
@@ -530,7 +624,7 @@ describe("SearchPage", () => {
 
 		respond = respondAll(succeed);
 		navState.setUrl("/search?q=wind");
-		await expect.poll(openedPages).toHaveLength(2);
+		await expect.poll(openedPages).toContain("/documents/d1");
 		expect(container.textContent).not.toContain(SYNTAX_ERROR);
 	});
 
@@ -646,6 +740,9 @@ describe("SearchPage", () => {
 			["c", `topic:${topic.name}`],
 			["c", "entity!:12"],
 			["c", "text:wind"],
+			["c", "document:d9"],
+			["c", "sentence!:s8/d9"],
+			["c", "sentence:s9/d9"],
 		]);
 		const container = renderAt(`/search?${params}`);
 
@@ -658,6 +755,17 @@ describe("SearchPage", () => {
 				{ type: "topic", name: topic.name, required: false },
 				{ type: "kb_entity", kb_entity_id: 12, required: true },
 				{ type: "text", q: "wind", mode: "keyword", required: false },
+				{
+					type: "similar_document",
+					document_id: "d9",
+					required: false,
+				},
+				{ type: "similar_sentence", sentence_id: "s8", required: true },
+				{
+					type: "similar_sentence",
+					sentence_id: "s9",
+					required: false,
+				},
 			],
 		]);
 
@@ -666,12 +774,17 @@ describe("SearchPage", () => {
 			[topic.name, /topic/i, false],
 			[`Zebra ${HTML}`, /entity/i, true],
 			["wind", /text/i, false],
+			[`Offshore ${HTML}`, /similar.*document|document.*similar/i, false],
+			[`Rotors ${HTML}`, /similar.*sentence|sentence.*similar/i, true],
+			["Blades", /similar.*sentence|sentence.*similar/i, false],
 		] as const) {
 			await expect.element(criterion(name)).toHaveTextContent(kind);
 			await expect.element(criterion(name)).toHaveTextContent(name);
 			expect(isOn(requiredToggle(name).element())).toBe(required);
 		}
 		expect(container.querySelector("img")).toBeNull();
+		// Three examples from one document.
+		expect(documentRequests).toEqual(["d9"]);
 		// Explains what required means.
 		expect(container.textContent).toMatch(/must match/i);
 		expect(container.textContent).toMatch(/order|rank/i);
@@ -867,6 +980,32 @@ describe("SearchPage", () => {
 		},
 	);
 
+	it.each([
+		["document", "d9", /similar.*Offshore|Offshore.*similar/i],
+		["sentence", "s9/d9", /similar.*Blades|Blades.*similar/i],
+	])(
+		"requires and removes an example %s, and the back button undoes it",
+		async (kind, id, name) => {
+			const start = `/search?c=${kind}:${id}&c=topic:Climate`;
+			const required = page.getByRole("checkbox", { name });
+			const remove = page.getByRole("button", { name });
+			renderAt(start);
+
+			await required.click();
+			await expect
+				.poll(() => urlCriteria().c)
+				.toEqual([`${kind}!:${id}`, "topic:Climate"]);
+			await expect.element(required).toBeChecked();
+			await remove.click();
+			await expect.poll(() => urlCriteria().c).toEqual(["topic:Climate"]);
+			await expect.element(remove).not.toBeInTheDocument();
+
+			navState.setUrl(start);
+			await expect.element(remove).toBeVisible();
+			await expect.element(required).not.toBeChecked();
+		},
+	);
+
 	it("keeps the criteria on the next page of a tab", async () => {
 		renderAt(
 			"/search?q=solar&q_required=true&c=topic!:Climate&c=text:wind",
@@ -890,14 +1029,14 @@ describe("SearchPage", () => {
 						id: "d1",
 						title: "Report",
 						score: 0.5,
-						matched: [0, 2],
+						matched: [0, 2, 3],
 						sentences: [],
 					},
 					{
 						id: "d2",
 						title: "Letter",
 						score: 0.5,
-						matched: [1],
+						matched: [1, 4],
 						sentences: [],
 					},
 				],
@@ -907,12 +1046,21 @@ describe("SearchPage", () => {
 			page
 				.getByRole("listitem")
 				.filter({ has: page.getByRole("link", { name: title }) });
-		renderAt("/search?q=solar&c=topic:Climate&c=entity:7");
+		renderAt(
+			"/search?q=solar&c=topic:Climate&c=entity:7&c=document:d9&c=sentence:s9/d9",
+		);
 
 		await expect.element(result("Report")).toHaveTextContent("solar");
 		await expect.element(result("Report")).toHaveTextContent("Alpha");
+		await expect
+			.element(result("Report"))
+			.toHaveTextContent(/similar.*Offshore/i);
 		await expect.element(result("Report")).not.toHaveTextContent("Climate");
+		await expect.element(result("Report")).not.toHaveTextContent("Blades");
 		await expect.element(result("Letter")).toHaveTextContent("Climate");
+		await expect
+			.element(result("Letter"))
+			.toHaveTextContent(/similar.*Blades/i);
 		await expect.element(result("Letter")).not.toHaveTextContent("solar");
 
 		navState.setUrl("/search?q=solar");
@@ -926,6 +1074,10 @@ describe("SearchPage", () => {
 		["topic:Gone", "Gone", false],
 		["entity!:404", "404", true],
 		["entity:404", "404", false],
+		["document!:gone", "gone", true],
+		["document:gone", "gone", false],
+		["sentence!:gone/d9", "gone", true],
+		["sentence:gone/lost", "gone", false],
 	])(
 		"marks a criterion that does not exist: %s",
 		async (missing, name, required) => {
@@ -958,17 +1110,31 @@ describe("SearchPage", () => {
 		},
 	);
 
-	it("shows the id of a KB entity whose name cannot be loaded, and still searches", async () => {
-		respondKbEntity = fail;
-		const container = renderAt("/search?c=entity:12");
+	it.each<[string, string, string, (id: string) => Response]>([
+		["a KB entity", "entity:12", "12", fail],
+		["a document", "document:d9", "d9", fail],
+		["a sentence", "sentence:s9/d9", "s9", fail],
+		[
+			"a sentence that its document no longer has",
+			"sentence:s404/d9",
+			"s404",
+			exampleDocument,
+		],
+	])(
+		"shows the id of %s whose name cannot be loaded, and still searches",
+		async (_name, param, id, respondExample) => {
+			respondKbEntity = fail;
+			respondDocument = respondExample;
+			const container = renderAt(`/search?c=${param}`);
 
-		await expectTotal("documents", "1,234");
-		await expect.element(criterion("12")).toBeVisible();
-		await expect
-			.element(criterion("12"))
-			.not.toHaveTextContent(/not found/i);
-		expect(container.textContent).not.toContain(SERVER_SECRET);
-	});
+			await expectTotal("documents", "1,234");
+			await expect.element(criterion(id)).toBeVisible();
+			await expect
+				.element(criterion(id))
+				.not.toHaveTextContent(/not found/i);
+			expect(container.textContent).not.toContain(SERVER_SECRET);
+		},
+	);
 
 	it.each([
 		["q=solar&", 2],

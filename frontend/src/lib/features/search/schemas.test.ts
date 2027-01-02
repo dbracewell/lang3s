@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 import {
+	type SimilarExample,
+	similarSearchQuery,
+} from "#lib/features/common/search-links.ts";
+import {
 	addCriterion,
 	MAX_SEARCH_CRITERIA,
 	parseSearchState,
@@ -34,6 +38,20 @@ const topic = (name: string, required = false): SearchCriterion => ({
 const entity = (kbEntityId: number, required = false): SearchCriterion => ({
 	type: "kb_entity",
 	kbEntityId,
+	required,
+});
+const similarDocument = (
+	documentId: string,
+	required = false,
+): SearchCriterion => ({ type: "similar_document", documentId, required });
+const similarSentence = (
+	sentenceId: string,
+	documentId: string,
+	required = false,
+): SearchCriterion => ({
+	type: "similar_sentence",
+	sentenceId,
+	documentId,
 	required,
 });
 const topics = (count: number) =>
@@ -75,6 +93,27 @@ describe("parseSearchState", () => {
 		[
 			`c=entity:${Number.MAX_SAFE_INTEGER}`,
 			{ criteria: [entity(Number.MAX_SAFE_INTEGER)] },
+		],
+		[
+			"c=document:d1&c=document!:d2&c=sentence:s1/d1&c=sentence!:s2/d1",
+			{
+				criteria: [
+					similarDocument("d1"),
+					similarDocument("d2", true),
+					similarSentence("s1", "d1"),
+					similarSentence("s2", "d1", true),
+				],
+			},
+		],
+		// Only the first colon and the first slash separate.
+		[
+			"c=document:a:b/c&c=sentence:s:1/a:b/c",
+			{
+				criteria: [
+					similarDocument("a:b/c"),
+					similarSentence("s:1", "a:b/c"),
+				],
+			},
 		],
 	])("reads %j", (search, expected) => {
 		expect(parseSearchState(new URLSearchParams(search))).toEqual({
@@ -138,7 +177,7 @@ describe("criteria in a URL", () => {
 		"Climate",
 		"topic",
 		":Climate",
-		"document:12",
+		"article:12",
 		"Topic:Climate",
 		"constructor:Climate",
 		"topic:",
@@ -152,6 +191,16 @@ describe("criteria in a URL", () => {
 		"entity:1.5",
 		"entity:abc",
 		"entity:9007199254740992",
+		"document:",
+		"document!:",
+		"document:   ",
+		"sentence:",
+		"sentence:s1",
+		"sentence:/",
+		"sentence:s1/",
+		"sentence:s1/  ",
+		"sentence:/d1",
+		"sentence!:  /d1",
 	])("ignores %j and keeps the rest", (invalid) => {
 		const params = new URLSearchParams([
 			["q", "a"],
@@ -199,6 +248,16 @@ describe("criteria in a URL", () => {
 					entity(1),
 					topic("x"),
 					topic("X"),
+				],
+			},
+		],
+		[
+			"c=document:a&c=sentence:a/a&c=document!:a&c=sentence:a/a&c=topic:a",
+			{
+				criteria: [
+					similarDocument("a", true),
+					similarSentence("a", "a"),
+					topic("a"),
 				],
 			},
 		],
@@ -284,6 +343,20 @@ describe("removeCriterion and requireCriterion", () => {
 	});
 });
 
+describe("a link to a search with an example", () => {
+	it.each<[SimilarExample, SearchCriterion]>([
+		[{ documentId: "d1" }, similarDocument("d1")],
+		[
+			{ documentId: "a&b #1/2+é%26", sentenceId: "s?=&#+ 日本" },
+			similarSentence("s?=&#+ 日本", "a&b #1/2+é%26"),
+		],
+	])("is read as only that criterion: %j", (example, criterion) => {
+		expect(
+			parseSearchState(new URLSearchParams(similarSearchQuery(example))),
+		).toEqual({ ...DEFAULTS, criteria: [criterion] });
+	});
+});
+
 describe("searchStateQuery", () => {
 	it.each<[Parameters<typeof searchStateQuery>[0], string]>([
 		[{ q: "" }, ""],
@@ -297,7 +370,13 @@ describe("searchStateQuery", () => {
 		const query = searchStateQuery({
 			q: "a",
 			required: true,
-			criteria: [topic("Climate", true), text("x: y"), entity(12)],
+			criteria: [
+				topic("Climate", true),
+				text("x: y"),
+				entity(12),
+				similarDocument("d1", true),
+				similarSentence("s1", "d1"),
+			],
 			tab: "topics",
 			offset: 40,
 			wordsOnly: true,
@@ -308,6 +387,8 @@ describe("searchStateQuery", () => {
 			"topic!:Climate",
 			"text:x: y",
 			"entity:12",
+			"document!:d1",
+			"sentence:s1/d1",
 		]);
 		params.delete("c");
 		expect(Object.fromEntries(params)).toEqual({
@@ -329,6 +410,8 @@ describe("searchStateQuery", () => {
 				topic(" !:<b>日本</b> "),
 				text(`"solar power" AND 'wind'`),
 				entity(12, true),
+				similarDocument("a&b #1/2+é%26"),
+				similarSentence("s?=&#+ 日本", "a&b #1/2+é%26", true),
 			],
 			tab: "topics",
 			offset: 40,

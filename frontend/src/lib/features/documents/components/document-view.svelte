@@ -12,6 +12,7 @@
 	import { Lan3gsDocument } from "#lib/features/common/text-classes.ts";
 	import Sentence from "#lib/features/documents/components/sentence.svelte";
 	import Pallette from "@lucide/svelte/icons/palette";
+	import { page } from "$app/state";
 	import { createQuery } from "@tanstack/svelte-query";
 	import { queryParameters, ssp } from "sveltekit-search-params";
 	interface Props {
@@ -39,8 +40,6 @@
 			return null;
 		}
 
-		console.log(JSON.stringify(ontologyMapping));
-
 		return new Lan3gsDocument({
 			...documentData,
 			text: {
@@ -49,7 +48,6 @@
 					(annotation) => {
 						const mapping =
 							`${annotation.type_}:${annotation.value}`.toLowerCase();
-						console.log(mapping, ontologyMapping.mapping[mapping]);
 						return {
 							...annotation,
 							value:
@@ -64,17 +62,38 @@
 			},
 		});
 	});
+
+	const documentId = $derived(documentData.id);
+	const sentenceId = $derived(page.url.searchParams.get("sentence"));
+
+	/** Scrolls the box to the sentence in the URL, or to the top. Runs again only if the sentence or document changes. */
+	function scrollToSentence(box: HTMLElement) {
+		void [documentId, sentenceId];
+		const row = box.querySelector<HTMLElement>('[aria-current="true"]');
+		// Offsets, because the page is scaled by an animation while it opens.
+		// A sentence that is higher than the box starts at its top.
+		box.scrollTop = row
+			? row.offsetTop -
+				Math.max(0, (box.clientHeight - row.offsetHeight) / 2)
+			: 0;
+	}
 </script>
 
 {#if document == null}
 	<Spinner />
 {:else}
 	<ScrollableBox.Container class="gap-3 bg-background py-2 inset-shadow-sm">
-		<ScrollableBox.ScrollArea class="gap-2">
+		<ScrollableBox.ScrollArea
+			class="gap-2"
+			outerClass="relative"
+			{@attach scrollToSentence}
+		>
 			{#each document.text?.sentences ?? [] as sentence, index (index)}
 				<Sentence
 					{index}
 					{sentence}
+					{documentId}
+					current={sentence.id === sentenceId}
 					annotations={params.tags}
 				/>
 			{/each}

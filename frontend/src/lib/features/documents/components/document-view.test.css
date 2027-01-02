@@ -1,0 +1,7 @@
+/* Utility classes for document-view.svelte.test.ts. Only these files are scanned, which keeps mutation testing fast. */
+@import "tailwindcss" source(none);
+@source "./*.svelte";
+@source "../../../components/ontology-selector/*.svelte";
+@source "../../../components/scrollable-box/*.svelte";
+@source "../../../components/ui/button/*.svelte";
+@source "../../../components/ui/dialog/*.svelte";

@@ -3,6 +3,7 @@ import type { DocumentSearchRequest } from "#lib/clients/core/types.gen.ts";
 import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 import { sanitizeOffsetParam } from "#lib/features/common/sanitizers.ts";
 import { kbEntityIdSchema } from "#lib/features/common/schemas.ts";
+import { similarExampleParam } from "#lib/features/common/search-links.ts";
 
 /** The longest query the API accepts, in code points. */
 export const MAX_SEARCH_QUERY_LENGTH = 500;
@@ -24,7 +25,15 @@ export type SearchTab = (typeof SEARCH_TABS)[number];
 export type SearchCriterion =
 	| { type: "text"; q: string; required: boolean }
 	| { type: "topic"; name: string; required: boolean }
-	| { type: "kb_entity"; kbEntityId: number; required: boolean };
+	| { type: "kb_entity"; kbEntityId: number; required: boolean }
+	| { type: "similar_document"; documentId: string; required: boolean }
+	| {
+			type: "similar_sentence";
+			sentenceId: string;
+			/** The document of the sentence, which the API can only return as a whole. */
+			documentId: string;
+			required: boolean;
+	  };
 
 /** What the URL of `/search` holds. */
 export type SearchState = {
@@ -46,7 +55,8 @@ const tabSchema = z.enum(SEARCH_TABS);
 const keywordModeSchema = z.literal("keyword");
 
 const criterionTextSchema = z.string().trim().min(1).pipe(searchQuerySchema);
-const topicNameSchema = z.string().refine((name) => name.trim() !== "");
+/** Not trimmed, because names and ids must match exactly. */
+const exactTextSchema = z.string().refine((text) => text.trim() !== "");
 
 /** The `c` parameter of a criterion, such as `topic!:Climate`. The `!` marks it as required. */
 function criterionParam(criterion: SearchCriterion): string {
@@ -58,22 +68,39 @@ function criterionParam(criterion: SearchCriterion): string {
 			return `topic${mark}:${criterion.name}`;
 		case "kb_entity":
 			return `entity${mark}:${criterion.kbEntityId}`;
+		case "similar_document":
+		case "similar_sentence":
+			return similarExampleParam(criterion, criterion.required);
 	}
 }
 
 function parseCriterion(param: string): SearchCriterion | undefined {
-	const [, kind, mark, value] =
-		/^(text|topic|entity)(!?):(.*)$/s.exec(param) ?? [];
+	const [, kind, mark, value = ""] =
+		/^(text|topic|entity|document|sentence)(!?):(.*)$/s.exec(param) ?? [];
 	const required = mark === "!";
 	if (kind === "text") {
 		const q = criterionTextSchema.safeParse(value).data;
 		return q === undefined ? undefined : { type: "text", q, required };
 	}
 	if (kind === "topic") {
-		const name = topicNameSchema.safeParse(value).data;
+		const name = exactTextSchema.safeParse(value).data;
 		return name === undefined
 			? undefined
 			: { type: "topic", name, required };
+	}
+	if (kind === "document") {
+		const documentId = exactTextSchema.safeParse(value).data;
+		return documentId === undefined
+			? undefined
+			: { type: "similar_document", documentId, required };
+	}
+	if (kind === "sentence") {
+		const [, sentence, document] = /^([^/]*)\/(.*)$/s.exec(value) ?? [];
+		const sentenceId = exactTextSchema.safeParse(sentence).data;
+		const documentId = exactTextSchema.safeParse(document).data;
+		return sentenceId === undefined || documentId === undefined
+			? undefined
+			: { type: "similar_sentence", sentenceId, documentId, required };
 	}
 	const kbEntityId = kbEntityIdSchema.safeParse(value).data;
 	return kbEntityId === undefined
@@ -210,10 +237,19 @@ export function toApiCriteria(
 	mode: "keyword" | "hybrid",
 ): DocumentSearchRequest["criteria"] {
 	return criteria.map((criterion) => {
-		if (criterion.type === "text") return { ...criterion, mode };
-		if (criterion.type === "topic") return criterion;
-		const { type, kbEntityId, required } = criterion;
-		return { type, kb_entity_id: kbEntityId, required };
+		const { type, required } = criterion;
+		switch (type) {
+			case "text":
+				return { ...criterion, mode };
+			case "topic":
+				return criterion;
+			case "kb_entity":
+				return { type, kb_entity_id: criterion.kbEntityId, required };
+			case "similar_document":
+				return { type, document_id: criterion.documentId, required };
+			case "similar_sentence":
+				return { type, sentence_id: criterion.sentenceId, required };
+		}
 	});
 }
 
