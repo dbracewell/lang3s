@@ -1494,6 +1494,283 @@ export type OntologyProperty = {
     definedBy?: string | null;
 };
 
+/**
+ * Project
+ *
+ * A project with its criteria, in the order in which they were saved.
+ */
+export type Project = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+    /**
+     * Criteria Count
+     */
+    criteria_count: number;
+    /**
+     * Criteria
+     */
+    criteria: Array<ProjectTextCriterion | ProjectTopicCriterion | ProjectKbEntityCriterion | ProjectSimilarDocumentCriterion | ProjectSimilarSentenceCriterion>;
+};
+
+/**
+ * ProjectCreateRequest
+ *
+ * Body of ``POST /projects``.
+ */
+export type ProjectCreateRequest = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Criteria
+     */
+    criteria: Array<TextCriterion | TopicCriterion | KbEntityCriterion | SimilarDocumentCriterion | SimilarSentenceCriterion>;
+};
+
+/**
+ * ProjectKBEntityCriterion
+ *
+ * An entity of a project, with its current id.
+ */
+export type ProjectKbEntityCriterion = {
+    /**
+     * Required
+     */
+    required: boolean;
+    /**
+     * Type
+     */
+    type: 'kb_entity';
+    /**
+     * Kb Entity Id
+     */
+    kb_entity_id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Missing
+     */
+    missing: boolean;
+};
+
+/**
+ * ProjectListResponse
+ *
+ * One page of projects, most recently changed first, with paging totals and cursors.
+ */
+export type ProjectListResponse = {
+    /**
+     * Items
+     */
+    items: Array<ProjectSummary>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
+/**
+ * ProjectSimilarDocumentCriterion
+ *
+ * An example document of a project.
+ */
+export type ProjectSimilarDocumentCriterion = {
+    /**
+     * Required
+     */
+    required: boolean;
+    /**
+     * Type
+     */
+    type: 'similar_document';
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Missing
+     */
+    missing: boolean;
+};
+
+/**
+ * ProjectSimilarSentenceCriterion
+ *
+ * An example sentence of a project, with its current id.
+ */
+export type ProjectSimilarSentenceCriterion = {
+    /**
+     * Required
+     */
+    required: boolean;
+    /**
+     * Type
+     */
+    type: 'similar_sentence';
+    /**
+     * Sentence Id
+     */
+    sentence_id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Missing
+     */
+    missing: boolean;
+    /**
+     * Document Id
+     */
+    document_id: string;
+};
+
+/**
+ * ProjectSummary
+ *
+ * A project in a list.
+ */
+export type ProjectSummary = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+    /**
+     * Criteria Count
+     */
+    criteria_count: number;
+};
+
+/**
+ * ProjectTextCriterion
+ *
+ * A text to search for. It is never missing.
+ */
+export type ProjectTextCriterion = {
+    /**
+     * Required
+     */
+    required: boolean;
+    /**
+     * Type
+     */
+    type: 'text';
+    /**
+     * Q
+     */
+    q: string;
+    mode: SearchMode;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Missing
+     */
+    missing: boolean;
+};
+
+/**
+ * ProjectTopicCriterion
+ *
+ * A topic of a project.
+ */
+export type ProjectTopicCriterion = {
+    /**
+     * Required
+     */
+    required: boolean;
+    /**
+     * Type
+     */
+    type: 'topic';
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Missing
+     */
+    missing: boolean;
+};
+
+/**
+ * ProjectUpdateRequest
+ *
+ * Body of ``PATCH /projects/{project_id}``. Fields that are not in it stay as they are.
+ */
+export type ProjectUpdateRequest = {
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Criteria
+     */
+    criteria?: Array<TextCriterion | TopicCriterion | KbEntityCriterion | SimilarDocumentCriterion | SimilarSentenceCriterion>;
+};
+
 export type QueryCategory = 'annotation' | 'topic' | 'annotation_metadata' | 'sentence_metadata' | 'document_metadata';
 
 export type ReannotateDocumentId = string;
@@ -3894,3 +4171,216 @@ export type SearchTopicsResponses = {
 };
 
 export type SearchTopicsResponse = SearchTopicsResponses[keyof SearchTopicsResponses];
+
+export type ProjectsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/projects';
+};
+
+export type ProjectsListErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type ProjectsListError = ProjectsListErrors[keyof ProjectsListErrors];
+
+export type ProjectsListResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProjectListResponse;
+};
+
+export type ProjectsListResponse = ProjectsListResponses[keyof ProjectsListResponses];
+
+export type ProjectsCreateData = {
+    body: ProjectCreateRequest;
+    path?: never;
+    query?: never;
+    url: '/projects';
+};
+
+export type ProjectsCreateErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type ProjectsCreateError = ProjectsCreateErrors[keyof ProjectsCreateErrors];
+
+export type ProjectsCreateResponses = {
+    /**
+     * Successful Response
+     */
+    201: Project;
+};
+
+export type ProjectsCreateResponse = ProjectsCreateResponses[keyof ProjectsCreateResponses];
+
+export type ProjectsDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}';
+};
+
+export type ProjectsDeleteErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * The user has no such project
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type ProjectsDeleteError = ProjectsDeleteErrors[keyof ProjectsDeleteErrors];
+
+export type ProjectsDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ProjectsDeleteResponse = ProjectsDeleteResponses[keyof ProjectsDeleteResponses];
+
+export type ProjectsGetData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}';
+};
+
+export type ProjectsGetErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * The user has no such project
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type ProjectsGetError = ProjectsGetErrors[keyof ProjectsGetErrors];
+
+export type ProjectsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: Project;
+};
+
+export type ProjectsGetResponse = ProjectsGetResponses[keyof ProjectsGetResponses];
+
+export type ProjectsUpdateData = {
+    body: ProjectUpdateRequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}';
+};
+
+export type ProjectsUpdateErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * The user has no such project
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type ProjectsUpdateError = ProjectsUpdateErrors[keyof ProjectsUpdateErrors];
+
+export type ProjectsUpdateResponses = {
+    /**
+     * Successful Response
+     */
+    200: Project;
+};
+
+export type ProjectsUpdateResponse = ProjectsUpdateResponses[keyof ProjectsUpdateResponses];

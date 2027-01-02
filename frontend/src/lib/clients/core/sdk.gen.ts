@@ -4,8 +4,8 @@ import * as z from 'zod';
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AnalyticsKbNetworkData, AnalyticsKbNetworkErrors, AnalyticsKbNetworkResponses, AnalyticsOverviewData, AnalyticsOverviewErrors, AnalyticsOverviewResponses, AnalyticsQueryData, AnalyticsQueryErrors, AnalyticsQueryResponses, AnalyticsRebuildData, AnalyticsRebuildErrors, AnalyticsRebuildResponses, AnalyticsTopicEntityMatrixData, AnalyticsTopicEntityMatrixErrors, AnalyticsTopicEntityMatrixResponses, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownErrors, AnalyticsTypeBreakdownResponses, DocumentsDeleteAllData, DocumentsDeleteAllErrors, DocumentsDeleteAllResponses, DocumentsGetAllData, DocumentsGetAllErrors, DocumentsGetAllResponses, DocumentsGetOneData, DocumentsGetOneErrors, DocumentsGetOneResponses, DocumentsReannotateData, DocumentsReannotateErrors, DocumentsReannotateResponses, EntityCoOccurrenceData, EntityCoOccurrenceErrors, EntityCoOccurrenceResponses, EntityCountsData, EntityCountsErrors, EntityCountsResponses, JobsAnnotateData, JobsAnnotateErrors, JobsAnnotateResponses, JobsAnnotateUploadData, JobsAnnotateUploadErrors, JobsAnnotateUploadResponses, JobsCreateJobData, JobsCreateJobErrors, JobsCreateJobResponses, JobsDeleteJobData, JobsDeleteJobErrors, JobsDeleteJobResponses, JobsGetJobData, JobsGetJobErrors, JobsGetJobResponses, JobsGetRunningCountData, JobsGetRunningCountErrors, JobsGetRunningCountResponses, JobsListFileFormatsData, JobsListFileFormatsErrors, JobsListFileFormatsResponses, JobsListJobsData, JobsListJobsErrors, JobsListJobsResponses, JobsUpdateJobData, JobsUpdateJobErrors, JobsUpdateJobResponses, KbGetEntityData, KbGetEntityErrors, KbGetEntityEventsData, KbGetEntityEventsErrors, KbGetEntityEventsResponses, KbGetEntityResponses, KbListEntitiesData, KbListEntitiesErrors, KbListEntitiesResponses, KbRebuildData, KbRebuildErrors, KbRebuildResponses, MetadataCreateData, MetadataCreateErrors, MetadataCreateResponses, MetadataDeleteData, MetadataDeleteErrors, MetadataDeleteResponses, MetadataGetBySourceData, MetadataGetBySourceErrors, MetadataGetBySourceResponses, MetadataProbeData, MetadataProbeErrors, MetadataProbeResponses, MetadataUpdateData, MetadataUpdateErrors, MetadataUpdateResponses, OntologyCreateConceptData, OntologyCreateConceptErrors, OntologyCreateConceptResponses, OntologyDeleteConceptData, OntologyDeleteConceptErrors, OntologyDeleteConceptResponses, OntologyGetData, OntologyGetErrors, OntologyGetMappingData, OntologyGetMappingErrors, OntologyGetMappingResponses, OntologyGetResponses, OntologyNameExistsData, OntologyNameExistsErrors, OntologyNameExistsResponses, OntologyUpdateConceptData, OntologyUpdateConceptErrors, OntologyUpdateConceptResponses, SearchDocumentsData, SearchDocumentsErrors, SearchDocumentsResponses, SearchKbEntitiesData, SearchKbEntitiesErrors, SearchKbEntitiesResponses, SearchSentencesData, SearchSentencesErrors, SearchSentencesResponses, SearchTopicsData, SearchTopicsErrors, SearchTopicsResponses } from './types.gen';
-import { zAnalyticsKbNetworkQuery, zAnalyticsKbNetworkResponse, zAnalyticsOverviewResponse, zAnalyticsQueryQuery, zAnalyticsQueryResponse, zAnalyticsRebuildResponse, zAnalyticsTopicEntityMatrixQuery, zAnalyticsTopicEntityMatrixResponse, zAnalyticsTypeBreakdownQuery, zAnalyticsTypeBreakdownResponse, zDocumentsDeleteAllResponse2, zDocumentsGetAllQuery, zDocumentsGetAllResponse, zDocumentsGetOnePath, zDocumentsGetOneResponse, zDocumentsReannotateBody, zDocumentsReannotateResponse, zEntityCoOccurrenceQuery, zEntityCoOccurrenceResponse2, zEntityCountsQuery, zEntityCountsResponse, zJobsAnnotateBody, zJobsAnnotateResponse, zJobsAnnotateUploadBody, zJobsAnnotateUploadResponse, zJobsCreateJobBody, zJobsCreateJobResponse, zJobsDeleteJobPath, zJobsDeleteJobResponse, zJobsGetJobPath, zJobsGetJobResponse, zJobsGetRunningCountPath, zJobsGetRunningCountResponse, zJobsListFileFormatsResponse, zJobsListJobsQuery, zJobsListJobsResponse, zJobsUpdateJobBody, zJobsUpdateJobResponse, zKbGetEntityEventsPath, zKbGetEntityEventsQuery, zKbGetEntityEventsResponse, zKbGetEntityPath, zKbGetEntityResponse, zKbListEntitiesQuery, zKbListEntitiesResponse, zKbRebuildResponse, zMetadataCreateBody, zMetadataCreateResponse, zMetadataDeletePath, zMetadataDeleteResponse, zMetadataGetBySourceResponse, zMetadataProbeResponse, zMetadataUpdateBody, zMetadataUpdatePath, zMetadataUpdateResponse, zOntologyCreateConceptBody, zOntologyCreateConceptResponse, zOntologyDeleteConceptPath, zOntologyDeleteConceptResponse, zOntologyGetMappingResponse, zOntologyGetResponse, zOntologyNameExistsPath, zOntologyNameExistsResponse, zOntologyUpdateConceptBody, zOntologyUpdateConceptPath, zOntologyUpdateConceptResponse, zSearchDocumentsBody, zSearchDocumentsResponse, zSearchKbEntitiesQuery, zSearchKbEntitiesResponse, zSearchSentencesQuery, zSearchSentencesResponse, zSearchTopicsQuery, zSearchTopicsResponse } from './zod.gen';
+import type { AnalyticsKbNetworkData, AnalyticsKbNetworkErrors, AnalyticsKbNetworkResponses, AnalyticsOverviewData, AnalyticsOverviewErrors, AnalyticsOverviewResponses, AnalyticsQueryData, AnalyticsQueryErrors, AnalyticsQueryResponses, AnalyticsRebuildData, AnalyticsRebuildErrors, AnalyticsRebuildResponses, AnalyticsTopicEntityMatrixData, AnalyticsTopicEntityMatrixErrors, AnalyticsTopicEntityMatrixResponses, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownErrors, AnalyticsTypeBreakdownResponses, DocumentsDeleteAllData, DocumentsDeleteAllErrors, DocumentsDeleteAllResponses, DocumentsGetAllData, DocumentsGetAllErrors, DocumentsGetAllResponses, DocumentsGetOneData, DocumentsGetOneErrors, DocumentsGetOneResponses, DocumentsReannotateData, DocumentsReannotateErrors, DocumentsReannotateResponses, EntityCoOccurrenceData, EntityCoOccurrenceErrors, EntityCoOccurrenceResponses, EntityCountsData, EntityCountsErrors, EntityCountsResponses, JobsAnnotateData, JobsAnnotateErrors, JobsAnnotateResponses, JobsAnnotateUploadData, JobsAnnotateUploadErrors, JobsAnnotateUploadResponses, JobsCreateJobData, JobsCreateJobErrors, JobsCreateJobResponses, JobsDeleteJobData, JobsDeleteJobErrors, JobsDeleteJobResponses, JobsGetJobData, JobsGetJobErrors, JobsGetJobResponses, JobsGetRunningCountData, JobsGetRunningCountErrors, JobsGetRunningCountResponses, JobsListFileFormatsData, JobsListFileFormatsErrors, JobsListFileFormatsResponses, JobsListJobsData, JobsListJobsErrors, JobsListJobsResponses, JobsUpdateJobData, JobsUpdateJobErrors, JobsUpdateJobResponses, KbGetEntityData, KbGetEntityErrors, KbGetEntityEventsData, KbGetEntityEventsErrors, KbGetEntityEventsResponses, KbGetEntityResponses, KbListEntitiesData, KbListEntitiesErrors, KbListEntitiesResponses, KbRebuildData, KbRebuildErrors, KbRebuildResponses, MetadataCreateData, MetadataCreateErrors, MetadataCreateResponses, MetadataDeleteData, MetadataDeleteErrors, MetadataDeleteResponses, MetadataGetBySourceData, MetadataGetBySourceErrors, MetadataGetBySourceResponses, MetadataProbeData, MetadataProbeErrors, MetadataProbeResponses, MetadataUpdateData, MetadataUpdateErrors, MetadataUpdateResponses, OntologyCreateConceptData, OntologyCreateConceptErrors, OntologyCreateConceptResponses, OntologyDeleteConceptData, OntologyDeleteConceptErrors, OntologyDeleteConceptResponses, OntologyGetData, OntologyGetErrors, OntologyGetMappingData, OntologyGetMappingErrors, OntologyGetMappingResponses, OntologyGetResponses, OntologyNameExistsData, OntologyNameExistsErrors, OntologyNameExistsResponses, OntologyUpdateConceptData, OntologyUpdateConceptErrors, OntologyUpdateConceptResponses, ProjectsCreateData, ProjectsCreateErrors, ProjectsCreateResponses, ProjectsDeleteData, ProjectsDeleteErrors, ProjectsDeleteResponses, ProjectsGetData, ProjectsGetErrors, ProjectsGetResponses, ProjectsListData, ProjectsListErrors, ProjectsListResponses, ProjectsUpdateData, ProjectsUpdateErrors, ProjectsUpdateResponses, SearchDocumentsData, SearchDocumentsErrors, SearchDocumentsResponses, SearchKbEntitiesData, SearchKbEntitiesErrors, SearchKbEntitiesResponses, SearchSentencesData, SearchSentencesErrors, SearchSentencesResponses, SearchTopicsData, SearchTopicsErrors, SearchTopicsResponses } from './types.gen';
+import { zAnalyticsKbNetworkQuery, zAnalyticsKbNetworkResponse, zAnalyticsOverviewResponse, zAnalyticsQueryQuery, zAnalyticsQueryResponse, zAnalyticsRebuildResponse, zAnalyticsTopicEntityMatrixQuery, zAnalyticsTopicEntityMatrixResponse, zAnalyticsTypeBreakdownQuery, zAnalyticsTypeBreakdownResponse, zDocumentsDeleteAllResponse2, zDocumentsGetAllQuery, zDocumentsGetAllResponse, zDocumentsGetOnePath, zDocumentsGetOneResponse, zDocumentsReannotateBody, zDocumentsReannotateResponse, zEntityCoOccurrenceQuery, zEntityCoOccurrenceResponse2, zEntityCountsQuery, zEntityCountsResponse, zJobsAnnotateBody, zJobsAnnotateResponse, zJobsAnnotateUploadBody, zJobsAnnotateUploadResponse, zJobsCreateJobBody, zJobsCreateJobResponse, zJobsDeleteJobPath, zJobsDeleteJobResponse, zJobsGetJobPath, zJobsGetJobResponse, zJobsGetRunningCountPath, zJobsGetRunningCountResponse, zJobsListFileFormatsResponse, zJobsListJobsQuery, zJobsListJobsResponse, zJobsUpdateJobBody, zJobsUpdateJobResponse, zKbGetEntityEventsPath, zKbGetEntityEventsQuery, zKbGetEntityEventsResponse, zKbGetEntityPath, zKbGetEntityResponse, zKbListEntitiesQuery, zKbListEntitiesResponse, zKbRebuildResponse, zMetadataCreateBody, zMetadataCreateResponse, zMetadataDeletePath, zMetadataDeleteResponse, zMetadataGetBySourceResponse, zMetadataProbeResponse, zMetadataUpdateBody, zMetadataUpdatePath, zMetadataUpdateResponse, zOntologyCreateConceptBody, zOntologyCreateConceptResponse, zOntologyDeleteConceptPath, zOntologyDeleteConceptResponse, zOntologyGetMappingResponse, zOntologyGetResponse, zOntologyNameExistsPath, zOntologyNameExistsResponse, zOntologyUpdateConceptBody, zOntologyUpdateConceptPath, zOntologyUpdateConceptResponse, zProjectsCreateBody, zProjectsCreateResponse, zProjectsDeletePath, zProjectsDeleteResponse, zProjectsGetPath, zProjectsGetResponse, zProjectsListQuery, zProjectsListResponse, zProjectsUpdateBody, zProjectsUpdatePath, zProjectsUpdateResponse, zSearchDocumentsBody, zSearchDocumentsResponse, zSearchKbEntitiesQuery, zSearchKbEntitiesResponse, zSearchSentencesQuery, zSearchSentencesResponse, zSearchTopicsQuery, zSearchTopicsResponse } from './zod.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -870,6 +870,109 @@ export class ApiClient extends HeyApiClient {
             security: [{ scheme: 'bearer', type: 'http' }],
             url: '/search/topics',
             ...options
+        });
+    }
+    
+    /**
+     * List Projects
+     *
+     * List the user's projects, most recently changed first.
+     */
+    public projectsList<ThrowOnError extends boolean = false>(options?: Options<ProjectsListData, ThrowOnError>): RequestResult<ProjectsListResponses, ProjectsListErrors, ThrowOnError> {
+        return (options?.client ?? this.client).get<ProjectsListResponses, ProjectsListErrors, ThrowOnError>({
+            requestValidator: async (data) => await z.object({
+                body: z.never().optional(),
+                path: z.never().optional(),
+                query: zProjectsListQuery.optional()
+            }).parseAsync(data),
+            responseValidator: async (data) => await zProjectsListResponse.parseAsync(data),
+            security: [{ scheme: 'bearer', type: 'http' }],
+            url: '/projects',
+            ...options
+        });
+    }
+    
+    /**
+     * Create Project
+     *
+     * Save search criteria as a project of the user. Errors name criteria by their position, from 0.
+     */
+    public projectsCreate<ThrowOnError extends boolean = false>(options: Options<ProjectsCreateData, ThrowOnError>): RequestResult<ProjectsCreateResponses, ProjectsCreateErrors, ThrowOnError> {
+        return (options.client ?? this.client).post<ProjectsCreateResponses, ProjectsCreateErrors, ThrowOnError>({
+            requestValidator: async (data) => await z.object({
+                body: zProjectsCreateBody,
+                path: z.never().optional(),
+                query: z.never().optional()
+            }).parseAsync(data),
+            responseValidator: async (data) => await zProjectsCreateResponse.parseAsync(data),
+            security: [{ scheme: 'bearer', type: 'http' }],
+            url: '/projects',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    /**
+     * Delete Project
+     *
+     * Delete a project of the user.
+     */
+    public projectsDelete<ThrowOnError extends boolean = false>(options: Options<ProjectsDeleteData, ThrowOnError>): RequestResult<ProjectsDeleteResponses, ProjectsDeleteErrors, ThrowOnError> {
+        return (options.client ?? this.client).delete<ProjectsDeleteResponses, ProjectsDeleteErrors, ThrowOnError>({
+            requestValidator: async (data) => await z.object({
+                body: z.never().optional(),
+                path: zProjectsDeletePath,
+                query: z.never().optional()
+            }).parseAsync(data),
+            responseValidator: async (data) => await zProjectsDeleteResponse.parseAsync(data),
+            security: [{ scheme: 'bearer', type: 'http' }],
+            url: '/projects/{project_id}',
+            ...options
+        });
+    }
+    
+    /**
+     * Get Project
+     *
+     * Return a project of the user. Its criteria have their current ids, or are marked as missing.
+     */
+    public projectsGet<ThrowOnError extends boolean = false>(options: Options<ProjectsGetData, ThrowOnError>): RequestResult<ProjectsGetResponses, ProjectsGetErrors, ThrowOnError> {
+        return (options.client ?? this.client).get<ProjectsGetResponses, ProjectsGetErrors, ThrowOnError>({
+            requestValidator: async (data) => await z.object({
+                body: z.never().optional(),
+                path: zProjectsGetPath,
+                query: z.never().optional()
+            }).parseAsync(data),
+            responseValidator: async (data) => await zProjectsGetResponse.parseAsync(data),
+            security: [{ scheme: 'bearer', type: 'http' }],
+            url: '/projects/{project_id}',
+            ...options
+        });
+    }
+    
+    /**
+     * Update Project
+     *
+     * Change a project of the user. Criteria that are missing but already in the project can be saved again.
+     */
+    public projectsUpdate<ThrowOnError extends boolean = false>(options: Options<ProjectsUpdateData, ThrowOnError>): RequestResult<ProjectsUpdateResponses, ProjectsUpdateErrors, ThrowOnError> {
+        return (options.client ?? this.client).patch<ProjectsUpdateResponses, ProjectsUpdateErrors, ThrowOnError>({
+            requestValidator: async (data) => await z.object({
+                body: zProjectsUpdateBody,
+                path: zProjectsUpdatePath,
+                query: z.never().optional()
+            }).parseAsync(data),
+            responseValidator: async (data) => await zProjectsUpdateResponse.parseAsync(data),
+            security: [{ scheme: 'bearer', type: 'http' }],
+            url: '/projects/{project_id}',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
         });
     }
 }
