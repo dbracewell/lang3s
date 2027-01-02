@@ -703,6 +703,85 @@ export const zOntologyConceptUpdate = z.object({
     mapping: z.array(z.string()).max(64).optional()
 });
 
+/**
+ * ProjectKBEntityCriterion
+ *
+ * An entity of a project, with its current id.
+ */
+export const zProjectKbEntityCriterion = z.object({
+    required: z.boolean().default(false),
+    type: z.literal('kb_entity'),
+    kb_entity_id: z.int(),
+    name: z.string(),
+    missing: z.boolean()
+});
+
+/**
+ * ProjectSimilarDocumentCriterion
+ *
+ * An example document of a project.
+ */
+export const zProjectSimilarDocumentCriterion = z.object({
+    required: z.boolean().default(false),
+    type: z.literal('similar_document'),
+    document_id: z.string(),
+    name: z.string(),
+    missing: z.boolean()
+});
+
+/**
+ * ProjectSimilarSentenceCriterion
+ *
+ * An example sentence of a project, with its current id.
+ */
+export const zProjectSimilarSentenceCriterion = z.object({
+    required: z.boolean().default(false),
+    type: z.literal('similar_sentence'),
+    sentence_id: z.string(),
+    name: z.string(),
+    missing: z.boolean(),
+    document_id: z.string()
+});
+
+/**
+ * ProjectSummary
+ *
+ * A project in a list.
+ */
+export const zProjectSummary = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    description: z.string(),
+    created_at: z.iso.datetime({ local: true }),
+    updated_at: z.iso.datetime({ local: true }),
+    criteria_count: z.int()
+});
+
+/**
+ * ProjectListResponse
+ *
+ * One page of projects, most recently changed first, with paging totals and cursors.
+ */
+export const zProjectListResponse = z.object({
+    items: z.array(zProjectSummary),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
+
+/**
+ * ProjectTopicCriterion
+ *
+ * A topic of a project.
+ */
+export const zProjectTopicCriterion = z.object({
+    required: z.boolean().default(false),
+    type: z.literal('topic'),
+    name: z.string(),
+    missing: z.boolean()
+});
+
 export const zQueryCategory = z.enum([
     'annotation',
     'topic',
@@ -739,6 +818,41 @@ export const zSearchMode = z.enum([
     'keyword',
     'semantic'
 ]);
+
+/**
+ * ProjectTextCriterion
+ *
+ * A text to search for. It is never missing.
+ */
+export const zProjectTextCriterion = z.object({
+    required: z.boolean().default(false),
+    type: z.literal('text'),
+    q: z.string().min(1).max(500),
+    mode: zSearchMode.default('hybrid'),
+    name: z.string(),
+    missing: z.boolean()
+});
+
+/**
+ * Project
+ *
+ * A project with its criteria, in the order in which they were saved.
+ */
+export const zProject = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    description: z.string(),
+    created_at: z.iso.datetime({ local: true }),
+    updated_at: z.iso.datetime({ local: true }),
+    criteria_count: z.int(),
+    criteria: z.array(z.union([
+        zProjectTextCriterion,
+        zProjectTopicCriterion,
+        zProjectKbEntityCriterion,
+        zProjectSimilarDocumentCriterion,
+        zProjectSimilarSentenceCriterion
+    ]))
+});
 
 /**
  * SimilarDocumentCriterion
@@ -946,6 +1060,40 @@ export const zDocumentSearchRequest = z.object({
         zSimilarDocumentCriterion,
         zSimilarSentenceCriterion
     ])).min(1).max(20)
+});
+
+/**
+ * ProjectCreateRequest
+ *
+ * Body of ``POST /projects``.
+ */
+export const zProjectCreateRequest = z.object({
+    name: z.string().min(1).max(100),
+    description: z.string().max(2000).optional().default(''),
+    criteria: z.array(z.union([
+        zTextCriterion,
+        zTopicCriterion,
+        zKbEntityCriterion,
+        zSimilarDocumentCriterion,
+        zSimilarSentenceCriterion
+    ])).min(1).max(20)
+});
+
+/**
+ * ProjectUpdateRequest
+ *
+ * Body of ``PATCH /projects/{project_id}``. Fields that are not in it stay as they are.
+ */
+export const zProjectUpdateRequest = z.object({
+    name: z.string().min(1).max(100).optional(),
+    description: z.string().max(2000).optional(),
+    criteria: z.array(z.union([
+        zTextCriterion,
+        zTopicCriterion,
+        zKbEntityCriterion,
+        zSimilarDocumentCriterion,
+        zSimilarSentenceCriterion
+    ])).min(1).max(20).optional()
 });
 
 /**
@@ -1433,3 +1581,49 @@ export const zSearchTopicsQuery = z.object({
  * Successful Response
  */
 export const zSearchTopicsResponse = zTopicSearchResponse;
+
+export const zProjectsListQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25)
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsListResponse = zProjectListResponse;
+
+export const zProjectsCreateBody = zProjectCreateRequest;
+
+/**
+ * Successful Response
+ */
+export const zProjectsCreateResponse = zProject;
+
+export const zProjectsDeletePath = z.object({
+    project_id: z.uuid()
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsDeleteResponse = z.void();
+
+export const zProjectsGetPath = z.object({
+    project_id: z.uuid()
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsGetResponse = zProject;
+
+export const zProjectsUpdateBody = zProjectUpdateRequest;
+
+export const zProjectsUpdatePath = z.object({
+    project_id: z.uuid()
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsUpdateResponse = zProject;

@@ -32,6 +32,7 @@ from lang3s.services.domain.kb.router import kb_router
 from lang3s.services.domain.metadata.router import metadata_router
 from lang3s.services.domain.ontology.repository import db_ontology_provider
 from lang3s.services.domain.ontology.router import ontology_router
+from lang3s.services.domain.project.router import project_router
 from lang3s.services.domain.search.router import search_router
 from lang3s.services.domain.text.router import document_router, documents_router
 from lang3s.services.domain.topic.worker import topic_model_worker
@@ -185,6 +186,7 @@ app.include_router(jobs_router)
 app.include_router(analytics_router)
 app.include_router(kb_router)
 app.include_router(search_router)
+app.include_router(project_router)
 app.include_router(health_router)
 
 
