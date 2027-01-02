@@ -258,6 +258,16 @@ jobs:
           ORIGIN: http://localhost:4173
           PUBLIC_BACKEND_URL: http://localhost:23000
 
+      - name: Test repo scripts and workflows
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          changed=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)
+          if grep -qE '^((docker|scripts|\.github)/|package\.json$)' <<<"$changed"; then
+            pnpm run test:repo
+          else
+            echo "No docker/, scripts/, package.json, or .github/ changes; skipping test:repo."
+          fi
+
   images:
     name: Images
     if: github.event.pull_request.draft == false

@@ -1,8 +1,8 @@
-"""Story 001: every module in this package imports cleanly on a fresh checkout.
+"""Single-subprocess import and lazy-loading check across all backend packages.
 
-Each criterion-1 check runs in a subprocess whose ``ROOT_DIR`` points at a directory that does not exist
-and whose working directory has no ``.env``, so a module that reads model files, a developer filestore,
-or local settings at import time fails here.
+Runs once in a fresh Python process with a missing ``ROOT_DIR`` and no ``.env``:
+1. Verifies lightweight entrypoints do not pull in heavy ML/DB libraries.
+2. Verifies every module across ``core``, ``ml``, ``nlp``, ``services``, and ``training`` imports cleanly.
 """
 
 import json
@@ -11,71 +11,73 @@ import subprocess
 import sys
 from pathlib import Path
 
-PKG = "services"
-SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "lang3s" / PKG
-# Sanity check on discovery: modules that must be found, including ones in folders without __init__.py.
-EXPECTED_MODULES = [
-    "lang3s.services.apps.main",
-    "lang3s.services.apps.annotation",
-    "lang3s.services.domain.topic.worker",
-    "lang3s.services.domain.ontology.repository",
+PACKAGES_DIR = Path(__file__).resolve().parents[2]
+PACKAGES = ("core", "ml", "nlp", "services", "training")
+
+LIGHTWEIGHT_CHECKS: list[tuple[str, list[str]]] = [
+    ("lang3s.nlp", ["gliner", "spacy", "transformers", "torch"]),
+    ("lang3s.nlp.ontology", ["gliner", "spacy", "transformers", "torch"]),
+    ("lang3s.nlp.pipeline.topic", ["numpy", "sklearn", "hnswlib", "pydantic_ai", "torch", "spacy"]),
+    ("lang3s.ml.cluster.base", ["sklearn", "umap"]),
+    ("lang3s.services.db", ["gliner", "spacy", "transformers", "torch"]),
+    ("lang3s.services.domain.analytics", ["ibis", "duckdb"]),
 ]
 
-# Imports each module named on stdin and prints a JSON map of module name -> error for every one that raised.
 _IMPORT_SCRIPT = """
 import importlib, json, sys
+payload = json.load(sys.stdin)
+leaks = {}
+for mod, forbidden in payload["lightweight"]:
+    importlib.import_module(mod)
+    found = [f for f in forbidden if f in sys.modules]
+    if found:
+        leaks[mod] = found
+
 failures = {}
-for name in json.load(sys.stdin):
+for name in payload["modules"]:
     try:
         importlib.import_module(name)
-    except BaseException as exc:  # SystemExit and KeyboardInterrupt count as failures too
+    except BaseException as exc:
         failures[name] = f"{type(exc).__name__}: {exc}"
-print("@@RESULT@@" + json.dumps(failures))
+
+print("@@RESULT@@" + json.dumps({"leaks": leaks, "failures": failures}))
 """
 
 
-def _discover_modules() -> list[str]:
-    """Find every .py file under src/lang3s/PKG, including namespace folders without __init__.py."""
+def _discover_all_modules() -> list[str]:
     modules: list[str] = []
-    for path in sorted(SRC_ROOT.rglob("*.py")):
-        if path.name == "__main__.py" or "__pycache__" in path.parts:
-            continue
-        parts = path.relative_to(SRC_ROOT.parent.parent).with_suffix("").parts
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        modules.append(".".join(parts))
+    for pkg in PACKAGES:
+        src_root = PACKAGES_DIR / pkg / "src" / "lang3s" / pkg
+        for path in sorted(src_root.rglob("*.py")):
+            if path.name == "__main__.py" or "__pycache__" in path.parts:
+                continue
+            parts = path.relative_to(src_root.parent.parent).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            modules.append(".".join(parts))
     return modules
 
 
-def _import_in_subprocess(modules: list[str], tmp_path: Path) -> dict[str, str]:
+def test_workspace_imports_cleanly_and_lightweight_modules_stay_lazy(tmp_path: Path):
     env = dict(os.environ)
-    # A relative LANG3S_ENV_FILE (e.g. `../.env` from `pnpm uv`) does not resolve from the temp cwd below.
     env.pop("LANG3S_ENV_FILE", None)
     env["ROOT_DIR"] = str(tmp_path / "does-not-exist")
     workdir = tmp_path / "cwd"
     workdir.mkdir()
+    payload = {"lightweight": LIGHTWEIGHT_CHECKS, "modules": _discover_all_modules()}
     proc = subprocess.run(
         [sys.executable, "-c", _IMPORT_SCRIPT],
-        input=json.dumps(modules),
+        input=json.dumps(payload),
         capture_output=True,
         text=True,
         env=env,
         cwd=workdir,
-        timeout=900,
+        timeout=300,
     )
     marker = [line for line in proc.stdout.splitlines() if line.startswith("@@RESULT@@")]
     assert marker, f"import subprocess crashed (exit {proc.returncode}):\n{proc.stderr[-4000:]}"
-    return json.loads(marker[-1].removeprefix("@@RESULT@@"))
-
-
-def test_discovery_finds_package_modules_and_skips_main():
-    modules = _discover_modules()
-    assert set(EXPECTED_MODULES) <= set(modules)
-    assert not any(m.endswith(".__main__") for m in modules)
-
-
-def test_every_module_imports_with_missing_root_dir(tmp_path: Path):
-    """Each module imports with ROOT_DIR set to a missing directory; the failure lists every module that raised."""
-    modules = _discover_modules()
-    failures = _import_in_subprocess(modules, tmp_path)
-    assert failures == {}, "modules failed to import:\n" + "\n".join(f"  {m}: {e}" for m, e in failures.items())
+    result = json.loads(marker[-1].removeprefix("@@RESULT@@"))
+    assert result["leaks"] == {}, f"lightweight modules pulled in heavy deps: {result['leaks']}"
+    assert result["failures"] == {}, "modules failed to import:\n" + "\n".join(
+        f"  {m}: {e}" for m, e in result["failures"].items()
+    )

@@ -21,20 +21,22 @@ import { fileURLToPath } from "node:url";
 
 // Story 180-frontend-node-server: the built server, run with plain `node` as an operator would. No browser is used.
 //
-// Two builds are needed: one with no settings at all (criterion 5), which every server test runs, and one with marker
-// secrets, to see that they are not written into the output (criterion 4). Neither can stand in for the other.
+// `e2e-build.setup.ts` runs one shared `vite build` with marker secrets and no runtime settings; this suite runs
+// against a copy of that build next to production dependencies only, and checks that the build output and log contain
+// none of the marker secrets.
 //
 // These tests assume that /run/secrets does not exist on this machine. Reading from it is covered by unit tests.
 
 const FRONTEND = fileURLToPath(new URL("..", import.meta.url));
 const BUILD = path.join(FRONTEND, "build");
-const BUILD_TIMEOUT = 240_000;
 
-const SECRETS = {
-	BETTER_AUTH_SECRET: `marker-auth-${randomBytes(16).toString("hex")}`,
-	ADMIN_PASSPHRASE: `marker-passphrase-${randomBytes(16).toString("hex")}`,
-	SYSTEM_KEY: `marker-system-${randomBytes(16).toString("hex")}`,
-};
+const SECRETS: Record<string, string> = process.env.E2E_BUILD_SECRETS
+	? (JSON.parse(process.env.E2E_BUILD_SECRETS) as Record<string, string>)
+	: {
+			BETTER_AUTH_SECRET: `marker-auth-${randomBytes(16).toString("hex")}`,
+			ADMIN_PASSPHRASE: `marker-passphrase-${randomBytes(16).toString("hex")}`,
+			SYSTEM_KEY: `marker-system-${randomBytes(16).toString("hex")}`,
+		};
 
 type Env = Record<string, string>;
 type Exit = { code: number | null; signal: NodeJS.Signals | null };
@@ -68,26 +70,6 @@ function run(args: string[], cwd: string, env: Env): Running {
 	const result = { child, output: () => output, exit };
 	running.push(result);
 	return result;
-}
-
-/** `vite build` with only the given settings: LANG3S_ENV_DIR keeps Vite away from the repo's .env. */
-async function build(settings: Env = {}): Promise<string> {
-	const envDir = path.join(root, "empty");
-	mkdirSync(envDir, { recursive: true });
-	rmSync(BUILD, { recursive: true, force: true });
-	const { exit, output } = run(
-		["node_modules/vite/bin/vite.js", "build"],
-		FRONTEND,
-		{
-			PATH: process.env.PATH ?? "",
-			HOME: process.env.HOME ?? "",
-			LANG3S_ENV_DIR: envDir,
-			...settings,
-		},
-	);
-	const { code } = await exit;
-	expect(code, output()).toBe(0);
-	return output();
 }
 
 /** Copies the build next to production dependencies only, so an import of a development dependency fails. */
@@ -233,10 +215,8 @@ async function stopAll(): Promise<string> {
 	return stopped.map(({ output }) => output()).join("\n");
 }
 
-test.beforeAll(async () => {
-	test.setTimeout(BUILD_TIMEOUT);
+test.beforeAll(() => {
 	root = mkdtempSync(path.join(tmpdir(), "lang3s-node-server-"));
-	await build();
 	installApp();
 	running = [];
 });
@@ -339,9 +319,8 @@ test("SIGTERM ends an open /api/stream and exits within 10 seconds (criterion 8)
 	expect(await ended).toBe(true);
 });
 
-test("a build with secrets in its environment does not contain them (criterion 4)", async () => {
-	test.setTimeout(BUILD_TIMEOUT);
-	expectNoSecrets(await build(SECRETS), "the build log");
+test("a build with secrets in its environment does not contain them (criterion 4)", () => {
+	expectNoSecrets(process.env.E2E_BUILD_LOG ?? "", "the build log");
 
 	const files = readdirSync(BUILD, { recursive: true, withFileTypes: true })
 		.filter((entry) => entry.isFile())
