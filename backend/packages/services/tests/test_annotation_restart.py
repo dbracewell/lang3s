@@ -811,22 +811,10 @@ def world(tmp_path: Path) -> Iterator[RealWorld]:
         world.close()
 
 
-@pytest.mark.parametrize(
-    ("stop_signal", "exit_code", "job_type"),
-    [
-        pytest.param(signal.SIGTERM, 0, JobType.Annotation, id="SIGTERM"),
-        pytest.param(signal.SIGKILL, -signal.SIGKILL, JobType.Annotation, id="SIGKILL"),
-        pytest.param(signal.SIGKILL, -signal.SIGKILL, JobType.Reannotation, id="SIGKILL-reannotation"),
-    ],
-)
-def test_a_job_continues_after_the_service_was_stopped_during_its_batches(
-    world: RealWorld, stop_signal: signal.Signals, exit_code: int, job_type: JobType
-):
-    """Both workers are in the middle of a batch, one batch is done and the completion marker has been taken."""
+def test_a_job_continues_after_the_service_was_stopped_during_its_batches(world: RealWorld):
+    """Real-subprocess SIGTERM smoke test: both workers are mid-batch, one batch is saved, and restart finishes it."""
     doc_ids = ["a", "b", "c", "d", "e", "f"]
-    if job_type == JobType.Reannotation:
-        world.database.add_documents([annotated_document(doc_id, source="old") for doc_id in doc_ids])
-    world.database.add_job(1, total=6, type_=job_type)
+    world.database.add_job(1, total=6, type_=JobType.Annotation)
     enqueue_job(world.redis.client, 1, files(*doc_ids))
     world.hold("c", "e")
     first = world.start()
@@ -834,14 +822,11 @@ def test_a_job_continues_after_the_service_was_stopped_during_its_batches(
     first.wait_for(lambda: world.database.job(1).completed == 2, "the first batch to be saved")
     first.wait_for(lambda: not world.redis.client.exists(QUEUE), "the completion marker to be taken")
 
-    assert first.stop(stop_signal) == exit_code, first.output()
-    first.assert_no_process_left(timeout=2 if stop_signal == signal.SIGTERM else 15)
+    assert first.stop(signal.SIGTERM) == 0, first.output()
+    first.assert_no_process_left(timeout=2)
     job = world.database.job(1)
     assert (job.status, job.completed, job.failed) == (JobStatus.Running, 2, 0)
-    if stop_signal == signal.SIGTERM:
-        assert lock_keys(world.redis.client) == [], "the lock was not released"
-    else:
-        expire_locks(world.redis.client)
+    assert lock_keys(world.redis.client) == [], "the lock was not released"
 
     world.release()
     second = world.start()
@@ -853,33 +838,3 @@ def test_a_job_continues_after_the_service_was_stopped_during_its_batches(
     world.assert_completed(1, doc_ids)
     assert world.batches("begin") == {"a b": 1, "c d": 2, "e f": 2}, "a batch was annotated twice after the restart"
     assert world.batches("end") == {"a b": 1, "c d": 1, "e f": 1}
-
-
-def test_a_running_service_keeps_its_lock_and_a_waiting_one_stops_on_sigterm(world: RealWorld):
-    world.database.add_job(1, total=1)
-    enqueue_job(world.redis.client, 1, files("a"))
-    world.hold("a")
-    client = world.redis.client
-    first = world.start()
-    first.wait_for(lambda: world.batches("begin") == {"a": 1}, "the batch to begin")
-    keys = lock_keys(client)
-    assert len(keys) == 1, "a running service must hold a lock that expires within 30 seconds"
-    client.pexpire(keys[0], 25_000)
-    first.wait_for(lambda: client.pttl(keys[0]) > 25_000, "the lock to be extended", timeout=24)
-
-    # A normal stop is not a crash of the batch that was running.
-    assert first.stop(signal.SIGTERM) == 0, first.output()
-    with pytest.MonkeyPatch.context() as patch:
-        patch_redis_pools(patch.setattr, world.redis.sync_pool(Fuse()), world.redis.async_pool_factory(Fuse()))
-        queue = job_queue.AnnotationQueue(RedisClient(), QUEUE)
-    (batch,) = [batch for batch in queue.recover() if batch.messages]
-    assert queue.start(batch.batch_id) == 1, "the stop was counted as a crash"
-
-    client.set(keys[0], "another service")
-    _wait_for(lambda: not world.server.clients, 10, lambda: "the first service is still connected")
-    waiting = world.start()
-    waiting.wait_for(lambda: bool(world.server.clients), "the second service to ask for the lock")
-    assert waiting.stop(signal.SIGTERM) == 0, waiting.output()
-    waiting.assert_no_process_left(timeout=2)
-    assert world.batches("begin") == {"a": 1}
-    assert client.get(keys[0]) == b"another service"

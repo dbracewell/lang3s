@@ -3,7 +3,6 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
-	cpSync,
 	mkdirSync,
 	mkdtempSync,
 	realpathSync,
@@ -23,10 +22,7 @@ import { fileURLToPath } from "node:url";
 
 // Story 181-multi-host-auth: the built server behind a proxy that several addresses reach. No browser is used: the
 // tests send the Host and x-forwarded-proto headers the proxy would send, and submit forms as a page without
-// JavaScript does.
-//
-// The app is built from a copy of the frontend, because node-server.e2e.ts, which Playwright may run at the same time
-// in another worker, builds in the frontend itself.
+// JavaScript does. Reuses the shared `frontend/build` produced by `e2e-build.setup.ts`.
 
 const FRONTEND = fileURLToPath(new URL("..", import.meta.url));
 
@@ -252,38 +248,13 @@ async function stopAll(): Promise<void> {
 	await Promise.all(stopped.map(({ exit }) => exit));
 }
 
-test.beforeAll(async () => {
-	test.setTimeout(240_000);
+test.beforeAll(() => {
 	root = realpathSync(mkdtempSync(path.join(tmpdir(), "lang3s-multi-host-")));
 	app = path.join(root, "frontend");
-	for (const name of [
-		"src",
-		"static",
-		"package.json",
-		"tsconfig.json",
-		"vite.config.ts",
-	]) {
-		cpSync(path.join(FRONTEND, name), path.join(app, name), {
-			recursive: true,
-		});
+	mkdirSync(app);
+	for (const name of ["build", "package.json", "node_modules"]) {
+		symlinkSync(path.join(FRONTEND, name), path.join(app, name));
 	}
-	symlinkSync(
-		path.join(FRONTEND, "node_modules"),
-		path.join(app, "node_modules"),
-	);
-	// LANG3S_ENV_DIR keeps Vite away from any .env.
-	const envDir = path.join(root, "empty");
-	mkdirSync(envDir);
-	const { exit, output } = run(
-		["node_modules/vite/bin/vite.js", "build"],
-		app,
-		{
-			PATH: process.env.PATH ?? "",
-			HOME: process.env.HOME ?? "",
-			LANG3S_ENV_DIR: envDir,
-		},
-	);
-	expect(await exit, output()).toBe(0);
 });
 
 test.beforeEach(() => {

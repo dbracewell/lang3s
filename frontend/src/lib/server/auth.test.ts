@@ -25,19 +25,30 @@ import {
 // SQLite database under os.tmpdir(). Where a setting has no observable behavior here (for example `autoSignIn`
 // with sign-up disabled, or the disabled rate limit), the test reads it from `auth.options`.
 
+const envOverrides = vi.hoisted(() => ({
+	AUTH_DATABASE_URL: undefined as string | undefined,
+	ADDRESS_HEADER: undefined as string | undefined,
+}));
+
 vi.mock("$app/env/private", async () => {
 	const { mkdtempSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
 	const { join } = await import("node:path");
 	const dir = mkdtempSync(join(tmpdir(), "lang3s-auth-config-"));
+	const defaultDbUrl = join(dir, "auth.db");
 	return {
-		AUTH_DATABASE_URL: join(dir, "auth.db"),
+		get AUTH_DATABASE_URL() {
+			return envOverrides.AUTH_DATABASE_URL ?? defaultDbUrl;
+		},
 		BETTER_AUTH_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
 		ORIGIN: "http://localhost:5173",
 		ALLOWED_ORIGINS: undefined,
 		JWT_ISSUER: undefined,
 		ADMIN_PASSPHRASE: "correct-horse-battery-staple",
-		ADDRESS_HEADER: undefined,
+		SYSTEM_KEY: "",
+		get ADDRESS_HEADER() {
+			return envOverrides.ADDRESS_HEADER;
+		},
 	};
 });
 
@@ -511,4 +522,56 @@ describe("plugin order", () => {
 		const ids = (auth.options.plugins ?? []).map((p) => p.id);
 		expect(ids).toEqual(["jwt", "api-key", "admin", "sveltekit-cookies"]);
 	});
+});
+
+describe("auth environment and proxy IP configuration", () => {
+	type IpAddressOptions = {
+		ipAddressHeaders?: unknown;
+		disableIpTracking?: unknown;
+	};
+
+	async function ipAddressOptions(
+		addressHeader: string | undefined,
+	): Promise<IpAddressOptions | undefined> {
+		envOverrides.ADDRESS_HEADER = addressHeader;
+		vi.resetModules();
+		const mod = await import("#lib/server/auth.ts");
+		try {
+			const advanced = mod.auth.options.advanced as
+				{ ipAddress?: IpAddressOptions } | undefined;
+			return advanced?.ipAddress;
+		} finally {
+			mod.db.close();
+			envOverrides.ADDRESS_HEADER = undefined;
+		}
+	}
+
+	it("throws AUTH_DATABASE_URL is not set when AUTH_DATABASE_URL is empty", async () => {
+		envOverrides.AUTH_DATABASE_URL = "";
+		vi.resetModules();
+		try {
+			await expect(import("#lib/server/auth.ts")).rejects.toThrow(
+				new Error("AUTH_DATABASE_URL is not set"),
+			);
+		} finally {
+			envOverrides.AUTH_DATABASE_URL = undefined;
+		}
+	});
+
+	it.each([
+		["unset", undefined, []],
+		["empty", "", []],
+		["whitespace", "   ", []],
+		["x-forwarded-for", "x-forwarded-for", ["x-forwarded-for"]],
+		["cf-connecting-ip", "cf-connecting-ip", ["cf-connecting-ip"]],
+		["mixed case", "X-Real-IP", ["x-real-ip"]],
+		["padded", " X-Real-IP ", ["x-real-ip"]],
+	])(
+		"configures ipAddressHeaders when ADDRESS_HEADER is %s",
+		async (_label, header, expected) => {
+			const ipAddress = await ipAddressOptions(header);
+			expect(ipAddress?.ipAddressHeaders).toEqual(expected);
+			expect(ipAddress?.disableIpTracking).not.toBe(true);
+		},
+	);
 });

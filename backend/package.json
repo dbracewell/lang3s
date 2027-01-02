@@ -4,7 +4,8 @@
   "private": true,
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "test": "uv run pytest packages",
+    "test": "uv run pytest -n auto --maxprocesses=6 --dist loadfile packages --ignore=packages/repo",
+    "test:repo": "uv run pytest packages/repo",
     "lint": "uv run ruff check packages",
     "typecheck": "uv run basedpyright",
     "check-deps": "uv run lint-imports && uv run tach check-external",

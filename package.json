@@ -9,6 +9,7 @@
     "uv": "uv --directory backend",
     "test": "pnpm run test:backend && pnpm run test:frontend",
     "test:backend": "pnpm --filter @lang3s/backend test",
+    "test:repo": "pnpm --filter @lang3s/backend test:repo",
     "test:frontend": "pnpm --filter @lang3s/frontend test",
     "lint": "pnpm run lint:backend && pnpm run lint:frontend && pnpm run check-deps",
     "lint:backend": "pnpm --filter @lang3s/backend lint",
