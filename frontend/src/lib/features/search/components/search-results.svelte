@@ -9,7 +9,11 @@
 	import { PAGE_SIZE } from "#lib/features/common/constants.ts";
 	import { isServiceUnavailableError } from "#lib/features/common/errors.ts";
 	import { sanitizeText } from "#lib/features/common/sanitizers.ts";
-	import type { SearchState } from "#lib/features/search/schemas.ts";
+	import {
+		listCriteria,
+		searchStateQuery,
+		type SearchState,
+	} from "#lib/features/search/schemas.ts";
 	import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
 	import type { CreateQueryResult } from "@tanstack/svelte-query";
 	import type { Snippet } from "svelte";
@@ -21,12 +25,27 @@
 			CreateQueryResult<{ total?: number }, ErrorDetail>,
 			"data" | "error" | "refetch"
 		>;
+		/** Whether a required criterion does not exist. */
+		requiredMissing: boolean;
 		onWordsOnly: () => void;
 		/** The list items of the results. */
 		children: Snippet;
 	}
 
-	let { search, query, onWordsOnly, children }: Props = $props();
+	let { search, query, requiredMissing, onWordsOnly, children }: Props =
+		$props();
+
+	// Changes with the results. Only documents depend on more than the text.
+	const resultsKey = $derived(
+		searchStateQuery(
+			search.tab === "documents"
+				? search
+				: { ...search, required: false, criteria: [] },
+		),
+	);
+	const hasText = $derived(
+		listCriteria(search).some(({ type }) => type === "text"),
+	);
 
 	const total = $derived(query.data?.total ?? 0);
 	const unavailable = $derived(isServiceUnavailableError(query.error));
@@ -38,13 +57,20 @@
 			<Empty.Header>
 				<Empty.Title>No {search.tab} found</Empty.Title>
 				<Empty.Description>
-					Try other words, or look in the other tabs.
+					{#if requiredMissing}
+						A required topic or KB entity does not exist, so no
+						document can match.
+					{:else if search.tab === "documents" && search.criteria.length > 0}
+						Try other criteria, or require fewer of them.
+					{:else}
+						Try other words, or look in the other tabs.
+					{/if}
 				</Empty.Description>
 			</Empty.Header>
 		</Empty.Root>
 	{:else}
 		<!-- Every page of results starts at the top. -->
-		{#key search}
+		{#key resultsKey}
 			<ScrollableBox.ScrollArea>
 				<ul
 					class="flex flex-col gap-4 wrap-anywhere *:flex *:flex-col *:items-start *:gap-1"
@@ -67,7 +93,7 @@
 				? sanitizeText(query.error.detail)
 				: `Could not search the ${search.tab}.`}
 			<div class="mt-2 flex flex-wrap gap-2">
-				{#if unavailable && !search.wordsOnly}
+				{#if unavailable && hasText && !search.wordsOnly}
 					<Button
 						type="button"
 						variant="outline"

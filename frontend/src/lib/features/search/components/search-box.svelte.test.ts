@@ -84,6 +84,16 @@ describe("SearchBox", () => {
 			`/search?q=old&${PARAMS}`,
 			"/search?q=R%26D+%231&tab=topics&mode=keyword",
 		],
+		// The other criteria stay, and the new text is as required as the old one.
+		[
+			`/search?q=old&q_required=true&c=topic!:Climate&c=entity:12&${PARAMS}`,
+			"/search?q=R%26D+%231&q_required=true&c=topic!:Climate&c=entity:12&tab=topics&mode=keyword",
+		],
+		[
+			"/search?c=text:wind&c=topic:Climate",
+			"/search?q=R%26D+%231&c=text:wind&c=topic:Climate",
+		],
+		["/kb?q=old&q_required=true&c=topic:Climate", "/search?q=R%26D+%231"],
 	])("opens the search from %s", async (from, to) => {
 		renderAt(from);
 		await submit("  R&D #1 ");
@@ -93,9 +103,10 @@ describe("SearchBox", () => {
 		const url = new URL(String(href), "http://localhost");
 		const expected = new URL(to, "http://localhost");
 		expect(url.pathname).toBe("/search");
-		expect(Object.fromEntries(url.searchParams)).toEqual(
-			Object.fromEntries(expected.searchParams),
-		);
+		// Repeated parameters keep their order.
+		url.searchParams.sort();
+		expected.searchParams.sort();
+		expect([...url.searchParams]).toEqual([...expected.searchParams]);
 		// The back button must lead to the page before.
 		expect(options?.replace ?? false).toBe(false);
 	});

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { type Locator, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { goto } from "$app/navigation";
 import { SearchPage, type SearchTab } from "#lib/features/search/index.ts";
@@ -86,6 +87,7 @@ const NO_RESULTS =
 
 let requests: SearchRequest[] = [];
 let documentCriteria: unknown[] = [];
+let respondKbEntity: (id: number) => Response;
 let respond: Record<SearchTab, Responder>;
 let queryClient: QueryClient;
 
@@ -183,6 +185,9 @@ const respondAll = (responder: Responder): Record<SearchTab, Responder> => ({
 	entities: responder,
 });
 
+const kbEntity = (id: number) =>
+	json(ITEMS.entities.find((item) => (item as { id: number }).id === id));
+
 const succeed: Responder = ({ tab }) => results(ITEMS[tab], TOTALS[tab]);
 
 function renderAt(url: string) {
@@ -197,6 +202,30 @@ function renderAt(url: string) {
 const tab = (name: SearchTab) =>
 	page.getByRole("tab", { name: new RegExp(name, "i") });
 const button = (name: string | RegExp) => page.getByRole("button", { name });
+
+const escapeRegExp = (text: string) =>
+	text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const addButton = (name: string) =>
+	button(new RegExp(`^add\\b.*${escapeRegExp(name)}`, "i"));
+const removeButton = (name: string) =>
+	button(new RegExp(`^remove\\b.*${escapeRegExp(name)}`, "i"));
+/** The criterion in the list above the tabs. */
+const criterion = (name: string) =>
+	page.getByRole("listitem").filter({ has: removeButton(name) });
+/** Turns on and off whether the criterion is required. */
+function requiredToggle(name: string) {
+	const text = escapeRegExp(name);
+	const options = {
+		name: new RegExp(`requir.*${text}|${text}.*requir`, "i"),
+	};
+	return page
+		.getByRole("checkbox", options)
+		.or(page.getByRole("switch", options))
+		.or(page.getByRole("button", options));
+}
+const isOn = (toggle: Element) =>
+	toggle.matches(":checked, [aria-checked=true], [aria-pressed=true]");
+const panel = () => page.getByRole("tabpanel");
 
 async function expectTotal(name: SearchTab, total: string) {
 	await expect
@@ -223,6 +252,16 @@ function urlState() {
 	};
 }
 
+/** The criteria in the URL, and whether the text of the search box is required. */
+const urlCriteria = () => ({
+	q_required: navState.url.searchParams.get("q_required"),
+	c: navState.url.searchParams.getAll("c"),
+});
+
+/** The parameters of `count` topics. */
+const topicParams = (count: number) =>
+	Array.from({ length: count }, (_, index) => `&c=topic:T${index}.`).join("");
+
 /** The pages that the visible results open, without repeats. */
 function openedPages(): string[] {
 	const hrefs = page
@@ -246,12 +285,16 @@ beforeEach(() => {
 	requests = [];
 	documentCriteria = [];
 	respond = respondAll(succeed);
+	respondKbEntity = kbEntity;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			const sent = new Request(input, init);
 			const url = new URL(sent.url);
-			const name = PATHS[url.pathname.replace("/api/py", "")];
+			const path = url.pathname.replace("/api/py", "");
+			const kbId = /^\/kb\/entities\/(\d+)$/.exec(path)?.[1];
+			if (kbId) return respondKbEntity(Number(kbId));
+			const name = PATHS[path];
 			if (!name) return fail();
 			let params = Object.fromEntries(url.searchParams);
 			if (name === "documents") {
@@ -320,7 +363,9 @@ describe("SearchPage", () => {
 				})),
 			),
 		);
-		expect(documentCriteria).toEqual([[{ type: "text", q, mode }]]);
+		expect(documentCriteria).toEqual([
+			[{ type: "text", q, mode, required: false }],
+		]);
 		await expect
 			.element(tab("documents"))
 			.toHaveAttribute("aria-selected", "true");
@@ -474,6 +519,9 @@ describe("SearchPage", () => {
 		await expect.element(page.getByText(SYNTAX_ERROR)).toBeVisible();
 		await expect.poll(() => queryClient.isFetching()).toBe(0);
 		expect(occurrences(container, SYNTAX_ERROR)).toBe(1);
+		await expect
+			.element(criterion(`"solar`))
+			.toHaveTextContent(SYNTAX_ERROR);
 		expect(container.textContent).not.toContain("criteria[");
 		expect(container.textContent).not.toMatch(NO_RESULTS);
 		expect(openedPages()).toEqual([]);
@@ -567,6 +615,18 @@ describe("SearchPage", () => {
 		expect(button(/by meaning/i).elements()).toEqual([]);
 	});
 
+	it("still offers to search by meaning after all criteria are removed", async () => {
+		renderAt("/search?mode=keyword&c=topic:Climate");
+		await button(/remove all/i).click();
+
+		await expect.poll(() => navState.url.search).toBe("?mode=keyword");
+		await expect.element(removeButton("Climate")).not.toBeInTheDocument();
+		await expect.element(button(/by meaning/i)).toBeVisible();
+		await button(/by meaning/i).click();
+		await expect.poll(() => navState.url.search).toBe("");
+		await expect.element(button(/by meaning/i)).not.toBeInTheDocument();
+	});
+
 	it("does not offer words only again when that search is unavailable", async () => {
 		const detail = "The search took too long";
 		respond.topics = failWith(503, detail);
@@ -575,5 +635,466 @@ describe("SearchPage", () => {
 		await expect.element(page.getByText(detail)).toBeVisible();
 		await expect.element(button(/by meaning/i)).toBeVisible();
 		expect(button("Search by words only").elements()).toEqual([]);
+	});
+
+	it("searches the documents with all criteria and the other tabs with the text", async () => {
+		const topic = ITEMS.topics[0] as { name: string };
+		const params = new URLSearchParams([
+			["q", "solar"],
+			["q_required", "true"],
+			["mode", "keyword"],
+			["c", `topic:${topic.name}`],
+			["c", "entity!:12"],
+			["c", "text:wind"],
+		]);
+		const container = renderAt(`/search?${params}`);
+
+		for (const name of TABS) {
+			await expectTotal(name, TOTALS[name].toLocaleString("en-US"));
+		}
+		expect(documentCriteria).toEqual([
+			[
+				{ type: "text", q: "solar", mode: "keyword", required: true },
+				{ type: "topic", name: topic.name, required: false },
+				{ type: "kb_entity", kb_entity_id: 12, required: true },
+				{ type: "text", q: "wind", mode: "keyword", required: false },
+			],
+		]);
+
+		for (const [name, kind, required] of [
+			["solar", /text/i, true],
+			[topic.name, /topic/i, false],
+			[`Zebra ${HTML}`, /entity/i, true],
+			["wind", /text/i, false],
+		] as const) {
+			await expect.element(criterion(name)).toHaveTextContent(kind);
+			await expect.element(criterion(name)).toHaveTextContent(name);
+			expect(isOn(requiredToggle(name).element())).toBe(required);
+		}
+		expect(container.querySelector("img")).toBeNull();
+		// Explains what required means.
+		expect(container.textContent).toMatch(/must match/i);
+		expect(container.textContent).toMatch(/order|rank/i);
+
+		const onlyText = /only.*(text|search box)/i;
+		await expect.element(panel()).not.toHaveTextContent(onlyText);
+		for (const name of TABS.slice(1)) {
+			await tab(name).click();
+			await expect.element(panel()).toHaveTextContent(onlyText);
+			expect(requestsOf(name)).toMatchObject([
+				{ q: "solar", mode: "keyword" },
+			]);
+		}
+		expect(urlCriteria()).toEqual({
+			q_required: "true",
+			c: params.getAll("c"),
+		});
+	});
+
+	it("searches only documents without text, and the other tabs ask for it", async () => {
+		const container = renderAt("/search?c=topic:Climate");
+
+		await expectTotal("documents", "1,234");
+		expect(documentCriteria).toEqual([
+			[{ type: "topic", name: "Climate", required: false }],
+		]);
+		for (const name of TABS.slice(1)) {
+			await tab(name).click();
+			await expect
+				.element(panel())
+				.toHaveTextContent(/\btext\b|search box/i);
+			expect(container.textContent).not.toMatch(NO_RESULTS);
+			expect(page.getByRole("status").elements()).toEqual([]);
+		}
+		expect(requests.map((request) => request.tab)).toEqual(["documents"]);
+	});
+
+	it.each<[SearchTab, string, string]>([
+		["topics", `R&D #1 ${HTML}`, `topic:R&D #1 ${HTML}`],
+		["entities", "Alpha", "entity:7"],
+	])(
+		"adds a result of %s with the keyboard, once",
+		async (name, result, added) => {
+			renderAt(`/search?q=solar&tab=${name}&offset=20&c=topic!:Old`);
+
+			await expect.element(addButton(result)).toBeVisible();
+			(addButton(result).element() as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+
+			const expected = { q_required: null, c: ["topic!:Old", added] };
+			await expect.poll(urlCriteria).toEqual(expected);
+			expect(urlState()).toMatchObject({
+				q: "solar",
+				tab: name,
+				offset: "0",
+			});
+			await expect.element(criterion(result)).toBeVisible();
+			await expect.poll(() => documentCriteria).toHaveLength(2);
+			expect(documentCriteria[1]).toHaveLength(3);
+
+			// Whether the button is still there or not, a second click adds nothing.
+			await expect.poll(() => queryClient.isFetching()).toBe(0);
+			for (const again of addButton(result).elements()) {
+				(again as HTMLElement).click();
+			}
+			await tick();
+			expect(urlCriteria()).toEqual(expected);
+		},
+	);
+
+	it("adds nothing at 20 criteria, and says so", async () => {
+		const limit = /reached|limit|maximum|at most/i;
+		const container = renderAt(
+			`/search?q=solar&tab=topics${topicParams(19)}`,
+		);
+		await expect
+			.element(page.getByRole("link", { name: "Climate" }))
+			.toBeVisible();
+		await expect.element(removeButton("T18.")).toBeVisible();
+		expect(container.textContent).toMatch(limit);
+		expect(container.textContent).toMatch(/\b20\b/);
+
+		for (const add of addButton("Climate").elements()) {
+			(add as HTMLElement).click();
+		}
+		await tick();
+		expect(urlCriteria().c).toHaveLength(19);
+
+		await removeButton("T0.").click();
+		await expect.poll(() => container.textContent).not.toMatch(limit);
+		await addButton("Climate").click();
+		await expect.poll(() => urlCriteria().c.at(-1)).toBe("topic:Climate");
+	});
+
+	it("does not search documents with 21 criteria until one is removed", async () => {
+		renderAt(`/search?q=solar${topicParams(20)}`);
+
+		await expectTotal("entities", "82");
+		await expect
+			.element(panel())
+			.toHaveTextContent(/remove (one|a|at least)\b|too many/i);
+		expect(documentCriteria).toEqual([]);
+		expect(requests).toHaveLength(3);
+
+		await removeButton("T19.").click();
+		await expectTotal("documents", "1,234");
+		expect(documentCriteria).toHaveLength(1);
+		expect(documentCriteria[0]).toHaveLength(20);
+	});
+
+	it.each<
+		[string, () => Locator, string | null, ReturnType<typeof urlCriteria>]
+	>([
+		[
+			"removes the text",
+			() => removeButton("solar"),
+			null,
+			{ q_required: null, c: ["topic:Climate", "entity!:7"] },
+		],
+		[
+			"removes a topic",
+			() => removeButton("Climate"),
+			"solar",
+			{ q_required: "true", c: ["entity!:7"] },
+		],
+		[
+			"removes all",
+			() => button(/remove all/i),
+			null,
+			{ q_required: null, c: [] },
+		],
+		[
+			"makes the text optional",
+			() => requiredToggle("solar"),
+			"solar",
+			{ q_required: null, c: ["topic:Climate", "entity!:7"] },
+		],
+		[
+			"makes a topic required",
+			() => requiredToggle("Climate"),
+			"solar",
+			{ q_required: "true", c: ["topic!:Climate", "entity!:7"] },
+		],
+		[
+			"makes a KB entity optional",
+			() => requiredToggle("Alpha"),
+			"solar",
+			{ q_required: "true", c: ["topic:Climate", "entity:7"] },
+		],
+	])(
+		"%s with the keyboard, keeps the focus near, and the back button undoes it",
+		async (_name, control, q, expected) => {
+			const start =
+				"/search?q=solar&q_required=true&tab=sentences&offset=20&c=topic:Climate&c=entity!:7";
+			renderAt(start);
+			await expect.element(criterion("Alpha")).toBeVisible();
+
+			await expect.element(control()).toBeVisible();
+			(control().element() as HTMLElement).focus();
+			await userEvent.keyboard(" ");
+
+			await expect.poll(urlCriteria).toEqual(expected);
+			// After the page has changed, in the list or in the field that adds criteria.
+			await tick();
+			await expect
+				.poll(() =>
+					document.activeElement?.matches(
+						"li :enabled, [role=combobox]:enabled",
+					),
+				)
+				.toBe(true);
+			expect(urlState()).toMatchObject({
+				path: "/search",
+				q,
+				tab: "sentences",
+				offset: "0",
+			});
+			expect(vi.mocked(goto).mock.lastCall?.[1]?.replace ?? false).toBe(
+				false,
+			);
+
+			navState.setUrl(start);
+			for (const [name, required] of [
+				["solar", true],
+				["Climate", false],
+				["Alpha", true],
+			] as const) {
+				await expect.element(requiredToggle(name)).toBeVisible();
+				await expect
+					.poll(() => isOn(requiredToggle(name).element()))
+					.toBe(required);
+			}
+		},
+	);
+
+	it("keeps the criteria on the next page of a tab", async () => {
+		renderAt(
+			"/search?q=solar&q_required=true&c=topic!:Climate&c=text:wind",
+		);
+		await expectTotal("sentences", "5,678");
+		await tab("sentences").click();
+		await button("Go to next page").click();
+
+		await expect.poll(() => urlState().offset).toBe("20");
+		expect(urlCriteria()).toEqual({
+			q_required: "true",
+			c: ["topic!:Climate", "text:wind"],
+		});
+	});
+
+	it("shows which criteria a document matched, if there is more than one", async () => {
+		respond.documents = () =>
+			results(
+				[
+					{
+						id: "d1",
+						title: "Report",
+						score: 0.5,
+						matched: [0, 2],
+						sentences: [],
+					},
+					{
+						id: "d2",
+						title: "Letter",
+						score: 0.5,
+						matched: [1],
+						sentences: [],
+					},
+				],
+				2,
+			);
+		const result = (title: string) =>
+			page
+				.getByRole("listitem")
+				.filter({ has: page.getByRole("link", { name: title }) });
+		renderAt("/search?q=solar&c=topic:Climate&c=entity:7");
+
+		await expect.element(result("Report")).toHaveTextContent("solar");
+		await expect.element(result("Report")).toHaveTextContent("Alpha");
+		await expect.element(result("Report")).not.toHaveTextContent("Climate");
+		await expect.element(result("Letter")).toHaveTextContent("Climate");
+		await expect.element(result("Letter")).not.toHaveTextContent("solar");
+
+		navState.setUrl("/search?q=solar");
+		await expect.element(criterion("Climate")).not.toBeInTheDocument();
+		await expect.element(result("Report")).toBeVisible();
+		await expect.element(result("Report")).not.toHaveTextContent("solar");
+	});
+
+	it.each([
+		["topic!:Gone", "Gone", true],
+		["topic:Gone", "Gone", false],
+		["entity!:404", "404", true],
+		["entity:404", "404", false],
+	])(
+		"marks a criterion that does not exist: %s",
+		async (missing, name, required) => {
+			respondKbEntity = (id) =>
+				id === 404
+					? failWith(404, "KB entity not found")()
+					: kbEntity(id);
+			respond.documents = () =>
+				json({
+					items: required ? [] : ITEMS.documents,
+					total: required ? 0 : 2,
+					missing: [1],
+				});
+			renderAt(`/search?q=solar&c=${missing}&c=topic:Climate`);
+
+			await expect
+				.element(criterion(name))
+				.toHaveTextContent(/not found/i);
+			await expect
+				.element(criterion("Climate"))
+				.not.toHaveTextContent(/not found/i);
+			await expectTotal("documents", required ? "0" : "2");
+			const reason =
+				/required.*(not found|exist)|(not found|exist).*required/i;
+			if (required) {
+				await expect.element(panel()).toHaveTextContent(reason);
+			} else {
+				await expect.element(panel()).not.toHaveTextContent(reason);
+			}
+		},
+	);
+
+	it("shows the id of a KB entity whose name cannot be loaded, and still searches", async () => {
+		respondKbEntity = fail;
+		const container = renderAt("/search?c=entity:12");
+
+		await expectTotal("documents", "1,234");
+		await expect.element(criterion("12")).toBeVisible();
+		await expect
+			.element(criterion("12"))
+			.not.toHaveTextContent(/not found/i);
+		expect(container.textContent).not.toContain(SERVER_SECRET);
+	});
+
+	it.each([
+		["q=solar&", 2],
+		["", 1],
+	])(
+		"shows a syntax error at the added text that caused it: %j",
+		async (q, position) => {
+			respond.documents = failWith(
+				422,
+				`criteria[${position}]: ${SYNTAX_ERROR}`,
+			);
+			const container = renderAt(
+				`/search?${q}c=topic:Climate&c=text:%22wind&c=text:sun`,
+			);
+
+			await expect
+				.element(criterion(`"wind`))
+				.toHaveTextContent(SYNTAX_ERROR);
+			expect(occurrences(container, SYNTAX_ERROR)).toBe(1);
+			expect(container.textContent).not.toContain("criteria[");
+			expect(container.textContent).not.toMatch(NO_RESULTS);
+			expect(button("Retry").elements()).toEqual([]);
+		},
+	);
+
+	it("keeps a syntax error of an added text to the documents", async () => {
+		respond.documents = failWith(422, `criteria[1]: ${SYNTAX_ERROR}`);
+		renderAt("/search?q=solar&tab=topics&c=text:%22wind");
+
+		await expect
+			.element(criterion(`"wind`))
+			.toHaveTextContent(SYNTAX_ERROR);
+		for (const name of TABS.slice(1)) {
+			await expectTotal(name, TOTALS[name].toLocaleString("en-US"));
+		}
+		await expect
+			.element(page.getByRole("link", { name: "Climate" }))
+			.toBeVisible();
+	});
+
+	it("shows a rejection that names no criterion with the documents", async () => {
+		respond.documents = failWith(422, SYNTAX_ERROR);
+		const container = renderAt("/search?q=solar&c=text:wind");
+
+		await expect.element(panel()).toHaveTextContent(SYNTAX_ERROR);
+		expect(occurrences(container, SYNTAX_ERROR)).toBe(1);
+	});
+
+	describe("with KB entities of the same name", () => {
+		const england = (id: number, ontology_name: string) => ({
+			...entity(id, "England", null, 1),
+			ontology_name,
+		});
+
+		it.each(["Person", "Organization"])(
+			"shows a document that matched both, with the types Organization and %s",
+			async (type) => {
+				respondKbEntity = (id) =>
+					json(england(id, id === 1 ? "Organization" : type));
+				respond.documents = () =>
+					results(
+						[
+							{
+								id: "d1",
+								title: "Report",
+								score: 0.5,
+								matched: [0, 1],
+								sentences: [],
+							},
+						],
+						1,
+					);
+				renderAt("/search?c=entity:1&c=entity:2&c=text:x");
+
+				const link = page.getByRole("link", { name: "Report" });
+				const result = page.getByRole("listitem").filter({ has: link });
+				await expect.element(link).toBeVisible();
+				await expect
+					.element(result)
+					.toHaveTextContent(/England.*England/);
+				await expect.element(result).toHaveTextContent("Organization");
+				await expect.element(result).toHaveTextContent(type);
+			},
+		);
+
+		it("tells them apart by their type in the buttons that add them", async () => {
+			respond.entities = () =>
+				results([england(1, "Organization"), england(2, "Person")], 2);
+			renderAt("/search?q=england&tab=entities");
+			const add = (type: string) =>
+				button(new RegExp(`^add\\b(?=.*England)(?=.*${type})`, "i"));
+
+			await expect.element(add("Organization")).toBeVisible();
+			await add("Person").click();
+			await expect.poll(() => urlCriteria().c).toEqual(["entity:2"]);
+		});
+
+		it("tells them apart by their type in the list and its controls", async () => {
+			respondKbEntity = (id) =>
+				json(england(id, id === 1 ? "Organization" : "Person"));
+			renderAt("/search?c=entity:1&c=entity:2&c=text:x");
+			const both = (type: string) => `(?=.*England)(?=.*${type})`;
+			const remove = (type: string) =>
+				button(new RegExp(`^remove\\b${both(type)}`, "i"));
+
+			for (const type of ["Organization", "Person"]) {
+				await expect
+					.element(
+						page
+							.getByRole("listitem")
+							.filter({ has: remove(type) }),
+					)
+					.toHaveTextContent(new RegExp(`^${both(type)}`));
+			}
+			await page
+				.getByRole("checkbox", {
+					name: new RegExp(`^(?=.*requir)${both("Person")}`, "i"),
+				})
+				.click();
+			await expect
+				.poll(() => urlCriteria().c)
+				.toEqual(["entity:1", "entity!:2", "text:x"]);
+			await remove("Organization").click();
+			await expect
+				.poll(() => urlCriteria().c)
+				.toEqual(["entity!:2", "text:x"]);
+		});
 	});
 });
