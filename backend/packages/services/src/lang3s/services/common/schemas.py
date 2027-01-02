@@ -1,3 +1,6 @@
+import math
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -8,6 +11,16 @@ class PaginatedQuery(BaseModel):
     @property
     def offset(self) -> int:
         return (self.cursor - 1) * self.limit
+
+    def paging_fields(self, total: int) -> dict[str, Any]:
+        """Return the fields of a ``PaginatedResponse`` other than its items, for ``total`` items on all pages."""
+        total_pages = math.ceil(total / self.limit)
+        return {
+            "total": total,
+            "total_pages": total_pages,
+            "next_cursor": self.cursor + 1 if self.cursor < total_pages else None,
+            "previous_cursor": min(self.cursor - 1, total_pages) if self.cursor > 1 and total_pages > 0 else None,
+        }
 
     def generate_page(self, r: list) -> tuple[int | None, list]:
         if len(r) > self.limit:

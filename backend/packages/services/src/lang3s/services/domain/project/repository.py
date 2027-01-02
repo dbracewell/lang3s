@@ -1,31 +1,42 @@
-import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from typing import Any, cast
 
 from pydantic import TypeAdapter
-from sqlalchemy import Row, delete, func, select, tuple_
+from sqlalchemy import CursorResult, Delete, Insert, Row, Select, delete, func, literal, select, tuple_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lang3s.core import config
 from lang3s.services.common.exceptions import NotFoundException, UnprocessableEntityException
 from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel
 from lang3s.services.domain.kb.models import KBEntityModel
+from lang3s.services.domain.search.documents import DocumentSearchRepository
+from lang3s.services.domain.search.embedding import embed_criteria
 from lang3s.services.domain.search.query import SearchQueryError, parse_query
 from lang3s.services.domain.search.schemas import (
     DocumentCriterion,
+    DocumentSearchResponse,
     KBEntityCriterion,
     SimilarDocumentCriterion,
     SimilarSentenceCriterion,
     TextCriterion,
     TopicCriterion,
 )
+from lang3s.services.domain.search.statements import timeout_as_unavailable
 from lang3s.services.domain.topic.models import TopicModel
 
-from .models import ProjectModel
+from .models import ProjectDocumentModel, ProjectModel
 from .schemas import (
+    DecidedState,
     Project,
     ProjectCreateRequest,
     ProjectCriterion,
+    ProjectDocument,
+    ProjectDocumentListQuery,
+    ProjectDocumentListResponse,
+    ProjectDocumentsUpdateRequest,
     ProjectListResponse,
     ProjectSummary,
     ProjectUpdateRequest,
@@ -44,6 +55,8 @@ _UNKNOWN_EXAMPLE = {
     "similar_document": "The document does not exist",
     "similar_sentence": "The sentence does not exist",
 }
+
+_NO_DOCUMENTS = {"selected_count": 0, "rejected_count": 0}
 
 
 class ProjectRepository:
@@ -70,13 +83,11 @@ class ProjectRepository:
             .offset(query.offset)
             .limit(query.limit)
         )
-        total_pages = math.ceil(total / query.limit)
+        rows = result.mappings().all()
+        counts = await self._count_documents([row["id"] for row in rows])
         return ProjectListResponse(
-            items=[ProjectSummary.model_validate(row) for row in result.all()],
-            total=total,
-            total_pages=total_pages,
-            next_cursor=query.cursor + 1 if query.cursor < total_pages else None,
-            previous_cursor=min(query.cursor - 1, total_pages) if query.cursor > 1 and total_pages > 0 else None,
+            items=[ProjectSummary(**row, **counts[row["id"]]) for row in rows],
+            **query.paging_fields(total),
         )
 
     async def get(self, project_id: uuid.UUID, user_id: str) -> Project:
@@ -87,7 +98,9 @@ class ProjectRepository:
         """
         project = await self._load(project_id, user_id)
         saved = _saved_criteria.validate_python(project.criteria)
-        return _to_schema(project, saved, await self._find_current(saved))
+        current = await self._find_current(saved)
+        counts = await self._count_documents([project.id])
+        return _to_schema(project, saved, current, counts[project.id])
 
     async def create(self, request: ProjectCreateRequest, user_id: str) -> Project:
         """Save a new project.
@@ -104,7 +117,7 @@ class ProjectRepository:
         )
         self.session.add(project)
         await self.session.commit()
-        return _to_schema(project, saved, current)
+        return _to_schema(project, saved, current, _NO_DOCUMENTS)
 
     async def update(self, project_id: uuid.UUID, user_id: str, request: ProjectUpdateRequest) -> Project:
         """Change the fields of a project that are set in ``request``.
@@ -125,8 +138,9 @@ class ProjectRepository:
             project.name = request.name
         if "description" in request.model_fields_set:
             project.description = request.description
+        counts = await self._count_documents([project.id])
         await self.session.commit()
-        return _to_schema(project, saved, current)
+        return _to_schema(project, saved, current, counts[project.id])
 
     async def delete(self, project_id: uuid.UUID, user_id: str) -> None:
         """Delete a project.
@@ -142,6 +156,130 @@ class ProjectRepository:
         if deleted_id is None:
             raise NotFoundException()
         await self.session.commit()
+
+    async def set_documents(self, project_id: uuid.UUID, user_id: str, request: ProjectDocumentsUpdateRequest) -> int:
+        """Set the state of documents, and return how many of them changed.
+
+        Raises:
+            NotFoundException: If the user has no such project, or any of the documents does not exist.
+        """
+        project = await self._load(project_id, user_id, for_update=True)
+        ids = set(request.document_ids)
+        documents = _keep_from_deletion(select(DocumentModel.id).where(DocumentModel.id.in_(ids)))
+        # Postgres does not accept NUL.
+        if any("\x00" in id_ for id_ in ids) or len((await self.session.scalars(documents)).all()) < len(ids):
+            raise NotFoundException("A document does not exist")
+        if request.state == "undecided":
+            statement = delete(ProjectDocumentModel).where(
+                ProjectDocumentModel.project_id == project_id, ProjectDocumentModel.document_id.in_(ids)
+            )
+        else:
+            statement = _save_state(project_id, request.state, documents)
+        return await self._change_documents(project, statement)
+
+    async def list_documents(
+        self, project_id: uuid.UUID, user_id: str, query: ProjectDocumentListQuery
+    ) -> ProjectDocumentListResponse:
+        """Return a page of the selected or the rejected documents, most recently decided first.
+
+        Raises:
+            NotFoundException: If the user has no such project.
+        """
+        await self._load(project_id, user_id)
+        has_state = (ProjectDocumentModel.project_id == project_id, ProjectDocumentModel.state == query.state)
+        total = await self.session.scalar(select(func.count()).select_from(ProjectDocumentModel).where(*has_state)) or 0
+        result = await self.session.execute(
+            select(DocumentModel.id, DocumentModel.title, ProjectDocumentModel.decided_at)
+            .join(ProjectDocumentModel, ProjectDocumentModel.document_id == DocumentModel.id)
+            .where(*has_state)
+            .order_by(ProjectDocumentModel.decided_at.desc(), ProjectDocumentModel.document_id)
+            .offset(query.offset)
+            .limit(query.limit)
+        )
+        return ProjectDocumentListResponse(
+            items=[ProjectDocument.model_validate(row) for row in result.all()], **query.paging_fields(total)
+        )
+
+    async def list_matches(self, project_id: uuid.UUID, user_id: str, query: PaginatedQuery) -> DocumentSearchResponse:
+        """Return a page of the undecided documents that match the criteria, best first.
+
+        Raises:
+            NotFoundException: If the user has no such project.
+            ServiceUnavailableException: If the search by meaning is unavailable, or the search takes too long.
+        """
+        saved, embeddings = await self._prepare_search(project_id, user_id)
+        items, total, missing = await DocumentSearchRepository(self.session).search_documents(
+            criteria=await self._with_current_ids(saved),
+            embeddings=embeddings,
+            min_similarity=config.search_min_similarity,
+            offset=query.offset,
+            limit=query.limit,
+            left_out=_decided_documents(project_id),
+        )
+        return DocumentSearchResponse(items=items, missing=missing, **query.paging_fields(total))
+
+    async def set_matches(self, project_id: uuid.UUID, user_id: str, state: DecidedState) -> int:
+        """Set the state of all undecided documents that match the criteria, and return their number.
+
+        Raises:
+            NotFoundException: If the user has no such project.
+            ServiceUnavailableException: If the search by meaning is unavailable, or the search or saving its results
+                takes too long.
+        """
+        saved, embeddings = await self._prepare_search(project_id, user_id)
+        project = await self._load(project_id, user_id, for_update=True)
+        matches = await DocumentSearchRepository(self.session).select_documents(
+            criteria=await self._with_current_ids(saved),
+            embeddings=embeddings,
+            min_similarity=config.search_min_similarity,
+            left_out=_decided_documents(project_id),
+        )
+        if matches is None:
+            return 0
+        found = matches.subquery()
+        documents = _keep_from_deletion(select(DocumentModel.id).join(found, found.c.id == DocumentModel.id))
+        with timeout_as_unavailable():
+            return await self._change_documents(project, _save_state(project_id, state, documents))
+
+    async def _prepare_search(
+        self, project_id: uuid.UUID, user_id: str
+    ) -> tuple[list[SavedCriterion], dict[str, list[float]]]:
+        """Return the saved criteria of a project and the embeddings of their texts."""
+        project = await self._load(project_id, user_id)
+        # The first search loads the model, which takes long. Meanwhile, others can use the database connection.
+        await self.session.commit()
+        saved = _saved_criteria.validate_python(project.criteria)
+        return saved, await embed_criteria(saved)
+
+    async def _with_current_ids(self, saved: Sequence[SavedCriterion]) -> list[SavedCriterion]:
+        """Return the criteria with the current ids of their examples. Missing ones keep the saved id."""
+        return [found or each for each, found in zip(saved, await self._find_current(saved), strict=True)]
+
+    async def _change_documents(self, project: ProjectModel, statement: Insert | Delete) -> int:
+        """Run a change of the documents of a locked project, commit, and return the number of changed documents."""
+        changed = cast(CursorResult[Any], await self.session.execute(statement)).rowcount
+        if changed:
+            project.updated_at = func.now()
+        await self.session.commit()
+        return changed
+
+    async def _count_documents(self, project_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dict[str, int]]:
+        """Return the ``selected_count`` and ``rejected_count`` of each project."""
+        state = ProjectDocumentModel.state
+        result = await self.session.execute(
+            select(
+                ProjectDocumentModel.project_id,
+                func.count().filter(state == "selected").label("selected_count"),
+                func.count().filter(state == "rejected").label("rejected_count"),
+            )
+            .where(ProjectDocumentModel.project_id.in_(project_ids))
+            .group_by(ProjectDocumentModel.project_id)
+        )
+        counts = {
+            project_id: {"selected_count": selected, "rejected_count": rejected}
+            for project_id, selected, rejected in result.all()
+        }
+        return {id_: counts.get(id_, _NO_DOCUMENTS) for id_ in project_ids}
 
     async def _load(self, project_id: uuid.UUID, user_id: str, *, for_update: bool = False) -> ProjectModel:
         """Return the project, locked until the end of the transaction if ``for_update``."""
@@ -307,6 +445,35 @@ class ProjectRepository:
         return found
 
 
+def _decided_documents(project_id: uuid.UUID) -> Select[str]:
+    return select(ProjectDocumentModel.document_id).where(ProjectDocumentModel.project_id == project_id)
+
+
+def _keep_from_deletion(documents: Select[str]) -> Select[str]:
+    """Lock the documents that ``documents`` selects, so that none is deleted before the end of the transaction.
+
+    Otherwise saving its state would break the foreign key. A document that is just being deleted is skipped like one
+    that does not exist. Waiting for it could end in a deadlock with a transaction that deletes many documents.
+    """
+    return documents.with_for_update(read=True, key_share=True, skip_locked=True, of=DocumentModel)
+
+
+def _save_state(project_id: uuid.UUID, state: DecidedState, documents: Select[str]) -> Insert:
+    """Set the state of ``documents``. Those that have it already do not change, and are not in the row count."""
+    model = ProjectDocumentModel
+    ids = documents.subquery()
+    statement = insert(ProjectDocumentModel).from_select(
+        [model.project_id, model.document_id, model.state, model.decided_at],
+        select(literal(project_id), ids.c.id, literal(state), func.now()),
+    )
+    new = statement.excluded
+    return statement.on_conflict_do_update(
+        index_elements=[model.project_id, model.document_id],
+        set_={"state": new.state, "decided_at": new.decided_at},
+        where=model.state != new.state,
+    )
+
+
 def _example_key(criterion: DocumentCriterion | SavedCriterion) -> tuple[str, str | int]:
     """The type of a criterion, and the id of its example or its text."""
     match criterion:
@@ -330,7 +497,10 @@ def _check_syntax(criterion: TextCriterion, position: int) -> None:
 
 
 def _to_schema(
-    project: ProjectModel, saved: Sequence[SavedCriterion], current: Sequence[SavedCriterion | None]
+    project: ProjectModel,
+    saved: Sequence[SavedCriterion],
+    current: Sequence[SavedCriterion | None],
+    counts: dict[str, int],
 ) -> Project:
     """Show the ``current`` criteria, and the ``saved`` one where that is None."""
     return Project(
@@ -340,6 +510,7 @@ def _to_schema(
         created_at=project.created_at,
         updated_at=project.updated_at,
         criteria_count=len(saved),
+        **counts,
         criteria=[
             _to_project_criterion(found or stored, is_missing=found is None)
             for stored, found in zip(saved, current, strict=True)

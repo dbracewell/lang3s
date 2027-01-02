@@ -4,7 +4,7 @@ import { type InfiniteData, infiniteQueryOptions, type MutationOptions, queryOpt
 
 import { client } from '../client.gen';
 import { ApiClient, type Options } from '../sdk.gen';
-import type { AnalyticsKbNetworkData, AnalyticsKbNetworkError, AnalyticsKbNetworkResponse, AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, AnalyticsTopicEntityMatrixData, AnalyticsTopicEntityMatrixError, AnalyticsTopicEntityMatrixResponse, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse, ProjectsCreateData, ProjectsCreateError, ProjectsCreateResponse, ProjectsDeleteData, ProjectsDeleteError, ProjectsDeleteResponse, ProjectsGetData, ProjectsGetError, ProjectsGetResponse, ProjectsListData, ProjectsListError, ProjectsListResponse, ProjectsUpdateData, ProjectsUpdateError, ProjectsUpdateResponse, SearchDocumentsData, SearchDocumentsError, SearchDocumentsResponse, SearchKbEntitiesData, SearchKbEntitiesError, SearchKbEntitiesResponse, SearchSentencesData, SearchSentencesError, SearchSentencesResponse, SearchTopicsData, SearchTopicsError, SearchTopicsResponse } from '../types.gen';
+import type { AnalyticsKbNetworkData, AnalyticsKbNetworkError, AnalyticsKbNetworkResponse, AnalyticsOverviewData, AnalyticsOverviewError, AnalyticsOverviewResponse, AnalyticsQueryData, AnalyticsQueryError, AnalyticsQueryResponse, AnalyticsRebuildData, AnalyticsRebuildError, AnalyticsRebuildResponse, AnalyticsTopicEntityMatrixData, AnalyticsTopicEntityMatrixError, AnalyticsTopicEntityMatrixResponse, AnalyticsTypeBreakdownData, AnalyticsTypeBreakdownError, AnalyticsTypeBreakdownResponse, DocumentsDeleteAllData, DocumentsDeleteAllError, DocumentsDeleteAllResponse2, DocumentsGetAllData, DocumentsGetAllError, DocumentsGetAllResponse, DocumentsGetOneData, DocumentsGetOneError, DocumentsGetOneResponse, DocumentsReannotateData, DocumentsReannotateError, DocumentsReannotateResponse, EntityCoOccurrenceData, EntityCoOccurrenceError, EntityCoOccurrenceResponse2, EntityCountsData, EntityCountsError, EntityCountsResponse, JobsAnnotateData, JobsAnnotateError, JobsAnnotateResponse, JobsAnnotateUploadData, JobsAnnotateUploadError, JobsAnnotateUploadResponse, JobsCreateJobData, JobsCreateJobError, JobsCreateJobResponse, JobsDeleteJobData, JobsDeleteJobError, JobsDeleteJobResponse, JobsGetJobData, JobsGetJobError, JobsGetJobResponse, JobsGetRunningCountData, JobsGetRunningCountError, JobsGetRunningCountResponse, JobsListFileFormatsData, JobsListFileFormatsError, JobsListFileFormatsResponse, JobsListJobsData, JobsListJobsError, JobsListJobsResponse, JobsUpdateJobData, JobsUpdateJobError, JobsUpdateJobResponse, KbGetEntityData, KbGetEntityError, KbGetEntityEventsData, KbGetEntityEventsError, KbGetEntityEventsResponse, KbGetEntityResponse, KbListEntitiesData, KbListEntitiesError, KbListEntitiesResponse, KbRebuildData, KbRebuildError, KbRebuildResponse, MetadataCreateData, MetadataCreateError, MetadataCreateResponse, MetadataDeleteData, MetadataDeleteError, MetadataDeleteResponse, MetadataGetBySourceData, MetadataGetBySourceError, MetadataGetBySourceResponse, MetadataProbeData, MetadataProbeError, MetadataProbeResponse, MetadataUpdateData, MetadataUpdateError, MetadataUpdateResponse, OntologyCreateConceptData, OntologyCreateConceptError, OntologyCreateConceptResponse, OntologyDeleteConceptData, OntologyDeleteConceptError, OntologyDeleteConceptResponse, OntologyGetData, OntologyGetError, OntologyGetMappingData, OntologyGetMappingError, OntologyGetMappingResponse, OntologyGetResponse, OntologyNameExistsData, OntologyNameExistsError, OntologyNameExistsResponse, OntologyUpdateConceptData, OntologyUpdateConceptError, OntologyUpdateConceptResponse, ProjectsCreateData, ProjectsCreateError, ProjectsCreateResponse, ProjectsDeleteData, ProjectsDeleteError, ProjectsDeleteResponse, ProjectsGetData, ProjectsGetError, ProjectsGetResponse, ProjectsListData, ProjectsListDocumentsData, ProjectsListDocumentsError, ProjectsListDocumentsResponse, ProjectsListError, ProjectsListMatchesData, ProjectsListMatchesError, ProjectsListMatchesResponse, ProjectsListResponse, ProjectsSetDocumentsData, ProjectsSetDocumentsError, ProjectsSetDocumentsResponse, ProjectsSetMatchesData, ProjectsSetMatchesError, ProjectsSetMatchesResponse, ProjectsUpdateData, ProjectsUpdateError, ProjectsUpdateResponse, SearchDocumentsData, SearchDocumentsError, SearchDocumentsResponse, SearchKbEntitiesData, SearchKbEntitiesError, SearchKbEntitiesResponse, SearchSentencesData, SearchSentencesError, SearchSentencesResponse, SearchTopicsData, SearchTopicsError, SearchTopicsResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -1332,6 +1332,148 @@ export const projectsUpdateMutation = (options?: Partial<Options<ProjectsUpdateD
     const mutationOptions: MutationOptions<ProjectsUpdateResponse, ProjectsUpdateError, Options<ProjectsUpdateData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await ApiClient.__registry.get().projectsUpdate({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const projectsListDocumentsQueryKey = (options: Options<ProjectsListDocumentsData>) => createQueryKey('projectsListDocuments', options);
+
+/**
+ * List Project Documents
+ *
+ * List the selected or the rejected documents of a project of the user, most recently decided first.
+ */
+export const projectsListDocumentsOptions = (options: Options<ProjectsListDocumentsData>) => queryOptions<ProjectsListDocumentsResponse, ProjectsListDocumentsError, ProjectsListDocumentsResponse, ReturnType<typeof projectsListDocumentsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().projectsListDocuments({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: projectsListDocumentsQueryKey(options)
+});
+
+export const projectsListDocumentsInfiniteQueryKey = (options: Options<ProjectsListDocumentsData>): QueryKey<Options<ProjectsListDocumentsData>> => createQueryKey('projectsListDocuments', options, true);
+
+/**
+ * List Project Documents
+ *
+ * List the selected or the rejected documents of a project of the user, most recently decided first.
+ */
+export const projectsListDocumentsInfiniteOptions = (options: Options<ProjectsListDocumentsData>) => {
+    const opts = infiniteQueryOptions<ProjectsListDocumentsResponse, ProjectsListDocumentsError, InfiniteData<ProjectsListDocumentsResponse>, QueryKey<Options<ProjectsListDocumentsData>>, number | Pick<QueryKey<Options<ProjectsListDocumentsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ProjectsListDocumentsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await ApiClient.__registry.get().projectsListDocuments({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: projectsListDocumentsInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Set Project Documents
+ *
+ * Select or reject documents for a project of the user, or make them undecided. They need not match it.
+ */
+export const projectsSetDocumentsMutation = (options?: Partial<Options<ProjectsSetDocumentsData>>): MutationOptions<ProjectsSetDocumentsResponse, ProjectsSetDocumentsError, Options<ProjectsSetDocumentsData>> => {
+    const mutationOptions: MutationOptions<ProjectsSetDocumentsResponse, ProjectsSetDocumentsError, Options<ProjectsSetDocumentsData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await ApiClient.__registry.get().projectsSetDocuments({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const projectsListMatchesQueryKey = (options: Options<ProjectsListMatchesData>) => createQueryKey('projectsListMatches', options);
+
+/**
+ * List Project Matches
+ *
+ * Search by the criteria of a project of the user. Selected and rejected documents are left out.
+ */
+export const projectsListMatchesOptions = (options: Options<ProjectsListMatchesData>) => queryOptions<ProjectsListMatchesResponse, ProjectsListMatchesError, ProjectsListMatchesResponse, ReturnType<typeof projectsListMatchesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await ApiClient.__registry.get().projectsListMatches({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: projectsListMatchesQueryKey(options)
+});
+
+export const projectsListMatchesInfiniteQueryKey = (options: Options<ProjectsListMatchesData>): QueryKey<Options<ProjectsListMatchesData>> => createQueryKey('projectsListMatches', options, true);
+
+/**
+ * List Project Matches
+ *
+ * Search by the criteria of a project of the user. Selected and rejected documents are left out.
+ */
+export const projectsListMatchesInfiniteOptions = (options: Options<ProjectsListMatchesData>) => {
+    const opts = infiniteQueryOptions<ProjectsListMatchesResponse, ProjectsListMatchesError, InfiniteData<ProjectsListMatchesResponse>, QueryKey<Options<ProjectsListMatchesData>>, number | Pick<QueryKey<Options<ProjectsListMatchesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ProjectsListMatchesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await ApiClient.__registry.get().projectsListMatches({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: projectsListMatchesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Set Project Matches
+ *
+ * Select or reject all documents that match a project of the user now and are undecided.
+ */
+export const projectsSetMatchesMutation = (options?: Partial<Options<ProjectsSetMatchesData>>): MutationOptions<ProjectsSetMatchesResponse, ProjectsSetMatchesError, Options<ProjectsSetMatchesData>> => {
+    const mutationOptions: MutationOptions<ProjectsSetMatchesResponse, ProjectsSetMatchesError, Options<ProjectsSetMatchesData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await ApiClient.__registry.get().projectsSetMatches({
                 ...options,
                 ...fnOptions,
                 throwOnError: true

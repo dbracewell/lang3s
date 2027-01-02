@@ -2,11 +2,11 @@
 
 import datetime
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from lang3s.services.common.schemas import PaginatedResponse
+from lang3s.services.common.schemas import PaginatedQuery, PaginatedResponse
 from lang3s.services.domain.search.schemas import (
     MAX_SEARCH_CRITERIA,
     DocumentCriterion,
@@ -19,6 +19,10 @@ from lang3s.services.domain.search.schemas import (
 
 MAX_PROJECT_NAME_LENGTH = 100
 MAX_PROJECT_DESCRIPTION_LENGTH = 2000
+MAX_DOCUMENTS_PER_REQUEST = 1000
+
+type DecidedState = Literal["selected", "rejected"]
+"""Whether a document is part of a project, or is not and is not offered again. All others are undecided."""
 
 _MIN_INTEGER = -(2**31)
 _MAX_INTEGER = 2**31 - 1
@@ -160,6 +164,8 @@ class ProjectSummary(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
     criteria_count: int
+    selected_count: int
+    rejected_count: int
 
 
 class Project(ProjectSummary):
@@ -170,3 +176,42 @@ class Project(ProjectSummary):
 
 class ProjectListResponse(PaginatedResponse[ProjectSummary]):
     """One page of projects, most recently changed first, with paging totals and cursors."""
+
+
+class ProjectDocumentsUpdateRequest(BaseModel):
+    """Body of ``PUT /projects/{project_id}/documents``."""
+
+    document_ids: Annotated[list[str], Field(min_length=1, max_length=MAX_DOCUMENTS_PER_REQUEST)]
+    state: DecidedState | Literal["undecided"]
+
+
+class ProjectMatchesUpdateRequest(BaseModel):
+    """Body of ``PUT /projects/{project_id}/matches``."""
+
+    state: DecidedState
+
+
+class ProjectDocumentsUpdateResponse(BaseModel):
+    """The number of documents whose state changed."""
+
+    changed: int
+
+
+class ProjectDocumentListQuery(PaginatedQuery):
+    """Query parameters for ``GET /projects/{project_id}/documents``."""
+
+    state: DecidedState
+
+
+class ProjectDocument(BaseModel):
+    """A document that was selected or rejected for a project, and when it got this state."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    decided_at: datetime.datetime
+
+
+class ProjectDocumentListResponse(PaginatedResponse[ProjectDocument]):
+    """One page of documents, most recently decided first, with paging totals and cursors."""

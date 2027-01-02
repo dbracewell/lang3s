@@ -12,6 +12,7 @@ from sqlalchemy import (
     case,
     cast,
     distinct,
+    exists,
     false,
     func,
     literal,
@@ -100,11 +101,14 @@ class _Examples:
                 return criterion.sentence_id in self.sentences
 
 
-def fuse_documents(hits: Sequence[Select[*tuple[Any, ...]]], required: Sequence[bool]) -> Select[*tuple[Any, ...]]:
+def fuse_documents(
+    hits: Sequence[Select[*tuple[Any, ...]]], required: Sequence[bool], left_out: Select[str] | None = None
+) -> Select[*tuple[Any, ...]]:
     """Merge the hits of all criteria, selects of (``document_id``, ``score``), with reciprocal rank fusion.
 
     Equal scores share a rank. Returns a select of each document once, with ``id``, ``score`` and ``matched``, in which
     bit n is set if the criterion at position n matched. Only documents that match all ``required`` criteria are in it.
+    The documents in ``left_out``, a select of ids, are not in it either, but the others keep the ranks behind them.
     """
     ranked = []
     for position, select_hits in enumerate(hits):
@@ -123,6 +127,10 @@ def fuse_documents(hits: Sequence[Select[*tuple[Any, ...]]], required: Sequence[
         (cast(func.sum(matches.c.units), Float) / _SCORE_UNITS).label("score"),
         func.sum(matches.c.bit).label("matched"),
     ).group_by(matches.c.document_id)
+    if left_out is not None:
+        # Not NOT IN, which compares every pair of documents if the ids do not fit into the memory for a hash table.
+        ids = left_out.subquery()
+        fused = fused.where(~exists().where(ids.c[0] == matches.c.document_id))
     required_bits = [1 << position for position, is_required in enumerate(required) if is_required]
     if required_bits:
         matched_bits = func.sum(case((matches.c.bit.in_(required_bits), matches.c.bit), else_=0))
@@ -141,15 +149,62 @@ class DocumentSearchRepository:
         min_similarity: float,
         offset: int,
         limit: int,
+        left_out: Select[str] | None = None,
     ) -> tuple[list[DocumentSearchItem], int, list[int]]:
         """Return a page of the documents that match ``criteria``, best first, the number of all matches, and the
         positions of the criteria whose topic, entity, document or sentence does not exist.
 
         ``embeddings`` has the embedding of the ``semantic_text`` of each text that is searched by meaning.
+        ``left_out`` selects the ids of documents to leave out of the ranked matches before they are counted and paged.
 
         Raises:
             SearchQueryError: If a text has a syntax error.
             ServiceUnavailableException: If a statement, or all lookups of common words together, exceed the time limit.
+        """
+        hits, missing = await self._find_hits(criteria, embeddings, min_similarity)
+        if hits is None:
+            return [], 0, missing
+        with timeout_as_unavailable():
+            documents = fuse_documents(
+                [each.documents for each in hits], [each.required for each in criteria], left_out
+            )
+            rows, total = await self._page(documents, offset, limit)
+            sentences = await self._sentences(hits, rows)
+        items = [
+            DocumentSearchItem(
+                id=row.id,
+                title=row.title,
+                score=row.score,
+                matched=_positions(row.matched),
+                sentences=sentences.get(row.id, []),
+            )
+            for row in rows
+        ]
+        return items, total, missing
+
+    async def select_documents(
+        self,
+        criteria: Sequence[DocumentCriterion],
+        embeddings: Mapping[str, list[float]],
+        min_similarity: float,
+        left_out: Select[str],
+    ) -> Select[str] | None:
+        """Return a select of the ids of all documents that ``search_documents`` finds.
+
+        Run it in the same transaction, which now has the settings of a search, and in ``timeout_as_unavailable``.
+        Returns None if no document can match because examples are missing. Raises what ``search_documents`` raises.
+        """
+        hits, _ = await self._find_hits(criteria, embeddings, min_similarity)
+        if hits is None:
+            return None
+        required = [each.required for each in criteria]
+        return select(fuse_documents([each.documents for each in hits], required, left_out).subquery().c.id)
+
+    async def _find_hits(
+        self, criteria: Sequence[DocumentCriterion], embeddings: Mapping[str, list[float]], min_similarity: float
+    ) -> tuple[list[_Hits] | None, list[int]]:
+        """Configure the transaction for the search, and return what each criterion matches and the positions of those
+        whose example does not exist. If no document can match because of these, there are no hits.
         """
         texts = [(each, parse_query(each.q)) for each in criteria if isinstance(each, TextCriterion)]
         needs_nearest = any(
@@ -166,26 +221,13 @@ class DocumentSearchRepository:
             examples = await self._find_examples(criteria)
             missing = [position for position, each in enumerate(criteria) if not examples.has(each)]
             if len(missing) == len(criteria) or any(criteria[position].required for position in missing):
-                return [], 0, missing
+                return None, missing
 
             common = await find_common_words(
                 self.session,
                 {word for each, query in texts if each.mode != "semantic" for word in query.loose_words},
             )
-            hits = [_hits(each, examples, common, embeddings, min_similarity) for each in criteria]
-            rows, total = await self._page(hits, [each.required for each in criteria], offset, limit)
-            sentences = await self._sentences(hits, rows)
-        items = [
-            DocumentSearchItem(
-                id=row.id,
-                title=row.title,
-                score=row.score,
-                matched=_positions(row.matched),
-                sentences=sentences.get(row.id, []),
-            )
-            for row in rows
-        ]
-        return items, total, missing
+        return [_hits(each, examples, common, embeddings, min_similarity) for each in criteria], missing
 
     async def _find_examples(self, criteria: Sequence[DocumentCriterion]) -> _Examples:
         names = _storable(each.name for each in criteria if isinstance(each, TopicCriterion))
@@ -222,11 +264,9 @@ class DocumentSearchRepository:
             )
         return examples
 
-    async def _page(
-        self, hits: Sequence[_Hits], required: Sequence[bool], offset: int, limit: int
-    ) -> tuple[list[Row[Any]], int]:
+    async def _page(self, fused: Select[*tuple[Any, ...]], offset: int, limit: int) -> tuple[list[Row[Any]], int]:
         """Return the ``id``, ``title``, ``score`` and ``matched`` of a page of documents, and the number of all."""
-        documents = fuse_documents([each.documents for each in hits], required).cte("matching_documents")
+        documents = fused.cte("matching_documents")
         total = select(func.count().label("total")).select_from(documents).subquery("total")
         page = (
             select(documents)
