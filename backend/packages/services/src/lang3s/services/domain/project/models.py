@@ -2,10 +2,11 @@ import datetime
 import uuid
 from typing import Any
 
-from sqlalchemy import UUID, DateTime, Index, String, Text, func
+from sqlalchemy import UUID, DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from lang3s.core.schema import MAX_DOC_ID_LENGTH
 from lang3s.services.common.base_model import Base
 
 
@@ -45,3 +46,30 @@ class ProjectModel(Base):
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} id={self.id}>"
+
+
+class ProjectDocumentModel(Base):
+    """A document that was selected or rejected for a project. Undecided documents have no row."""
+
+    __tablename__ = "project_documents"
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        "project_id",
+        UUID,
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    document_id: Mapped[str] = mapped_column(
+        "document_id",
+        String(MAX_DOC_ID_LENGTH),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    # A ``DecidedState``.
+    state: Mapped[str] = mapped_column("state", String, nullable=False)
+    decided_at: Mapped[datetime.datetime] = mapped_column("decided_at", DateTime(timezone=True), nullable=False)
+
+    # For deleting documents. The primary key starts with the project.
+    __table_args__ = (Index("ix_project_documents_document_id", "document_id"),)
+
+    def __repr__(self) -> str:
+        return f"<{self.__class__.__name__} project_id={self.project_id} document_id={self.document_id}>"

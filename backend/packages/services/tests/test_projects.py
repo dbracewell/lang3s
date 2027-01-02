@@ -1,16 +1,12 @@
 """Story 211-project-api: save the criteria of a search as a project, and find their examples again.
 
-Every request goes through the real app, router and repository. Postgres is replaced by an in-memory SQLite database,
-which has the tables of all models, and on which a real ``AsyncSession`` runs. The database refuses what would only fail
-with Postgres and asyncpg: NUL, integers outside int4, and attributes that are loaded without ``await``.
+Every request goes through the real app, router and repository, on the SQLite database of ``project_standins``.
 
 Ids get stale as they do in production: a KB rebuild or a new annotation deletes rows and inserts others.
 """
 
-import json
 import re
-from collections.abc import AsyncIterator, Iterator
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,247 +18,39 @@ from alembic.config import Config
 from alembic.operations import Operations
 from alembic.runtime.environment import EnvironmentContext
 from alembic.script import ScriptDirectory
-from fastapi.testclient import TestClient
+from project_standins import (
+    ALL_ACTIONS,
+    INT4_MAX,
+    URL,
+    Api,
+    Json,
+    install,
+    refuse_what_postgres_refuses,
+    sqlite_engine,
+    without_indexes,
+)
 from sqlalchemy import event
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import DataError, MissingGreenlet
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
-from sqlalchemy.util.concurrency import in_greenlet
-from sqlalchemy_utils import LtreeType
 
-from lang3s.core import config
 from lang3s.services.apps.main import app as main_app
 from lang3s.services.common.base_model import Base
-from lang3s.services.common.db import get_db_session
-from lang3s.services.common.security import AuthedUser, require_auth
-from lang3s.services.common.text_models import DocumentModel, TextAnnotationModel, TextModel
-from lang3s.services.db import import_models
-from lang3s.services.domain.kb.models import KBEntityModel
-from lang3s.services.domain.topic.models import TopicModel
+from lang3s.services.common.security import require_auth
+from lang3s.services.common.text_models import DocumentModel
 
-type Json = dict[str, Any]
-
-URL = "/projects"
-ALL_ACTIONS = ("create", "update", "delete", "share")
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
-INT4_MAX = 2**31 - 1
 LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
 
 ORGANIZATION = "ALL.Entity.Organization"
 FOOD = "ALL.Entity.Food"
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# A database without Postgres
-# ---------------------------------------------------------------------------------------------------------------------
-
-
-@compiles(JSONB, "sqlite")
-def _jsonb_on_sqlite(_element: Any, _compiler: Any, **_kw: Any) -> str:
-    return "JSON"
-
-
-@compiles(LtreeType, "sqlite")
-def _ltree_on_sqlite(_element: Any, _compiler: Any, **_kw: Any) -> str:
-    return "TEXT"
-
-
-@compiles(sa.UUID, "sqlite")
-def _uuid_on_sqlite(_element: Any, _compiler: Any, **_kw: Any) -> str:
-    # A column of type "UUID" would store an id of only digits as a number.
-    return "CHAR(32)"
-
-
-def _refuse_what_postgres_refuses(
-    _connection: Any, _cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
-) -> None:
-    if context is not None and context.execution_options.get("is_test_setup"):
-        return
-    if not in_greenlet():
-        raise MissingGreenlet(f"Loaded without await: {statement}")
-    for row in parameters if executemany else [parameters]:
-        for value in row:
-            # JSONB refuses an escaped NUL.
-            has_nul = isinstance(value, str) and ("\x00" in value or re.search(r"(?<!\\)(?:\\\\)*\\u0000", value))
-            if has_nul or (isinstance(value, int) and not -INT4_MAX - 1 <= value <= INT4_MAX):
-                raise DataError(statement, parameters, Exception(f"Postgres refuses {value!r}"))
-
-
-def _sqlite_engine() -> sa.Engine:
-    # TestClient runs the app in another thread, which must see the same in-memory database.
-    engine = sa.create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-
-    @event.listens_for(engine, "connect")
-    def _configure(connection: Any, _record: Any) -> None:
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.create_function("gen_random_uuid", 0, lambda: uuid4().hex)
-        connection.create_function("jsonb_array_length", 1, lambda value: len(json.loads(value)))
-
-    return engine
-
-
-def _without_indexes() -> sa.MetaData:
-    """The tables of all models. Most indexes of the other models exist only in Postgres."""
-    import_models()
-    metadata = sa.MetaData()
-    for table in Base.metadata.tables.values():
-        table.to_metadata(metadata).indexes.clear()
-    return metadata
-
-
-class _Api:
-    """A client of the real app, and the database behind it. ``user_id`` and ``actions`` are those of the sender."""
-
-    def __init__(self, engine: sa.Engine):
-        self.user_id = "user-1"
-        self.actions: tuple[str, ...] = ALL_ACTIONS
-        # Without a ``with`` block the app's lifespan, which needs a database, does not run.
-        self.client = TestClient(main_app, raise_server_exceptions=False)
-        self._engine = engine
-
-    # Requests --------------------------------------------------------------------------------------------------------
-    def user(self) -> AuthedUser:
-        return AuthedUser(user_id=self.user_id, role="user", permissions={"project": list(self.actions)})
-
-    async def session(self) -> AsyncIterator[AsyncSession]:
-        """Replaces ``get_db_session``. What is not committed is lost."""
-        engine = self._engine
-
-        class SessionOnSqlite(Session):
-            def __init__(self, **options: Any):
-                super().__init__(**{**options, "bind": engine})
-
-        async with AsyncSession(sync_session_class=SessionOnSqlite, expire_on_commit=False) as session:
-            yield session
-
-    def send(self, method: str, path: str = "", body: Any = None, *, status: int = 200, **params: Any) -> Any:
-        """The body of the response, which must have this status. SQLite loses the time zone, so it is added again."""
-        response = self.client.request(method, URL + path, json=body, params=params)
-        assert response.status_code == status, response.text
-        if not response.content:
-            return None
-        content = response.json()
-        for item in [content, *content.get("items", [])]:
-            for name in ("created_at", "updated_at"):
-                if name in item:
-                    time = datetime.fromisoformat(item[name])
-                    item[name] = time if time.tzinfo else time.replace(tzinfo=UTC)
-        return content
-
-    def create(self, *criteria: Json, name: str = "Taxes", **other: Any) -> Json:
-        body = {"name": name, "criteria": criteria or (_text("tax"),), **other}
-        return self.send("POST", body=body, status=201)
-
-    def get(self, project: Json) -> Json:
-        return self.send("GET", f"/{project['id']}")
-
-    def patch(self, project: Json, body: Json, *, status: int = 200) -> Json:
-        return self.send("PATCH", f"/{project['id']}", body, status=status)
-
-    def listed_ids(self) -> list[str]:
-        return [item["id"] for item in self.send("GET")["items"]]
-
-    # The database ----------------------------------------------------------------------------------------------------
-    def _begin(self) -> AbstractContextManager[sa.Connection]:
-        return self._engine.execution_options(is_test_setup=True).begin()
-
-    def stored(self) -> list[Any]:
-        """All rows of projects, only to compare them with each other."""
-        with self._begin() as connection:
-            return sorted(map(tuple, connection.exec_driver_sql("SELECT * FROM projects")), key=repr)
-
-    def set_time(self, project: Json, time: datetime) -> None:
-        """Make it look as if the project had been created and last changed at ``time``."""
-        table = Base.metadata.tables["projects"]
-        with self._begin() as connection:
-            statement = sa.update(table).where(table.c.id == UUID(project["id"]))
-            assert connection.execute(statement.values(created_at=time, updated_at=time)).rowcount == 1
-
-    def add_topic(self, topic_id: int, name: str) -> None:
-        values = {"is_fixed": False, "embedding": _EMBEDDING, "sentence_count": 1, "document_count": 1}
-        with self._begin() as connection:
-            connection.execute(sa.insert(TopicModel).values(id=topic_id, name=name, **values))
-
-    def delete_topics(self) -> None:
-        with self._begin() as connection:
-            connection.execute(sa.delete(TopicModel))
-
-    def rebuild_kb(self, *entities: tuple[int, str, str, int]) -> None:
-        """Replace all entities by ``entities``, as (id, name, type, number of mentions)."""
-        with self._begin() as connection:
-            connection.execute(sa.delete(KBEntityModel))
-            for entity_id, name, ontology_path, mention_count in entities:
-                connection.execute(
-                    sa.insert(KBEntityModel).values(
-                        id=entity_id,
-                        canonical_name=name,
-                        normalized_name=name.lower(),
-                        ontology_path=ontology_path,
-                        embedding=_EMBEDDING,
-                        mention_count=mention_count,
-                    )
-                )
-
-    def add_document(self, document_id: str, title: str, *sentences: tuple[str, str]) -> None:
-        with self._begin() as connection:
-            connection.execute(sa.insert(DocumentModel).values(id=document_id, title=title))
-            connection.execute(
-                sa.insert(TextModel).values(
-                    id=f"text-{document_id}", document_id=document_id, content="", embedding=_EMBEDDING
-                )
-            )
-        self.annotate(document_id, *sentences)
-
-    def delete_document(self, document_id: str) -> None:
-        with self._begin() as connection:
-            connection.execute(sa.delete(DocumentModel).where(DocumentModel.id == document_id))
-
-    def set_title(self, document_id: str, title: str) -> None:
-        with self._begin() as connection:
-            connection.execute(sa.update(DocumentModel).where(DocumentModel.id == document_id).values(title=title))
-
-    def annotate(self, document_id: str, *sentences: tuple[str, str], type_: str = "sentence") -> None:
-        """Replace the annotations of a document by ``sentences``, as (id, text) in the order of the document."""
-        with self._begin() as connection:
-            connection.execute(sa.delete(TextAnnotationModel).where(TextAnnotationModel.document_id == document_id))
-            for index, (sentence_id, content) in enumerate(sentences):
-                connection.execute(
-                    sa.insert(TextAnnotationModel).values(
-                        id=sentence_id,
-                        content=content,
-                        cleaned=content,
-                        normalized=content.lower(),
-                        start=index * 100,
-                        end=index * 100 + len(content),
-                        type_=type_,
-                        value=type_,
-                        source="test",
-                        mapping="",
-                        sentence_index=index,
-                        sentence_id=sentence_id,
-                        is_stopword=False,
-                        embedding=_EMBEDDING,
-                        document_id=document_id,
-                        owner_id=f"text-{document_id}",
-                    )
-                )
-
-
-_EMBEDDING = [0.0] * config.semantic_embedding_dimension
-
-
 @pytest.fixture
-def api(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Api]:
+def api(monkeypatch: pytest.MonkeyPatch) -> Iterator[Api]:
     """An API without projects. The names and texts of the examples that can be saved are not unique."""
-    engine = _sqlite_engine()
-    _without_indexes().create_all(engine)
-    event.listen(engine, "before_cursor_execute", _refuse_what_postgres_refuses)
-    api = _Api(engine)
-    monkeypatch.setitem(main_app.dependency_overrides, require_auth, api.user)
-    monkeypatch.setitem(main_app.dependency_overrides, get_db_session, api.session)
+    engine = sqlite_engine()
+    without_indexes().create_all(engine)
+    event.listen(engine, "before_cursor_execute", refuse_what_postgres_refuses)
+    api = Api(engine)
+    install(api, monkeypatch)
     api.add_topic(1, "Energy")
     api.add_topic(2, "Energy")
     api.rebuild_kb((1, "Apple", ORGANIZATION, 3), (2, "Apple", FOOD, 9))
@@ -319,10 +107,14 @@ def test_the_operations_have_the_names_that_the_client_is_generated_from():
         "get /projects/{project_id}": "projectsGet",
         "patch /projects/{project_id}": "projectsUpdate",
         "delete /projects/{project_id}": "projectsDelete",
+        "put /projects/{project_id}/documents": "projectsSetDocuments",
+        "get /projects/{project_id}/documents": "projectsListDocuments",
+        "get /projects/{project_id}/matches": "projectsListMatches",
+        "put /projects/{project_id}/matches": "projectsSetMatches",
     }
 
 
-def test_a_project_returns_its_criteria_as_saved_with_their_names(api: _Api):
+def test_a_project_returns_its_criteria_as_saved_with_their_names(api: Api):
     created = api.create(
         _like_sentence("s-3"),
         _text("tax OR budget", mode="semantic", required=True),
@@ -343,6 +135,8 @@ def test_a_project_returns_its_criteria_as_saved_with_their_names(api: _Api):
         "created_at": created["created_at"],
         "updated_at": created["updated_at"],
         "criteria_count": 8,
+        "selected_count": 0,
+        "rejected_count": 0,
     }
     assert created == {
         **summary,
@@ -374,7 +168,7 @@ def test_a_project_returns_its_criteria_as_saved_with_their_names(api: _Api):
         ),
     ],
 )
-def test_the_limits_of_a_project_are_inclusive(api: _Api, body: Json, expected: Json):
+def test_the_limits_of_a_project_are_inclusive(api: Api, body: Json, expected: Json):
     created = api.send("POST", body={"criteria": [_text("tax")], **body}, status=201)
 
     assert expected.items() <= api.get(created).items()
@@ -403,7 +197,7 @@ def test_the_limits_of_a_project_are_inclusive(api: _Api, body: Json, expected: 
         pytest.param({"criteria": [_entity(-INT4_MAX - 2)]}, id="entity below int4"),
     ],
 )
-def test_invalid_fields_are_refused_and_change_nothing(api: _Api, fields: Json):
+def test_invalid_fields_are_refused_and_change_nothing(api: Api, fields: Json):
     project = api.create()
     before = api.stored()
 
@@ -416,7 +210,7 @@ def test_invalid_fields_are_refused_and_change_nothing(api: _Api, fields: Json):
 
 
 @pytest.mark.parametrize("field", ["name", "criteria"])
-def test_a_new_project_needs_a_name_and_criteria(api: _Api, field: str):
+def test_a_new_project_needs_a_name_and_criteria(api: Api, field: str):
     body = {"name": "Taxes", "criteria": [_text("tax")]}
     del body[field]
 
@@ -436,7 +230,7 @@ def test_a_new_project_needs_a_name_and_criteria(api: _Api, field: str):
         pytest.param(_text('"tax'), id="syntax error"),
     ],
 )
-def test_a_criterion_that_cannot_be_used_is_refused_with_its_position(api: _Api, criterion: Json):
+def test_a_criterion_that_cannot_be_used_is_refused_with_its_position(api: Api, criterion: Json):
     project = api.create()
     before = api.stored()
     criteria = [_text("tax"), criterion, _entity(1)]
@@ -450,7 +244,7 @@ def test_a_criterion_that_cannot_be_used_is_refused_with_its_position(api: _Api,
     assert api.stored() == before
 
 
-def test_the_list_has_the_most_recently_changed_projects_first(api: _Api):
+def test_the_list_has_the_most_recently_changed_projects_first(api: Api):
     """The names are all equal. Groups of four changed at the same time, so a group is on two pages of five."""
     projects = [api.create() for _ in range(12)]
     times = {project["id"]: LONG_AGO + timedelta(days=index * 5 % 12 // 4) for index, project in enumerate(projects)}
@@ -493,7 +287,7 @@ def test_the_list_has_the_most_recently_changed_projects_first(api: _Api):
         ),
     ],
 )
-def test_an_update_changes_only_the_fields_in_it(api: _Api, body: Json, changes: Json):
+def test_an_update_changes_only_the_fields_in_it(api: Api, body: Json, changes: Json):
     project = api.create(_like_sentence("s-1"), description="What rises?")
     other = api.create()
     api.set_time(project, LONG_AGO)
@@ -508,7 +302,7 @@ def test_an_update_changes_only_the_fields_in_it(api: _Api, body: Json, changes:
     assert api.listed_ids() == [project["id"], other["id"]]
 
 
-def test_an_empty_update_changes_nothing(api: _Api):
+def test_an_empty_update_changes_nothing(api: Api):
     project = api.create(_entity(1), description="What rises?")
     api.set_time(project, LONG_AGO)
     before = api.stored()
@@ -517,7 +311,7 @@ def test_an_empty_update_changes_nothing(api: _Api):
     assert api.stored() == before
 
 
-def test_a_deleted_project_is_gone(api: _Api):
+def test_a_deleted_project_is_gone(api: Api):
     project, other = api.create(), api.create()
 
     assert api.send("DELETE", f"/{project['id']}", status=204) is None
@@ -535,7 +329,7 @@ def test_a_deleted_project_is_gone(api: _Api):
 @pytest.mark.parametrize(
     ("method", "action", "status"), [("POST", "create", 201), ("PATCH", "update", 200), ("DELETE", "delete", 204)]
 )
-def test_each_change_needs_its_own_permission(api: _Api, method: str, action: str, status: int):
+def test_each_change_needs_its_own_permission(api: Api, method: str, action: str, status: int):
     project = api.create()
     api.user_id = "user-2"
     foreign = api.create()
@@ -568,7 +362,7 @@ def test_each_change_needs_its_own_permission(api: _Api, method: str, action: st
         pytest.param("DELETE", None, id="delete"),
     ],
 )
-def test_a_project_of_another_user_looks_like_one_that_does_not_exist(api: _Api, method: str, body: Json | None):
+def test_a_project_of_another_user_looks_like_one_that_does_not_exist(api: Api, method: str, body: Json | None):
     project = api.create()
     before = api.stored()
 
@@ -582,7 +376,7 @@ def test_a_project_of_another_user_looks_like_one_that_does_not_exist(api: _Api,
     assert api.stored() == before
 
 
-def test_the_sender_is_always_the_owner(api: _Api):
+def test_the_sender_is_always_the_owner(api: Api):
     claims = {"user_id": "user-2", "owner_id": "user-2", "owner": "user-2"}
     project = api.create(**claims)
     api.patch(project, {"name": "Budget", **claims})
@@ -592,7 +386,7 @@ def test_the_sender_is_always_the_owner(api: _Api):
     assert api.listed_ids() == []
 
 
-def test_every_request_needs_a_signed_in_user(api: _Api, monkeypatch: pytest.MonkeyPatch):
+def test_every_request_needs_a_signed_in_user(api: Api, monkeypatch: pytest.MonkeyPatch):
     path = f"/{api.create()['id']}"
     monkeypatch.delitem(main_app.dependency_overrides, require_auth)
 
@@ -633,7 +427,7 @@ def test_every_request_needs_a_signed_in_user(api: _Api, monkeypatch: pytest.Mon
     ],
 )
 def test_an_entity_is_found_by_name_and_type_after_a_rebuild(
-    api: _Api, entities: list[tuple[int, str, str, int]], expected: tuple[int, str, bool]
+    api: Api, entities: list[tuple[int, str, str, int]], expected: tuple[int, str, bool]
 ):
     project = api.create(_entity(1, required=True))
     before = api.stored()
@@ -663,7 +457,7 @@ def test_an_entity_is_found_by_name_and_type_after_a_rebuild(
     ],
 )
 def test_a_sentence_is_found_by_its_text_after_annotating_again(
-    api: _Api, sentences: list[tuple[str, str]], type_: str, expected_id: str | None
+    api: Api, sentences: list[tuple[str, str]], type_: str, expected_id: str | None
 ):
     project = api.create(_like_sentence("s-1", required=True))
     before = api.stored()
@@ -677,7 +471,7 @@ def test_a_sentence_is_found_by_its_text_after_annotating_again(
     assert api.stored() == before
 
 
-def test_criteria_with_equal_names_each_find_their_own_example(api: _Api):
+def test_criteria_with_equal_names_each_find_their_own_example(api: Api):
     project = api.create(_entity(1), _like_sentence("s-3"), _entity(2), _like_sentence("s-1"))
 
     api.rebuild_kb((21, "Apple", ORGANIZATION, 1), (22, "Apple", FOOD, 2))
@@ -692,7 +486,7 @@ def test_criteria_with_equal_names_each_find_their_own_example(api: _Api):
     ]
 
 
-def test_documents_show_their_current_title_and_topics_are_missing_until_they_return(api: _Api):
+def test_documents_show_their_current_title_and_topics_are_missing_until_they_return(api: Api):
     project = api.create(_like_document("doc-1"), _like_document("doc-2"), _like_sentence("s-3"), _topic("Energy"))
 
     api.set_title("doc-1", "Budget 2027")
@@ -715,7 +509,7 @@ def test_documents_show_their_current_title_and_topics_are_missing_until_they_re
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def test_missing_criteria_can_be_saved_again_and_are_still_found_later(api: _Api):
+def test_missing_criteria_can_be_saved_again_and_are_still_found_later(api: Api):
     project = api.create(
         _text("tax"), _entity(1), _topic("Energy"), _like_document("doc-2"), _like_sentence("s-1"), _entity(2)
     )
@@ -745,7 +539,7 @@ def test_missing_criteria_can_be_saved_again_and_are_still_found_later(api: _Api
     ]
 
 
-def test_criteria_can_be_saved_with_the_ids_from_before_a_rebuild(api: _Api):
+def test_criteria_can_be_saved_with_the_ids_from_before_a_rebuild(api: Api):
     """A page that was opened before the rebuild still has the old ids."""
     project = api.create(_entity(1), _like_sentence("s-1"))
     api.rebuild_kb((11, "Apple", ORGANIZATION, 1))
@@ -760,7 +554,7 @@ def test_criteria_can_be_saved_with_the_ids_from_before_a_rebuild(api: _Api):
     assert api.get(project) == updated
 
 
-def test_only_the_project_that_has_a_missing_criterion_can_save_it_again(api: _Api):
+def test_only_the_project_that_has_a_missing_criterion_can_save_it_again(api: Api):
     project, other = api.create(_text("tax"), _topic("Energy"), _like_sentence("s-3")), api.create()
     api.delete_topics()
     api.delete_document("doc-2")
@@ -778,7 +572,7 @@ def test_only_the_project_that_has_a_missing_criterion_can_save_it_again(api: _A
     assert all(error["detail"].startswith("criteria[1]: ") for error in errors)
 
 
-def test_saving_again_stores_the_current_name(api: _Api):
+def test_saving_again_stores_the_current_name(api: Api):
     project = api.create(_entity(1))
     api.rebuild_kb((1, "Apple Inc.", ORGANIZATION, 3))
 
@@ -793,11 +587,11 @@ def test_saving_again_stores_the_current_name(api: _Api):
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def _migrate(connection: sa.Connection, step: str) -> None:
-    """Run ``upgrade`` or ``downgrade`` of the migration on its own. The baseline needs Postgres."""
+def _migrate(connection: sa.Connection, revision_id: str, step: str) -> None:
+    """Run ``upgrade`` or ``downgrade`` of a migration on its own. The baseline needs Postgres."""
     alembic_config = Config(str(ALEMBIC_INI))
     script = ScriptDirectory.from_config(alembic_config)
-    revision = script.get_revision("0015_add_projects")
+    revision = script.get_revision(revision_id)
     assert revision is not None
     with EnvironmentContext(alembic_config, script) as env:
         env.configure(connection=connection)
@@ -805,34 +599,49 @@ def _migrate(connection: sa.Connection, step: str) -> None:
             getattr(revision.module, step)()
 
 
-def _structure(connection: sa.Connection) -> Any:
-    """The columns and indexes of projects. Defaults are written differently, so only their presence counts."""
+def _structure(connection: sa.Connection, table: str) -> Any:
+    """The columns, keys and indexes of ``table``. Defaults are written differently, so only their presence counts."""
     inspector = sa.inspect(connection)
     columns = {
         each["name"]: (str(each["type"]), each["nullable"], each["default"] is not None)
-        for each in inspector.get_columns("projects")
+        for each in inspector.get_columns(table)
     }
-    primary_key = inspector.get_pk_constraint("projects")["constrained_columns"]
-    return columns, primary_key, {each["name"]: each["column_names"] for each in inspector.get_indexes("projects")}
+    primary_key = inspector.get_pk_constraint(table)["constrained_columns"]
+    foreign_keys = {
+        tuple(each["constrained_columns"]): (each["referred_table"], each["referred_columns"], each["options"])
+        for each in inspector.get_foreign_keys(table)
+    }
+    indexes = {each["name"]: each["column_names"] for each in inspector.get_indexes(table)}
+    return columns, primary_key, foreign_keys, indexes
 
 
+@pytest.mark.parametrize(
+    ("revision_id", "table", "tables_before"),
+    [
+        ("0015_add_projects", "projects", ["documents"]),
+        ("0016_add_project_documents", "project_documents", ["documents", "projects"]),
+    ],
+)
 @pytest.mark.parametrize("is_new_database", [False, True])
-def test_the_migration_adds_the_table_of_the_model_and_can_be_reverted(is_new_database: bool):
+def test_the_migration_adds_the_table_of_the_model_and_can_be_reverted(
+    revision_id: str, table: str, tables_before: list[str], is_new_database: bool
+):
     """In a new database, the baseline has created the table already."""
-    engine, model_engine = _sqlite_engine(), _sqlite_engine()
-    import_models()
+    engine, model_engine = sqlite_engine(), sqlite_engine()
+    tables = without_indexes().tables
     with engine.begin() as connection, model_engine.begin() as model_connection:
-        _without_indexes().tables["documents"].create(connection)
+        for each in tables_before:
+            tables[each].create(connection)
         connection.execute(sa.insert(DocumentModel).values(id="doc-1", title="Budget report"))
         if is_new_database:
-            Base.metadata.tables["projects"].create(connection)
+            Base.metadata.tables[table].create(connection)
 
-        _migrate(connection, "upgrade")
-        Base.metadata.tables["projects"].create(model_connection)
-        assert _structure(connection) == _structure(model_connection)
+        _migrate(connection, revision_id, "upgrade")
+        Base.metadata.tables[table].create(model_connection)
+        assert _structure(connection, table) == _structure(model_connection, table)
 
-        _migrate(connection, "downgrade")
-        assert sa.inspect(connection).get_table_names() == ["documents"]
+        _migrate(connection, revision_id, "downgrade")
+        assert sorted(sa.inspect(connection).get_table_names()) == tables_before
         assert connection.scalar(sa.select(DocumentModel.title)) == "Budget report"
     engine.dispose()
     model_engine.dispose()

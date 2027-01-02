@@ -10,9 +10,20 @@ from lang3s.services.common.exceptions import ErrorDetail, ForbiddenException
 from lang3s.services.common.permissions import PermissionAction, Permissions
 from lang3s.services.common.schemas import PaginatedQuery
 from lang3s.services.common.security import AuthedUser, AuthenticatedUserDep
+from lang3s.services.domain.search.schemas import DocumentSearchResponse
 
 from .repository import ProjectRepository
-from .schemas import Project, ProjectCreateRequest, ProjectListResponse, ProjectUpdateRequest
+from .schemas import (
+    Project,
+    ProjectCreateRequest,
+    ProjectDocumentListQuery,
+    ProjectDocumentListResponse,
+    ProjectDocumentsUpdateRequest,
+    ProjectDocumentsUpdateResponse,
+    ProjectListResponse,
+    ProjectMatchesUpdateRequest,
+    ProjectUpdateRequest,
+)
 
 
 def get_project_repository(session: DBSessionDep) -> ProjectRepository:
@@ -33,6 +44,9 @@ _NOT_FOUND_RESPONSE: dict[int | str, dict[str, Any]] = {
 }
 _INVALID_RESPONSE: dict[int | str, dict[str, Any]] = {
     422: {"model": ErrorDetail, "description": "A field or criterion is invalid, or the example of one is unknown"}
+}
+_UNAVAILABLE_RESPONSE: dict[int | str, dict[str, Any]] = {
+    503: {"model": ErrorDetail, "description": "Search by meaning is unavailable, or the search took too long"}
 }
 
 
@@ -118,3 +132,72 @@ async def delete_project(
     """Delete a project of the user."""
     _require_permission(user, Permissions.project.delete)
     await repository.delete(project_id, user.user_id)
+
+
+@project_router.put(
+    "/{project_id}/documents",
+    operation_id="projectsSetDocuments",
+    response_model=ProjectDocumentsUpdateResponse,
+    responses=_FORBIDDEN_RESPONSE
+    | {404: {"model": ErrorDetail, "description": "The user has no such project, or a document does not exist"}},
+)
+async def set_project_documents(
+    project_id: uuid.UUID,
+    request: ProjectDocumentsUpdateRequest,
+    repository: ProjectRepositoryDep,
+    user: AuthenticatedUserDep,
+) -> ProjectDocumentsUpdateResponse:
+    """Select or reject documents for a project of the user, or make them undecided. They need not match it."""
+    _require_permission(user, Permissions.project.update)
+    changed = await repository.set_documents(project_id, user.user_id, request)
+    return ProjectDocumentsUpdateResponse(changed=changed)
+
+
+@project_router.get(
+    "/{project_id}/documents",
+    operation_id="projectsListDocuments",
+    response_model=ProjectDocumentListResponse,
+    responses=_NOT_FOUND_RESPONSE,
+)
+async def list_project_documents(
+    project_id: uuid.UUID,
+    query: Annotated[ProjectDocumentListQuery, Query()],
+    repository: ProjectRepositoryDep,
+    user: AuthenticatedUserDep,
+) -> ProjectDocumentListResponse:
+    """List the selected or the rejected documents of a project of the user, most recently decided first."""
+    return await repository.list_documents(project_id, user.user_id, query)
+
+
+@project_router.get(
+    "/{project_id}/matches",
+    operation_id="projectsListMatches",
+    response_model=DocumentSearchResponse,
+    responses=_NOT_FOUND_RESPONSE | _UNAVAILABLE_RESPONSE,
+)
+async def list_project_matches(
+    project_id: uuid.UUID,
+    query: Annotated[PaginatedQuery, Query()],
+    repository: ProjectRepositoryDep,
+    user: AuthenticatedUserDep,
+) -> DocumentSearchResponse:
+    """Search by the criteria of a project of the user. Selected and rejected documents are left out."""
+    return await repository.list_matches(project_id, user.user_id, query)
+
+
+@project_router.put(
+    "/{project_id}/matches",
+    operation_id="projectsSetMatches",
+    response_model=ProjectDocumentsUpdateResponse,
+    responses=_FORBIDDEN_RESPONSE | _NOT_FOUND_RESPONSE | _UNAVAILABLE_RESPONSE,
+)
+async def set_project_matches(
+    project_id: uuid.UUID,
+    request: ProjectMatchesUpdateRequest,
+    repository: ProjectRepositoryDep,
+    user: AuthenticatedUserDep,
+) -> ProjectDocumentsUpdateResponse:
+    """Select or reject all documents that match a project of the user now and are undecided."""
+    _require_permission(user, Permissions.project.update)
+    changed = await repository.set_matches(project_id, user.user_id, request.state)
+    return ProjectDocumentsUpdateResponse(changed=changed)

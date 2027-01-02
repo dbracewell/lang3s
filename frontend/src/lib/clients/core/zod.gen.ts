@@ -71,6 +71,8 @@ export const zDataType = z.enum([
     'date'
 ]);
 
+export const zDecidedState = z.enum(['selected', 'rejected']);
+
 /**
  * DocumentInfo
  */
@@ -704,6 +706,52 @@ export const zOntologyConceptUpdate = z.object({
 });
 
 /**
+ * ProjectDocument
+ *
+ * A document that was selected or rejected for a project, and when it got this state.
+ */
+export const zProjectDocument = z.object({
+    id: z.string(),
+    title: z.string(),
+    decided_at: z.iso.datetime({ local: true })
+});
+
+/**
+ * ProjectDocumentListResponse
+ *
+ * One page of documents, most recently decided first, with paging totals and cursors.
+ */
+export const zProjectDocumentListResponse = z.object({
+    items: z.array(zProjectDocument),
+    total: z.int().optional().default(0),
+    total_pages: z.int().optional().default(0),
+    next_cursor: z.int().nullish(),
+    previous_cursor: z.int().nullish()
+});
+
+/**
+ * ProjectDocumentsUpdateRequest
+ *
+ * Body of ``PUT /projects/{project_id}/documents``.
+ */
+export const zProjectDocumentsUpdateRequest = z.object({
+    document_ids: z.array(z.string()).min(1).max(1000),
+    state: z.union([
+        zDecidedState,
+        z.literal('undecided')
+    ])
+});
+
+/**
+ * ProjectDocumentsUpdateResponse
+ *
+ * The number of documents whose state changed.
+ */
+export const zProjectDocumentsUpdateResponse = z.object({
+    changed: z.int()
+});
+
+/**
  * ProjectKBEntityCriterion
  *
  * An entity of a project, with its current id.
@@ -714,6 +762,15 @@ export const zProjectKbEntityCriterion = z.object({
     kb_entity_id: z.int(),
     name: z.string(),
     missing: z.boolean()
+});
+
+/**
+ * ProjectMatchesUpdateRequest
+ *
+ * Body of ``PUT /projects/{project_id}/matches``.
+ */
+export const zProjectMatchesUpdateRequest = z.object({
+    state: zDecidedState
 });
 
 /**
@@ -754,7 +811,9 @@ export const zProjectSummary = z.object({
     description: z.string(),
     created_at: z.iso.datetime({ local: true }),
     updated_at: z.iso.datetime({ local: true }),
-    criteria_count: z.int()
+    criteria_count: z.int(),
+    selected_count: z.int(),
+    rejected_count: z.int()
 });
 
 /**
@@ -845,6 +904,8 @@ export const zProject = z.object({
     created_at: z.iso.datetime({ local: true }),
     updated_at: z.iso.datetime({ local: true }),
     criteria_count: z.int(),
+    selected_count: z.int(),
+    rejected_count: z.int(),
     criteria: z.array(z.union([
         zProjectTextCriterion,
         zProjectTopicCriterion,
@@ -1627,3 +1688,54 @@ export const zProjectsUpdatePath = z.object({
  * Successful Response
  */
 export const zProjectsUpdateResponse = zProject;
+
+export const zProjectsListDocumentsPath = z.object({
+    project_id: z.uuid()
+});
+
+export const zProjectsListDocumentsQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25),
+    state: zDecidedState
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsListDocumentsResponse = zProjectDocumentListResponse;
+
+export const zProjectsSetDocumentsBody = zProjectDocumentsUpdateRequest;
+
+export const zProjectsSetDocumentsPath = z.object({
+    project_id: z.uuid()
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsSetDocumentsResponse = zProjectDocumentsUpdateResponse;
+
+export const zProjectsListMatchesPath = z.object({
+    project_id: z.uuid()
+});
+
+export const zProjectsListMatchesQuery = z.object({
+    cursor: z.int().gte(1).lte(1000000).optional().default(1),
+    limit: z.int().gte(5).lte(100).optional().default(25)
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsListMatchesResponse = zDocumentSearchResponse;
+
+export const zProjectsSetMatchesBody = zProjectMatchesUpdateRequest;
+
+export const zProjectsSetMatchesPath = z.object({
+    project_id: z.uuid()
+});
+
+/**
+ * Successful Response
+ */
+export const zProjectsSetMatchesResponse = zProjectDocumentsUpdateResponse;

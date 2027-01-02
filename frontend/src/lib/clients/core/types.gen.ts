@@ -123,6 +123,8 @@ export type BodyJobsAnnotateUpload = {
  */
 export type DataType = 'string' | 'string_array' | 'int' | 'float' | 'boolean' | 'date';
 
+export type DecidedState = 'selected' | 'rejected';
+
 /**
  * Document
  *
@@ -1525,6 +1527,14 @@ export type Project = {
      */
     criteria_count: number;
     /**
+     * Selected Count
+     */
+    selected_count: number;
+    /**
+     * Rejected Count
+     */
+    rejected_count: number;
+    /**
      * Criteria
      */
     criteria: Array<ProjectTextCriterion | ProjectTopicCriterion | ProjectKbEntityCriterion | ProjectSimilarDocumentCriterion | ProjectSimilarSentenceCriterion>;
@@ -1548,6 +1558,82 @@ export type ProjectCreateRequest = {
      * Criteria
      */
     criteria: Array<TextCriterion | TopicCriterion | KbEntityCriterion | SimilarDocumentCriterion | SimilarSentenceCriterion>;
+};
+
+/**
+ * ProjectDocument
+ *
+ * A document that was selected or rejected for a project, and when it got this state.
+ */
+export type ProjectDocument = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Decided At
+     */
+    decided_at: string;
+};
+
+/**
+ * ProjectDocumentListResponse
+ *
+ * One page of documents, most recently decided first, with paging totals and cursors.
+ */
+export type ProjectDocumentListResponse = {
+    /**
+     * Items
+     */
+    items: Array<ProjectDocument>;
+    /**
+     * Total
+     */
+    total?: number;
+    /**
+     * Total Pages
+     */
+    total_pages?: number;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: number | null;
+    /**
+     * Previous Cursor
+     */
+    previous_cursor?: number | null;
+};
+
+/**
+ * ProjectDocumentsUpdateRequest
+ *
+ * Body of ``PUT /projects/{project_id}/documents``.
+ */
+export type ProjectDocumentsUpdateRequest = {
+    /**
+     * Document Ids
+     */
+    document_ids: Array<string>;
+    /**
+     * State
+     */
+    state: DecidedState | 'undecided';
+};
+
+/**
+ * ProjectDocumentsUpdateResponse
+ *
+ * The number of documents whose state changed.
+ */
+export type ProjectDocumentsUpdateResponse = {
+    /**
+     * Changed
+     */
+    changed: number;
 };
 
 /**
@@ -1604,6 +1690,15 @@ export type ProjectListResponse = {
      * Previous Cursor
      */
     previous_cursor?: number | null;
+};
+
+/**
+ * ProjectMatchesUpdateRequest
+ *
+ * Body of ``PUT /projects/{project_id}/matches``.
+ */
+export type ProjectMatchesUpdateRequest = {
+    state: DecidedState;
 };
 
 /**
@@ -1696,6 +1791,14 @@ export type ProjectSummary = {
      * Criteria Count
      */
     criteria_count: number;
+    /**
+     * Selected Count
+     */
+    selected_count: number;
+    /**
+     * Rejected Count
+     */
+    rejected_count: number;
 };
 
 /**
@@ -4384,3 +4487,206 @@ export type ProjectsUpdateResponses = {
 };
 
 export type ProjectsUpdateResponse = ProjectsUpdateResponses[keyof ProjectsUpdateResponses];
+
+export type ProjectsListDocumentsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+        state: DecidedState;
+    };
+    url: '/projects/{project_id}/documents';
+};
+
+export type ProjectsListDocumentsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * The user has no such project
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type ProjectsListDocumentsError = ProjectsListDocumentsErrors[keyof ProjectsListDocumentsErrors];
+
+export type ProjectsListDocumentsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProjectDocumentListResponse;
+};
+
+export type ProjectsListDocumentsResponse = ProjectsListDocumentsResponses[keyof ProjectsListDocumentsResponses];
+
+export type ProjectsSetDocumentsData = {
+    body: ProjectDocumentsUpdateRequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}/documents';
+};
+
+export type ProjectsSetDocumentsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * The user has no such project, or a document does not exist
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+};
+
+export type ProjectsSetDocumentsError = ProjectsSetDocumentsErrors[keyof ProjectsSetDocumentsErrors];
+
+export type ProjectsSetDocumentsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProjectDocumentsUpdateResponse;
+};
+
+export type ProjectsSetDocumentsResponse = ProjectsSetDocumentsResponses[keyof ProjectsSetDocumentsResponses];
+
+export type ProjectsListMatchesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Cursor
+         */
+        cursor?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/projects/{project_id}/matches';
+};
+
+export type ProjectsListMatchesErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * The user has no such project
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+    /**
+     * Search by meaning is unavailable, or the search took too long
+     */
+    503: ErrorDetail;
+};
+
+export type ProjectsListMatchesError = ProjectsListMatchesErrors[keyof ProjectsListMatchesErrors];
+
+export type ProjectsListMatchesResponses = {
+    /**
+     * Successful Response
+     */
+    200: DocumentSearchResponse;
+};
+
+export type ProjectsListMatchesResponse = ProjectsListMatchesResponses[keyof ProjectsListMatchesResponses];
+
+export type ProjectsSetMatchesData = {
+    body: ProjectMatchesUpdateRequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}/matches';
+};
+
+export type ProjectsSetMatchesErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorDetail;
+    /**
+     * Forbidden
+     */
+    403: ErrorDetail;
+    /**
+     * The user has no such project
+     */
+    404: ErrorDetail;
+    /**
+     * Validation Error
+     */
+    422: ErrorDetail;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorDetail;
+    /**
+     * Search by meaning is unavailable, or the search took too long
+     */
+    503: ErrorDetail;
+};
+
+export type ProjectsSetMatchesError = ProjectsSetMatchesErrors[keyof ProjectsSetMatchesErrors];
+
+export type ProjectsSetMatchesResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProjectDocumentsUpdateResponse;
+};
+
+export type ProjectsSetMatchesResponse = ProjectsSetMatchesResponses[keyof ProjectsSetMatchesResponses];
