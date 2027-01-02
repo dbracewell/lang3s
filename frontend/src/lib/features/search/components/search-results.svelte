@@ -58,8 +58,8 @@
 				<Empty.Title>No {search.tab} found</Empty.Title>
 				<Empty.Description>
 					{#if requiredMissing}
-						A required topic or KB entity does not exist, so no
-						document can match.
+						A required topic, KB entity, document or sentence does
+						not exist, so no document can match.
 					{:else if search.tab === "documents" && search.criteria.length > 0}
 						Try other criteria, or require fewer of them.
 					{:else}

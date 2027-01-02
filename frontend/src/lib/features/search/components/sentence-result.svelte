@@ -1,16 +1,16 @@
 <script lang="ts">
 	import type { SentenceSearchItem } from "#lib/clients/core/types.gen.ts";
 	import { sanitizeText } from "#lib/features/common/sanitizers.ts";
-	import HighlightedText from "#lib/features/search/components/highlighted-text.svelte";
+	import SentenceLink from "#lib/features/search/components/sentence-link.svelte";
 	import { resolve } from "$app/paths";
 
 	let { sentence }: { sentence: SentenceSearchItem } = $props();
 </script>
 
 <p>
-	<HighlightedText
-		text={sentence.text}
-		ranges={sentence.ranges}
+	<SentenceLink
+		documentId={sentence.document_id}
+		{sentence}
 	/>
 </p>
 <a

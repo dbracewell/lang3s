@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { client } from "#lib/api.ts";
 	import {
+		documentsGetOneOptions,
 		kbGetEntityOptions,
 		searchDocumentsOptions,
 		searchKbEntitiesOptions,
@@ -62,6 +63,8 @@
 		text: "Text",
 		topic: "Topic",
 		kb_entity: "KB entity",
+		similar_document: "Similar to document",
+		similar_sentence: "Similar to sentence",
 	};
 
 	const search = $derived(parseSearchState(page.url.searchParams));
@@ -124,19 +127,42 @@
 	}));
 	const queries = { documents, sentences, topics, entities };
 
+	/** For the requests that only load the names of criteria. */
+	const nameSettings = {
+		retry: (failures: number, error: unknown) =>
+			failures < 3 && !isNotFoundError(error),
+		staleTime: 60_000,
+		refetchOnWindowFocus: false,
+	};
 	const kbEntities = createQueries(() => ({
 		queries: search.criteria
 			.filter((criterion) => criterion.type === "kb_entity")
 			.map(({ kbEntityId }) => ({
 				...kbGetEntityOptions({ client, path: { kb_id: kbEntityId } }),
-				retry: (failures: number, error: unknown) =>
-					failures < 3 && !isNotFoundError(error),
-				staleTime: 60_000,
-				refetchOnWindowFocus: false,
+				...nameSettings,
 			})),
 	}));
 	const kbEntitiesById = $derived(
 		new Map(kbEntities.map(({ data }) => [data?.id, data])),
+	);
+
+	const examples = createQueries(() => ({
+		queries: [
+			...new Set(
+				search.criteria.flatMap((criterion) =>
+					"documentId" in criterion ? criterion.documentId : [],
+				),
+			),
+		].map((documentId) => ({
+			...documentsGetOneOptions({
+				client,
+				path: { document_id: documentId },
+			}),
+			...nameSettings,
+		})),
+	}));
+	const examplesById = $derived(
+		new Map(examples.map(({ data }) => [data?.id, data])),
 	);
 
 	/** The kind of a criterion, with the type of a KB entity if it is known, because names are not unique. */
@@ -162,6 +188,21 @@
 				return sanitizeText(
 					kbEntitiesById.get(criterion.kbEntityId)?.canonical_name ??
 						String(criterion.kbEntityId),
+				);
+			case "similar_document":
+				return sanitizeText(
+					examplesById.get(criterion.documentId)?.title ??
+						criterion.documentId,
+				);
+			case "similar_sentence":
+				return sanitizeText(
+					examplesById
+						.get(criterion.documentId)
+						?.text.annotations?.find(
+							({ id, type_ }) =>
+								type_ === "sentence" &&
+								id === criterion.sentenceId,
+						)?.content ?? criterion.sentenceId,
 				);
 		}
 	}
@@ -280,7 +321,8 @@
 			<Empty.Description>
 				Type a question or a few words in the search box at the top of
 				the page, or add topics, KB entities and texts to find
-				documents.
+				documents. To find documents like one you are reading, or like
+				one of its sentences, use the "Find similar" links there.
 			</Empty.Description>
 		</Empty.Header>
 	</Empty.Root>

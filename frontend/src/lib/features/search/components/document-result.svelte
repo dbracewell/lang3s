@@ -2,7 +2,7 @@
 	import type { DocumentSearchItem } from "#lib/clients/core/types.gen.ts";
 	import { Badge } from "#lib/components/ui/badge/index.ts";
 	import { sanitizeText } from "#lib/features/common/sanitizers.ts";
-	import HighlightedText from "#lib/features/search/components/highlighted-text.svelte";
+	import SentenceLink from "#lib/features/search/components/sentence-link.svelte";
 	import { resolve } from "$app/paths";
 
 	interface Props {
@@ -36,9 +36,9 @@
 {/if}
 {#each document.sentences as sentence (sentence.id)}
 	<p class="text-sm">
-		<HighlightedText
-			text={sentence.text}
-			ranges={sentence.ranges}
+		<SentenceLink
+			documentId={document.id}
+			{sentence}
 		/>
 	</p>
 {/each}
